@@ -158,7 +158,6 @@ import {
             .memory-content {
                 margin-bottom: 12px;
                 font-size: 0.875rem;
-                line-height: 1.5;
                 color: var(--white);
             }
 

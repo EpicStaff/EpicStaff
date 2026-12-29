@@ -11,6 +11,9 @@ if not env.bool("RUN_IN_DOCKER", False):
 
 LOG_LEVEL = env.log_level("MANAGER_LOG_LEVEL")
 
+# Answers /metrics and /health; never published, and nginx does not proxy it.
+MONITORING_PORT = env.int("MANAGER_MONITORING_PORT")
+
 REDIS_HOST = env.str("REDIS_HOST")
 REDIS_PORT = env.int("REDIS_PORT")
 REDIS_USER = env.str("REDIS_USER")
@@ -30,6 +33,10 @@ SYNC_RETRY_DELAY = 5
 SCHEDULE_LISTENER_RECONNECT_DELAY_SECONDS = 1
 SCHEDULE_SIGNAL_REPUBLISH_INTERVAL_SECONDS = 5
 SESSION_TIMEOUT_SWEEP_INTERVAL_SECONDS = 15
+
+# A session still `pending` this long after its approval request was decided lost its resume.
+SESSION_RESUME_RETRY_AFTER_SECONDS = env.int("SESSION_RESUME_RETRY_AFTER_SECONDS")
+APPROVAL_SWEEP_INTERVAL_SECONDS = 15
 
 AUDITOR_REDIS_DB = env.int("AUDITOR_REDIS_DB")
 AUDITOR_EXPORT_DATA_DIR = env.str("AUDITOR_EXPORT_DATA_DIR")

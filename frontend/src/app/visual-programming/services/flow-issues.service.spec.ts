@@ -5,14 +5,18 @@ import { NodeType } from '@shared/models';
 
 import { provideLoadedExecutionTimeoutLimits } from '../../shared/services/execution-timeout-limits/execution-timeout-limits.testing';
 import { ConnectionModel } from '../core/models/connection.model';
+import { GetHumanApprovalNodeRequest } from '../core/models/human-approval-node.model';
 import {
     EndNodeModel,
     FileExtractorNodeModel,
+    HumanApprovalNodeModel,
     KnowledgeRetrieverNodeModel,
+    NodeModel,
     StartNodeModel,
 } from '../core/models/node.model';
 import { mapAgentNodeToModel } from '../utils/load/nodes/agent-node.mapper';
-import { LIVE_NODE_ID, liveAgent } from '../utils/testing/live-graph.fixture';
+import { mapHumanApprovalNodeToModel } from '../utils/load/nodes/human-approval-node.mapper';
+import { LIVE_NODE_ID, liveAgent, liveHumanApproval } from '../utils/testing/live-graph.fixture';
 import { FlowService } from './flow.service';
 import { FlowFileAccessStore } from './flow-file-access.store';
 import { FlowIssuesService } from './flow-issues.service';
@@ -114,6 +118,17 @@ describe('FlowIssuesService', () => {
             expect(service.issues()).toEqual([]);
         });
 
+        it('does not ask to connect Start when a trigger node can start the flow', () => {
+            const trigger = { ...BASE, id: 'trigger', type: NodeType.TELEGRAM_TRIGGER, node_name: 'Bot', data: {} };
+            flowService.setFlow({
+                nodes: [start, trigger as unknown as NodeModel],
+                connections: [],
+                storageFilePermissions: [],
+            });
+
+            expect(service.issues().map((issue) => issue.title)).not.toContain('Connect a node to Start');
+        });
+
         it('drops the server refusal for a Start of this flow, but keeps it for a subflow', () => {
             service.runRefusal.set('No node connected to start node');
             expect(service.issues().map((issue) => issue.id)).not.toContain('run-refusal');
@@ -161,4 +176,106 @@ describe('FlowIssuesService', () => {
             ).toHaveLength(warnings);
         }
     );
+
+    describe('Human Approval node', () => {
+        const NONE_LISTED = { approver_user_ids: [], approvers: [] };
+        /** Every listed member left or was deactivated; a reader who may not view members gets the same `approvers: []`. */
+        const NONE_ACTIVE = { approver_user_ids: [7], approvers: [], has_active_approvers: false };
+        const HIDDEN_ACTIVE = { approver_user_ids: [7], approvers: [], has_active_approvers: true };
+
+        /** The node as the editor loads it from the graph GET. */
+        const approvalNode = (fields: Partial<GetHumanApprovalNodeRequest>): HumanApprovalNodeModel => ({
+            ...mapHumanApprovalNodeToModel({ ...liveHumanApproval, ...fields }),
+            id: 'approval',
+        });
+        const showNode = (node: HumanApprovalNodeModel) =>
+            TestBed.inject(FlowService).setFlow({ nodes: [node], connections: [], storageFilePermissions: [] });
+        const badgeLabels = (node: HumanApprovalNodeModel) => service.nodeWarnings(node).map((badge) => badge.label);
+        const listedIssues = () => service.issues().map((issue) => [issue.type, issue.title]);
+
+        it('lists missing approvers as an error, since they block a run, and a missing message as a warning', () => {
+            const node = approvalNode({ ...NONE_LISTED, message: '' });
+            showNode(node);
+
+            expect(badgeLabels(node)).toEqual(['No approvers', 'No message']);
+            expect(listedIssues()).toEqual([
+                ['error', 'No approvers'],
+                ['warning', 'No message'],
+            ]);
+        });
+
+        it('shows "No approvers" when members are listed but none of them is active', () => {
+            const node = approvalNode(NONE_ACTIVE);
+            showNode(node);
+
+            expect(badgeLabels(node)).toEqual(['No approvers']);
+            expect(listedIssues()).toEqual([['error', 'No approvers']]);
+        });
+
+        it.each([
+            ['member ids', { approver_user_ids: [7], approvers: [] }],
+            [
+                'listed approvers only',
+                { approver_user_ids: [], approvers: [{ id: null, name: 'Ana', email: 'ana@example.com' }] },
+            ],
+            ['member ids the server says are active', HIDDEN_ACTIVE],
+        ])('shows no issue when the node has approvers (%s) and a message', (_case, fields) => {
+            const node = approvalNode(fields);
+            showNode(node);
+
+            expect(badgeLabels(node)).toEqual([]);
+            expect(listedIssues()).toEqual([]);
+        });
+
+        it.each([
+            ['no one is listed', NONE_LISTED],
+            ['no listed member is active', NONE_ACTIVE],
+        ])('does not repeat the server refusal next to "No approvers" when %s', (_case, fields) => {
+            showNode(approvalNode(fields));
+            service.runRefusal.set('Human approval node "Refund approval #14" has no active approvers.');
+
+            expect(service.issues().map((issue) => issue.title)).toEqual(['No approvers']);
+        });
+
+        it('shows the server refusal on the node when its approvers left after the flow was loaded', () => {
+            showNode(approvalNode(HIDDEN_ACTIVE));
+            service.runRefusal.set('Human approval node "Refund approval #14" has no active approvers.');
+
+            expect(service.issues()).toEqual([
+                expect.objectContaining({ id: 'run-refusal', type: 'error', path: 'approval' }),
+            ]);
+        });
+
+        // The refusal is read again only after a save, so until then it is about the approvers before the change.
+        it('lists neither "No approvers" nor the old server refusal once the approvers are changed, before a save', () => {
+            const loaded = approvalNode(NONE_ACTIVE);
+            showNode(loaded);
+            service.runRefusal.set('Human approval node "Refund approval #14" has no active approvers.');
+
+            const changed = { approver_user_ids: [8], has_active_approvers: undefined };
+            TestBed.inject(FlowService).updateNode({ ...loaded, data: { ...loaded.data, ...changed } });
+
+            expect(service.issues()).toEqual([]);
+        });
+
+        it.each([
+            ['are active', HIDDEN_ACTIVE],
+            ['are not active', NONE_ACTIVE],
+            ['changed since the last save', { approver_user_ids: [8], approvers: [] }],
+        ])('shows a refusal of the node for another reason when its approvers %s', (_case, fields) => {
+            showNode(approvalNode(fields));
+            service.runRefusal.set('Human approval node "Refund approval #14" has no message.');
+
+            expect(service.issues().at(-1)).toMatchObject({ id: 'run-refusal', path: 'approval' });
+        });
+
+        it('keeps a refusal about a subflow node, without pointing at the node of this flow with the same label', () => {
+            showNode(approvalNode(NONE_LISTED));
+            service.runRefusal.set(
+                'Human approval node "Refund approval #14" has no active approvers in flow "Child".'
+            );
+
+            expect(service.issues().at(-1)).toMatchObject({ id: 'run-refusal', path: undefined });
+        });
+    });
 });

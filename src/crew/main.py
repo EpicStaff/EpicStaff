@@ -5,8 +5,10 @@ import settings
 from clients.key_value import KeyValueClient
 from clients.knowledge import KnowledgeClient
 from clients.sandbox import SandboxClient
+from clients.session_pause import SessionPauseClient
 from clients.subflow_dispatch import SubflowDispatchClient
 from foundation.cryptographer import FernetRotatedCryptographer
+from foundation.utils.monitoring.server import start_monitoring_server
 from services.agent_task_service import AgentTaskService
 from services.graph.graph_session_manager_service import GraphSessionManagerService
 from services.knowledge_search_service import KnowledgeSearchService
@@ -58,6 +60,11 @@ async def main():
         api_key=settings.DJANGO_API_KEY,
         timeout=settings.SUBFLOW_DISPATCH_TIMEOUT,
     )
+    session_pause_client = SessionPauseClient(
+        base_url=f"http://{settings.DJANGO_HOST}:{settings.DJANGO_PORT}/api/",
+        api_key=settings.DJANGO_API_KEY,
+        timeout=settings.SESSION_PAUSE_TIMEOUT,
+    )
     # Opens the secrets django_app seals for transport, for the nodes that call an LLM
     # from crew itself; everything else crew forwards still sealed.
     secrets_cryptographer = FernetRotatedCryptographer(
@@ -77,9 +84,11 @@ async def main():
         agent_task_service=agent_task_service,
         key_value_client=key_value_client,
         subflow_dispatch_client=subflow_dispatch_client,
+        session_pause_client=session_pause_client,
         max_concurrent_sessions=settings.MAX_CONCURRENT_SESSIONS,
     )
 
+    monitoring_task = None
     try:
         # Initialize Redis and start listening
         logger.info("Initializing Redis connection...")
@@ -89,11 +98,14 @@ async def main():
 
         await key_value_client.start()
         await subflow_dispatch_client.start()
+        await session_pause_client.start()
 
         # Freezing moves startup objects out of the scanned generations.
         gc.collect()
         gc.freeze()
         gc.set_threshold(50_000, 20, 100)
+
+        monitoring_task = start_monitoring_server(settings.MONITORING_PORT)
 
         logger.info("Starting Session Manager Service...")
         session_manager_service.start()
@@ -107,8 +119,11 @@ async def main():
     except Exception as e:
         logger.error(f"An error occurred: {e}", exc_info=True)
     finally:
+        if monitoring_task:
+            monitoring_task.cancel()
         await key_value_client.stop()
         await subflow_dispatch_client.close()
+        await session_pause_client.close()
         await sandbox_client.aclose()
         await knowledge_client.aclose()
         logger.info("Shutting down...")

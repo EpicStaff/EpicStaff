@@ -192,6 +192,12 @@ export class FlowAssistantService {
         this.isOpen.set(true);
         this.hasOpenedOnCurrentVisit = true;
 
+        if (this.mode() === 'floating' && this.floatPosition() === null) {
+            const size = this.clampSize(this.floatSize());
+            this.floatSize.set(size);
+            this.floatPosition.set(this.clampPosition(this.computeDefaultFloatPosition(size), size));
+        }
+
         this.api
             .getConfig(graphId)
             .pipe(takeUntilDestroyed(this.destroyRef))
@@ -873,9 +879,9 @@ export class FlowAssistantService {
     private loadPersistedMode(): FlowAssistantMode {
         try {
             const stored = localStorage.getItem(PANEL_MODE_KEY);
-            return stored === 'floating' ? 'floating' : 'docked';
+            return stored === 'docked' ? 'docked' : 'floating';
         } catch {
-            return 'docked';
+            return 'floating';
         }
     }
 

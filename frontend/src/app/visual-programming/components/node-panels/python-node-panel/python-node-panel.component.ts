@@ -57,7 +57,7 @@ import { InputMapComponent } from '../../input-map/input-map.component';
 import { inputMapFromRows } from '../../input-map/input-map-rows';
 import { MissingReferenceNoteComponent } from '../../missing-reference-note/missing-reference-note.component';
 import { NodeSecretsFieldComponent } from '../../node-secrets-field/node-secrets-field.component';
-import { getValidInputPairs, initializeInputMap } from '../node-panel-form.utils';
+import { getInputMapKeys, initializeInputMap } from '../node-panel-form.utils';
 import { NodeFlowFilesFieldComponent } from '../shared/node-flow-files-field/node-flow-files-field.component';
 import { parseTestInputValues, PythonCodeTestRun } from '../shared/python-code-test-run/python-code-test-run';
 import {
@@ -158,9 +158,7 @@ export class PythonNodePanelComponent extends BaseSidePanel<PythonNodeModel> {
     public readonly inputMapKeys = computed(() => {
         this.formDirtyTick();
         if (!this.form) return [];
-        return getValidInputPairs(this.inputMapPairs)
-            .map((control) => (control.value.key as string)?.trim())
-            .filter((key): key is string => !!key);
+        return getInputMapKeys(this.inputMapPairs);
     });
 
     isOpenTestMode = signal(false);

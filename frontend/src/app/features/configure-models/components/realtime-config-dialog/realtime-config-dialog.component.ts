@@ -1,5 +1,4 @@
 import { DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
-import { hasModifierKey } from '@angular/cdk/keycodes';
 import {
     ChangeDetectionStrategy,
     Component,
@@ -69,12 +68,6 @@ export class RealtimeConfigDialogComponent implements OnInit {
             if ((event.ctrlKey || event.metaKey) && event.code === 'KeyS') {
                 event.preventDefault();
                 this.onSave();
-            }
-            // disableClose keeps a stray backdrop click from losing the form; Escape is asked for, so it cancels.
-            // A dropdown that closed on this Escape has taken it.
-            if (event.key === 'Escape' && !hasModifierKey(event) && !event.defaultPrevented) {
-                event.preventDefault();
-                this.onCancel();
             }
         });
     }

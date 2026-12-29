@@ -1,5 +1,7 @@
 import { formatClockDuration } from '@shared/utils';
 
+import { formatWaitSeconds } from '../../core/helpers/human-approval-wait.util';
+import { HUMAN_APPROVAL_FORM_LABELS, HumanApprovalResponseType } from '../../core/models/human-approval-node.model';
 import { FieldKind } from './types';
 
 /**
@@ -30,6 +32,16 @@ function scheduleDateTime(value: unknown): string {
     if (!parts) return String(value);
     const [, year, month, day, hour, minute] = parts;
     return `${day}.${month}.${year} at ${hour}:${minute}`;
+}
+
+/** A Human approval form as its panel select names it: `choices` â†’ `Choices`. */
+function humanApprovalFormLabel(value: unknown): string {
+    return HUMAN_APPROVAL_FORM_LABELS[value as HumanApprovalResponseType] ?? String(value);
+}
+
+/** A Human approval wait as the panel shows it: `5400` â†’ `90 minutes`. */
+function humanApprovalWaitLabel(value: unknown): string {
+    return typeof value === 'number' ? formatWaitSeconds(value) : String(value);
 }
 
 export const FIELD_DISPLAY = {
@@ -87,6 +99,14 @@ export const FIELD_DISPLAY = {
     key_value_table: { label: 'Key-value table', kind: 'entityRef' },
     mode: { label: 'Mode' },
     entries: { label: 'Entries' },
+    message: { label: 'Message', kind: 'text' },
+    approver_members: { label: 'Approvers' },
+    response_type: { label: 'Form', format: humanApprovalFormLabel },
+    choices: { label: 'Options' },
+    allow_multiple_choices: { label: 'Allow several answers' },
+    allow_other_answer: { label: 'Allow other answer' },
+    timeout_enabled: { label: 'Timeout' },
+    timeout_seconds: { label: 'Wait for', format: humanApprovalWaitLabel },
     condition_groups: { label: 'Condition groups' },
     'condition_groups[]': { label: 'Condition group' },
     'condition_groups[].position': { label: 'Condition group position' },

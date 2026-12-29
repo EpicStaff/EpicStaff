@@ -7,9 +7,9 @@
     gap: 12px;
     padding: 12px;
     margin: 4px 0;
-    border: 1px solid var(--color-ks-line);
+    border: 1px solid var(--color-line);
     border-radius: 8px;
-    background: var(--color-ks-transparent-black-28);
+    background: var(--color-transparent-black);
     break-inside: avoid;
 }
 
@@ -22,8 +22,7 @@
 .shortcut-editor__label {
     font-size: var(--text-body-small-size);
     font-weight: var(--text-body-small-weight);
-    line-height: var(--text-body-small-line-height);
-    color: var(--color-ks-transparent-text-60);
+    color: var(--color-text-secondary);
 }
 
 .shortcut-editor__recorder {
@@ -36,7 +35,6 @@
     color: var(--color-text-primary);
     font-size: var(--text-body-small-size);
     font-weight: var(--text-body-small-weight);
-    line-height: var(--text-body-small-line-height);
     transition: border-color 0.2s ease;
 
     &:hover,
@@ -58,7 +56,7 @@
     cursor: pointer;
 
     &--empty {
-        color: var(--color-ks-transparent-text-60);
+        color: var(--color-text-secondary);
     }
 
     &--recording {
@@ -79,7 +77,6 @@
     cursor: pointer;
     font-size: var(--text-body-small-size);
     font-weight: var(--text-body-small-weight);
-    line-height: var(--text-body-small-line-height);
     transition:
         background-color 0.15s ease,
         border-color 0.15s ease,
@@ -143,7 +140,6 @@
     .shortcut-editor__label {
         font-size: var(--text-body-size);
         font-weight: var(--text-body-weight);
-        line-height: var(--text-body-line-height);
         color: var(--color-text-secondary);
     }
 
@@ -153,7 +149,6 @@
         border-radius: var(--radius-lg);
         font-size: var(--text-body-size);
         font-weight: var(--text-body-weight);
-        line-height: var(--text-body-line-height);
     }
 
     .shortcut-editor__clear {
@@ -162,10 +157,5 @@
         border-radius: var(--radius-lg);
         font-size: var(--text-body-size);
         font-weight: var(--text-body-weight);
-        line-height: var(--text-body-line-height);
-    }
-
-    .shortcut-editor__actions {
-        margin-top: 20px;
     }
 }

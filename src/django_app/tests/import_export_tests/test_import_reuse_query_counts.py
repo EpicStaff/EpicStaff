@@ -14,10 +14,10 @@ from agents.models import AgentDefinition, Surface
 from rbac.access.entity_permissions.resolver import EntityPermissionResolver
 from rbac.models import OrganizationUser
 from rbac.models.enums import Permission, ResourceType
-from tables.import_export.constants import OWNED_SURFACE_ENTRIES_KEY
-from tables.import_export.enums import EntityType
-from tables.import_export.id_mapper import IDMapper
-from tables.import_export.registry import entity_registry
+from agents.import_export.constants import OWNED_SURFACE_ENTRIES_KEY
+from import_export.enums import EntityType
+from import_export.id_mapper import IDMapper
+from import_export.registry import entity_registry
 from tests.entity_permission_fixtures import give_rule, make_role
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 

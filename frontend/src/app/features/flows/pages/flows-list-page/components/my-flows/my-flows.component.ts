@@ -10,6 +10,7 @@ import {
     ElementRef,
     inject,
     signal,
+    untracked,
     viewChild,
     viewChildren,
 } from '@angular/core';
@@ -20,6 +21,7 @@ import {
     AuthorshipDetailsSource,
     dialogShellConfig,
     FetchErrorStateComponent,
+    largeDialogShellConfig,
     LoadingSpinnerComponent,
 } from '@shared/components';
 import { DragScrollDirective } from '@shared/directives';
@@ -103,13 +105,15 @@ export class MyFlowsComponent implements AfterViewChecked {
     constructor(private flowApiService: FlowsApiService) {
         effect(() => {
             const filter = this.labelsStorage.activeLabelFilter();
-            this.flowsService.getFlows(true, filter).subscribe({
-                next: () => {},
-                error: (err: HttpErrorResponse) => {
-                    console.error('Error loading flows', err);
-                    this.error.set('Failed to load flows. Please try again later.');
-                },
-            });
+            untracked(() =>
+                this.flowsService.getFlows(true, filter).subscribe({
+                    next: () => {},
+                    error: (err: HttpErrorResponse) => {
+                        console.error('Error loading flows', err);
+                        this.error.set('Failed to load flows. Please try again later.');
+                    },
+                })
+            );
         });
 
         effect(() => {
@@ -204,10 +208,7 @@ export class MyFlowsComponent implements AfterViewChecked {
             case 'viewSessions':
                 this.flowApiService.getGraphById(event.flow.id, false).subscribe({
                     next: (graph) => {
-                        this.dialog.open(FlowSessionsListComponent, {
-                            data: { flow: graph },
-                            panelClass: 'custom-dialog-panel',
-                        });
+                        this.dialog.open(FlowSessionsListComponent, largeDialogShellConfig({ data: { flow: graph } }));
                     },
                     error: () => {
                         this.toastService.error('Failed to load flow');

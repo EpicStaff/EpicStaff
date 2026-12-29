@@ -118,5 +118,6 @@ function projectionContext(
         nodeKey: (canvasId) => (canvasId ? (keyById.get(canvasId) ?? null) : null),
         executionTimeoutLimits: input.executionTimeoutLimits,
         flowFilePath: (storageFileId) => flowFileRows.pathOf(storageFileId, side),
+        canViewMembers: input.canViewMembers,
     };
 }

@@ -9,6 +9,13 @@ from drf_spectacular.utils import (
     extend_schema,
     extend_schema_view,
 )
+from import_export.enums import EntityType
+from import_export.models import TransferJob
+from import_export.serializers import ExportJobCreateSerializer
+from import_export.services.import_export_service import (
+    ViewSetImportExportService,
+)
+from import_export.views.mixins import ExportJobActionMixin, InspectActionMixin
 from rbac.access.action_map import CONTENT_FOLLOWS_ROOT_ACTION_MAP, DEFAULT_ACTION_MAP
 from rbac.access.gates import (
     HasOrgPermission,
@@ -34,19 +41,9 @@ from tables.exceptions import (
     ToolUpdateBreaksConnectionsError,
 )
 from tables.filters import _item_id_filter
-from tables.import_export.enums import EntityType
-from tables.models import (
-    TransferJob,
-)
 from tables.models.label_models import Label
 from tables.models.python_models import linked_secrets_prefetch
-from tables.serializers.transfer_job_serializers import (
-    ExportJobCreateSerializer,
-)
 from tables.services.checked_save_locks import lock_org_checked_saves
-from tables.services.import_export_service import (
-    ViewSetImportExportService,
-)
 from tables.services.machine_file_access.ceiling import MachineFileAccessCeiling
 from tables.services.machine_file_access.node_run_input_lock import NodeRunInputLock
 from tables.services.machine_file_access.tool_lock import PythonToolCodeLock
@@ -60,7 +57,6 @@ from tables.services.tools_usage_service import (
     get_mcp_tool_usage_detail,
     get_python_code_tool_usage_detail,
 )
-from tables.services.transfer_jobs.export_definitions import export_definition
 from tables.swagger_schemas.tools_schemas import (
     MCP_TOOL_BULK_DELETE_POST,
     MCP_TOOL_COPY_POST,
@@ -77,8 +73,6 @@ from tables.swagger_schemas.tools_usage_schemas import (
 )
 from tables.views.mixins import (
     CopyActionMixin,
-    ExportJobActionMixin,
-    InspectActionMixin,
     ToolUsageActionsMixin,
     _ItemBulkDeleteToRecycleBinMixin,
 )
@@ -167,7 +161,7 @@ class PythonCodeToolViewSet(
     recycle_bin_resource_key = RecycleBinSource.PYTHON_TOOL
     global_visibility_q = Q(built_in=True)
     custom_create_values = {"built_in": False}
-    export_job_definition = export_definition(TransferJob.MainEntity.PYTHON_CODE_TOOL)
+    export_job_main_entity = TransferJob.MainEntity.PYTHON_CODE_TOOL
 
     copy_service_class = PythonCodeToolCopyService
     copy_serializer_class = PythonCodeToolSerializer
@@ -337,7 +331,7 @@ class McpToolViewSet(
         "import_entity": Permission.CREATE,
         "inspect_import": Permission.CREATE,
     }
-    export_job_definition = export_definition(TransferJob.MainEntity.MCP_TOOL)
+    export_job_main_entity = TransferJob.MainEntity.MCP_TOOL
     # Copy stays ungated on purpose: the copy keeps the source's auth secret and
     # transport, and any later edit of the copy goes through the secret Use check.
     copy_service_class = McpToolCopyService

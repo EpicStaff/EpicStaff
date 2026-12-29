@@ -1,4 +1,14 @@
-import { ChangeDetectionStrategy, Component, computed, EventEmitter, Input, input, Output } from '@angular/core';
+import {
+    ChangeDetectionStrategy,
+    Component,
+    computed,
+    ElementRef,
+    EventEmitter,
+    Input,
+    input,
+    Output,
+    viewChild,
+} from '@angular/core';
 import { MatTooltip } from '@angular/material/tooltip';
 
 import { AppSvgIconComponent } from '../../app-svg-icon/app-svg-icon.component';
@@ -8,6 +18,7 @@ import { AppSvgIconComponent } from '../../app-svg-icon/app-svg-icon.component';
     imports: [AppSvgIconComponent, MatTooltip],
     template: `
         <button
+            #button
             type="button"
             class="icon-button"
             (click)="onButtonClick()"
@@ -66,7 +77,13 @@ export class IconButtonComponent {
     @Input() disabled: boolean = false;
     @Output() onClick = new EventEmitter<void>();
 
+    private readonly button = viewChild.required<ElementRef<HTMLButtonElement>>('button');
+
     protected readonly tooltipText = computed(() => this.tooltip() || this.ariaLabel());
+
+    focus(): void {
+        this.button().nativeElement.focus();
+    }
 
     onButtonClick(): void {
         if (!this.disabled) {

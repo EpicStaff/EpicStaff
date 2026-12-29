@@ -71,10 +71,10 @@ class MaxIterAndNoToolCalls(StopPolicy):
         last_tool_calls: list,
     ) -> StopDecision:
         """Return a ``StopDecision`` with reason ``max_iter_reached`` or ``completed``."""
-        if iteration_index >= self._max_iter:
-            return StopDecision(True, StopReason.MAX_ITER_REACHED.value)
-
         if not last_tool_calls:
             return StopDecision(True, StopReason.COMPLETED.value)
+
+        if iteration_index >= self._max_iter:
+            return StopDecision(True, StopReason.MAX_ITER_REACHED.value)
 
         return StopDecision(False)

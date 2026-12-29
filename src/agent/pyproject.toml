@@ -9,14 +9,16 @@ authors = [
 requires-python = "==3.12.10"
 dependencies = [
     "fastmcp==4.1.6",
-    "foundation[cryptographer]",
+    "foundation[cryptographer,monitoring]",
     "jsonschema==4.26.0",
     "litellm==1.108.31",
     "loguru==0.7.3",
     "mcp==2.3.0",
+    "prometheus-client==0.27.0",
     "pydantic==2.13.4",
     "redis==5.3.1",
     "referencing==0.37.0",
+    "uvicorn==0.52.3",
 ]
 
 [dependency-groups]
@@ -39,7 +41,6 @@ transitive-pins = [
     "python-multipart==0.0.32",
     "requests==2.34.2",
     "urllib3==2.7.0",
-    "uvicorn==0.52.3",
     "yarl==1.25.1",
 ]
 

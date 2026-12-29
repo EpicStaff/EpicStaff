@@ -9,14 +9,25 @@ import { ExportOptionsDialogService } from './export-options-dialog.service';
 
 const AGENTS: ExportEntityLabels = { singular: 'agent', plural: 'agents' };
 
+// The dialog's buttons watch their width, and jsdom has no ResizeObserver.
+class ResizeObserverStub {
+    observe(): void {}
+    unobserve(): void {}
+    disconnect(): void {}
+}
+
 describe('ExportOptionsDialogService', () => {
     beforeEach(() => {
+        vi.stubGlobal('ResizeObserver', ResizeObserverStub);
         TestBed.configureTestingModule({
             providers: [provideHttpClient(), provideHttpClientTesting()],
         });
     });
 
-    afterEach(() => TestBed.inject(Dialog).closeAll());
+    afterEach(() => {
+        TestBed.inject(Dialog).closeAll();
+        vi.unstubAllGlobals();
+    });
 
     /** Opens the dialog and returns what it emitted so far, whether it completed, and the dialog element. */
     async function ask(

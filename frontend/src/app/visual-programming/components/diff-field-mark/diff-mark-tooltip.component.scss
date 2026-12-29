@@ -18,7 +18,6 @@
 .diff-field-mark__tooltip-heading {
     font-size: var(--text-body-small-large-size);
     font-weight: var(--text-body-small-large-weight);
-    line-height: var(--text-body-small-large-line-height);
 }
 
 // Muted from the tooltip's own text colour: the tooltip is dark in both themes.
@@ -26,7 +25,6 @@
     color: color-mix(in srgb, var(--tooltip-text) 60%, transparent);
     font-size: var(--text-caption-size);
     font-weight: var(--text-caption-weight);
-    line-height: var(--text-caption-line-height);
 }
 
 .diff-field-mark__struck {

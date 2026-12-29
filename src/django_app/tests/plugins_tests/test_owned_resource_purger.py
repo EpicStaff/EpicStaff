@@ -28,15 +28,8 @@ from plugins.ownership.owned_resource_purger import (
 from plugins.ownership.ownership_recorder import ownable_models
 from proxies.models import AbstractBinding
 from proxies.sandbox.models import SandboxCustomLibraryBinding, SandboxVenvBinding
-from tables.models import (
-    Graph,
-    KeyValueTable,
-    PythonCode,
-    Session,
-    SourceCollection,
-    StorageFile,
-    WebhookTrigger,
-)
+from tables.models import Graph, KeyValueTable, PythonCode, Session, StorageFile, WebhookTrigger
+from knowledge.models import SourceCollection
 from ai_models.models import (
     DefaultModels,
     EmbeddingConfig,
@@ -89,7 +82,7 @@ ROOTS = {
     "tools.McpTool": lambda organization: McpTool.objects.create(
         org=organization, name=_unique("weather-mcp"), transport="http://mcp", tool_name="forecast"
     ),
-    "tables.SourceCollection": lambda organization: SourceCollection.objects.create(
+    "knowledge.SourceCollection": lambda organization: SourceCollection.objects.create(
         org=organization, collection_name=_unique("Forecasts")
     ),
     "ai_models.LLMConfig": lambda organization: llm_config(organization, _unique("Weather summaries")),

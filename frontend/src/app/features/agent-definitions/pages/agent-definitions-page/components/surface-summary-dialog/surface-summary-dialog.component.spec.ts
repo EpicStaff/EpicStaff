@@ -1,10 +1,11 @@
-import { DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
+import { DIALOG_DATA } from '@angular/cdk/dialog';
 import { signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { EMPTY } from 'rxjs';
 
 import { PermissionsService } from '../../../../../../services/auth/permissions.service';
 import { ConfigService } from '../../../../../../services/config';
+import { provideFakeDialogRef } from '../../../../../../shared/components/dialog-shell/testing/fake-dialog-ref';
 import { CollectionsStorageService } from '../../../../../knowledge-sources/services/collections-storage.service';
 import { CombinedSurface } from '../../../../models/surface.model';
 import { SurfaceCatalogsStore } from '../../../../services/surface-catalogs-store.service';
@@ -55,7 +56,7 @@ describe('SurfaceSummaryDialogComponent files', () => {
         };
         TestBed.configureTestingModule({
             providers: [
-                { provide: DialogRef, useValue: { close: vi.fn() } },
+                provideFakeDialogRef(),
                 { provide: DIALOG_DATA, useValue: data },
                 {
                     provide: PermissionsService,

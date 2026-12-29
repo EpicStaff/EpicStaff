@@ -7,7 +7,7 @@ from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import override_settings
 
 from tables.constants.upload_limits import default_upload_limits
-from tables.models.knowledge_models import (
+from knowledge.models import (
     SourceCollection,
     DocumentMetadata,
     DocumentContent,

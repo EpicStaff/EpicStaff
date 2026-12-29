@@ -152,7 +152,7 @@ export class ShortcutEditorComponent implements OnInit {
         return check === null ? null : this.describe(check);
     });
 
-    protected readonly canSave = computed(
+    readonly canSave = computed(
         () =>
             this.action() !== null &&
             !this.isRecording() &&
@@ -316,7 +316,7 @@ export class ShortcutEditorComponent implements OnInit {
         }
     }
 
-    protected save(): void {
+    save(): void {
         const action = this.action();
         if (action === null || !this.canSave()) {
             return;

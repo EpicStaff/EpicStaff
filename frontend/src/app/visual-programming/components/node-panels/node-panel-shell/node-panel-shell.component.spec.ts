@@ -117,7 +117,7 @@ describe('NodePanelShellComponent', () => {
     function fieldInsidePanel(fixture: ComponentFixture<NodePanelShellComponent>): HTMLInputElement {
         document.body.appendChild(fixture.nativeElement);
         const field = document.createElement('input');
-        (fixture.nativeElement as HTMLElement).querySelector('main')!.appendChild(field);
+        (fixture.nativeElement as HTMLElement).querySelector('.panel-body')!.appendChild(field);
         return field;
     }
 
@@ -143,6 +143,25 @@ describe('NodePanelShellComponent', () => {
             press(ESCAPE, inField ? fieldInsidePanel(fixture) : window);
 
             expect(emitted).toEqual([editedEndNode]);
+        } finally {
+            (fixture.nativeElement as HTMLElement).remove();
+        }
+    });
+
+    it.each([
+        { mode: 'normal use', readOnly: false, focused: true },
+        { mode: 'the tour locks it', readOnly: true, focused: false },
+    ])('takes the focus when it opens a node in $mode', async ({ readOnly, focused }) => {
+        const fixture = await mount(false);
+        try {
+            document.body.appendChild(fixture.nativeElement);
+            (document.activeElement as HTMLElement | null)?.blur();
+            fixture.componentRef.setInput('readOnly', readOnly);
+            fixture.componentRef.setInput('node', { ...endNode, id: 'end-2' });
+            fixture.detectChanges();
+
+            const panel = fixture.nativeElement.querySelector('[data-test="node-panel"]');
+            expect(document.activeElement === panel).toBe(focused);
         } finally {
             (fixture.nativeElement as HTMLElement).remove();
         }

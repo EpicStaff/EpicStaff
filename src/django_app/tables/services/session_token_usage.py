@@ -8,7 +8,7 @@ gives a session's full total with one HGETALL, however long the run took.
 from collections.abc import Iterable
 
 import redis
-from src.shared.redis_keys import session_token_usage_key
+from src.shared.redis_keys import SESSION_TOKEN_USAGE_TTL_SECONDS, session_token_usage_key
 
 TOKEN_COUNT_FIELDS = (
     "total_tokens",
@@ -56,6 +56,22 @@ class SessionTokenUsageCounter:
 
     def __init__(self, redis_client: redis.Redis):
         self.redis_client = redis_client
+
+    def seed_if_missing(self, session_id: int, token_usage: dict) -> None:
+        """Restore a session's total from `token_usage` when its hash has expired.
+
+        For a session resumed after a long pause: its total must count the tokens used
+        before it. Only while crew does not run the session, so nothing adds in between.
+        """
+        total_key = session_token_usage_key(session_id)
+        if self.redis_client.exists(total_key):
+            return
+        mapping = {field: int(token_usage.get(field) or 0) for field in TOKEN_COUNT_FIELDS}
+        mapping[COST_FIELD] = float(token_usage.get(COST_FIELD) or 0)
+        with self.redis_client.pipeline(transaction=True) as pipeline:
+            pipeline.hset(total_key, mapping=mapping)
+            pipeline.expire(total_key, SESSION_TOKEN_USAGE_TTL_SECONDS)
+            pipeline.execute()
 
     def read(self, session_id: int) -> dict:
         """Return the session's total so far; zeros when nothing was added."""

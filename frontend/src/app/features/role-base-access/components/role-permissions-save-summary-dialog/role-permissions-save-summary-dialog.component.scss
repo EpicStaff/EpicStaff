@@ -28,7 +28,7 @@
             background: none;
             border-radius: 4px;
             cursor: pointer;
-            color: var(--color-ks-transparent-text-60);
+            color: var(--color-text-secondary);
 
             &:is(:hover, :focus-visible) {
                 color: var(--color-text-primary);

@@ -25,7 +25,7 @@ def knowledge_bucket(monkeypatch):
     """Keep every test's knowledge document files in memory instead of object storage."""
     bucket = InMemoryKnowledgeBucket()
     monkeypatch.setattr(
-        "tables.services.knowledge_services.document_content_storage.knowledge_bucket",
+        "knowledge.services.document_content_storage.knowledge_bucket",
         lambda: bucket,
     )
     yield bucket

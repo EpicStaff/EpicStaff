@@ -59,20 +59,22 @@
                                 {{ item.file_name }}
                             </button>
                             <div
-                                [class.list__file-error]="!item.isValidSize || !item.isValidType"
-                                [class.list__file-error--small]="!item.isValidSize || !item.isValidType"
+                                [class.list__file-error]="!isValidListDocument(item)"
+                                [class.list__file-error--small]="!isValidListDocument(item)"
                             >
                                 @if (!item.isValidType) {
                                     Invalid file type
                                 } @else if (!item.isValidSize) {
                                     File size is too big
+                                } @else if (!item.isNonEmpty) {
+                                    File is empty
                                 }
                             </div>
                         </div>
                         <div class="list__size-column">
                             <span class="list__file-size">{{ item.file_size | fileSize }}</span>
                             @if (
-                                (!item.document_id && item.isValidType && item.isValidSize) ||
+                                (!item.document_id && isValidListDocument(item)) ||
                                 documentsStorageService.isDeleting(item.document_id)
                             ) {
                                 <div class="list__upload-spinner"></div>

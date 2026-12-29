@@ -32,8 +32,13 @@ BACKGROUND_COMMANDS = (
     ("run_transfer_jobs", "--lane", "heavy"),
     ("run_transfer_jobs", "--lane", "light"),
     ("run_recycle_bin_purge",),
+    ("run_approval_sweep",),
     ("run_dashboard_builds",),
     ("run_plugin_market_sync",),
+    # A child like the others, not a thread of the launcher: a process that forks must stay
+    # single-threaded. It answers for the whole container: /health while this child lives
+    # (the launcher starts a failed one again), /metrics with the container's CPU and memory.
+    ("serve_monitoring",),
 )
 
 # The hostname of the django_app container, the consumer name the background commands read

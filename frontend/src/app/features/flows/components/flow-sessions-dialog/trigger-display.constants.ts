@@ -1,21 +1,24 @@
+import { StatusBadgeTone } from '@shared/components';
+
 import { SessionRunType, SessionTrigger, TriggerType } from '../../services/flows-sessions.service';
 
+/** How a session's trigger shows as a status chip: its name, colour and sprite icon. */
 export interface TriggerDisplay {
     label: string;
+    tone: StatusBadgeTone;
     icon: string | null;
-    color: string | null;
 }
 
 export const TRIGGER_DISPLAY: Record<TriggerType, TriggerDisplay> = {
-    manual: { label: 'Manual Run', icon: 'ti ti-player-play', color: null },
-    webhook: { label: 'Webhook', icon: 'ti ti-world', color: '#21f367' },
-    telegram: { label: 'Telegram', icon: 'ti ti-brand-telegram', color: '#229ED9' },
-    schedule: { label: 'Schedule', icon: 'ti ti-calendar', color: '#FF5C00' },
-    parent_flow: { label: 'Another flow', icon: 'ti ti-hierarchy-2', color: '#00bfa5' },
-    dispatched_by_flow: { label: 'Dispatched by a flow', icon: 'ti ti-send', color: 'var(--teal-500)' },
+    manual: { label: 'Manual Run', tone: 'neutral', icon: 'player-play' },
+    webhook: { label: 'Webhook', tone: 'success', icon: 'world' },
+    telegram: { label: 'Telegram', tone: 'info', icon: 'telegram' },
+    schedule: { label: 'Schedule', tone: 'orange', icon: 'calendar' },
+    parent_flow: { label: 'Another flow', tone: 'accent', icon: 'hierarchy-2' },
+    dispatched_by_flow: { label: 'Dispatched by a flow', tone: 'accent', icon: 'send' },
 };
 
-export const UNKNOWN_TRIGGER_DISPLAY: TriggerDisplay = { label: 'Other', icon: null, color: null };
+export const UNKNOWN_TRIGGER_DISPLAY: TriggerDisplay = { label: 'Other', tone: 'neutral', icon: null };
 
 export function getTriggerDisplay(triggerType: string): TriggerDisplay {
     const known = (TRIGGER_DISPLAY as Record<string, TriggerDisplay>)[triggerType];

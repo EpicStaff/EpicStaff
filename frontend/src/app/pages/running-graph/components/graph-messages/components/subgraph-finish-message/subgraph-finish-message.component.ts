@@ -189,7 +189,7 @@ import { RuntimeNodeLabelPipe } from '../../../../pipes/runtime-node-label.pipe'
                 color: var(--gray-100);
                 font-size: var(--text-body-medium-size);
                 font-weight: var(--text-body-medium-weight);
-                line-height: var(--text-body-medium-line-height);
+                line-height: var(--text-h3-line-height);
                 margin: 0;
             }
 
@@ -226,7 +226,6 @@ import { RuntimeNodeLabelPipe } from '../../../../pipes/runtime-node-label.pipe'
                 text-align: left;
                 font-size: var(--text-body-medium-size);
                 font-weight: var(--text-body-medium-weight);
-                line-height: var(--text-body-medium-line-height);
                 color: var(--gray-300);
                 margin-bottom: 0.5rem;
                 cursor: pointer;

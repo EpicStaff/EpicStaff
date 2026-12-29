@@ -2,6 +2,7 @@
     icon="alert-circle"
     [dialogTitle]="title"
     [closeDisabled]="isSuspending()"
+    [closeOnBackdrop]="false"
 >
     <p class="suspend__summary text-body">
         <strong>{{ data.pluginName }} will stop working in {{ organizationName }}.</strong>

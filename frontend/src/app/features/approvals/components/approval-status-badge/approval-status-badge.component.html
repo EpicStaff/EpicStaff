@@ -1,0 +1,12 @@
+<app-status-badge
+    [label]="label()"
+    [tone]="view().tone"
+    [icon]="view().icon"
+>
+    @if (!view().icon) {
+        <span
+            class="stop-square status-badge-mark"
+            aria-hidden="true"
+        ></span>
+    }
+</app-status-badge>

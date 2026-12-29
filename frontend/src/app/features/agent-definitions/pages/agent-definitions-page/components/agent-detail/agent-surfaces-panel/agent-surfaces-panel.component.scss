@@ -397,15 +397,6 @@
     min-width: 0;
 }
 
-.surface-item__badge {
-    flex-shrink: 0;
-    padding: 0.125rem 0.375rem;
-    border-radius: 4px;
-    background-color: color-mix(in srgb, var(--color-text-primary) 8%, transparent);
-    color: var(--color-text-secondary);
-    font-size: 0.75rem;
-}
-
 .surface-item__actions {
     display: inline-flex;
     align-items: center;

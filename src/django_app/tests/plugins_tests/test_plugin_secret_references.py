@@ -19,10 +19,10 @@ from rest_framework.exceptions import ValidationError
 from rest_framework.request import Request
 from rest_framework.test import APIClient, APIRequestFactory
 from django.urls import reverse
-from tables.import_export.enums import EntityType
-from tables.import_export.id_mapper import IDMapper
-from tables.import_export.registry import entity_registry
-from tables.import_export.services.export_service import ExportService
+from import_export.enums import EntityType
+from import_export.id_mapper import IDMapper
+from import_export.registry import entity_registry
+from import_export.services.export_service import ExportService
 from rbac.access.entity_permissions.errors import EntityPermissionDeniedError
 from tables.exceptions import CodeWithSecretsRequiresSecretsUsePermissionError
 from tables.graph_versioning.services import GraphVersioningService
@@ -354,13 +354,15 @@ def test_a_plugin_s_config_import_takes_a_marker_of_its_own_secret_only(
         data = {**exported, "custom_name": f"Imported {secret_name}", "extra_headers": _marker_headers(secret_name)}
         return strategy.create_entity(data, id_mapper, user=principal, org_id=acme.pk)
 
-    with pytest.raises(ValidationError) as refused:
-        import_with_marker_of(ORG_SECRET_NAME)
+    # A missing secret gets the same answer, or a plugin could learn which names exist.
+    for secret_name in (ORG_SECRET_NAME, "NOT_CREATED_YET"):
+        with pytest.raises(ValidationError) as refused:
+            import_with_marker_of(secret_name)
+        assert REFUSED in str(refused.value.detail["extra_headers"])
+        assert secret_name not in str(refused.value.detail)
+        assert not strategy.config_model.objects.filter(custom_name=f"Imported {secret_name}").exists()
     imported = import_with_marker_of(own_secret.name)
 
-    assert REFUSED in str(refused.value.detail["extra_headers"])
-    assert ORG_SECRET_NAME not in str(refused.value.detail)
-    assert not strategy.config_model.objects.filter(custom_name=f"Imported {ORG_SECRET_NAME}").exists()
     assert imported.extra_headers == _marker_headers(own_secret.name)
 
 

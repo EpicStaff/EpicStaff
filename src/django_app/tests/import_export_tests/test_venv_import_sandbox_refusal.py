@@ -13,13 +13,14 @@ import os
 import pytest
 from proxies.sandbox.models import SandboxVenvBinding
 
-from tables.import_export.enums import EntityType
-from tables.import_export.export_format_strategies import ArchiveExportFormatStrategy
-from tables.import_export.registry import entity_registry
-from tables.import_export.services.export_service import ExportService
-from tables.models import Graph, PythonCode, PythonNode, TransferJob
-from tables.services.transfer_jobs.archive_store import TransferArchiveStore
-from tables.services.transfer_jobs.runner import IMPORT_ARCHIVE_NAME, TransferJobRunner
+from import_export.enums import EntityType
+from import_export.export_format_strategies import ArchiveExportFormatStrategy
+from import_export.registry import entity_registry
+from import_export.services.export_service import ExportService
+from tables.models import Graph, PythonCode, PythonNode
+from import_export.models import TransferJob
+from import_export.transfer_jobs.archive_store import TransferArchiveStore
+from import_export.transfer_jobs.runner import IMPORT_ARCHIVE_NAME, TransferJobRunner
 from tests.helpers import UNRESTRICTED_EXPORT_POLICY
 from tests.import_export_tests.venv_fakes import upstream_venv
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403

@@ -76,7 +76,7 @@ class InlineExecutor(Executor):
 
 def _unrestricted_export_policy():
     from rbac.access.effective import EffectivePermissions
-    from tables.import_export.permissions import ExportAccessPolicy
+    from import_export.permissions import ExportAccessPolicy
 
     return ExportAccessPolicy(
         EffectivePermissions(is_superadmin=True, role=None, by_resource={}), org_id=None

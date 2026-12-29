@@ -16,7 +16,9 @@ import { hasMissingCdtLlmConfig } from '../core/helpers/cdt-default-llm.util';
 import { hasValidKeyValueEntries } from '../core/helpers/key-value-node.helpers';
 import { NodeWarningBadge } from '../core/helpers/node-warning-badge.util';
 import { loadedOrgDefaultConfigId } from '../core/helpers/org-default-models.util';
+import { isTriggerNodeType } from '../core/helpers/trigger-node-type.util';
 import { ClassificationDecisionTableNodeModel, NodeModel } from '../core/models/node.model';
+import { describeSaveError } from '../utils/save/bulk-save-errors';
 import { invalidExecutionTimeoutMessages } from '../utils/validation/execution-timeout.validator';
 import { missingNodeFields, presentMessages } from '../utils/validation/missing-node-fields';
 import { FlowService } from './flow.service';
@@ -30,6 +32,15 @@ const NO_AGENT_BADGE: NodeWarningBadge = {
     tooltip: 'This node has no agent assigned (the agent may have been deleted). Assign an agent to this node.',
 };
 
+const NO_APPROVERS_BADGE: NodeWarningBadge = {
+    kind: 'warning',
+    label: 'No approvers',
+    tooltip: 'Add at least one active approver in the node panel.',
+};
+
+/** Badges the Issues panel lists as errors: the run is refused. */
+const RUN_BLOCKING_BADGES = new Set<NodeWarningBadge>([NO_AGENT_BADGE, NO_APPROVERS_BADGE]);
+
 const RUN_CHECKED_NODE_TYPES = new Set<NodeType>([
     NodeType.FILE_EXTRACTOR,
     NodeType.AUDIO_TO_TEXT,
@@ -41,6 +52,8 @@ const RUN_CHECKED_REFUSALS = [
     "The End node's Output Map is broken",
     "of the End node isn't a flow variable",
 ];
+
+const NO_ACTIVE_APPROVERS_REFUSAL = '" has no active approvers';
 
 @Injectable({ providedIn: 'root' })
 export class FlowIssuesService {
@@ -60,10 +73,20 @@ export class FlowIssuesService {
     public readonly issues = computed<Issue[]>(() => {
         const runRefusal = this.runRefusal();
         const nodes = this.flowService.nodes();
-        const refusedNode = nodes.find((node) => runRefusal?.includes(`"${formatNodeLabel(node)}"`));
-        const refusedNodeCheckedLive = !!refusedNode && RUN_CHECKED_NODE_TYPES.has(refusedNode.type);
+        const refusedNodes = nodes.filter((node) => runRefusal?.includes(`"${formatNodeLabel(node)}"`));
+        const isSubflowRefusal = !!runRefusal?.includes(' in flow "');
+        const isApproversRefusal = !!runRefusal?.includes(NO_ACTIVE_APPROVERS_REFUSAL);
+        // Loaded with active approvers, so they left since and the node shows no "No approvers" of its own.
+        const nodeWhoseApproversLeft = isApproversRefusal
+            ? refusedNodes.find((node) => node.type === NodeType.HUMAN_APPROVAL && node.data.has_active_approvers)
+            : undefined;
+        const refusedNode = nodeWhoseApproversLeft ?? refusedNodes.at(0);
+        const refusedNodeCheckedLive =
+            !!refusedNode &&
+            (RUN_CHECKED_NODE_TYPES.has(refusedNode.type) ||
+                (isApproversRefusal && refusedNode.type === NodeType.HUMAN_APPROVAL && !nodeWhoseApproversLeft));
         const checkedLive =
-            !runRefusal?.includes(' in flow "') &&
+            !isSubflowRefusal &&
             (refusedNodeCheckedLive || RUN_CHECKED_REFUSALS.some((text) => runRefusal?.includes(text)));
         return [
             ...nodes.flatMap((node) => this.nodeIssues(node)),
@@ -74,7 +97,10 @@ export class FlowIssuesService {
                           type: 'error' as const,
                           title: "The flow can't run",
                           message: runRefusal,
-                          path: refusedNodeCheckedLive ? undefined : refusedNode?.id,
+                          path:
+                              refusedNodeCheckedLive || (isSubflowRefusal && isApproversRefusal)
+                                  ? undefined
+                                  : refusedNode?.id,
                       },
                   ]
                 : []),
@@ -91,6 +117,13 @@ export class FlowIssuesService {
             node.backendId != null &&
             node.data.agent_definition == null
         );
+    }
+
+    /** The server refuses to run a flow with such a node; it can still be saved. */
+    private hasNoApprovers(node: NodeModel): boolean {
+        if (node.type !== NodeType.HUMAN_APPROVAL) return false;
+        const { approver_user_ids: ids, approvers, has_active_approvers: hasActiveApprovers } = node.data;
+        return hasActiveApprovers === false || (!ids?.length && !approvers?.length);
     }
 
     /**
@@ -137,6 +170,13 @@ export class FlowIssuesService {
                 label: 'Files not in flow',
                 tooltip: 'Some files this agent asks for are not in the flow files.',
             },
+            this.hasNoApprovers(node) && NO_APPROVERS_BADGE,
+            node.type === NodeType.HUMAN_APPROVAL &&
+                !node.data.message?.trim() && {
+                    kind: 'warning',
+                    label: 'No message',
+                    tooltip: 'Write the message approvers read in the node panel.',
+                },
         ];
         return badges.filter((badge): badge is NodeWarningBadge => !!badge);
     }
@@ -203,7 +243,8 @@ export class FlowIssuesService {
         switch (node.type) {
             case NodeType.START:
                 return presentMessages([
-                    !this.flowService.connections().some((connection) => connection.sourceNodeId === node.id) &&
+                    !this.flowService.nodes().some((flowNode) => isTriggerNodeType(flowNode.type)) &&
+                        !this.flowService.connections().some((connection) => connection.sourceNodeId === node.id) &&
                         'Connect a node to Start',
                 ]);
             case NodeType.END: {
@@ -225,7 +266,10 @@ export class FlowIssuesService {
         const minTimeoutSeconds = this.executionTimeoutLimits.limits().minSeconds;
         const issues: (Pick<Issue, 'type' | 'title' | 'message'> | false)[] = [
             ...this.nodeWarnings(node).map((badge) => ({
-                type: badge.kind === 'blocked' || badge === NO_AGENT_BADGE ? ('error' as const) : ('warning' as const),
+                type:
+                    badge.kind === 'blocked' || RUN_BLOCKING_BADGES.has(badge)
+                        ? ('error' as const)
+                        : ('warning' as const),
                 title: badge.label,
                 message: badge.tooltip,
             })),
@@ -242,7 +286,7 @@ export class FlowIssuesService {
                 title: `Code timeout must be ${executionTimeoutMinimumRule(minTimeoutSeconds)}`,
             },
             ...(this.nodeSaveErrors.errors().get(node.id) ?? [])
-                .flatMap((error) => error.messages)
+                .flatMap(describeSaveError)
                 .map((title) => ({ type: 'error' as const, title })),
         ];
         return issues

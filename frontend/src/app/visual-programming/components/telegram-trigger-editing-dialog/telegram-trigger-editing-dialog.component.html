@@ -1,39 +1,26 @@
-<div
-    class="dialog"
+<!-- The backdrop doesn't close it, so a stray click keeps the picked fields; Esc closes it like Cancel. -->
+<app-dialog-shell
+    dialogTitle="Editing Fields"
+    size="large"
+    bodyLayout="fill"
+    [showClose]="false"
+    [closeOnBackdrop]="false"
     (appEnterSubmit)="onSave()"
 >
-    <div class="dialog__header">
-        <span class="dialog__header-title"> Editing Fields </span>
-
-        <div class="dialog__actions">
-            <button
-                type="button"
-                class="dialog__action"
-                aria-label="Close"
-                matTooltip="Close"
-                matTooltipPosition="above"
-                (click)="onCancel()"
-            >
-                <app-svg-icon
-                    icon="close"
-                    size="1.5rem"
-                />
-            </button>
-            <button
-                type="button"
-                class="dialog__action dialog__action--save"
-                aria-label="Confirm"
-                matTooltip="Confirm"
-                matTooltipPosition="above"
-                (click)="onSave()"
-            >
-                <app-svg-icon
-                    icon="check"
-                    size="1.5rem"
-                />
-            </button>
-        </div>
-    </div>
+    <app-button
+        dialogHeaderActions
+        type="outline-primary"
+        (click)="onCancel()"
+    >
+        Cancel
+    </app-button>
+    <app-button
+        dialogHeaderActions
+        type="primary"
+        (click)="onSave()"
+    >
+        Confirm
+    </app-button>
 
     <div class="main">
         <div class="main__fields-section">
@@ -82,4 +69,4 @@
             </div>
         </div>
     </div>
-</div>
+</app-dialog-shell>

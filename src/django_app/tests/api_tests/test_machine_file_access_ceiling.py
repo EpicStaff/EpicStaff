@@ -22,9 +22,9 @@ from rest_framework import status
 
 from rbac.models import OrganizationUser
 from rbac.models.enums import Permission, ResourceType
-from tables.import_export.enums import EntityType
-from tables.import_export.registry import entity_registry
-from tables.import_export.services.export_service import ExportService
+from import_export.enums import EntityType
+from import_export.registry import entity_registry
+from import_export.services.export_service import ExportService
 from tables.models import Graph, GraphStorageFilePermission, PythonCode, StorageFile
 from tables.models.graph_models import AgentNode, PythonNode, TaskNode
 from tables.services.recycle_bin.deleting import move_to_recycle_bin

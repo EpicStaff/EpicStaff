@@ -1,5 +1,4 @@
 import { Dialog, DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
-import { hasModifierKey } from '@angular/cdk/keycodes';
 import { HttpErrorResponse } from '@angular/common/http';
 import { ChangeDetectionStrategy, Component, computed, DestroyRef, inject, OnInit, signal } from '@angular/core';
 import { takeUntilDestroyed, toObservable, toSignal } from '@angular/core/rxjs-interop';
@@ -7,6 +6,9 @@ import { FormControl, FormGroup, ReactiveFormsModule, Validators } from '@angula
 import {
     ButtonComponent,
     CustomInputComponent,
+    DialogShellComponent,
+    dialogShellConfig,
+    largeDialogShellConfig,
     SelectComponent,
     SelectItem,
     ValidationErrorsComponent,
@@ -79,6 +81,7 @@ const ESCALATION_FALLBACK = "You can't grant permissions you don't have in that 
     imports: [
         ButtonComponent,
         CustomInputComponent,
+        DialogShellComponent,
         EnterSubmitDirective,
         PermissionsTableComponent,
         ReactiveFormsModule,
@@ -224,8 +227,8 @@ export class CreateRoleDialogComponent implements OnInit {
 
     private readonly targetOrgChanges = toObservable(this.targetOrgId);
 
-    /** What the dialog reports on close once the role was saved at least once (also when it closes by Cancel). */
-    private result: CreateRoleDialogResult = undefined;
+    /** What the dialog closes with, from Cancel and Esc too: a role saved before a failed retry is still reported. */
+    protected readonly result = signal<CreateRoleDialogResult>(undefined);
 
     /** Whether "Role created" was already said (the dialog stays open on the role it created). */
     private createdAnnounced = false;
@@ -237,18 +240,6 @@ export class CreateRoleDialogComponent implements OnInit {
     private itemsOpening = Subscription.EMPTY;
 
     ngOnInit(): void {
-        // disableClose keeps a stray backdrop click from losing the form; Escape is asked for, so it cancels.
-        // A dropdown that closed on this Escape has taken it.
-        this.dialogRef.keydownEvents
-            .pipe(
-                filter((event) => event.key === 'Escape' && !hasModifierKey(event) && !event.defaultPrevented),
-                takeUntilDestroyed(this.destroyRef)
-            )
-            .subscribe((event) => {
-                event.preventDefault();
-                this.onCancel();
-            });
-
         const editedRole = this.editedRole();
         if (editedRole) {
             this.permissionsService
@@ -324,7 +315,7 @@ export class CreateRoleDialogComponent implements OnInit {
         roleSave$
             .pipe(
                 switchMap((role) => {
-                    this.result = { action: this.result?.action ?? (editedRole ? 'updated' : 'created'), role };
+                    this.result.set({ action: this.result()?.action ?? (editedRole ? 'updated' : 'created'), role });
                     return this.extensionRows.save(role.id).pipe(map((failures) => ({ role, failures })));
                 }),
                 finalize(() => this.isSubmitting.set(false)),
@@ -341,7 +332,7 @@ export class CreateRoleDialogComponent implements OnInit {
                         return;
                     }
                     this.toast.success(this.successToast());
-                    this.dialogRef.close(this.result);
+                    this.dialogRef.close(this.result());
                 },
                 error: (err: HttpErrorResponse) => this.handleError(err),
             });
@@ -353,25 +344,22 @@ export class CreateRoleDialogComponent implements OnInit {
         const source = this.editedRole();
         if (!this.canDuplicate() || !source) return;
         this.dialog
-            .open<DuplicateRoleResponse, CopyRoleDialogData>(CopyRoleDialogComponent, {
-                width: '480px',
-                disableClose: true,
-                data: { source },
-            })
+            .open<DuplicateRoleResponse, CopyRoleDialogData>(
+                CopyRoleDialogComponent,
+                dialogShellConfig({ data: { source } })
+            )
             .closed.pipe(takeUntilDestroyed(this.destroyRef))
             .subscribe((copy) => {
                 if (!copy || copy.org_id !== source.org_id) return;
-                this.dialog.open<CreateRoleDialogResult, CreateRoleDialogData>(CreateRoleDialogComponent, {
-                    width: 'calc(100vw - 2rem)',
-                    height: 'calc(100vh - 2rem)',
-                    disableClose: true,
-                    data: { role: copy },
-                });
+                this.dialog.open<CreateRoleDialogResult, CreateRoleDialogData>(
+                    CreateRoleDialogComponent,
+                    largeDialogShellConfig({ data: { role: copy } })
+                );
             });
     }
 
     onCancel(): void {
-        this.dialogRef.close(this.result);
+        this.dialogRef.close(this.result());
     }
 
     private loadCreatableOrgs(): void {
@@ -407,7 +395,7 @@ export class CreateRoleDialogComponent implements OnInit {
 
     /** By what this dialog did to the role: created it (also when a retry finished the job) or updated it. */
     private successToast(): string {
-        return this.result?.action === 'created' && !this.createdAnnounced ? 'Role created' : 'Role updated';
+        return this.result()?.action === 'created' && !this.createdAnnounced ? 'Role created' : 'Role updated';
     }
 
     /** Dry run first: a save that changes access shows its summary and waits for a confirm; Cancel saves nothing. */

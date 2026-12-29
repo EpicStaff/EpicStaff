@@ -41,9 +41,9 @@
             transition: all 0.3s ease;
 
             &.reconnecting {
-                background-color: var(--color-warning-background);
-                color: var(--color-warning);
-                border: 1px solid var(--amber-alpha-20);
+                background-color: var(--color-status-waiting-background);
+                color: var(--color-status-waiting);
+                border: 1px solid color-mix(in srgb, var(--color-status-waiting) 20%, transparent);
             }
 
             &.disconnected {
@@ -345,7 +345,6 @@
             font-weight: var(--text-body-small-weight);
             font-style: normal;
             font-size: var(--text-body-small-size);
-            line-height: 1;
         }
 
         .breadcrumbs-search.is-expanded {
@@ -548,7 +547,6 @@
             color: var(--white);
             font-size: 0.6875rem;
             font-weight: 500;
-            line-height: 18px;
             text-align: center;
         }
     }
@@ -682,4 +680,45 @@
     display: flex;
     justify-content: center;
     padding: 12px 0;
+}
+
+// Under the messages while the session waits for an approver; the live stream is closed meanwhile.
+.waiting-banner {
+    display: flex;
+    align-items: flex-start;
+    gap: 12px;
+    width: 100%;
+    max-width: 850px;
+    margin-bottom: 1rem;
+    padding: 12px 16px;
+    box-sizing: border-box;
+    // The accent is the Human approval node's colour, set from NODE_COLORS in the template.
+    border: 1px solid var(--waiting-banner-accent);
+    border-radius: 8px;
+    background-color: color-mix(in srgb, var(--waiting-banner-accent) 8%, transparent);
+    color: var(--color-text-primary);
+
+    &__icon {
+        flex-shrink: 0;
+        color: var(--waiting-banner-accent);
+        font-size: 1.25rem;
+    }
+
+    &__text {
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+        min-width: 0;
+    }
+
+    &__message {
+        margin: 0;
+        color: var(--color-text-secondary);
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+    }
+}
+
+.messages-container--compact .waiting-banner {
+    max-width: 100%;
 }

@@ -1,0 +1,14 @@
+:host {
+    display: inline-flex;
+    flex-shrink: 0;
+}
+
+// Drawn in place of an icon, so it takes an icon's 14px box.
+.stop-square {
+    flex-shrink: 0;
+    width: 10px;
+    height: 10px;
+    margin: 2px;
+    border-radius: 1px;
+    background: currentColor;
+}

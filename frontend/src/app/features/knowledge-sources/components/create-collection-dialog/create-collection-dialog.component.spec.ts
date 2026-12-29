@@ -13,6 +13,7 @@ import type { Mock } from 'vitest';
 import { PermissionsService } from '../../../../services/auth/permissions.service';
 import { ConfigService } from '../../../../services/config';
 import { ToastService } from '../../../../services/notifications';
+import { createFakeDialogRef } from '../../../../shared/components/dialog-shell/testing/fake-dialog-ref';
 import { RagType } from '../../models/base-rag.model';
 import { CollectionStatus, CreateCollectionDtoResponse } from '../../models/collection.model';
 import { DisplayedListDocument } from '../../models/document.model';
@@ -66,6 +67,7 @@ const VALID_DOCUMENT: DisplayedListDocument = {
     source_collection: 1,
     isValidType: true,
     isValidSize: true,
+    isNonEmpty: true,
 };
 /** Loading the collection again after the create has a built-in delay. */
 const RELOAD_DELAY_MS = 300;
@@ -184,7 +186,10 @@ function render({
         imports: [CreateCollectionDialogComponent],
         providers: [
             { provide: DIALOG_DATA, useValue: { collection_id: 1, isUpdate } },
-            { provide: DialogRef, useValue: { close: closeDialog } },
+            {
+                provide: DialogRef,
+                useValue: { ...createFakeDialogRef(), close: closeDialog },
+            },
             provideHttpClient(),
             provideHttpClientTesting(),
             { provide: ConfigService, useValue: { apiUrl: '/api/' } },

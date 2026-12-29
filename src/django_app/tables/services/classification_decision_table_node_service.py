@@ -14,6 +14,8 @@ from tables.serializers.model_serializers.node_serializers.flow_control_serializ
 )
 from tables.services.checked_save_locks import lock_flow_for_node_save
 from tables.services.classification_decision_table_node_children import (
+    assert_distinct_section_ids,
+    assert_unique_route_codes,
     sync_classification_decision_table_children,
 )
 from tables.services.machine_file_access.ceiling import _ceiling_for_request
@@ -94,11 +96,15 @@ class ClassificationDecisionTableNodeService:
             raw=raw_sections,
             request=request,
         )
+        if sections_data is not None:
+            assert_distinct_section_ids(sections_data)
         condition_groups_data = self._validate_children(
             serializer_class=ClassificationConditionGroupSerializer,
             raw=raw_condition_groups,
             request=request,
         )
+        if condition_groups_data is not None:
+            assert_unique_route_codes(condition_groups_data)
 
         # After every validation, so a malformed payload reports its own errors first. The
         # node's picks of Flow files are checked as the serializer saves them.

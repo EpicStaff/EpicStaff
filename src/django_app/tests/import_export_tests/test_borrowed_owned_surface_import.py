@@ -16,8 +16,8 @@ from tests.fixtures import *  # noqa: F401,F403
 
 from agents.models import AgentDefaultSurface, AgentDefinition, Surface, SurfacePlace
 from agents.validators.surface_validator import SurfaceValidator
-from tables.import_export.enums import EntityType
-from tables.import_export.registry import entity_registry
+from import_export.enums import EntityType
+from import_export.registry import entity_registry
 from tables.import_export.services.partial_export_service import (
     GraphPartialExportService,
     NodeRef,
@@ -183,7 +183,7 @@ class TestBulkImport:
         self, bulk_export_file, import_service, default_org, monkeypatch
     ):
         # The file needs two copies: the borrower uses "thinking" and "banana".
-        monkeypatch.setattr("tables.import_export.preparation.MAX_BORROWED_SURFACE_COPIES", 1)
+        monkeypatch.setattr("agents.import_export.agent_surface_preparation.MAX_BORROWED_SURFACE_COPIES", 1)
         counts_before = (*_org_counts(default_org), Graph.objects.filter(org=default_org).count())
 
         with pytest.raises(ValidationError, match=r"needs 2 surface copies"):

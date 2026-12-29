@@ -6,6 +6,7 @@ import { AgentNodeData } from './agent-node.model';
 import { CdtExplanations, ClassificationDecisionTableData } from './classification-decision-table.model';
 import { DecisionTableNode } from './decision-table.model';
 import { FlowFilePickNames } from './flow-files.model';
+import { HumanApprovalNodeData } from './human-approval-node.model';
 import { KeyValueNodeData } from './key-value-node.model';
 import { GetKnowledgeRetrieverNodeRequest } from './knowledge-retriever-node.model';
 import { ViewPort } from './port.model';
@@ -192,6 +193,11 @@ export interface KeyValueNodeModel extends BaseNodeModel {
     data: KeyValueNodeData;
 }
 
+export interface HumanApprovalNodeModel extends BaseNodeModel {
+    type: NodeType.HUMAN_APPROVAL;
+    data: HumanApprovalNodeData;
+}
+
 export type NodeModel =
     | AgentNodeModel
     | TaskNodeModel
@@ -209,4 +215,5 @@ export type NodeModel =
     | ClassificationDecisionTableNodeModel
     | KnowledgeRetrieverNodeModel
     | KeyValueNodeModel
+    | HumanApprovalNodeModel
     | EndNodeModel;

@@ -10,15 +10,14 @@ from django.contrib.contenttypes.models import ContentType
 from django.db.models import Model
 from django.utils import timezone
 from plugins.models import GrantState, PluginGrant, PluginOwnedResource
+from knowledge.models import BaseRagType, SourceCollection
 from rbac.models.enums import Permission
 from tables.models import (
-    BaseRagType,
     Graph,
-    KeyValueTable,
     GraphStorageFilePermission,
+    KeyValueTable,
     PythonCode,
     Secret,
-    SourceCollection,
     StorageFile,
     WebhookTrigger,
 )
@@ -37,7 +36,7 @@ from tables.models.graph_models import (
     TelegramTriggerNode,
     WebhookTriggerNode,
 )
-from tables.models.knowledge_models.naive_rag_models import NaiveRag
+from knowledge.models.naive_rag_models import NaiveRag
 from tables.services.secrets import secret_service
 from tools.models import McpTool, PythonCodeTool
 

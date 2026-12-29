@@ -26,6 +26,7 @@ import {
     ButtonComponent,
     dialogShellConfig,
     LabelSidebarComponent,
+    largeDialogShellConfig,
     SearchComponent,
     SidebarSlideComponent,
     SidebarToggleButtonComponent,
@@ -45,6 +46,7 @@ import {
     LABELS_STORE,
     SidebarWidthOptions,
     SidebarWidthService,
+    SkippedImportToastService,
 } from '@shared/services';
 import {
     buildPreviewImportResult,
@@ -60,7 +62,7 @@ import {
     readExportEnvelope,
     selectionDenialReason,
 } from '@shared/utils';
-import { EMPTY, forkJoin, from, Observable, of, Subject } from 'rxjs';
+import { EMPTY, from, Observable, of, Subject } from 'rxjs';
 import {
     catchError,
     debounceTime,
@@ -170,6 +172,7 @@ export class FlowsListPageComponent implements OnInit, OnDestroy {
     private importFlowSettings = inject(ImportFlowSettingsService);
     private destroyRef = inject(DestroyRef);
     private importedEntityStorages = inject(ImportedEntityStoragesService);
+    private skippedImportToast = inject(SkippedImportToastService);
     private bulkDeleteService = inject(BulkDeleteService);
     private configService = inject(ConfigService);
     private recycleBinSettings = inject(RecycleBinSettingsService);
@@ -345,10 +348,7 @@ export class FlowsListPageComponent implements OnInit, OnDestroy {
             this.cdr.markForCheck();
             if (!this.hasFilter()) this.applyDefaultPreset();
 
-            forkJoin({
-                flows: this.flowStorageService.getFlows(),
-                labels: this.labelsStorage.loadLabels(),
-            }).subscribe(({ labels }) => {
+            this.labelsStorage.loadLabels().subscribe((labels) => {
                 const knownLabelIds = new Set(labels.map((l) => l.id));
 
                 const validatedLabelIds =
@@ -595,22 +595,23 @@ export class FlowsListPageComponent implements OnInit, OnDestroy {
         fileData: ImportFileData,
         importFn: () => Observable<ImportResult | null>
     ): Observable<ImportResult | null> {
-        const reviewRef = this.dialog.open<ImportReviewDialogCloseResult>(ImportReviewDialogComponent, {
-            width: 'calc(100vw - 2rem)',
-            height: 'calc(100vh - 2rem)',
-            // On the dialog itself, not its first button: Enter imports from there.
-            autoFocus: 'dialog',
-            data: {
-                importResult: buildPreviewImportResult(fileData, {
-                    isRealtimeEnabled: this.configService.isRealtimeEnabled,
-                }),
-                reviewItems,
-                allFlowNodes: this._extractFlowNodesFromFile(fileData),
-                // On a refusal over trigger nodes nothing is emitted, so the review dialog stays open.
-                // The dialog's Import button reads "Importing…" while this runs.
-                importFn,
-            },
-        });
+        const reviewRef = this.dialog.open<ImportReviewDialogCloseResult>(
+            ImportReviewDialogComponent,
+            largeDialogShellConfig({
+                // On the dialog itself, not its first button: Enter imports from there.
+                autoFocus: 'dialog',
+                data: {
+                    importResult: buildPreviewImportResult(fileData, {
+                        isRealtimeEnabled: this.configService.isRealtimeEnabled,
+                    }),
+                    reviewItems,
+                    allFlowNodes: this._extractFlowNodesFromFile(fileData),
+                    // On a refusal over trigger nodes nothing is emitted, so the review dialog stays open.
+                    // The dialog's Import button reads "Importing…" while this runs.
+                    importFn,
+                },
+            })
+        );
 
         return reviewRef.closed.pipe(
             switchMap((closeResult) =>
@@ -640,12 +641,14 @@ export class FlowsListPageComponent implements OnInit, OnDestroy {
 
     private _finishFlowImport(result: ImportResult | null, fileData: ImportFileData): void {
         if (result) {
-            this.dialog.open(ImportResultDialogComponent, {
-                width: 'calc(100vw - 2rem)',
-                height: 'calc(100vh - 2rem)',
-                data: { importResult: enrichImportResult(result, fileData) },
-            });
+            this.dialog.open(
+                ImportResultDialogComponent,
+                largeDialogShellConfig({
+                    data: { importResult: enrichImportResult(result, fileData) },
+                })
+            );
             this.importedEntityStorages.invalidateImported(result);
+            this.skippedImportToast.warnAboutSkipped(result);
         } else {
             this.toastService.warning(IMPORT_WITHOUT_SUMMARY_MESSAGE);
         }
@@ -732,6 +735,10 @@ export class FlowsListPageComponent implements OnInit, OnDestroy {
 
     public navigateToSessions() {
         this.router.navigate(['/sessions']);
+    }
+
+    public navigateToApprovals() {
+        this.router.navigate(['/approvals']);
     }
 
     /** A selected id missing from the flow list is a flow the user cannot see: it counts as refused. */

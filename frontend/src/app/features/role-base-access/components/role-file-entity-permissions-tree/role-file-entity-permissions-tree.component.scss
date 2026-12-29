@@ -16,7 +16,7 @@
     font-size: var(--text-body-small-size);
     font-weight: var(--text-body-small-weight);
     line-height: var(--text-body-small-line-height);
-    color: var(--color-ks-transparent-text-60);
+    color: var(--color-text-secondary);
 }
 
 .item-name {
@@ -33,7 +33,7 @@
 
 .item-icon {
     flex-shrink: 0;
-    color: var(--color-ks-transparent-text-60);
+    color: var(--color-text-secondary);
 }
 
 .source-text {
@@ -41,11 +41,11 @@
     font-size: var(--text-caption-size);
     font-weight: var(--text-caption-weight);
     line-height: var(--text-caption-line-height);
-    color: var(--color-ks-transparent-text-60);
+    color: var(--color-text-secondary);
 }
 
 .tag.differ {
-    color: var(--color-ks-status-warning);
+    color: var(--color-yellow);
 }
 
 .icon-button {
@@ -55,7 +55,7 @@
     padding: 0;
     border: none;
     background: none;
-    color: var(--color-ks-transparent-text-60);
+    color: var(--color-text-secondary);
     cursor: pointer;
 
     &:is(:hover, :focus-visible) {

@@ -1,4 +1,5 @@
 import { DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
+import { CdkScrollable } from '@angular/cdk/scrolling';
 import {
     AfterViewInit,
     ChangeDetectionStrategy,
@@ -13,7 +14,7 @@ import {
 } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { MatTooltipModule } from '@angular/material/tooltip';
-import { AppSvgIconComponent, ButtonComponent } from '@shared/components';
+import { AppSvgIconComponent, ButtonComponent, DialogShellBeforeClose, DialogShellComponent } from '@shared/components';
 import { ActionCode, ResourceCode } from '@shared/models';
 import { canOnEntity } from '@shared/utils';
 
@@ -32,6 +33,8 @@ import { DocumentConfigComponent } from './document-config/document-config.compo
     styleUrls: ['./edit-file-parameters-dialog.component.scss'],
     imports: [
         AppSvgIconComponent,
+        CdkScrollable,
+        DialogShellComponent,
         DocumentConfigComponent,
         DocumentChunksSectionComponent,
         ButtonComponent,
@@ -79,6 +82,12 @@ export class EditFileParametersDialogComponent implements AfterViewInit {
         canOnEntity(this.collection(), ActionCode.Update, this.permissionService, ResourceCode.KnowledgeSources)
     );
 
+    /** ✕, Esc and the backdrop keep the open file's edits as pending, then close with that file's id. */
+    readonly keepUnsavedParameters: DialogShellBeforeClose = () => {
+        this.captureFormAsPending(this.selectedDocumentId());
+        return true;
+    };
+
     constructor() {
         effect(() => {
             const id = this.selectedDocumentId();
@@ -118,12 +127,6 @@ export class EditFileParametersDialogComponent implements AfterViewInit {
         const documentId = this.selectedDocumentId();
         if (!this.captureFormAsPending(documentId)) return;
         this.chunksSection.runChunking();
-    }
-
-    onClose() {
-        const documentId = this.selectedDocumentId();
-        this.captureFormAsPending(documentId);
-        this.dialogRef.close(documentId);
     }
 
     private captureFormAsPending(documentId: number): boolean {

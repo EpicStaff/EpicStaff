@@ -5,6 +5,7 @@ import { TestBed } from '@angular/core/testing';
 import { ActionCode, NodeType, ResourceCode } from '@shared/models';
 import { SecretsStorageService } from '@shared/services';
 
+import { ToastService } from '../../services/notifications';
 import { NodeModel } from '../core/models/node.model';
 import { FLOW_EDITOR_PREVIEW } from '../core/providers/flow-editor-preview.token';
 import {
@@ -13,7 +14,11 @@ import {
     FLOW_ACTIONS_WITHOUT_USE,
     grantPermissions,
 } from '../utils/testing/permissions.fixture';
-import { FlowReadOnlyService } from './flow-readonly.service';
+import {
+    FlowReadOnlyService,
+    HUMAN_APPROVAL_NODES_NEED_USE_MESSAGE,
+    TRIGGER_NODES_NEED_USE_MESSAGE,
+} from './flow-readonly.service';
 import { VisibleReferencesStore } from './visible-references.store';
 
 /** The real PermissionsService, holding exactly these actions. */
@@ -28,40 +33,61 @@ function serviceFor(isPreview: boolean, actions: Partial<Record<ResourceCode, Ac
 describe('FlowReadOnlyService', () => {
     it.each([
         {
-            user: 'may update and run flows',
+            user: 'may update and run flows and view members',
             isPreview: false,
             flowActions: FLOW_ACTIONS_WITH_USE,
+            canViewMembers: true,
             triggerReadOnly: false,
             otherReadOnly: false,
+            approversChangeable: true,
+        },
+        {
+            user: 'may update and run flows but not view members',
+            isPreview: false,
+            flowActions: FLOW_ACTIONS_WITH_USE,
+            canViewMembers: false,
+            triggerReadOnly: false,
+            otherReadOnly: false,
+            approversChangeable: false,
         },
         {
             user: 'may update but not run flows',
             isPreview: false,
             flowActions: FLOW_ACTIONS_WITHOUT_USE,
+            canViewMembers: true,
             triggerReadOnly: true,
             otherReadOnly: false,
+            approversChangeable: false,
         },
         {
             user: 'may run but not update flows',
             isPreview: false,
             flowActions: FLOW_ACTIONS_USE_WITHOUT_UPDATE,
+            canViewMembers: true,
             triggerReadOnly: true,
             otherReadOnly: true,
+            approversChangeable: false,
         },
         {
             user: 'may update and run flows, in a version preview',
             isPreview: true,
             flowActions: FLOW_ACTIONS_WITH_USE,
+            canViewMembers: true,
             triggerReadOnly: true,
             otherReadOnly: true,
+            approversChangeable: false,
         },
     ])(
-        'for a user who $user: trigger nodes read-only $triggerReadOnly, other nodes $otherReadOnly',
-        ({ isPreview, flowActions, triggerReadOnly, otherReadOnly }) => {
-            const service = serviceFor(isPreview, { [ResourceCode.Flows]: flowActions });
+        'for a user who $user: trigger nodes read-only $triggerReadOnly, other nodes $otherReadOnly, approvers changeable $approversChangeable',
+        ({ isPreview, flowActions, canViewMembers, triggerReadOnly, otherReadOnly, approversChangeable }) => {
+            const service = serviceFor(isPreview, {
+                [ResourceCode.Flows]: flowActions,
+                [ResourceCode.Memberships]: canViewMembers ? [ActionCode.Read] : [],
+            });
 
             expect(service.isReadOnly()).toBe(otherReadOnly);
             expect(service.canEditTriggerNodes()).toBe(!triggerReadOnly);
+            expect(service.canChangeApprovers()).toBe(approversChangeable);
             expect(
                 [NodeType.WEBHOOK_TRIGGER, NodeType.TELEGRAM_TRIGGER, NodeType.SCHEDULE_TRIGGER].map((type) =>
                     service.isNodeTypeReadOnly(type)
@@ -242,6 +268,75 @@ describe('FlowReadOnlyService', () => {
                     service.isNodeMoveLocked(node)
                 )
             ).toEqual([false, false, false]);
+        });
+    });
+
+    describe('creating a node', () => {
+        /** Asks to create a node of `type`; returns whether it may be created and the toasts shown when it may not. */
+        function tryCreate(
+            type: NodeType,
+            actions: Partial<Record<ResourceCode, ActionCode[]>>
+        ): { allowed: boolean; toasts: unknown[] } {
+            const service = serviceFor(false, actions);
+            const info = vi.spyOn(TestBed.inject(ToastService), 'info').mockImplementation(() => undefined);
+            const allowed = service.canCreateNodeType(type);
+            if (!allowed) service.notifyNodeCreationBlocked(type);
+            return { allowed, toasts: info.mock.calls.map(([message]) => message) };
+        }
+
+        it.each([
+            {
+                case: 'a Human approval node without Flows:Use',
+                type: NodeType.HUMAN_APPROVAL,
+                actions: { [ResourceCode.Flows]: FLOW_ACTIONS_WITHOUT_USE },
+                allowed: false,
+                toast: HUMAN_APPROVAL_NODES_NEED_USE_MESSAGE,
+            },
+            {
+                case: 'a Human approval node with Flows:Use and Members:Read',
+                type: NodeType.HUMAN_APPROVAL,
+                actions: { [ResourceCode.Flows]: FLOW_ACTIONS_WITH_USE, [ResourceCode.Memberships]: [ActionCode.Read] },
+                allowed: true,
+                toast: null,
+            },
+            {
+                case: 'a trigger node without Flows:Use',
+                type: NodeType.WEBHOOK_TRIGGER,
+                actions: { [ResourceCode.Flows]: FLOW_ACTIONS_WITHOUT_USE },
+                allowed: false,
+                toast: TRIGGER_NODES_NEED_USE_MESSAGE,
+            },
+            {
+                // A file node works on the flow's own files, so it needs no Files permission.
+                case: 'a file node without any Files permission',
+                type: NodeType.FILE_EXTRACTOR,
+                actions: { [ResourceCode.Flows]: FLOW_ACTIONS_WITH_USE },
+                allowed: true,
+                toast: null,
+            },
+            {
+                case: 'a Python node with Flows:Update only',
+                type: NodeType.PYTHON,
+                actions: { [ResourceCode.Flows]: FLOW_ACTIONS_WITHOUT_USE },
+                allowed: true,
+                toast: null,
+            },
+        ])('$case: allowed $allowed, with the matching reason when refused', ({ type, actions, allowed, toast }) => {
+            const outcome = tryCreate(type, actions);
+
+            expect(outcome.allowed).toBe(allowed);
+            expect(outcome.toasts).toEqual(toast === null ? [] : [toast]);
+        });
+
+        it('refuses a Human approval node in a read-only flow with the read-only reason, not the Use one', () => {
+            const outcome = tryCreate(NodeType.HUMAN_APPROVAL, {
+                [ResourceCode.Flows]: FLOW_ACTIONS_USE_WITHOUT_UPDATE,
+            });
+
+            expect(outcome.allowed).toBe(false);
+            expect(outcome.toasts).toHaveLength(1);
+            expect(outcome.toasts[0]).not.toBe(HUMAN_APPROVAL_NODES_NEED_USE_MESSAGE);
+            expect(outcome.toasts[0]).toMatch(/read-only/i);
         });
     });
 });

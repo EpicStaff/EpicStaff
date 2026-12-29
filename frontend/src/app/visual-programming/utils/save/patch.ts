@@ -3,6 +3,7 @@ import { deepEqual } from '@shared/utils';
 
 import { SurfacePythonTool } from '../../../features/agent-definitions/models/surface.model';
 import { GraphDto } from '../../../features/flows/models/graph.model';
+import { hasSameApprovers } from '../../core/helpers/human-approval-approvers.util';
 import { withPicksOfFlowFileRows } from '../../core/helpers/node-storage-access.util';
 import { AgentNode, AgentNodeTaskUi } from '../../core/models/agent-node.model';
 import { PromptConfig } from '../../core/models/classification-decision-table.model';
@@ -10,7 +11,13 @@ import { GetClassificationDecisionTableNodeRequest } from '../../core/models/cla
 import { ConditionGroup } from '../../core/models/decision-table.model';
 import { FlowModel } from '../../core/models/flow.model';
 import { FlowFilePermission } from '../../core/models/flow-files.model';
-import { AgentNodeModel, ClassificationDecisionTableNodeModel, TaskNodeModel } from '../../core/models/node.model';
+import { GetHumanApprovalNodeRequest } from '../../core/models/human-approval-node.model';
+import {
+    AgentNodeModel,
+    ClassificationDecisionTableNodeModel,
+    HumanApprovalNodeModel,
+    TaskNodeModel,
+} from '../../core/models/node.model';
 import { storageFilePermissionsKey } from './payload';
 import { NodeDiffByType } from './types';
 
@@ -22,9 +29,9 @@ type AgentTaskIdLookup = (node: AgentNodeModel, backendId: number | null) => Age
 
 /**
  * Patches the flow that was SENT with what the save response assigned: node ids,
- * agent task ids, edges and the schedule-trigger fields. Agent task ids are matched
- * by position, which only the sent flow can do — the response lists a node's tasks
- * in the order they were sent.
+ * agent task ids, edges, the schedule-trigger fields and whether approvers are active.
+ * Agent task ids are matched by position, which only the sent flow can do — the
+ * response lists a node's tasks in the order they were sent.
  */
 export function patchFlowStateWithBackendIds(
     sentFlow: FlowModel,
@@ -117,6 +124,7 @@ const NUMBERED_NODE_LISTS = [
     'python_node_list',
     'file_extractor_node_list',
     'key_value_node_list',
+    'human_approval_node_list',
     'audio_transcription_node_list',
     'subgraph_node_list',
     'classification_decision_table_node_list',
@@ -253,6 +261,15 @@ function connectionContent(connection: SurfacePythonTool): unknown {
     };
 }
 
+/** The node with the server's `has_active_approvers`, unless its approvers changed since the save was sent. */
+function refreshActiveApprovers(
+    node: HumanApprovalNodeModel,
+    saved: GetHumanApprovalNodeRequest
+): HumanApprovalNodeModel {
+    if (!hasSameApprovers(node.data.approver_user_ids, saved.approver_user_ids)) return node;
+    return { ...node, data: { ...node.data, has_active_approvers: saved.has_active_approvers } };
+}
+
 function patchWithBackendIds(
     currentFlow: FlowModel,
     previousFlow: FlowModel,
@@ -264,6 +281,10 @@ function patchWithBackendIds(
     const staleStorageFilesByNodeId = buildStaleStorageFilesByNodeId(nodeDiff, uiToBackendId, responseGraph);
     const responseConnectionsByBackendId = buildResponseConnectionsByBackendId(responseGraph);
     const numberByBackendId = buildNodeNumberByBackendId(responseGraph);
+
+    const humanApprovalNodeByBackendId = new Map(
+        (responseGraph.human_approval_node_list ?? []).map((node) => [node.id, node])
+    );
 
     const scheduleDataByBackendId = new Map<
         number,
@@ -303,6 +324,11 @@ function patchWithBackendIds(
             const backendId = mappedBackendId ?? patched.backendId;
             const savedConnections = backendId != null ? responseConnectionsByBackendId.get(backendId) : undefined;
             if (savedConnections) patched = fillConnectionIds(patched, savedConnections);
+        }
+
+        if (patched.type === NodeType.HUMAN_APPROVAL && patched.backendId != null) {
+            const savedNode = humanApprovalNodeByBackendId.get(patched.backendId);
+            if (savedNode) patched = refreshActiveApprovers(patched, savedNode);
         }
 
         if (patched.type === NodeType.SCHEDULE_TRIGGER) {
@@ -402,6 +428,11 @@ function buildCreatedNodeIdMap(
         nodeDiff.keyValueNodes.toCreate,
         responseGraph.key_value_node_list ?? [],
         existingIdsByType(NodeType.KEY_VALUE)
+    );
+    mapByNewIds(
+        nodeDiff.humanApprovalNodes.toCreate,
+        responseGraph.human_approval_node_list ?? [],
+        existingIdsByType(NodeType.HUMAN_APPROVAL)
     );
     mapByNewIds(
         nodeDiff.audioToTextNodes.toCreate,

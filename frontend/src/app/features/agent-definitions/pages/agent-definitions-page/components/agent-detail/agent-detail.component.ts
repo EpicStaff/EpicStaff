@@ -382,10 +382,6 @@ export class AgentDetailComponent implements OnInit {
         });
 
         effect(() => {
-            if (!this.isCreating()) {
-                this.createAgentTourActions.setAgentNameState(null);
-                return;
-            }
             this.createAgentTourActions.setAgentNameState({
                 hasName: this.nameValue().trim().length > 0,
                 isDuplicate: this.isNameDuplicate(),

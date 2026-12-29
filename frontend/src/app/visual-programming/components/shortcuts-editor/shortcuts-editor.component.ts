@@ -26,6 +26,7 @@ import {
     ButtonComponent,
     ConfirmationDialogService,
     DeleteButtonComponent,
+    dialogShellConfig,
     EditButtonComponent,
 } from '@shared/components';
 import { TooltipOnOverflowDirective } from 'src/app/shared/directives/tooltip-on-overflow.directive';
@@ -438,16 +439,17 @@ export class ShortcutsEditorComponent {
     private openEditorDialog(target: EditorTarget): void {
         this.editorDialog?.close();
         const data = this.editorDialogData(target);
-        const dialogRef = this.dialog.open(ShortcutEditorDialogComponent, {
-            data,
-            width: '560px',
-            maxWidth: '95vw',
-            ariaLabelledBy: ShortcutEditorDialogComponent.titleId,
-            // The editor moves the focus to its first field itself, and the focus goes back here when it closes.
-            autoFocus: false,
-            restoreFocus: false,
-            injector: this.injector,
-        });
+        const dialogRef = this.dialog.open(
+            ShortcutEditorDialogComponent,
+            dialogShellConfig({
+                data,
+                ariaLabelledBy: ShortcutEditorDialogComponent.titleId,
+                // The editor moves the focus to its first field itself, and the focus goes back here when it closes.
+                autoFocus: false,
+                restoreFocus: false,
+                injector: this.injector,
+            })
+        );
         this.editorDialog = dialogRef;
         dialogRef.closed.pipe(takeUntilDestroyed(this.destroyRef)).subscribe(() => {
             if (this.editorDialog === dialogRef) {

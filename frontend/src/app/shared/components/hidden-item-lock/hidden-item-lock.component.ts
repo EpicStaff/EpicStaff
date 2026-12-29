@@ -22,7 +22,7 @@ import { AppSvgIconComponent } from '../app-svg-icon/app-svg-icon.component';
             display: inline-flex;
             flex-shrink: 0;
             align-items: center;
-            color: var(--color-ks-transparent-text-60);
+            color: var(--color-text-secondary);
         }
     `,
 })

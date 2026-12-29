@@ -27,12 +27,14 @@ import {
     ConfirmationDialogService,
     dialogShellConfig,
     HiddenItemLockComponent,
+    largeDialogShellConfig,
     MachineFileAccessListComponent,
     SelectDropdownComponent,
     SelectDropdownHeaderAction,
     SelectDropdownListItem,
     SelectDropdownTab,
     SelectDropdownTriggerDirective,
+    StatusBadgeComponent,
 } from '@shared/components';
 import {
     DragHoverDirective,
@@ -108,6 +110,7 @@ import { ToolConnectionListComponent } from './tool-connection-list/tool-connect
         CdkTrapFocus,
         HasPermissionDirective,
         NgTemplateOutlet,
+        StatusBadgeComponent,
     ],
     templateUrl: './surface-card.component.html',
     styleUrls: ['./surface-card.component.scss'],
@@ -864,7 +867,7 @@ export class SurfaceCardComponent {
 
     /** Warning while a required setting is missing, accent while open; the row's default color otherwise. */
     connectionsCountColor(tool: SurfaceToolOption): string | null {
-        if (this.incompleteToolIds().has(tool.id)) return 'var(--color-ks-status-warning)';
+        if (this.incompleteToolIds().has(tool.id)) return 'var(--color-yellow)';
         if (this.connectionsShown(tool)) return 'var(--accent-color)';
         return null;
     }
@@ -1038,7 +1041,7 @@ export class SurfaceCardComponent {
     openAddFiles(): void {
         if (this.readOnly()) return;
         this.dialog
-            .open<CreateFolderDialogResult>(CreateFolderDialogComponent)
+            .open<CreateFolderDialogResult>(CreateFolderDialogComponent, largeDialogShellConfig())
             .closed.pipe(take(1))
             .subscribe((result) => {
                 if (result?.type === 'upload') this.reloadStorageRoot();
@@ -1210,12 +1213,12 @@ export class SurfaceCardComponent {
                 take(1),
                 switchMap(({ collection_id }) =>
                     this.dialog
-                        .open(CreateCollectionDialogComponent, {
-                            width: 'calc(100vw - 2rem)',
-                            height: 'calc(100vh - 2rem)',
-                            data: { collection_id },
-                            disableClose: true,
-                        })
+                        .open(
+                            CreateCollectionDialogComponent,
+                            largeDialogShellConfig({
+                                data: { collection_id },
+                            })
+                        )
                         .closed.pipe(
                             take(1),
                             map(() => collection_id)

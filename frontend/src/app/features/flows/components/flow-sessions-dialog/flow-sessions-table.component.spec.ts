@@ -2,9 +2,12 @@ import { CommonModule } from '@angular/common';
 import { provideHttpClient } from '@angular/common/http';
 import { provideHttpClientTesting } from '@angular/common/http/testing';
 import { CUSTOM_ELEMENTS_SCHEMA } from '@angular/core';
-import { TestBed } from '@angular/core/testing';
+import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { MatTooltip } from '@angular/material/tooltip';
+import { By } from '@angular/platform-browser';
 import { provideRouter } from '@angular/router';
-import { HasEntityActionDirective } from '@shared/directives';
+import { StatusBadgeComponent } from '@shared/components';
+import { HasEntityActionDirective, TooltipOnOverflowDirective } from '@shared/directives';
 import { ActionCode, GraphSessionStatus, ResourceCode } from '@shared/models';
 import { UserDatePipe } from '@shared/pipes';
 
@@ -29,6 +32,13 @@ function session(id: number, trigger: SessionTrigger | null): GraphSessionLight 
 
 function webhookTrigger(isTestRun: boolean): SessionTrigger {
     return { trigger_type: 'webhook', trigger_id: 1, is_test_run: isTestRun };
+}
+
+function render(sessions: GraphSessionLight[]): ComponentFixture<FlowSessionsTableComponent> {
+    const fixture = TestBed.createComponent(FlowSessionsTableComponent);
+    fixture.componentRef.setInput('sessions', sessions);
+    fixture.detectChanges();
+    return fixture;
 }
 
 describe('FlowSessionsTableComponent per-session actions', () => {
@@ -91,5 +101,69 @@ describe('FlowSessionsTableComponent per-session actions', () => {
         const host = renderRunningSession(roleActions, flowActions);
         expect(host.querySelector('#select-all-checkbox') !== null).toBe(selectable);
         expect(host.querySelector('td.col-select') !== null).toBe(selectable);
+    });
+});
+
+describe('FlowSessionsTableComponent started-by-flow link', () => {
+    beforeEach(() =>
+        vi.stubGlobal(
+            'ResizeObserver',
+            class {
+                observe(): void {}
+                unobserve(): void {}
+                disconnect(): void {}
+            }
+        )
+    );
+    afterEach(() => {
+        vi.restoreAllMocks();
+        vi.unstubAllGlobals();
+    });
+
+    it('shows a cut flow name in a tooltip on the link itself, which a keyboard can reach', async () => {
+        vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockReturnValue(200);
+        vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(100);
+        TestBed.configureTestingModule({
+            providers: [
+                provideRouter([]),
+                provideHttpClient(),
+                provideHttpClientTesting(),
+                {
+                    provide: PermissionsService,
+                    useValue: { can: () => false, canAny: () => false } as unknown as PermissionsService,
+                },
+            ],
+        });
+        TestBed.overrideComponent(FlowSessionsTableComponent, {
+            set: {
+                imports: [
+                    CommonModule,
+                    HasEntityActionDirective,
+                    FlowSessionTypeFilterDropdownComponent,
+                    UserDatePipe,
+                    MatTooltip,
+                    TooltipOnOverflowDirective,
+                    StatusBadgeComponent,
+                ],
+                schemas: [CUSTOM_ELEMENTS_SCHEMA],
+            },
+        });
+        const fixture = render([
+            session(5, {
+                trigger_type: 'dispatched_by_flow',
+                trigger_id: 12,
+                is_test_run: false,
+                triggered_by_session_graph_id: 7,
+                triggered_by_session_graph_name: 'Parent flow',
+            }),
+        ]);
+        await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+
+        const link = fixture.debugElement.query(By.css('a.trigger-link'));
+        const linkTooltip = link.injector.get(MatTooltip, null, { self: true });
+        expect(linkTooltip?.message).toContain('Parent flow');
+        expect(linkTooltip?.disabled).toBe(false);
+        const label = link.query(By.css('.status-badge__label'));
+        expect(label.injector.get(MatTooltip, null, { self: true })).toBeNull();
     });
 });

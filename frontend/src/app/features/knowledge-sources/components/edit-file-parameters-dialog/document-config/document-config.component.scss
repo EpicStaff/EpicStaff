@@ -10,7 +10,6 @@
     display: flex;
     flex-direction: column;
     font-size: 0.875rem;
-    line-height: 130%;
     color: var(--color-text-primary);
 
     &__grid {
@@ -19,7 +18,7 @@
         row-gap: 1rem;
         column-gap: 1.875rem;
         align-items: center;
-        padding: 1.25rem 2.5rem 1rem 1.875rem;
+        padding: 1.25rem var(--space-4xl) 1rem 1.875rem;
 
         &--pt-0 {
             padding-top: 0;

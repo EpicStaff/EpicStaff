@@ -40,8 +40,8 @@ from collections import Counter
 from collections.abc import Iterator
 
 from django.core.management.base import BaseCommand
+from import_export.export_tabular_projections._csv_helpers import _neutralize_formula
 from src.shared.flow_templates import Placeholder, PlaceholderKind, inspect_template
-from tables.import_export.export_tabular_projections._csv_helpers import _neutralize_formula
 from tables.models import (
     AgentNode,
     AgentNodeTask,

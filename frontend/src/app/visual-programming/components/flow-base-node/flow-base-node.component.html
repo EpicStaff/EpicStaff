@@ -53,9 +53,9 @@
     </div>
 }
 
-<!-- Ports (skip all ports for table nodes as they render internally) -->
+<!-- Ports (skipped for the nodes that draw their own: the tables and the Human approval node) -->
 @for (port of this.node.ports; track port.id) {
-    @if (node.type !== NodeType.TABLE && node.type !== NodeType.CLASSIFICATION_TABLE) {
+    @if (!drawsOwnPorts) {
         <div
             class="port-wrapper port-index-{{ $index }} port-position-{{ port.position }}"
             [class.no-hover]="isReadOnly()"
@@ -128,6 +128,7 @@
                     class="title-column"
                     [class.has-node-number]="isNumberedNode"
                     [class.is-number-pinned]="isNodeNumberPinned"
+                    [class.has-key-value-caption]="keyValueSummaryValue"
                 >
                     <div class="title">
                         @if (isTriggerActive) {
@@ -143,23 +144,27 @@
                             >{{ getNodeTitle() }}</span
                         >
                     </div>
-                    @if (isNumberedNode) {
-                        <div class="node-number-line">#{{ node.nodeNumber }}</div>
-                    }
                     @if (keyValueSummaryValue) {
-                        <div
-                            class="key-value-caption"
-                            aria-hidden="true"
-                            [matTooltip]="keyValueSummaryValue.full"
-                            matTooltipPosition="above"
-                        >
-                            @for (part of keyValueSummaryValue.captionParts; track $index) {
-                                @if (!$first) {
-                                    <span class="summary-separator">/</span>
-                                }
-                                <span>{{ part }}</span>
+                        <div class="node-meta-line">
+                            @if (isNumberedNode) {
+                                <span class="node-number-line">#{{ node.nodeNumber }}</span>
                             }
+                            <div
+                                class="key-value-caption"
+                                aria-hidden="true"
+                                [matTooltip]="keyValueSummaryValue.full"
+                                matTooltipPosition="above"
+                            >
+                                @for (part of keyValueSummaryValue.captionParts; track $index) {
+                                    @if (!$first) {
+                                        <span class="summary-separator">/</span>
+                                    }
+                                    <span>{{ part }}</span>
+                                }
+                            </div>
                         </div>
+                    } @else if (isNumberedNode) {
+                        <div class="node-number-line">#{{ node.nodeNumber }}</div>
                     }
                 </div>
                 @if (node.type === NodeType.SUBGRAPH && !isBlockedSubgraph && getSelectedFlowUrl()) {
@@ -176,24 +181,20 @@
                     </div>
                 }
                 @if (headerWarning; as warning) {
-                    <div
+                    <!-- The text variant: a 28px chip does not fit the 60px node's header row. -->
+                    <app-status-badge
                         class="node-badge"
                         [class.node-badge--until-hover]="isHeaderWarningDeferred"
-                        [class.blocked-badge]="warning.kind === 'blocked'"
-                        [class.llm-warning-badge]="warning.kind === 'warning'"
                         tabindex="0"
+                        [truncate]="true"
+                        variant="text"
+                        tone="error"
+                        [label]="warning.label"
+                        [icon]="warning.kind === 'blocked' ? null : 'alert-triangle'"
                         [matTooltip]="warning.tooltip"
                         [matTooltipClass]="warning.tooltipClass"
                         matTooltipPosition="above"
-                    >
-                        @if (warning.kind !== 'blocked') {
-                            <app-svg-icon
-                                icon="alert-triangle"
-                                size="0.875rem"
-                            ></app-svg-icon>
-                        }
-                        <span>{{ warning.label }}</span>
-                    </div>
+                    />
                 }
             </div>
             <!-- Action bar above the node box, hover/selected-only: a Key-Value node's summary tab at left, unpack and delete chips at right -->
@@ -294,12 +295,18 @@
             (actualClick)="onEditClick()"
         ></app-classification-decision-table-node>
     }
+    @case (NodeType.HUMAN_APPROVAL) {
+        <app-human-approval-node
+            [node]="humanApprovalNode!"
+            (actualClick)="onEditClick()"
+        ></app-human-approval-node>
+    }
     @default {
         <ng-container *ngTemplateOutlet="interactiveNode"></ng-container>
     }
 }
-<!-- Table roots draw their outline as an inset box-shadow (no header row), so they get their own action bar here instead of inside .interactive-node-body. -->
-@if ((node.type === NodeType.TABLE || node.type === NodeType.CLASSIFICATION_TABLE) && hasDeleteChip()) {
+<!-- Table-style roots draw their outline as an inset box-shadow (no header row), so they get their own action bar here instead of inside .interactive-node-body. -->
+@if (drawsOwnPorts && hasDeleteChip()) {
     <div class="node-action-bar node-action-bar--table">
         <div
             class="actions"

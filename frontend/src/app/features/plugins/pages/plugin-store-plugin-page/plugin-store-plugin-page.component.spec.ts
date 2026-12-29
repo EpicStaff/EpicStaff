@@ -414,7 +414,7 @@ describe('PluginStorePluginPageComponent', () => {
 
             expect(text(element().querySelector('.store-plugin__name'))).toBe('Weather 1.3.0-beta.1');
             expect(
-                Array.from(element().querySelectorAll('.store-plugin__badges app-plugin-badge')).map((badge) =>
+                Array.from(element().querySelectorAll('.store-plugin__badges app-status-badge')).map((badge) =>
                     text(badge)
                 )
             ).toEqual(['Beta']);
@@ -429,7 +429,7 @@ describe('PluginStorePluginPageComponent', () => {
         it('badges nothing Beta while the page offers a stable version', async () => {
             await render();
 
-            expect(element().querySelector('.store-plugin__badges app-plugin-badge')).toBeNull();
+            expect(element().querySelector('.store-plugin__badges app-status-badge')).toBeNull();
             expect(versionHeads()).toEqual(['1.2.0 | Nov 1, 2026']);
         });
 
@@ -720,7 +720,7 @@ describe('PluginStorePluginPageComponent', () => {
             await render(buildStorePlugin({ installed: buildStoreInstalled(), organization_status: 'added' }));
 
             expect(
-                Array.from(element().querySelectorAll('.store-plugin__badges app-plugin-badge')).map((badge) =>
+                Array.from(element().querySelectorAll('.store-plugin__badges app-status-badge')).map((badge) =>
                     text(badge)
                 )
             ).toEqual(['Installed']);
@@ -755,7 +755,7 @@ describe('PluginStorePluginPageComponent', () => {
                         .injector.get(MatTooltip).message
                 ).toBe('');
                 expect(
-                    Array.from(element().querySelectorAll('.store-plugin__badges app-plugin-badge')).map((badge) =>
+                    Array.from(element().querySelectorAll('.store-plugin__badges app-status-badge')).map((badge) =>
                         text(badge)
                     )
                 ).toEqual(['Installed from Beacon market']);
@@ -776,7 +776,7 @@ describe('PluginStorePluginPageComponent', () => {
                 expect(element().querySelector('app-plugin-store-install-action')).toBeNull();
                 // The source it is installed from is named for everyone.
                 expect(
-                    Array.from(element().querySelectorAll('.store-plugin__badges app-plugin-badge')).map((badge) =>
+                    Array.from(element().querySelectorAll('.store-plugin__badges app-status-badge')).map((badge) =>
                         text(badge)
                     )
                 ).toEqual(['Installed from Beacon market']);
@@ -818,7 +818,7 @@ describe('PluginStorePluginPageComponent', () => {
                 })
             );
 
-            expect(text(panel()!.querySelector('app-plugin-badge'))).toBe('Available');
+            expect(text(panel()!.querySelector('app-status-badge'))).toBe('Available');
             expect(Array.from(panel()!.querySelectorAll('button')).map((button) => text(button))).toEqual([
                 'Add to organization…',
             ]);
@@ -849,7 +849,7 @@ describe('PluginStorePluginPageComponent', () => {
             );
             detectChanges();
 
-            expect(text(panel()!.querySelector('app-plugin-badge'))).toBe('Added');
+            expect(text(panel()!.querySelector('app-status-badge'))).toBe('Added');
             expect(Array.from(panel()!.querySelectorAll('button')).map((button) => text(button))).toEqual([
                 'Remove from organization…',
             ]);

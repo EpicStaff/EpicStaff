@@ -8,7 +8,6 @@
         border-radius: 8px;
         font-size: var(--text-body-size);
         font-weight: var(--text-body-weight);
-        line-height: var(--text-body-line-height);
 
         &--error {
             background: var(--color-status-error-subtle);
@@ -27,7 +26,7 @@
     .rule-hint {
         flex-shrink: 0;
         margin: 0;
-        color: var(--color-ks-transparent-text-60);
+        color: var(--color-text-secondary);
         font-size: var(--text-body-small-size);
         font-weight: var(--text-body-small-weight);
         line-height: var(--text-body-small-line-height);

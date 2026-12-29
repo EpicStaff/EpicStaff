@@ -1,6 +1,7 @@
 import { Overlay, OverlayRef } from '@angular/cdk/overlay';
 import { ComponentPortal } from '@angular/cdk/portal';
 import { DestroyRef, inject, signal, ViewContainerRef } from '@angular/core';
+import { linkOverlayToModalDialog } from '@shared/utils';
 
 import {
     CreateProposal,
@@ -344,6 +345,8 @@ export class VariablePathPicker {
             hasBackdrop: false,
         });
         this.overlayRef = overlayRef;
+        // Opened from a modal dialog, the list joins it for screen readers; elsewhere this does nothing.
+        linkOverlayToModalDialog(overlayRef, anchor);
 
         const picker = overlayRef.attach(new ComponentPortal(VarPickerFlatComponent, this.viewContainerRef)).instance;
         this.picker = picker;

@@ -47,6 +47,7 @@ export * from './role-display-name.util';
 export * from './secret-code-lock.util';
 export * from './secret-name.util';
 export * from './telegram-registration-warning.util';
+export * from './ticking-now.util';
 export * from './timezone.util';
 export * from './token-price.util';
 export * from './unique-name.util';

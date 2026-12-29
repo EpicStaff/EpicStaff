@@ -22,8 +22,8 @@ from src.shared.redis_streams import (
     TRANSFER_JOB_LIGHT_STREAM,
     TRANSFER_JOB_STREAM,
 )
-from tables.exceptions import ExportEntitiesNotFoundError
-from tables.import_export.enums import EntityType
+from import_export.exceptions import ExportEntitiesNotFoundError
+from import_export.enums import EntityType
 from tables.models import (
     ClassificationDecisionTableNode,
     Graph,
@@ -31,15 +31,12 @@ from tables.models import (
     PythonCode,
     PythonNode,
     Session,
-    TransferJob,
 )
-from tables.services.transfer_jobs.consumer import (
-    HeavyTransferJobConsumer,
-    LightTransferJobConsumer,
-)
-from tables.services.transfer_jobs.export_definitions import export_definition
-from tables.services.transfer_jobs.job_service import TransferJobService
-from tables.services.transfer_jobs.queue import enqueue_transfer_job
+from import_export.models import TransferJob
+from import_export.transfer_jobs.consumer import HeavyTransferJobConsumer, LightTransferJobConsumer
+from import_export.transfer_jobs.export_definitions import export_definition
+from import_export.transfer_jobs.job_service import TransferJobService
+from import_export.transfer_jobs.queue import enqueue_transfer_job
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 from tests.import_export_tests.test_custom_library_export import custom_venv
 from tests.import_export_tests.venv_fakes import (
@@ -74,7 +71,7 @@ def flow(acme):
 @pytest.fixture(autouse=True)
 def no_queue(monkeypatch):
     # Jobs are run by hand here; the lane tests enqueue explicitly.
-    from tables.services.transfer_jobs import job_service
+    from import_export.transfer_jobs import job_service
 
     monkeypatch.setattr(job_service, "enqueue_transfer_job", lambda job: None)
 

@@ -1,13 +1,15 @@
 import asyncio
 import json
 import time
+from datetime import datetime
+from pathlib import Path
 from uuid import UUID
 
 import pytest
 from application.orchestrators.conversation import ConversationOrchestrator, RunConfig
 from common.humanize import Rate
 from common.utils import new_id
-from domain.enums import Role, RunState, SubmitState
+from domain.enums import Role, RunState, Stream, SubmitState
 from infrastructure.callback_verifier import SESSION_ID_HEADER, SIGNATURE_HEADER, TIMESTAMP_HEADER, sign
 from infrastructure.redis.counters import RedisRateLimiter
 from infrastructure.redis.fanout import RedisFanout
@@ -56,6 +58,30 @@ def _signed(secret: str, payload: dict, *, session_id=100, timestamp=None, ensur
 
 def _payload(status="end", result=None, tokens=7, session_id=100):
     return {"session_id": session_id, "graph_id": 5, "status": status, "end_node_result": result, "token_usage": {"total_tokens": tokens}, "finished_at": "2026-10-09T12:00:00+00:00"}
+
+
+NOTICE_CONTRACT = json.loads((Path(__file__).resolve().parents[1] / "contracts" / "session_callback_notice_contract.json").read_text(encoding="utf-8"))
+NOTICE_CHANGED_AT = "2030-01-01T12:00:00+00:00"
+PAUSE_EXPIRES_AT = "2030-01-01T13:00:00+00:00"
+
+
+def _notice(sequence=1, expires_at=PAUSE_EXPIRES_AT, status="wait_for_user", session_id=100):
+    """A "session paused" notice shaped like the contract's: Django sends it while the run waits for a person."""
+    return {**NOTICE_CONTRACT["payload"], "session_id": session_id, "status": status, "sequence": sequence, "changed_at": NOTICE_CHANGED_AT, "expires_at": expires_at}
+
+
+async def _state(client, conversation_id, headers) -> dict:
+    return (await client.get(f"/chat/public/v1/conversations/{conversation_id}", headers=headers)).json()
+
+
+async def _run_events(uow_factory, conversation_id) -> list[tuple[str, dict]]:
+    async with uow_factory() as uow:
+        events = await uow.events.replay(Stream.CONVERSATION, conversation_id=UUID(str(conversation_id)), after_seq=None)
+    return [(e.type, e.payload) for e in events if e.type.startswith("run.")]
+
+
+def _at(value: str | None) -> datetime | None:
+    return None if value is None else datetime.fromisoformat(value)
 
 
 async def test_valid_callback_is_applied_once(client, running):
@@ -238,3 +264,87 @@ async def test_a_lone_surrogate_in_the_reply_or_actions_is_replaced_and_the_conv
     assert (await client.get(f"/chat/public/v1/conversations/{conversation_id}", headers=headers)).json()["state"] == "idle"
     page = (await client.get(f"/chat/public/v1/conversations/{conversation_id}/messages", headers=headers)).json()
     assert (page[-1]["content"], page[-1]["actions"]) == ("Hel\ufffdlo", [{"type": "butt\ufffdons", "op\ufffdtions": ["Yes"]}])
+
+
+# ---- the "session paused" notice: the run waits for a person in EpicStaff ------------------------
+
+@pytest.mark.parametrize("expires_at", [PAUSE_EXPIRES_AT, None], ids=["with-a-deadline", "no-timeout"])
+async def test_a_paused_notice_shows_the_pause_and_the_final_callback_still_applies(client, running, uow_factory, expires_at):
+    conversation_id, headers, secret, url = running
+    body, signed_headers = _signed(secret, _notice(expires_at=expires_at))
+
+    response = await client.post(url, content=body, headers=signed_headers)
+
+    assert (response.status_code, response.json()) == (200, {"result": "applied"}), response.text
+    state = await _state(client, conversation_id, headers)
+    assert state["state"] == "processing"
+    assert set(state["run_pause"]) == {"paused_at", "expires_at"}
+    # Both times come from Django's clock: the pause began when the session changed status.
+    expected_pause = (_at(NOTICE_CHANGED_AT), _at(expires_at))
+    assert (_at(state["run_pause"]["paused_at"]), _at(state["run_pause"]["expires_at"])) == expected_pause
+    (paused,) = [payload for kind, payload in await _run_events(uow_factory, conversation_id) if kind == "run.paused"]
+    assert (_at(paused["paused_at"]), _at(paused["expires_at"])) == expected_pause
+    # The secret stays for the final callback, which ends the pause with the run.
+    body, signed_headers = _signed(secret, _payload(result={"reply": "Approved"}))
+    assert (await client.post(url, content=body, headers=signed_headers)).json() == {"result": "applied"}
+    state = await _state(client, conversation_id, headers)
+    assert (state["state"], state["run_pause"]) == ("idle", None)
+    page = (await client.get(f"/chat/public/v1/conversations/{conversation_id}/messages", headers=headers)).json()
+    assert [m["content"] for m in page] == ["hi", "Approved"]
+
+
+async def test_a_notice_of_any_other_status_is_refused(client, running, uow_factory):
+    # Only `wait_for_user` is a notice; a resume is learned from the reconcile poll or the final callback.
+    conversation_id, headers, secret, url = running
+    body, signed_headers = _signed(secret, _notice(status="pending"))
+
+    response = await client.post(url, content=body, headers=signed_headers)
+
+    assert response.status_code == 400, response.text
+    state = await _state(client, conversation_id, headers)
+    assert (state["state"], state["run_pause"]) == ("processing", None)
+    assert [kind for kind, _ in await _run_events(uow_factory, conversation_id)] == ["run.started"]
+    body, signed_headers = _signed(secret, _payload(result={"reply": "done"}))
+    assert (await client.post(url, content=body, headers=signed_headers)).json() == {"result": "applied"}
+
+
+OTHER_EXPIRES_AT = "2030-01-02T13:00:00+00:00"
+
+
+async def _paused_at_sequence_2(client, url, secret, conversation_id, headers):
+    body, signed_headers = _signed(secret, _notice(sequence=2))
+    assert (await client.post(url, content=body, headers=signed_headers)).status_code == 200
+
+
+async def _final_applied(client, url, secret, conversation_id, headers):
+    body, signed_headers = _signed(secret, _payload(result={"reply": "done"}))
+    assert (await client.post(url, content=body, headers=signed_headers)).json() == {"result": "applied"}
+
+
+async def _visitor_stopped(client, url, secret, conversation_id, headers):
+    assert (await client.post(f"/chat/public/v1/conversations/{conversation_id}/stop", headers=headers)).status_code == 200
+
+
+@pytest.mark.parametrize(
+    "before, sequence, expected_state, expected_expires_at, expected_paused_events",
+    [
+        pytest.param(_paused_at_sequence_2, 2, "processing", PAUSE_EXPIRES_AT, 1, id="same-sequence-again"),
+        pytest.param(_paused_at_sequence_2, 1, "processing", PAUSE_EXPIRES_AT, 1, id="older-sequence"),
+        pytest.param(_final_applied, 5, "idle", None, 0, id="after-the-final-callback"),
+        pytest.param(_visitor_stopped, 5, "idle", None, 0, id="after-the-visitor-stopped-the-run"),
+    ],
+)
+async def test_a_stale_or_late_notice_is_answered_200_and_changes_nothing(
+    client, running, uow_factory, before, sequence, expected_state, expected_expires_at, expected_paused_events
+):
+    conversation_id, headers, secret, url = running
+    await before(client, url, secret, conversation_id, headers)
+    body, signed_headers = _signed(secret, _notice(sequence=sequence, expires_at=OTHER_EXPIRES_AT))
+
+    response = await client.post(url, content=body, headers=signed_headers)
+
+    assert (response.status_code, response.json()) == (200, {"result": "ignored"}), response.text
+    state = await _state(client, conversation_id, headers)
+    pause = state["run_pause"]
+    assert (state["state"], None if pause is None else _at(pause["expires_at"])) == (expected_state, _at(expected_expires_at))
+    assert [kind for kind, _ in await _run_events(uow_factory, conversation_id)].count("run.paused") == expected_paused_events

@@ -3,7 +3,11 @@ from dataclasses import dataclass
 from utils.graph_utils import node_label
 
 from tables.exceptions import SubGraphValidationError
-from tables.models import Graph, SubGraphNode
+from tables.models import Graph, HumanApprovalNode, SubGraphNode
+from tables.validators.human_approval_node_validator import (
+    INLINE_SUBFLOW_REFUSAL_CODE,
+    INLINE_SUBFLOW_REFUSAL_MESSAGE,
+)
 
 
 @dataclass(frozen=True)
@@ -63,6 +67,7 @@ class SubGraphValidator:
                     raise SubGraphValidationError.no_flow_selected(
                         node_label=self._label(subflow_node), flow_name=flow_name
                     )
+            self._refuse_inline_human_nodes(subflow_nodes)
 
             # Reversed to keep left-to-right order.
             for subflow_node in reversed(subflow_nodes):
@@ -73,6 +78,21 @@ class SubGraphValidator:
                         entry=visit.entry or subflow_node,
                     )
                 )
+
+    @staticmethod
+    def _refuse_inline_human_nodes(subflow_nodes: list[SubGraphNode]) -> None:
+        """An inline subflow runs in its parent's session, which cannot pause and wait.
+
+        The save refuses this too; rows written before that check existed still reach here.
+        """
+        inline_flow_ids = {node.subgraph_id for node in subflow_nodes if not node.separate_session}
+        if (
+            inline_flow_ids
+            and HumanApprovalNode.objects.filter(graph_id__in=inline_flow_ids).exists()
+        ):
+            raise SubGraphValidationError(
+                INLINE_SUBFLOW_REFUSAL_MESSAGE, code=INLINE_SUBFLOW_REFUSAL_CODE
+            )
 
     def _loop_error(self, visit: _Visit, *, root_graph_id: int) -> SubGraphValidationError:
         via = visit.via

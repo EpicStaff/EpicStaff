@@ -1,9 +1,9 @@
 import pytest
 from rest_framework.exceptions import APIException, ValidationError
 
-from tables.import_export.enums import EntityType
-from tables.import_export.id_mapper import IDMapper
-from tables.import_export.strategies.configs import DecisionConfigStrategy
+from import_export.enums import EntityType
+from import_export.id_mapper import IDMapper
+from ai_models.import_export.strategies.configs import DecisionConfigStrategy
 from ai_models.models import LLMConfig, OrganizationModelPolicy, DecisionConfig
 from tables.models import Graph
 from tables.models.graph_models import (
@@ -11,6 +11,7 @@ from tables.models.graph_models import (
     ClassificationDecisionTablePrompt,
 )
 from tables.services.secrets import secret_service
+from tests.ai_models_tests.factories import make_connection_field, patch_connection_field
 from tests.helpers import UNRESTRICTED_EXPORT_POLICY
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 
@@ -241,6 +242,21 @@ def test_import_refuses_an_unsafe_base_url(acme, base_url):
     assert error.value.status_code == 400
     assert "base_url" in str(error.value.detail)
     assert not DecisionConfig.objects.filter(org=acme).exists()
+
+
+@pytest.mark.django_db
+def test_a_config_whose_marker_names_a_missing_secret_is_imported_as_it_is(monkeypatch, acme, admin_acme, beta):
+    # No decision provider of the committed catalog has a secret connection field.
+    patch_connection_field(monkeypatch, "typesafe", make_connection_field("access_key", secret=True))
+    secret_service.create(text="beta-key", org=beta, name="ACCESS_KEY")
+    connection = {"access_key": "epicstaff_secret(ACCESS_KEY)"}
+
+    created = DecisionConfigStrategy().create_entity(
+        _entry("typesafe", "typesafe/jev-1.14.0", connection), IDMapper(), org_id=acme.id, user=admin_acme
+    )
+
+    created.refresh_from_db()
+    assert (created.org_id, created.connection) == (acme.id, connection)
 
 
 @pytest.mark.django_db

@@ -38,6 +38,7 @@ const TEXT_DOCUMENT: DisplayedListDocument = {
     source_collection: 2,
     isValidType: true,
     isValidSize: true,
+    isNonEmpty: true,
 };
 
 const OPENED: DocumentText = {

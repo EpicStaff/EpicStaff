@@ -1,3 +1,4 @@
+import { CdkScrollable } from '@angular/cdk/scrolling';
 import { CommonModule } from '@angular/common';
 import {
     ChangeDetectionStrategy,
@@ -18,9 +19,11 @@ import {
     AppSvgIconComponent,
     ButtonComponent,
     CheckboxComponent,
+    GraphSessionStatusBadgeComponent,
     HiddenItemLockComponent,
     IconButtonComponent,
     LoadingSpinnerComponent,
+    StatusBadgeComponent,
     StopButtonComponent,
 } from '@shared/components';
 import { DATE_FORMAT, TIME_FORMAT_24H } from '@shared/constants';
@@ -42,7 +45,6 @@ import {
 import { DatePickerDropdownComponent } from './date-picker-dropdown.component';
 import { DurationFilterDropdownComponent } from './duration-filter-dropdown.component';
 import { FlowNameFilterDropdownComponent } from './flow-name-filter-dropdown.component';
-import { FlowSessionStatusBadgeComponent } from './flow-session-status-badge.component';
 import { FlowSessionStatusFilterDropdownComponent } from './flow-session-status-filter-dropdown.component';
 import { FlowSessionTypeFilterDropdownComponent } from './flow-session-type-filter-dropdown.component';
 import {
@@ -54,17 +56,20 @@ import {
     SessionRef,
     StartedByFlowLink,
     TriggerDisplay,
+    UNKNOWN_TRIGGER_DISPLAY,
 } from './trigger-display.constants';
 import { TriggerFilterDropdownComponent } from './trigger-filter-dropdown.component';
 @Component({
     selector: 'app-flow-sessions-table',
     imports: [
+        CdkScrollable,
         CommonModule,
         UserDatePipe,
         CheckboxComponent,
         AppSvgIconComponent,
+        GraphSessionStatusBadgeComponent,
         HiddenItemLockComponent,
-        FlowSessionStatusBadgeComponent,
+        StatusBadgeComponent,
         LoadingSpinnerComponent,
         IconButtonComponent,
         StopButtonComponent,
@@ -82,8 +87,10 @@ import { TriggerFilterDropdownComponent } from './trigger-filter-dropdown.compon
         RouterLink,
     ],
     template: `
+        <!-- cdkScrollable: the column filter lists follow the table when it scrolls sideways. -->
         <div
             class="sessions-table-wrapper"
+            cdkScrollable
             [class.has-flow-name]="showFlowName"
         >
             <table>
@@ -209,9 +216,10 @@ import { TriggerFilterDropdownComponent } from './trigger-filter-dropdown.compon
                                     class="col-status"
                                     data-test="session-status"
                                 >
-                                    <app-flow-session-status-badge
+                                    <app-graph-session-status-badge
                                         [status]="session.status"
-                                    ></app-flow-session-status-badge>
+                                        [short]="true"
+                                    />
                                 </td>
                                 @if (showFlowName) {
                                     <td class="col-flow flow-link-td">
@@ -230,36 +238,39 @@ import { TriggerFilterDropdownComponent } from './trigger-filter-dropdown.compon
                                     </td>
                                 }
                                 <td class="col-trigger">
-                                    <span
-                                        class="trigger-chip"
-                                        [style.--trigger-color]="getTriggerChip(session.trigger).color"
-                                    >
-                                        @if (getTriggerChip(session.trigger).icon) {
-                                            <i [class]="getTriggerChip(session.trigger).icon"></i>
-                                        }
-                                        @if (getStartedByLink(session.trigger); as startedBy) {
-                                            <a
-                                                class="trigger-link trigger-label"
-                                                [href]="getStartedByHref(startedBy)"
-                                                [matTooltip]="startedBy.text"
-                                                appTooltipOnOverflow
-                                                (click)="onStartedByClick($event, startedBy)"
-                                                >{{ startedBy.text }}</a
-                                            >
-                                        } @else if (getHiddenStartedByText(session.trigger); as hiddenStartedBy) {
-                                            <span
-                                                class="trigger-label"
-                                                [matTooltip]="hiddenStartedBy"
-                                                appTooltipOnOverflow
-                                                >{{ hiddenStartedBy }}</span
-                                            >
-                                            <app-hidden-item-lock kind="flow" />
-                                        } @else {
-                                            <span class="trigger-label">{{
-                                                getTriggerChip(session.trigger).label
-                                            }}</span>
-                                        }
-                                    </span>
+                                    @if (getStartedByLink(session.trigger); as startedBy) {
+                                        <a
+                                            class="trigger-link"
+                                            [href]="getStartedByHref(startedBy)"
+                                            [matTooltip]="startedBy.text"
+                                            appTooltipOnOverflow=".status-badge__label"
+                                            (click)="onStartedByClick($event, startedBy)"
+                                        >
+                                            <app-status-badge
+                                                [label]="startedBy.text"
+                                                [tone]="getTriggerChip(session.trigger).tone"
+                                                [icon]="getTriggerChip(session.trigger).icon"
+                                                [outlined]="true"
+                                                [truncate]="true"
+                                                [overflowTooltip]="false"
+                                            />
+                                        </a>
+                                    } @else if (getHiddenStartedByText(session.trigger); as hiddenStartedBy) {
+                                        <app-status-badge
+                                            [label]="hiddenStartedBy"
+                                            [tone]="getTriggerChip(session.trigger).tone"
+                                            [icon]="getTriggerChip(session.trigger).icon"
+                                            [truncate]="true"
+                                        />
+                                        <app-hidden-item-lock kind="flow" />
+                                    } @else {
+                                        <app-status-badge
+                                            [label]="getTriggerChip(session.trigger).label"
+                                            [tone]="getTriggerChip(session.trigger).tone"
+                                            [icon]="getTriggerChip(session.trigger).icon"
+                                            [truncate]="true"
+                                        />
+                                    }
                                 </td>
                                 <td class="col-created cell-date">
                                     {{ session.created_at | userDate: DATE_FORMAT }},
@@ -490,7 +501,7 @@ export class FlowSessionsTableComponent implements OnChanges {
     }
 
     public getTriggerChip(trigger: SessionTrigger | null): TriggerDisplay {
-        if (!trigger) return { label: 'Unknown', icon: null, color: null };
+        if (!trigger) return { ...UNKNOWN_TRIGGER_DISPLAY, label: 'Unknown' };
         return getTriggerDisplay(trigger.trigger_type);
     }
 

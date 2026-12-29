@@ -89,7 +89,6 @@
     overflow: hidden;
     font-size: 0.875rem;
     font-weight: 500;
-    line-height: 1.3;
     text-overflow: ellipsis;
     white-space: nowrap;
 }
@@ -124,7 +123,7 @@
     overflow: hidden;
     overflow-wrap: anywhere;
     font-size: 0.75rem;
-    line-height: 1.3;
+    line-height: var(--text-body-small-line-height);
     color: var(--color-text-secondary);
     -webkit-box-orient: vertical;
     // Set from CDT_TREE_SUBTITLE_CODE_LINES, the same count the layout reserves
@@ -140,7 +139,8 @@
     top: -5px;
     right: -5px;
     z-index: 1;
-    color: var(--cdt-tree-outdated);
+    // The colour of the detail panel's `Outdated` badge, so the marker and the badge read as one state.
+    color: var(--color-status-warning);
     // Hoverable for its tooltip; the connectors around it stay inert.
     pointer-events: auto;
 }

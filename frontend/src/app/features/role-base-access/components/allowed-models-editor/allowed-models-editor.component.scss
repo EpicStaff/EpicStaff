@@ -1,51 +1,13 @@
 @use '../../../../../styles/accordion';
 
-// The chrome matches Edit Organization (create-organization-dialog), which this editor opens on top of.
-.dialog {
-    height: 100%;
-    width: 100%;
-    display: flex;
-    flex-direction: column;
-    background-color: var(--color-nodes-sidepanel-bg);
-    border-radius: 12px;
-    border: 1px solid var(--color-divider-subtle);
-}
-
-.header {
-    display: flex;
-    flex-wrap: wrap;
-    justify-content: space-between;
-    align-items: center;
-    padding: 20px 40px;
-    border-bottom: 1px solid var(--color-divider-subtle);
-
-    .actions {
-        display: flex;
-        flex-wrap: wrap;
-        column-gap: 1rem;
-    }
-}
-
-.title {
-    display: flex;
-    align-items: baseline;
-    gap: 12px;
-    min-width: 0;
-
-    &__organization {
-        color: var(--color-ks-transparent-text-60);
-    }
-}
-
 .tabs {
     display: flex;
     gap: 16px;
-    padding: 0 40px;
     border-bottom: 1px solid var(--color-divider-subtle);
 
     &__count {
         margin-left: 8px;
-        color: var(--color-ks-transparent-text-60);
+        color: var(--color-text-secondary);
     }
 }
 
@@ -55,7 +17,7 @@
     display: flex;
     flex-direction: column;
     gap: 20px;
-    padding: 24px 40px;
+    padding: 24px var(--space-4xl);
 }
 
 .restrict {
@@ -70,7 +32,7 @@
     }
 
     &__hint {
-        color: var(--color-ks-transparent-text-60);
+        color: var(--color-text-secondary);
     }
 }
 
@@ -105,7 +67,7 @@
 
     &__selected {
         margin-left: 16px;
-        color: var(--color-ks-transparent-text-60);
+        color: var(--color-text-secondary);
     }
 
     &__selected-only {
@@ -132,7 +94,7 @@
         flex-direction: column;
         gap: 4px;
         padding: 16px;
-        color: var(--color-ks-transparent-text-60);
+        color: var(--color-text-secondary);
     }
 }
 
@@ -232,9 +194,9 @@
 
 .status {
     display: block;
-    padding: 24px 40px;
+    padding: 24px var(--space-4xl);
 
     &--failed {
-        color: var(--color-ks-transparent-text-60);
+        color: var(--color-text-secondary);
     }
 }

@@ -1,0 +1,44 @@
+# State of the PostgreSQL server, from what every role may read: the monitoring role is not a
+# member of pg_monitor, which would also show it the queries of every other session.
+collector_name: epicstaff_postgres
+metrics:
+  # A restarted server has a new start time (rule epicstaff:container_uptime_seconds).
+  - metric_name: pg_postmaster_start_time_seconds
+    type: gauge
+    help: "Time the PostgreSQL server started, in seconds since the Unix epoch."
+    values: [start_time]
+    query: |
+      SELECT extract(epoch FROM pg_postmaster_start_time()) AS start_time
+  - metric_name: pg_connections
+    type: gauge
+    help: "Connections open to the server, all databases together."
+    values: [connections]
+    query: |
+      SELECT sum(numbackends) AS connections FROM pg_stat_database
+  - metric_name: pg_max_connections
+    type: gauge
+    help: "Connections the server accepts at most (max_connections)."
+    values: [max_connections]
+    query: |
+      SELECT current_setting('max_connections')::integer AS max_connections
+  - metric_name: pg_database_size_bytes
+    type: gauge
+    help: "Disk space the database uses, in bytes."
+    values: [size_bytes]
+    query: |
+      SELECT pg_database_size(current_database()) AS size_bytes
+  - metric_name: pg_transactions_total
+    type: counter
+    help: "Transactions of the database, by outcome."
+    value_label: outcome
+    values: [committed, rolled_back]
+    query: |
+      SELECT xact_commit AS committed, xact_rollback AS rolled_back
+      FROM pg_stat_database
+      WHERE datname = current_database()
+  - metric_name: pg_locks_waiting
+    type: gauge
+    help: "Lock requests that wait for another session."
+    values: [waiting]
+    query: |
+      SELECT count(*) AS waiting FROM pg_locks WHERE NOT granted

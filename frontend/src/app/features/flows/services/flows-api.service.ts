@@ -14,6 +14,7 @@ import { map, switchMap } from 'rxjs/operators';
 import { withPermission } from '../../../core/http/permission-context';
 import { ApiGetRequest } from '../../../core/models/api-request.model';
 import { ConfigService } from '../../../services/config';
+import { ApproverCandidate } from '../../../visual-programming/core/models/human-approval-node.model';
 import { GetScheduleTriggerNodeRequest } from '../../../visual-programming/core/models/schedule-trigger.model';
 import { TelegramWebhookInfo } from '../../../visual-programming/core/models/telegram-trigger.model';
 import {
@@ -95,6 +96,13 @@ export class FlowsApiService {
         });
     }
 
+    /** Active members of the flow's organization a Human approval node can list, at most 50, matched by name or email. */
+    getApproverCandidates(graphId: number, search: string): Observable<ApproverCandidate[]> {
+        const params = search ? new HttpParams().set('search', search) : undefined;
+        return this.http.get<ApproverCandidate[]>(`${this.apiUrl}${graphId}/approver-candidates/`, { params });
+    }
+
+    /** `stop_waiting_sessions: true` in `payload` stops the sessions of the flow that wait for approval. */
     bulkSaveGraph(graphId: number, payload: Record<string, unknown>, context?: HttpContext): Observable<GraphDto> {
         return this.http.post<GraphDto>(`${this.apiUrl}${graphId}/save/`, payload, {
             headers: this.httpHeaders,
@@ -102,12 +110,16 @@ export class FlowsApiService {
         });
     }
 
-    bulkDeleteGraphs(ids: number[], options: BulkDeleteOptions = {}): Observable<BulkDeleteResponse> {
-        return this.http.post<BulkDeleteResponse>(
-            `${this.apiUrl}bulk-delete/`,
-            { ids },
-            { params: bulkDeleteParams(options) }
-        );
+    /** With `stopWaitingSessions`, the sessions of these flows that wait for approval are stopped. */
+    bulkDeleteGraphs(
+        ids: number[],
+        options: BulkDeleteOptions & { stopWaitingSessions?: boolean } = {}
+    ): Observable<BulkDeleteResponse> {
+        let params = bulkDeleteParams(options);
+        if (options.stopWaitingSessions) {
+            params = params.set('stop_waiting_sessions', 'true');
+        }
+        return this.http.post<BulkDeleteResponse>(`${this.apiUrl}bulk-delete/`, { ids }, { params });
     }
 
     /** The copy, with the file access it did not keep (`warnings`). */
@@ -142,9 +154,18 @@ export class FlowsApiService {
         });
     }
 
-    restoreGraphVersion(id: number, backup = true, saveVersion?: number): Observable<GraphRestoreResponse> {
+    /** With `stopWaitingSessions`, the sessions of the flow that wait for approval are stopped. */
+    restoreGraphVersion(
+        id: number,
+        backup = true,
+        saveVersion?: number,
+        stopWaitingSessions = false
+    ): Observable<GraphRestoreResponse> {
         const params = backup ? new HttpParams().set('backup', 'true') : undefined;
-        const body = saveVersion !== undefined ? { save_version: saveVersion } : {};
+        const body = {
+            ...(saveVersion !== undefined ? { save_version: saveVersion } : {}),
+            ...(stopWaitingSessions ? { stop_waiting_sessions: true } : {}),
+        };
         return this.http.post<GraphRestoreResponse>(`${this.configService.apiUrl}graph-versions/${id}/restore/`, body, {
             headers: this.httpHeaders,
             params,

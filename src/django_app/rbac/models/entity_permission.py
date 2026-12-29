@@ -84,7 +84,9 @@ class RoleMcpToolEntityPermission(RoleEntityPermissionBase):
 class RoleKnowledgeSourceEntityPermission(RoleEntityPermissionBase):
     soft_delete_kept_link_fields = ("source_collection",)
     source_collection = models.ForeignKey(
-        "tables.SourceCollection", on_delete=models.CASCADE, related_name="role_entity_permissions"
+        "knowledge.SourceCollection",
+        on_delete=models.CASCADE,
+        related_name="role_entity_permissions",
     )
 
     class Meta:

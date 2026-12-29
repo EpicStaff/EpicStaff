@@ -5,7 +5,8 @@ from django.urls import reverse
 from django.utils import timezone
 from rest_framework import status
 
-from tables.models import Graph, TransferJob
+from tables.models import Graph
+from import_export.models import TransferJob
 from tables.models.session_models import Session
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 

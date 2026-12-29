@@ -20,12 +20,10 @@ from rbac.access.entity_permissions.resolver import EntityPermissionResolver
 from rbac.models import Role, RolePermission
 from tables.services.storage_service.access import StoragePathAccess
 from tables.models import (
-    DocumentMetadata,
     Graph,
     PythonCode,
     Secret,
     Session,
-    SourceCollection,
     StorageFile,
     WebhookTrigger,
 )
@@ -50,12 +48,14 @@ from tables.models.graph_models import (
     TelegramTriggerNode,
     WebhookTriggerNode,
 )
-from tables.models.knowledge_models import (
+from knowledge.models import (
     BaseRagType,
+    DocumentMetadata,
     GraphRag,
     NaiveRag,
     NaiveRagChunk,
     NaiveRagDocumentConfig,
+    SourceCollection,
 )
 from tables.services.storage_service.db_sync import StorageFileSync
 from tools.models import McpTool, PythonCodeTool

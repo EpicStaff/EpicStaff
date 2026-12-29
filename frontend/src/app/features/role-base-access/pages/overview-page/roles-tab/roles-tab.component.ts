@@ -21,6 +21,7 @@ import {
     dialogShellConfig,
     DuplicateButtonComponent,
     EditButtonComponent,
+    largeDialogShellConfig,
     LoadingSpinnerComponent,
     SearchComponent,
     SelectItem,
@@ -208,12 +209,12 @@ export class RolesTabComponent {
     }
 
     onCreateRole(): void {
-        const ref = this.dialog.open<CreateRoleDialogResult, CreateRoleDialogData>(CreateRoleDialogComponent, {
-            width: 'calc(100vw - 2rem)',
-            height: 'calc(100vh - 2rem)',
-            disableClose: true,
-            data: {},
-        });
+        const ref = this.dialog.open<CreateRoleDialogResult, CreateRoleDialogData>(
+            CreateRoleDialogComponent,
+            largeDialogShellConfig({
+                data: {},
+            })
+        );
         ref.closed.pipe(takeUntilDestroyed(this.destroyRef)).subscribe((result) => {
             if (result?.action === 'created') this.reloadTrigger.update((v) => v + 1);
         });
@@ -225,11 +226,12 @@ export class RolesTabComponent {
             this.rolesService.customRoles().find((r) => r.id === id) ??
             this.rolesService.builtInRoles().find((r) => r.id === id);
         if (!role) return;
-        this.dialog.open(RoleInfoDialogComponent, {
-            width: 'calc(100vw - 2rem)',
-            height: 'calc(100vh - 2rem)',
-            data: role,
-        });
+        this.dialog.open(
+            RoleInfoDialogComponent,
+            largeDialogShellConfig({
+                data: role,
+            })
+        );
     }
 
     onEditRole(row: TableRow): void {
@@ -240,12 +242,12 @@ export class RolesTabComponent {
     }
 
     private openEditor(role: GetRoleResponse): void {
-        const ref = this.dialog.open<CreateRoleDialogResult, CreateRoleDialogData>(CreateRoleDialogComponent, {
-            width: 'calc(100vw - 2rem)',
-            height: 'calc(100vh - 2rem)',
-            disableClose: true,
-            data: { role },
-        });
+        const ref = this.dialog.open<CreateRoleDialogResult, CreateRoleDialogData>(
+            CreateRoleDialogComponent,
+            largeDialogShellConfig({
+                data: { role },
+            })
+        );
         ref.closed.pipe(takeUntilDestroyed(this.destroyRef)).subscribe((result) => {
             if (result?.action === 'updated') this.reloadTrigger.update((v) => v + 1);
         });
@@ -257,7 +259,7 @@ export class RolesTabComponent {
         if (!role) return;
         const ref = this.dialog.open<DuplicateRoleResponse, CopyRoleDialogData>(
             CopyRoleDialogComponent,
-            dialogShellConfig({ disableClose: true, data: { source: role } })
+            dialogShellConfig({ data: { source: role } })
         );
         ref.closed.pipe(takeUntilDestroyed(this.destroyRef)).subscribe((copy) => {
             if (!copy) return;

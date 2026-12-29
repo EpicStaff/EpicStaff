@@ -3,6 +3,7 @@ import { HttpErrorResponse } from '@angular/common/http';
 import { TestBed } from '@angular/core/testing';
 import { Observable, of, Subject, throwError } from 'rxjs';
 
+import { createFakeDialogRef } from '../../../../shared/components/dialog-shell/testing/fake-dialog-ref';
 import { PluginGrant } from '../../models/plugin-admin.model';
 import { PluginSuspendPreview } from '../../models/plugin-suspend-preview.model';
 import { buildPluginGrant, buildSuspendPreview } from '../../testing/plugin-fixtures';
@@ -39,7 +40,7 @@ describe('PluginSuspendDialogComponent', () => {
             getSuspendPreview: vi.fn(() => preview),
             suspendGrant: vi.fn(() => answer),
         };
-        const dialogRef = { close: vi.fn(), keydownEvents: new Subject<KeyboardEvent>() };
+        const dialogRef = createFakeDialogRef();
         const data: PluginSuspendDialogData<PluginGrant> = {
             kind,
             pluginName: 'Weather',

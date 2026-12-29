@@ -74,8 +74,7 @@
         padding: 1.25rem 1.25rem 0.75rem;
         font-size: var(--text-body-size);
         font-weight: var(--text-body-weight);
-        line-height: var(--text-body-line-height);
-        color: var(--color-ks-transparent-text-60);
+        color: var(--color-text-secondary);
     }
 
     &__header-selected {
@@ -89,9 +88,9 @@
         flex-shrink: 0;
         font-size: 0.875rem;
         border-radius: var(--radius-lg);
-        border: 1px solid var(--color-ks-transparent-text-20);
-        color: var(--color-ks-transparent-text-60);
-        background-color: var(--color-ks-line);
+        border: 1px solid var(--color-white-tertiary);
+        color: var(--color-text-secondary);
+        background-color: var(--color-line);
 
         &:focus {
             outline: none;
@@ -127,8 +126,7 @@
         align-items: center;
         gap: 0.375rem;
         font-size: 0.875rem;
-        line-height: var(--text-body-line-height);
-        color: var(--color-ks-transparent-text-60);
+        color: var(--color-text-secondary);
         text-transform: uppercase;
 
         &--natural {
@@ -139,7 +137,7 @@
     &__group-count {
         margin-left: 0.125rem;
         font-size: 0.875rem;
-        color: var(--color-ks-transparent-text-60);
+        color: var(--color-text-secondary);
     }
 
     &__group-action {
@@ -164,7 +162,7 @@
     }
 
     &__group-icon {
-        color: var(--color-ks-text);
+        color: var(--color-text-primary);
         flex-shrink: 0;
 
         // Tabler font-icon variant (e.g. "ti ti-robot") — app-svg-icon variant is styled via its own component.
@@ -172,7 +170,6 @@
             display: inline-flex;
             align-items: center;
             font-size: 1.125rem;
-            line-height: 1;
         }
     }
 
@@ -188,14 +185,14 @@
         cursor: pointer;
         font-size: 0.875rem;
         border-radius: var(--radius-lg);
-        border: 1px solid var(--color-ks-transparent-text-20);
-        background-color: var(--color-ks-line);
-        color: var(--color-ks-text);
+        border: 1px solid var(--color-white-tertiary);
+        background-color: var(--color-line);
+        color: var(--color-text-primary);
         transition: border-color 0.2s ease;
 
         // Its checkbox and action button take the keyboard focus; the row shows it as it shows the hover.
         &:is(:hover, :focus-within):not(&--readonly):not(&--disabled) {
-            background: var(--color-ks-hover-row);
+            background: var(--color-hover-row);
         }
 
         &--selected {
@@ -213,7 +210,7 @@
         // Shown, but locked (`isLocked`): a disabled item not ticked, or one the user can't see.
         &--disabled {
             cursor: default;
-            color: var(--color-ks-transparent-text-60);
+            color: var(--color-text-secondary);
         }
 
         &--checkbox-left {
@@ -266,7 +263,7 @@
     &__item-tip {
         flex-shrink: 0;
         margin-left: 0.5rem;
-        color: var(--color-ks-transparent-text-60);
+        color: var(--color-text-secondary);
     }
 
     &__item-action {

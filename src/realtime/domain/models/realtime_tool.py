@@ -1,6 +1,6 @@
 from typing import Any, Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, field_validator
 
 
 class ToolParameters(BaseModel):
@@ -10,19 +10,18 @@ class ToolParameters(BaseModel):
 
 
 class RealtimeTool(BaseModel):
+    # Assigning a description must cut it to the limit too.
+    model_config = ConfigDict(validate_assignment=True)
+
     name: str
-    _description: str = ""
+    description: str = ""
     parameters: ToolParameters
     type: Literal["function"] = "function"
 
-    @property
-    def description(self) -> str:
-        return self._description
-
-    @description.setter
-    def description(self, value: str) -> None:
-        if len(value) > 1024:
-            shortened_description = value[:1021].strip() + "..."
-            self._description = shortened_description
-        else:
-            self._description = value
+    @field_validator("description")
+    @classmethod
+    def cut_to_provider_limit(cls, description: str) -> str:
+        """Providers reject tool descriptions over 1024 characters."""
+        if len(description) > 1024:
+            return description[:1021].strip() + "..."
+        return description

@@ -1,4 +1,4 @@
-from tables.serializers.knowledge_serializers import NestedSearchConfigSerializer
+from tables.serializers.knowledge_node_search_config_serializers import NestedSearchConfigSerializer
 from tables.services.graph_bulk_save_service.factories.base import NodeSaveableFactory
 from tables.services.graph_bulk_save_service.saveables import KnowledgeNodeSaveable
 

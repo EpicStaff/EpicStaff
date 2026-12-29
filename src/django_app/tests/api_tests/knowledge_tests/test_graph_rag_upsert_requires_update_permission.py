@@ -11,11 +11,7 @@ from rest_framework import status
 
 from rbac.models.enums import Permission, ResourceType
 from ai_models.models import EmbeddingConfig, EmbeddingModel, LLMConfig, LLMModel, Provider
-from tables.models.knowledge_models import (
-    BaseRagType,
-    GraphRag,
-    SourceCollection,
-)
+from knowledge.models import BaseRagType, GraphRag, SourceCollection
 from tests.api_tests.role_grant_clients import FULL_CRUD, client_with_grants
 from tests.rbac_cross_org_fixtures import beta  # noqa: F401
 

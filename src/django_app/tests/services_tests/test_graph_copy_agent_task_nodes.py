@@ -25,15 +25,8 @@ from agents.models.surface_models import (
     AgentInlineSurfaceNaiveSearchConfig,
     InlineSurfaceNaiveSearchConfig,
 )
-from tables.models import (
-    AgentNode,
-    AgentNodeTask,
-    Edge,
-    Graph,
-    SourceCollection,
-    StorageFile,
-    TaskNode,
-)
+from tables.models import AgentNode, AgentNodeTask, Edge, Graph, StorageFile, TaskNode
+from knowledge.models import SourceCollection
 from tables.models.python_models import PythonCode
 from rbac.models import Organization
 from tables.services.copy_services.graph_copy_service import GraphCopyService

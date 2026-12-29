@@ -89,6 +89,8 @@ export interface DisplayedListDocument {
     source_collection: number;
     isValidType: boolean;
     isValidSize: boolean;
+    /** False for a 0-byte file, which the server refuses to store. */
+    isNonEmpty: boolean;
 }
 
 export interface DeleteDocumentResponse {

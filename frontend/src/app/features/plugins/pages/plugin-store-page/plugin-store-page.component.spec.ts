@@ -127,7 +127,7 @@ describe('PluginStorePageComponent', () => {
 
     function badges(): string[][] {
         return Array.from(element().querySelectorAll('.store-card')).map((card) =>
-            Array.from(card.querySelectorAll('app-plugin-badge')).map((badge) => text(badge))
+            Array.from(card.querySelectorAll('app-status-badge')).map((badge) => text(badge))
         );
     }
 

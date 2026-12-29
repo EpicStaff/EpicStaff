@@ -2,12 +2,12 @@ import { DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
 import { provideHttpClient, withInterceptors } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { Subject } from 'rxjs';
 
 import { forbiddenInterceptor } from '../../../../core/interceptors/forbidden.interceptor';
 import { CurrentUserRefreshService } from '../../../../services/auth/current-user-refresh.service';
 import { ConfigService } from '../../../../services/config';
 import { ToastService } from '../../../../services/notifications';
+import { createFakeDialogRef, FakeDialogRef } from '../../../../shared/components/dialog-shell/testing/fake-dialog-ref';
 import { entityRefusalEnvelope } from '../../../../shared/testing/error-envelope.testing';
 import { CreateVenvRequest, Venv, VenvLib } from '../../models/venv.model';
 import { VenvDialogComponent, VenvDialogData } from './venv-dialog.component';
@@ -37,11 +37,11 @@ function storedVenv(libs: VenvLib[]): Venv {
 describe('VenvDialogComponent library rows', () => {
     let fixture: ComponentFixture<VenvDialogComponent>;
     let httpMock: HttpTestingController;
-    let close: ReturnType<typeof vi.fn>;
+    let dialogRef: FakeDialogRef;
 
     beforeEach(() => {
         vi.stubGlobal('ResizeObserver', ResizeObserverStub);
-        close = vi.fn();
+        dialogRef = createFakeDialogRef();
     });
 
     afterEach(() => {
@@ -60,7 +60,7 @@ describe('VenvDialogComponent library rows', () => {
                 { provide: ConfigService, useValue: { apiUrl: '/api/' } as unknown as ConfigService },
                 {
                     provide: DialogRef,
-                    useValue: { close, keydownEvents: new Subject<KeyboardEvent>() } as unknown as DialogRef,
+                    useValue: dialogRef as unknown as DialogRef,
                 },
                 { provide: DIALOG_DATA, useValue: data },
                 { provide: ToastService, useValue: { error: vi.fn() } as unknown as ToastService },
@@ -254,7 +254,7 @@ describe('VenvDialogComponent library rows', () => {
         expect(TestBed.inject(ToastService).error).toHaveBeenCalledExactlyOnceWith(
             `${message} Not allowed: File "report.csv" … and some you don't have access to.`
         );
-        expect(close).not.toHaveBeenCalled();
+        expect(dialogRef.close).not.toHaveBeenCalled();
     });
 
     it('saves only the rename of a venv whose libraries are locked', () => {

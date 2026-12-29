@@ -154,6 +154,40 @@
                 @include mixins.node-title-with-number;
                 flex: 1 1 auto;
                 min-width: 0;
+
+                // The number shares the caption's line, so the column keeps its height and needs no lift.
+                &.has-node-number.has-key-value-caption {
+                    transform: none;
+                }
+
+                &.has-node-number.is-number-pinned .node-meta-line .node-number-line {
+                    max-width: 4rem;
+                    margin-right: 6px;
+                }
+
+                .node-meta-line {
+                    display: flex;
+                    align-items: baseline;
+                    min-width: 0;
+
+                    // Collapsed while hidden, so the caption starts at the left edge until the number shows.
+                    .node-number-line {
+                        position: static;
+                        flex: none;
+                        max-width: 0;
+                        margin-right: 0;
+                        overflow: hidden;
+                        transition:
+                            opacity mixins.$node-actions-fade-duration ease mixins.$node-actions-hide-delay,
+                            visibility 0s linear (mixins.$node-actions-hide-delay + mixins.$node-actions-fade-duration),
+                            max-width mixins.$node-actions-fade-duration ease mixins.$node-actions-hide-delay,
+                            margin-right mixins.$node-actions-fade-duration ease mixins.$node-actions-hide-delay;
+                    }
+
+                    .key-value-caption {
+                        min-width: 0;
+                    }
+                }
             }
 
             .title {
@@ -186,7 +220,6 @@
             .key-value-caption {
                 font-size: var(--text-caption-size);
                 font-weight: var(--text-caption-weight);
-                line-height: var(--text-caption-line-height);
                 color: var(--gray-204);
                 white-space: nowrap;
                 overflow: hidden;
@@ -205,45 +238,11 @@
                 min-width: 0;
                 max-width: 60%;
                 margin-left: auto;
-                box-sizing: border-box;
-                font-size: 0.6875rem;
-                padding: 2px 6px;
-                border-radius: 10px;
-                white-space: nowrap;
                 overflow: hidden;
-                text-overflow: ellipsis;
             }
 
             .node-badge--until-hover {
                 @include mixins.node-actions-hidden;
-            }
-
-            .blocked-badge {
-                background: var(--red-400-alpha-15);
-                color: var(--red-405);
-                border: 1px solid var(--red-400-alpha-60);
-            }
-
-            .llm-warning-badge {
-                background: color-mix(in srgb, var(--color-error) 15%, transparent);
-                color: var(--color-error);
-                border: 1px solid color-mix(in srgb, var(--color-error) 60%, transparent);
-            }
-
-            .llm-warning-badge {
-                display: flex;
-                align-items: center;
-                gap: 4px;
-
-                app-svg-icon {
-                    flex-shrink: 0;
-                }
-
-                span {
-                    min-width: 0;
-                    overflow: hidden;
-                    text-overflow: ellipsis;
-                }
             }
         }
 
@@ -266,8 +265,6 @@
                 overflow: hidden;
                 text-overflow: ellipsis;
                 white-space: nowrap;
-                // Centres the text in the 28px tab (its 2px top border taken off).
-                line-height: 26px;
                 padding: 0 13px;
                 background-color: var(--color-nodes-background);
                 border: 2px solid var(--color-divider-regular);
@@ -350,6 +347,15 @@
         // As deep as the rule that hides the number, so :hover wins.
         .interactive-node-body .header .title-column.has-node-number {
             @include mixins.node-title-with-number-shown;
+        }
+
+        .interactive-node-body .header .title-column.has-node-number.has-key-value-caption {
+            transform: none;
+        }
+
+        .interactive-node-body .header .title-column.has-node-number .node-meta-line .node-number-line {
+            max-width: 4rem;
+            margin-right: 6px;
         }
 
         .interactive-node-body .header .node-badge--until-hover {
@@ -476,7 +482,8 @@
     }
 }
 
-:host(.type-table) {
+:host(.type-table),
+:host(.type-human-approval) {
     height: auto !important;
     min-height: fit-content;
 }

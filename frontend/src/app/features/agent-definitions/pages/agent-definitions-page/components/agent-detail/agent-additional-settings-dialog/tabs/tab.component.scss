@@ -47,7 +47,7 @@
 
 .voice-note {
     margin: 0.5rem 0 0;
-    color: var(--color-ks-transparent-text-60);
+    color: var(--color-text-secondary);
 
     &--error {
         color: var(--color-error);
@@ -79,7 +79,7 @@
     font-size: 0.875rem;
 
     &--error {
-        color: var(--color-ks-status-failed);
+        color: var(--color-red);
     }
 
     &__spinner {
@@ -163,7 +163,7 @@
 
     .suggest-status {
         &.error {
-            color: var(--color-ks-status-failed);
+            color: var(--color-red);
         }
     }
 }

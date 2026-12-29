@@ -1,5 +1,5 @@
 import uuid
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from contextlib import ExitStack, contextmanager
 from dataclasses import asdict
 
@@ -24,6 +24,24 @@ from drf_spectacular.utils import (
     extend_schema_view,
     inline_serializer,
 )
+from import_export.enums import EntityType
+from import_export.models import TransferJob
+from import_export.registry import entity_registry
+from import_export.serializers import (
+    ExportJobCreatedSerializer,
+    KnowledgeExportJobCreateSerializer,
+)
+from import_export.services.import_export_service import (
+    ViewSetImportExportService,
+    opened_sync_import,
+)
+from import_export.services.import_service import ImportSettings
+from import_export.transfer_jobs.export_definitions import export_definition
+from import_export.views.mixins import (
+    EXPORT_JOB_THROTTLE_CLASSES,
+    ExportJobActionMixin,
+    InspectActionMixin,
+)
 from rbac.access.action_map import CONTENT_FOLLOWS_ROOT_ACTION_MAP, DEFAULT_ACTION_MAP
 from rbac.access.asserts import assert_org_permission
 from rbac.access.entity_permissions.kinds import _MASK_ANNOTATION
@@ -35,7 +53,7 @@ from rbac.access.gates import (
     HasOrgPermission,
     IsPerson,
 )
-from rbac.access.resolver import PermissionResolver
+from rbac.access.resolver import PermissionResolver, resolve_request_permissions
 from rbac.authorship import (
     LAST_EDIT_TRACKER_CONTEXT_KEY,
     LastEditDestroyViewSetMixin,
@@ -92,9 +110,6 @@ from tables.graph_versioning.serializers import (
     RestoreVersionInputSerializer,
 )
 from tables.graph_versioning.services import GraphVersioningService
-from tables.import_export.enums import EntityType
-from tables.import_export.registry import entity_registry
-from tables.import_export.services.import_service import ImportSettings
 from tables.import_export.services.partial_import_service import PartialImportService
 from tables.models import (
     AgentNode,
@@ -105,6 +120,7 @@ from tables.models import (
     Graph,
     GraphSessionMessage,
     GraphVersion,
+    HumanApprovalNode,
     KeyValueNode,
     KeyValueTable,
     KeyValueTableEntry,
@@ -115,7 +131,6 @@ from tables.models import (
     StartNode,
     SubGraphNode,
     TaskNode,
-    TransferJob,
 )
 from tables.models.audit_filter_preset_models import (
     AUDIT_PRESET_DOMAIN_RESOURCE_TYPES,
@@ -140,9 +155,11 @@ from tables.models.graph_models import (
 )
 from tables.models.label_models import MAX_LABEL_DEPTH, Label
 from tables.models.python_models import linked_secrets_prefetch
+from tables.models.user import User
 from tables.models.webhook_models import (
     WebhookTrigger,
 )
+from tables.serializers.approval_serializers import StopWaitingSessionsSerializer
 from tables.serializers.base_serializers import WebhookTriggerNestedSerializer
 from tables.serializers.cdt_explain_serializers import (
     CdtExplainRequestSerializer,
@@ -206,10 +223,10 @@ from tables.serializers.serializers import (
 )
 from tables.serializers.transfer_job_serializers import (
     ClassificationDecisionTableExportJobCreateSerializer,
-    ExportJobCreatedSerializer,
-    KnowledgeExportJobCreateSerializer,
 )
 from tables.serializers.utils.mixins import assert_node_ref_in_graph
+from tables.services.approvals.approver_change_access import approver_change_access
+from tables.services.approvals.approver_directory import OrgApproverDirectory
 from tables.services.cdt_explain.service import CdtExplainService
 from tables.services.classification_decision_table_node_service import (
     ClassificationDecisionTableNodeService,
@@ -224,10 +241,6 @@ from tables.services.delete_services import (
 )
 from tables.services.graph_bulk_save_service import GraphBulkSaveService
 from tables.services.graph_bulk_save_service.registry import TRIGGER_NODE_LIST_KEYS
-from tables.services.import_export_service import (
-    ViewSetImportExportService,
-    opened_sync_import,
-)
 from tables.services.key_value_table_service import KeyValueTableService
 from tables.services.machine_file_access.flow_file_access_preview import FlowFileAccessPreview
 from tables.services.machine_file_access.flow_file_access_summary import FlowFileAccessSummary
@@ -245,7 +258,6 @@ from tables.services.secrets.secret_use_checks import (
 )
 from tables.services.session_manager_service import SessionManagerService
 from tables.services.telegram_trigger_service import TelegramTriggerService
-from tables.services.transfer_jobs.export_definitions import export_definition
 from tables.services.trigger_nodes import TriggerNodeInspector, trigger_node_access
 from tables.services.webhook_trigger_service import WebhookTriggerService
 from tables.swagger_schemas.audit_filter_preset_schemas import (
@@ -293,12 +305,9 @@ from tables.swagger_schemas.webhook_schemas import (
 from tables.utils.helpers import natural_sort_key
 from tables.validators.knowledge_node_validator import KnowledgeNodeValidator
 from tables.views.mixins import (
-    EXPORT_JOB_THROTTLE_CLASSES,
     BulkDeleteActionMixin,
     CopyActionMixin,
-    ExportJobActionMixin,
     FlowNodeSaveLockViewSetMixin,
-    InspectActionMixin,
     TriggerNodeUsePermissionMixin,
 )
 from tables.views.recycle_bin_mixins import (
@@ -386,6 +395,13 @@ class PythonCodeResultReadViewSet(
         return super().get_queryset().filter(created_by=author)
 
 
+def _read_stop_waiting_sessions(data) -> bool:
+    """Whether the request agrees to stop the flow's sessions waiting for approval."""
+    serializer = StopWaitingSessionsSerializer(data=data)
+    serializer.is_valid(raise_exception=True)
+    return serializer.validated_data["stop_waiting_sessions"]
+
+
 @extend_schema_view(
     bulk_delete=extend_schema(**GRAPH_BULK_DELETE_POST),
     copy=extend_schema(**GRAPH_COPY_POST),
@@ -425,7 +441,7 @@ class GraphViewSet(
     copy_service_class = GraphCopyService
     copy_serializer_class = GraphLightSerializer
     delete_service_class = GraphDeleteService
-    export_job_definition = export_definition(TransferJob.MainEntity.FLOW)
+    export_job_main_entity = TransferJob.MainEntity.FLOW
     export_job_request_serializer_class = KnowledgeExportJobCreateSerializer
 
     # The rows before the organization and the caller's permissions narrow them.
@@ -441,6 +457,7 @@ class GraphViewSet(
         if self.action in ("storage_access_summary", "storage_access_preview"):
             # Both read the nodes themselves; the detail prefetches would go unused.
             return super().get_queryset()
+        org_id = self.get_active_org_id()
         return (
             super()
             .get_queryset()
@@ -534,6 +551,19 @@ class GraphViewSet(
                     ).order_by("pk"),
                 ),
                 Prefetch(
+                    "human_approval_node_list",
+                    # Annotated with org membership, so `approvers` and
+                    # `has_active_approvers` need no query per node.
+                    queryset=HumanApprovalNode.objects.prefetch_related(
+                        Prefetch(
+                            "approver_users",
+                            queryset=OrgApproverDirectory(org_id).with_membership(
+                                User.objects.all()
+                            ),
+                        )
+                    ),
+                ),
+                Prefetch(
                     "knowledge_node_list",
                     queryset=KnowledgeNode.objects.select_related(
                         "source_collection",
@@ -562,6 +592,7 @@ class GraphViewSet(
         # Copied trigger nodes are live at once (they share the source's webhook trigger).
         if TriggerNodeInspector.has_any_in_graph(instance):
             trigger_node_access.assert_user_may_recreate(request.user, instance.org_id)
+        approver_change_access.assert_user_may_copy(request.user, instance)
         # What the copy references, its code's secrets among them, is checked by
         # `GraphCopyService.copy` before it writes anything.
 
@@ -680,7 +711,13 @@ class GraphViewSet(
     @extend_schema(**_SAVE_FLOW_SWAGGER)
     @action(detail=True, methods=["post"], url_path="save")
     def save_flow(self, request, pk=None):
-        input_serializer = GraphBulkSaveInputSerializer(data=request.data)
+        if not isinstance(request.data, Mapping):
+            raise DRFValidationError("The flow save body must be a JSON object.")
+        payload = dict(request.data)
+        stop_waiting_sessions = _read_stop_waiting_sessions(
+            {"stop_waiting_sessions": payload.pop("stop_waiting_sessions", False)}
+        )
+        input_serializer = GraphBulkSaveInputSerializer(data=payload)
         input_serializer.is_valid(raise_exception=True)
 
         graph = self.get_object()
@@ -689,9 +726,17 @@ class GraphViewSet(
         # flow stays a 404.
         if any(input_serializer.validated_data[key] for key in TRIGGER_NODE_LIST_KEYS):
             trigger_node_access.assert_may_write(request.user, graph)
+        approver_change_access.assert_may_save(
+            request.user, graph, input_serializer.validated_data["human_approval_node_list"]
+        )
         # BulkSaveValidationError (400) and GraphSaveVersionConflictError (409) reach the
         # exception handler, which names each problem by its node list, position and field.
-        GraphBulkSaveService().save(graph, input_serializer.validated_data, request=request)
+        GraphBulkSaveService().save(
+            graph,
+            input_serializer.validated_data,
+            request=request,
+            stop_waiting_sessions=stop_waiting_sessions,
+        )
 
         refreshed = self.get_queryset().get(pk=pk)
 
@@ -778,6 +823,15 @@ class GraphViewSet(
         self.check_object_permissions(request, graph)
         self.perform_destroy(graph)
         return Response(status=status.HTTP_204_NO_CONTENT)
+
+    def get_delete_service(self) -> GraphDeleteService:
+        # A query parameter on every delete path (DELETE, delete-by-uuid, bulk-delete).
+        return GraphDeleteService(
+            org_id=self.get_active_org_id(),
+            effective=self.get_effective_permissions(),
+            user=self.request.user,
+            stop_waiting_sessions=_read_stop_waiting_sessions(self.request.query_params),
+        )
 
 
 class GraphLightViewSet(
@@ -1030,6 +1084,7 @@ class GraphVersionViewSet(
         input_serializer = RestoreVersionInputSerializer(data=request.data)
         input_serializer.is_valid(raise_exception=True)
         expected_save_version = input_serializer.validated_data["save_version"]
+        stop_waiting_sessions = _read_stop_waiting_sessions(request.data)
 
         version = self.get_object()
         # The trigger nodes land in this very flow, so Run on it decides.
@@ -1037,6 +1092,9 @@ class GraphVersionViewSet(
             trigger_node_access._assert_may_recreate_into(
                 EntityPermissionResolver.for_request(request), version.graph
             )
+        approver_change_access.assert_user_may_restore_snapshot(
+            request.user, version.graph, version.snapshot or {}
+        )
         backup = request.query_params.get("backup", "").lower() == "true"
         # The restore writes the version's flow name back onto this same instance.
         previous_flow_name = version.graph.name
@@ -1045,6 +1103,7 @@ class GraphVersionViewSet(
             expected_save_version=expected_save_version,
             backup=backup,
             user=request.user,
+            stop_waiting_sessions=stop_waiting_sessions,
         )
 
         graph_id = result["graph_id"]
@@ -1079,6 +1138,9 @@ class GraphVersionViewSet(
         version = self.get_object()
         if self._snapshot_holds_trigger_nodes(version):
             trigger_node_access.assert_user_may_recreate(request.user, version.graph.org_id)
+        approver_change_access.assert_user_may_create_from_snapshot(
+            request.user, version.snapshot or {}, version.graph.org_id
+        )
         result = GraphVersioningService().create_graph_from_version(version, user=request.user)
         record_user_action(
             action=UserAction.CREATED,
@@ -1096,7 +1158,13 @@ class GraphVersionViewSet(
     @action(detail=True, methods=["get"], url_path="preview")
     def preview(self, request, *args, **kwargs):
         version = self.get_object()
-        result = GraphVersioningService().preview_version(version, user=request.user)
+        result = GraphVersioningService().preview_version(
+            version,
+            user=request.user,
+            show_approver_emails=resolve_request_permissions(request).can(
+                ResourceType.MEMBERSHIPS, Permission.READ
+            ),
+        )
         return Response(
             GraphVersionPreviewResponseSerializer(result, context={"request": request}).data,
             status=status.HTTP_200_OK,
@@ -1606,9 +1674,7 @@ class ClassificationDecisionTableNodeModelViewSet(
     serializer_class = ClassificationDecisionTableNodeSerializer
     filter_backends = [_FlowContentFilterBackend]
     filterset_fields = ["graph"]
-    export_job_definition = export_definition(
-        TransferJob.MainEntity.CLASSIFICATION_DECISION_TABLE_NODE
-    )
+    export_job_main_entity = TransferJob.MainEntity.CLASSIFICATION_DECISION_TABLE_NODE
     export_job_request_serializer_class = ClassificationDecisionTableExportJobCreateSerializer
 
     def __init__(self, *args, **kwargs):
@@ -2177,7 +2243,7 @@ class AuditFilterPresetViewSet(OrgScopedViewSetMixin, ExportJobActionMixin, view
     }
     queryset = AuditFilterPreset.objects.select_related("created_by")
     serializer_class = AuditFilterPresetSerializer
-    export_job_definition = export_definition(TransferJob.MainEntity.AUDIT_FILTER_PRESET)
+    export_job_main_entity = TransferJob.MainEntity.AUDIT_FILTER_PRESET
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)

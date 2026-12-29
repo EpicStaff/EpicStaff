@@ -97,6 +97,17 @@ async def test_finished_status_ends_the_stream_with_done(fake_async_redis, statu
 
 
 @pytest.mark.asyncio
+async def test_waiting_for_approval_sends_the_status_then_done_and_ends_the_stream(
+    fake_async_redis,
+):
+    # A wait can last days: the session view polls instead of holding the stream open.
+    events = await _live_events([(0, _status_message(Session.SessionStatus.WAIT_FOR_USER))])
+
+    assert [event["event"] for event in events] == ["status", "done"]
+    assert events[0]["data"]["status"] == "wait_for_user"
+
+
+@pytest.mark.asyncio
 async def test_message_arriving_after_the_finished_status_is_still_sent(fake_async_redis):
     events = await _live_events(
         [

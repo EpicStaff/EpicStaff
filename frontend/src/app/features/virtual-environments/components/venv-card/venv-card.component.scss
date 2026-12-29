@@ -84,7 +84,7 @@
         border: none;
         border-radius: var(--radius-sm);
         background: transparent;
-        color: var(--color-ks-transparent-text-60);
+        color: var(--color-text-secondary);
         cursor: pointer;
 
         &:is(:hover, :focus-visible) {
@@ -117,14 +117,14 @@
         padding: 0 8px;
         border-radius: 4px;
         background-color: var(--transparent-white-8);
-        color: var(--color-ks-transparent-text-80);
+        color: var(--color-text-primary);
         white-space: nowrap;
 
         // Hidden until appOverflowItems measures, so "+0" never flashes.
         &--overflow {
             display: none;
             cursor: default;
-            color: var(--color-ks-transparent-text-60);
+            color: var(--color-text-secondary);
         }
     }
 
@@ -133,7 +133,7 @@
         overflow: hidden;
         text-overflow: ellipsis;
         white-space: nowrap;
-        color: var(--color-ks-transparent-text-60);
+        color: var(--color-text-secondary);
     }
 
     &__meta {
@@ -141,7 +141,7 @@
         overflow: hidden;
         text-overflow: ellipsis;
         white-space: nowrap;
-        color: var(--color-ks-transparent-text-60);
+        color: var(--color-text-secondary);
     }
 
     &__meta-date {
@@ -168,7 +168,7 @@
 
     &__tooltip-hint {
         grid-column: 1 / -1;
-        color: var(--color-ks-transparent-text-60);
+        color: var(--color-text-secondary);
     }
 
     &__tooltip-name {

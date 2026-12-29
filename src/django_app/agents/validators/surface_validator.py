@@ -3,7 +3,7 @@ from __future__ import annotations
 import re
 from collections import Counter
 
-from tables.models.knowledge_models.collection_models import BaseRagType
+from knowledge.models.collection_models import BaseRagType
 from utils.secret_marker import SECRET_MARKER_PATTERN
 
 from agents.exceptions import SurfaceValidationError

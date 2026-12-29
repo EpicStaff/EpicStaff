@@ -15,36 +15,11 @@
         height: 40px;
         display: flex;
         justify-content: space-between;
-        margin: 1rem 2.5rem 1rem 1.875rem;
+        margin: 1rem var(--space-4xl);
         align-items: center;
         gap: 0.75rem;
         font-size: 1.125rem;
         color: var(--color-text-primary);
-    }
-
-    &__status {
-        display: flex;
-        align-items: center;
-        gap: 0.25rem;
-        height: 28px;
-        border-radius: 6px;
-        padding: 0.25rem 0.5rem;
-        font-size: 0.75rem;
-
-        &--synchronized {
-            color: var(--accent-color);
-            background: var(--purple-alpha-6);
-        }
-
-        &--outdated {
-            color: var(--color-status-warning);
-            background: var(--yellow-alpha-6);
-        }
-
-        &--failed {
-            color: var(--color-status-failed);
-            background: var(--red-600-alpha-6);
-        }
     }
 
     &__action-btn {

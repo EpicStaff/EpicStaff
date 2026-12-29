@@ -4,16 +4,23 @@ import { HttpTestingController, provideHttpClientTesting } from '@angular/common
 import { signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { GetRoleResponse } from '@shared/models';
-import { EMPTY, of } from 'rxjs';
+import { of } from 'rxjs';
 import type { Mock } from 'vitest';
 
 import { PermissionsService } from '../../../../services/auth/permissions.service';
 import { ConfigService } from '../../../../services/config';
 import { ToastService } from '../../../../services/notifications';
+import {
+    clickBackdrop,
+    closeResults,
+    createFakeDialogRef,
+    FakeDialogRef,
+    pressEscape,
+} from '../../../../shared/components/dialog-shell/testing/fake-dialog-ref';
 import { OrganizationsStorageService } from '../../services/admin/organizations-storage.service';
 import { CopyRoleDialogComponent } from './copy-role-dialog.component';
 
-// jsdom has no ResizeObserver; app-button's overflow directive only needs it to exist.
+// jsdom has no ResizeObserver; the overflow tooltips of the shell and its buttons only need it to exist.
 class ResizeObserverStub {
     observe(): void {}
     unobserve(): void {}
@@ -40,7 +47,7 @@ describe('CopyRoleDialogComponent', () => {
     let fixture: ComponentFixture<CopyRoleDialogComponent>;
     let element: HTMLElement;
     let http: HttpTestingController;
-    let dialogRef: { close: Mock; keydownEvents: typeof EMPTY };
+    let dialogRef: FakeDialogRef;
     let toast: { success: Mock; error: Mock };
 
     /** The only organization the admin may create roles in is preselected as the target. */
@@ -76,7 +83,7 @@ describe('CopyRoleDialogComponent', () => {
 
     beforeEach(() => {
         vi.stubGlobal('ResizeObserver', ResizeObserverStub);
-        dialogRef = { close: vi.fn(), keydownEvents: EMPTY };
+        dialogRef = createFakeDialogRef();
         toast = { success: vi.fn(), error: vi.fn() };
     });
 
@@ -130,4 +137,28 @@ describe('CopyRoleDialogComponent', () => {
             expect(dialogRef.close).toHaveBeenCalledWith(copy);
         }
     );
+
+    it('ignores a backdrop click, so a stray click keeps the typed name, and closes with nothing on Escape', () => {
+        render([ORG_A]);
+
+        clickBackdrop(dialogRef);
+        // Otherwise the CDK would close it on the backdrop by itself.
+        expect(dialogRef.disableClose).toBe(true);
+        expect(dialogRef.close).not.toHaveBeenCalled();
+
+        pressEscape(dialogRef);
+
+        expect(closeResults(dialogRef.close)).toEqual([undefined]);
+    });
+
+    it('does not close on Escape while the role is being duplicated', () => {
+        render([ORG_A]);
+        clickDuplicate();
+
+        pressEscape(dialogRef);
+
+        expect(dialogRef.close).not.toHaveBeenCalled();
+        // The duplication is still under way: its request has no answer yet.
+        http.expectOne('http://api/admin/roles/7/duplicate/');
+    });
 });

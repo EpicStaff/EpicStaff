@@ -111,6 +111,33 @@ class ErrorMessageData:
 
 
 @dataclass
+class ApprovalRequestedMessageData:
+    """A Human approval node paused the session; `message` is what the approvers see.
+
+    The deadline is not part of it: it lives on the approval request in Django.
+    """
+
+    message: str
+    message_type: str = "approval_requested"
+
+
+@dataclass
+class ApprovalDecidedMessageData:
+    """A paused session continued after the decision on its approval request.
+
+    `other_option_selected` follows `Decision`: True when `answer` holds the approver's own
+    text, None on a request without the "Other" option.
+    """
+
+    decision: str
+    answer: bool | str | list[str] | None
+    decided_by_display: str
+    comment: str | None
+    other_option_selected: bool | None = None
+    message_type: str = "approval_decided"
+
+
+@dataclass
 class PythonMessageData:
     python_code_execution_data: dict
     message_type: str = "python"

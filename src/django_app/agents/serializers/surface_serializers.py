@@ -2,18 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 
-from rbac.access.entity_permissions.registry import _FILE_KIND_CODE
-from rbac.authorship import AuthorStampingSerializerMixin, LastEditFieldsSerializerMixin
-from rbac.models.enums import Permission
-from rbac.scoping.entity_permission_fields import (
-    EntityPermissionRelatedField,
-    _OwnerFollowingRelatedField,
-    _saved_row_and_path_to,
-)
-from rbac.scoping.fields import OrgScopedPrimaryKeyRelatedField
-from rest_framework import serializers
-from rest_framework.fields import empty
-from tables.constants.knowledge_constants import (
+from knowledge.constants import (
     COMMUNITY_LEVEL_MAX,
     COMMUNITY_LEVEL_MIN,
     CONVERSATION_HISTORY_MAX_TURNS_MAX,
@@ -51,6 +40,17 @@ from tables.constants.knowledge_constants import (
     TOP_P_MAX,
     TOP_P_MIN,
 )
+from rbac.access.entity_permissions.registry import _FILE_KIND_CODE
+from rbac.authorship import AuthorStampingSerializerMixin, LastEditFieldsSerializerMixin
+from rbac.models.enums import Permission
+from rbac.scoping.entity_permission_fields import (
+    EntityPermissionRelatedField,
+    _OwnerFollowingRelatedField,
+    _saved_row_and_path_to,
+)
+from rbac.scoping.fields import OrgScopedPrimaryKeyRelatedField
+from rest_framework import serializers
+from rest_framework.fields import empty
 from tables.models.label_models import Label
 from tables.serializers.utils.reference_names import (
     ReferenceNamesSerializerMixin,

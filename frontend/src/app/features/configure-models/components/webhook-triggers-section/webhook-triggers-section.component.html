@@ -91,17 +91,12 @@
                                     }
                                 </div>
 
-                                <span
+                                <app-status-badge
                                     class="type-chip"
-                                    [class.type-chip--telegram]="trigger.type === 'telegram'"
-                                >
-                                    <i
-                                        class="ti"
-                                        [class]="'ti ' + trigger.typeIcon"
-                                        aria-hidden="true"
-                                    ></i>
-                                    {{ trigger.typeLabel }}
-                                </span>
+                                    [label]="trigger.typeDisplay.label"
+                                    [tone]="trigger.typeDisplay.tone"
+                                    [icon]="trigger.typeDisplay.icon"
+                                />
 
                                 <div class="trigger-row__url-cell">
                                     @if (trigger.live_url; as liveUrl) {

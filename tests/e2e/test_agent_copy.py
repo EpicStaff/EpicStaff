@@ -2,12 +2,13 @@
 
 Contract (src/django_app/agents/services/agent_definition_copy_service.py, `POST
 /api/agent-definitions/<id>/copy/` -> 201 with the new agent):
-- settings (description, instructions, limits) are copied; the LLM config, the agent group and
-  every tool are re-linked (the same rows, never cloned, so no code or secret is duplicated);
+- settings (description, instructions, limits) are copied; the LLM config, the agent's labels
+  and every tool are re-linked (the same rows, never cloned, so no code or secret is duplicated);
 - a shared surface the agent defaults to is re-linked, with its place;
 - every surface the agent owns is cloned for the copy (its content too: a python tool connection is
-  a new row, with the same name, description and settings, pointing at the same tool) and the
-  copy's default-surface row points at the clone, with the same place;
+  a new row, with the same name, description and settings, pointing at the same tool; it has no
+  labels, as only shared surfaces carry them) and the copy's default-surface row points at the
+  clone, with the same place;
 - names: the copy is `<name> #N` with the lowest free N from 2 (the source keeps the plain name,
   so the first copy is `#2`, the next `#3`; copying a copy continues the same numbering), each
   cloned surface is numbered the same way, and an explicit `name` in the body (trimmed) is used
@@ -49,8 +50,8 @@ def tool(tools_client: ApiClient) -> dict:
 
 
 @pytest.fixture(scope="module")
-def group(tools_client: ApiClient) -> dict:
-    body = {"name": f"e2e-copy-group-{unique_suffix()}"}
+def label(tools_client: ApiClient) -> dict:
+    body = {"name": f"e2e-copy-label-{unique_suffix()}"}
     return tools_client.post("/api/agent-labels/", json=body, expect=201).json()
 
 
@@ -63,8 +64,8 @@ def shared_surface(tools_client: ApiClient, tool: dict) -> dict:
 
 
 @pytest.fixture(scope="module")
-def source_agent(tools_client: ApiClient, e2e_llm_config: dict, group: dict, shared_surface: dict, tool: dict) -> dict:
-    """An agent in a group, on the mock LLM config, with a shared default surface and an owned one."""
+def source_agent(tools_client: ApiClient, e2e_llm_config: dict, label: dict, shared_surface: dict, tool: dict) -> dict:
+    """An agent with a label, on the mock LLM config, with a shared default surface and an owned one."""
     agent = tools_client.post(
         AGENTS,
         json={
@@ -73,7 +74,7 @@ def source_agent(tools_client: ApiClient, e2e_llm_config: dict, group: dict, sha
             "instruction_list": AGENT_INSTRUCTION_LIST,
             "llm_config": e2e_llm_config["id"],
             "max_execution_time": 120,
-            "group": group["id"],
+            "labels": [label["id"]],
         },
         expect=201,
     ).json()
@@ -153,15 +154,15 @@ def test_a_malformed_name_is_refused(tools_client: ApiClient, source_agent: dict
 # Re-linked and cloned
 
 
-def test_settings_are_copied_and_the_config_and_group_are_relinked(
-    source_agent: dict, first_copy: dict, e2e_llm_config: dict, group: dict
+def test_settings_are_copied_and_the_config_and_labels_are_relinked(
+    source_agent: dict, first_copy: dict, e2e_llm_config: dict, label: dict
 ) -> None:
     assert first_copy["id"] != source_agent["id"]
     assert first_copy["description"] == AGENT_DESCRIPTION
     assert first_copy["instruction_list"] == AGENT_INSTRUCTION_LIST
     assert first_copy["max_execution_time"] == 120
     assert first_copy["llm_config"] == e2e_llm_config["id"]
-    assert first_copy["group"] == group["id"]
+    assert first_copy["labels"] == [label["id"]]
 
 
 def test_shared_surface_is_relinked_and_the_owned_one_is_cloned(
@@ -178,7 +179,7 @@ def test_shared_surface_is_relinked_and_the_owned_one_is_cloned(
     assert clone["owner_agent"] == first_copy["id"]
     assert clone["name"] == f"{owned_surface['name']} #2"
     assert clone["instructions"] == OWNED_INSTRUCTIONS
-    assert clone["group"] is None
+    assert clone["labels"] == []
     assert tools_client.get(f"/api/surfaces/{shared_surface['id']}/").json()["owner_agent"] is None
 
 

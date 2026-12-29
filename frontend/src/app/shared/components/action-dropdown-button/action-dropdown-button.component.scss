@@ -21,8 +21,8 @@
         color: var(--white);
         border: none;
         padding: 6px 14px;
-        font-size: 0.95em;
-        font-weight: 500;
+        font-size: var(--text-body-medium-size);
+        font-weight: var(--text-body-medium-weight);
         cursor: pointer;
         white-space: nowrap;
         transition: background 0.18s;
@@ -84,8 +84,6 @@
         padding: 0 12px 0 8px;
         font-size: var(--text-body-small-large-size);
         font-weight: var(--text-body-small-large-weight);
-        // body-small-large with the design's 100% line-height: the label is centred in a fixed 28px row.
-        line-height: 1;
         color: var(--color-text-primary);
     }
 

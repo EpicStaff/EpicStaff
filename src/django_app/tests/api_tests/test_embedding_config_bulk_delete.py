@@ -8,12 +8,9 @@ empty.
 import pytest
 
 from ai_models.models import EmbeddingConfig
-from tables.models.knowledge_models.collection_models import (
-    BaseRagType,
-    SourceCollection,
-)
-from tables.models.knowledge_models.graphrag_models import GraphRag
-from tables.models.knowledge_models.naive_rag_models import NaiveRag
+from knowledge.models.collection_models import BaseRagType, SourceCollection
+from knowledge.models.graphrag_models import GraphRag
+from knowledge.models.naive_rag_models import NaiveRag
 from rbac.models import (
     Organization,
 )

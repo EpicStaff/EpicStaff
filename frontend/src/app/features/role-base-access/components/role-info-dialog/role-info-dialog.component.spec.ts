@@ -1,4 +1,4 @@
-import { Dialog, DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
+import { Dialog, DIALOG_DATA } from '@angular/cdk/dialog';
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { signal } from '@angular/core';
@@ -16,6 +16,7 @@ import type { Mock } from 'vitest';
 import { ActiveOrgService } from '../../../../services/auth/active-org.service';
 import { PermissionsService } from '../../../../services/auth/permissions.service';
 import { ConfigService } from '../../../../services/config';
+import { provideFakeDialogRef } from '../../../../shared/components/dialog-shell/testing/fake-dialog-ref';
 import { RoleInfoDialogComponent } from './role-info-dialog.component';
 
 class ResizeObserverStub {
@@ -112,7 +113,7 @@ describe('RoleInfoDialogComponent with extension rows', () => {
                 { provide: ConfigService, useValue: { apiUrl: 'http://api/' } },
                 // No active organization: a built-in role then shows no items.
                 { provide: ActiveOrgService, useValue: { activeOrgId: signal(null) } },
-                { provide: DialogRef, useValue: { close: vi.fn() } },
+                provideFakeDialogRef(),
                 { provide: DIALOG_DATA, useValue: MEMBER },
                 { provide: Dialog, useValue: { open: vi.fn() } },
                 {

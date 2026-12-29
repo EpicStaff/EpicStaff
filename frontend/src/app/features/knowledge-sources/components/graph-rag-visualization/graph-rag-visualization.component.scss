@@ -21,8 +21,7 @@
         flex-shrink: 0;
         font-size: var(--text-body-size);
         font-weight: var(--text-body-weight);
-        line-height: var(--text-body-line-height);
-        color: var(--color-ks-transparent-text-60);
+        color: var(--color-text-secondary);
     }
 
     &__radio {
@@ -105,17 +104,16 @@
         border: 1px solid var(--color-divider-subtle);
         border-radius: var(--radius-sm);
         background-color: var(--color-nodes-background);
-        color: var(--color-ks-transparent-text-80);
+        color: var(--color-text-primary);
         font-family: inherit;
         font-size: var(--text-body-size);
         font-weight: var(--text-body-weight);
-        line-height: var(--text-body-line-height);
         cursor: pointer;
         white-space: nowrap;
         z-index: 10;
 
         &:hover:not(:disabled) {
-            background-color: var(--color-ks-hover-row);
+            background-color: var(--color-hover-row);
         }
 
         &:disabled {
@@ -135,8 +133,7 @@
         padding: 8px 8px 8px 40px;
         font-size: var(--text-body-size);
         font-weight: var(--text-body-weight);
-        line-height: var(--text-body-line-height);
-        color: var(--color-ks-transparent-text-60);
+        color: var(--color-text-secondary);
         border-bottom: 1px solid var(--color-divider-subtle);
         overflow: hidden;
         text-overflow: ellipsis;
@@ -192,7 +189,7 @@
     }
 
     &__filter-label {
-        color: var(--color-ks-transparent-text-80);
+        color: var(--color-text-primary);
         white-space: nowrap;
         overflow: hidden;
         text-overflow: ellipsis;
@@ -245,7 +242,6 @@
         color: var(--accent-color);
         font-size: var(--text-body-size);
         font-weight: 600;
-        line-height: var(--text-body-line-height);
         white-space: nowrap;
         pointer-events: none;
         // Below the overlaid sidebars (z-index: 10) so a tooltip whose node projects under a
@@ -319,7 +315,6 @@
         gap: 16px;
         font-size: var(--text-body-size);
         font-weight: var(--text-body-weight);
-        line-height: var(--text-body-line-height);
     }
 
     &__detail-row {
@@ -355,11 +350,10 @@
         align-items: center;
         gap: 6px;
         cursor: pointer;
-        color: var(--color-ks-transparent-text-60);
+        color: var(--color-text-secondary);
         font-family: inherit;
         font-size: var(--text-body-size);
         font-weight: var(--text-body-weight);
-        line-height: var(--text-body-line-height);
         text-align: left;
 
         &:hover {
@@ -399,7 +393,6 @@
         cursor: pointer;
         font-size: var(--text-body-size);
         font-weight: var(--text-body-weight);
-        line-height: var(--text-body-line-height);
         padding: 2px 0;
 
         &:hover {
@@ -408,7 +401,7 @@
     }
 
     &__detail-label {
-        color: var(--color-ks-transparent-text-60);
+        color: var(--color-text-secondary);
     }
 
     &__detail-value {
@@ -431,10 +424,10 @@
 }
 
 .visualization__state-message {
-    color: var(--color-ks-transparent-text-60);
+    color: var(--color-text-secondary);
     text-align: center;
 
     &--error {
-        color: var(--color-ks-status-failed);
+        color: var(--color-red);
     }
 }

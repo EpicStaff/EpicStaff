@@ -4,7 +4,7 @@ import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop';
 import { FormControl, ReactiveFormsModule } from '@angular/forms';
 import { ButtonComponent, DialogShellComponent } from '@shared/components';
 import { formatInZone } from '@shared/utils';
-import { filter, finalize } from 'rxjs';
+import { finalize } from 'rxjs';
 
 import { UserPreferencesService } from '../../../../services/auth/user-preferences.service';
 import { PluginBackup, PluginRestore } from '../../models/plugin-admin.model';
@@ -63,12 +63,6 @@ export class PluginRestoreDialogComponent {
         this.question =
             `Replace ${this.data.databaseName} with this backup from ${takenAt}? Changes since then are lost. ` +
             'A backup of the current database is taken first, so you can undo this.';
-        this.dialogRef.keydownEvents
-            .pipe(
-                filter((event) => event.key === 'Escape'),
-                takeUntilDestroyed()
-            )
-            .subscribe(() => this.close());
     }
 
     protected close(): void {

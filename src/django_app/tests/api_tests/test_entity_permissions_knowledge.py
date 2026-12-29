@@ -18,8 +18,9 @@ from django.core.files.uploadedfile import SimpleUploadedFile
 
 from rbac.models import OrganizationUser
 from rbac.models.enums import Permission, ResourceType
-from tables.models import DocumentMetadata, SourceCollection, StorageFile
-from tables.services.knowledge_services.document_content_storage import DocumentContentStorage
+from knowledge.models import DocumentMetadata, SourceCollection
+from tables.models import StorageFile
+from knowledge.services.document_content_storage import DocumentContentStorage
 from tables.services.storage_service.manager import StorageManager
 from tests.entity_permission_fixtures import (
     client_of,
@@ -47,7 +48,7 @@ MISSING = SimpleNamespace(
     collection=MISSING_ID, document=MISSING_ID, naive_rag=MISSING_ID, config=MISSING_ID,
     graph_rag=MISSING_ID,
 )  # fmt: skip
-_VIEW_STORAGE_MANAGER = "tables.views.knowledge_views.document_management_views.get_storage_manager"
+_VIEW_STORAGE_MANAGER = "knowledge.views.document_management_views.get_storage_manager"
 
 
 def ids_of(stock):

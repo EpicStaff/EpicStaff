@@ -83,7 +83,6 @@ $radius: 4px;
     border-radius: var(--radius-sm);
     font-size: var(--text-body-small-large-size);
     font-weight: var(--text-body-small-large-weight);
-    line-height: 1.6;
     cursor: pointer;
     border: 1px solid var(--graphite-750);
     background: transparent;
@@ -174,7 +173,6 @@ $radius: 4px;
     gap: 6px;
     font-family: 'Menlo', 'Consolas', 'Courier New', monospace;
     font-size: 0.8125rem;
-    line-height: 1.5;
     color: var(--green-490);
     user-select: none;
 }
@@ -193,7 +191,6 @@ $radius: 4px;
     cursor: pointer;
     color: var(--green-490);
     font-size: 0.875rem;
-    line-height: 1;
     padding: 0 2px;
     opacity: 0.6;
     transition: opacity 0.1s;
@@ -216,7 +213,6 @@ $radius: 4px;
     caret-color: var(--purple-440);
     font-family: 'Menlo', 'Consolas', 'Courier New', monospace;
     font-size: 0.8125rem;
-    line-height: 1.5;
     box-sizing: border-box;
 
     &::placeholder {
@@ -247,7 +243,6 @@ $radius: 4px;
     padding: 4px 12px;
     font-family: 'Consolas', 'Courier New', monospace;
     font-size: 0.8125rem;
-    line-height: 1.4;
     color: var(--gray-212);
     cursor: pointer;
 

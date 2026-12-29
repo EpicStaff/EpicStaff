@@ -13,7 +13,7 @@
                 <span>Flows</span>
             </a>
             <span class="slash">/</span>
-            <span class="current">All sessions</span>
+            <h1 class="current">All sessions</h1>
         </div>
     </div>
     <div
@@ -158,7 +158,10 @@
                             />
                         }
                         <div class="preview-header-right">
-                            <span class="preview-session-id-badge">#{{ session.id }}</span>
+                            <app-status-badge
+                                tone="accent"
+                                [label]="'#' + session.id"
+                            />
                             <button
                                 type="button"
                                 class="preview-open-btn"

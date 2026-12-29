@@ -10,7 +10,7 @@ from agents.models.agent_models import SurfacePlace
 from agents.models.surface_models import Surface
 from tables.models import Graph
 from tables.models.graph_models import AgentNode, AgentNodeTask, TaskNode
-from tables.models.knowledge_models.collection_models import SourceCollection
+from knowledge.models.collection_models import SourceCollection
 from ai_models.models import LLMConfig
 from tables.models.python_models import PythonCode
 from rbac.models import Organization, OrganizationUser, Role

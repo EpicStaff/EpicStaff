@@ -3,7 +3,7 @@
     flex-direction: column;
     height: 100%;
     width: 100%;
-    padding: 2rem 0 0 2.5rem;
+    padding: 2rem 0 0 var(--space-4xl);
 
     &__title {
         display: flex;
@@ -42,7 +42,7 @@
         // The name button shows the preview, so the row shows its keyboard focus; drawn inside, as the list clips
         // the full-width rows.
         &:has(.list__file-name:focus-visible) {
-            background-color: var(--color-ks-line);
+            background-color: var(--color-line);
             outline: 2px solid var(--accent-color);
             outline-offset: -2px;
         }
@@ -105,7 +105,7 @@
     &__upload-spinner {
         width: 14px;
         height: 14px;
-        border: 2px solid var(--color-ks-status-processing);
+        border: 2px solid var(--color-orange);
         border-top-color: transparent;
         border-radius: 50%;
         animation: spin 0.8s linear infinite;

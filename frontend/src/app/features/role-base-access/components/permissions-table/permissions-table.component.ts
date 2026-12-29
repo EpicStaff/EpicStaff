@@ -1,4 +1,5 @@
 import { _IdGenerator } from '@angular/cdk/a11y';
+import { CdkScrollable } from '@angular/cdk/scrolling';
 import { NgTemplateOutlet } from '@angular/common';
 import {
     ChangeDetectionStrategy,
@@ -54,6 +55,7 @@ const CELL_STATES: Record<TopState, RoleAccessCellState> = { all: 'on', some: 's
         SearchComponent,
         CheckboxComponent,
         ButtonComponent,
+        CdkScrollable,
         MatTooltipModule,
         NgTemplateOutlet,
         HelpTooltipComponent,

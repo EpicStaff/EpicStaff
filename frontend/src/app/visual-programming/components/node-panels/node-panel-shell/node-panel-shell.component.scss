@@ -18,6 +18,10 @@
     transition: width 0.3s ease;
     z-index: 10;
 
+    &:focus {
+        outline: none;
+    }
+
     &.expanded {
         left: 1rem;
         right: 1rem;
@@ -27,7 +31,7 @@
 
     &.tour-read-only {
         .dialog-header,
-        > main {
+        > .panel-body {
             pointer-events: none;
         }
     }
@@ -72,7 +76,6 @@ header {
             margin-left: 0.5rem;
             font-size: var(--text-body-small-size);
             font-weight: var(--text-body-small-weight);
-            line-height: var(--text-body-small-line-height);
             color: var(--color-text-secondary);
             white-space: nowrap;
         }
@@ -207,7 +210,7 @@ header.dialog-header--compact {
         // An outlined 28x28 square around a 16px icon, matching the panels' outlined buttons.
         .details-btn {
             border: 1px solid var(--color-input-border);
-            color: var(--color-ks-transparent-text-60);
+            color: var(--color-text-secondary);
         }
     }
 }
@@ -225,7 +228,6 @@ header.dialog-header--compact {
     color: var(--color-text-primary);
     font-size: var(--text-body-small-size);
     font-weight: var(--text-body-small-weight);
-    line-height: var(--text-body-small-line-height);
 
     &--added {
         --diff-banner-color: var(--color-diff-added);
@@ -257,7 +259,7 @@ header.dialog-header--compact {
     padding: 0 1rem;
 }
 
-main {
+.panel-body {
     flex: 1;
     overflow-y: auto;
     min-height: 0;

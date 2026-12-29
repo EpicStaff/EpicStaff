@@ -6,6 +6,10 @@ from typing import NamedTuple
 from agents.models import AgentDefinition
 from agents.models.surface_models import StorageAccess
 from ai_models.services.org_default_model_resolver import OrgDefaultModelResolver
+from knowledge.models.collection_models import SourceCollection
+from knowledge.models.graphrag_models import GraphRag
+from knowledge.models.naive_rag_models import NaiveRag
+from knowledge.services.rag_lookup_service import RagLookupService
 from loguru import logger
 from rbac.access.entity_permissions.kinds import FILE_ACCESS_FLAGS
 from src.shared.models import (
@@ -26,9 +30,6 @@ from src.shared.models import (
 )
 from src.shared.models.storage_scope import StorageAccessEntry, StorageAction
 from tables.models.graph_models import StorageFile
-from tables.models.knowledge_models.collection_models import SourceCollection
-from tables.models.knowledge_models.graphrag_models import GraphRag
-from tables.models.knowledge_models.naive_rag_models import NaiveRag
 from tables.services.converter_service import ConverterService, secret_names_prefetch
 from tables.services.machine_file_access.file_access_entries import (
     CompiledFileAccess,
@@ -42,7 +43,6 @@ from tables.services.machine_file_access.file_access_resolution import (
 )
 from tables.services.machine_file_access.flow_files import FlowFilesOfRun
 from tables.services.machine_file_access.rows import _rows_naming_files
-from tables.services.rag_lookup_service import RagLookupService
 from tools.models import McpTool, PythonCodeTool
 
 

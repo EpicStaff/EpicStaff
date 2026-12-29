@@ -2,9 +2,9 @@
 
 import pytest
 
-from tables.serializers.graph_rag_serializers import GraphRagSerializer
-from tables.serializers.naive_rag_serializers import NaiveRagSerializer
-from tables.services.knowledge_services.collection_management_service import (
+from knowledge.serializers.graph_rag_serializers import GraphRagSerializer
+from knowledge.serializers.naive_rag_serializers import NaiveRagSerializer
+from knowledge.services.collection_management_service import (
     CollectionManagementService,
 )
 

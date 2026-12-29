@@ -185,7 +185,6 @@
     color: var(--color-text-primary);
     font-size: var(--text-body-small-size);
     font-weight: var(--text-body-small-weight);
-    line-height: var(--text-body-small-line-height);
     cursor: pointer;
 
     &:is(:hover, :focus-visible):not(:disabled) {
@@ -214,7 +213,6 @@
     // Between the caption (10px) and body-small (12px) tokens, so every operator fits on one row.
     font-size: 0.6875rem;
     font-weight: var(--text-caption-weight);
-    line-height: var(--text-caption-line-height);
     cursor: pointer;
 
     &:is(:hover, :focus-visible) {
@@ -263,12 +261,11 @@
 
     p {
         margin: 2px 0;
-        line-height: 1.35;
     }
 }
 
 .filters-panel__muted {
-    color: var(--color-ks-transparent-text-60);
+    color: var(--color-text-secondary);
 }
 
 .filters-panel__example {

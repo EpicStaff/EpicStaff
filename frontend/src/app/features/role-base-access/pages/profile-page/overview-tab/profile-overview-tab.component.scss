@@ -91,14 +91,6 @@
         display: flex;
         flex-wrap: wrap;
         gap: 8px;
-
-        .role-tag {
-            padding: 4px 8px;
-            border-radius: 4px;
-            font-size: 0.75rem;
-            color: var(--text);
-            background: var(--transparent-white-8);
-        }
     }
 }
 
@@ -131,7 +123,6 @@
             font-family: inherit;
             font-size: var(--text-body-size);
             font-weight: var(--text-body-weight);
-            line-height: var(--text-body-line-height);
             color: var(--accent-color);
             cursor: pointer;
 

@@ -1,3 +1,4 @@
+import { CdkScrollable } from '@angular/cdk/scrolling';
 import {
     afterNextRender,
     afterRenderEffect,
@@ -15,6 +16,7 @@ import {
     viewChild,
 } from '@angular/core';
 import { MatTooltipModule } from '@angular/material/tooltip';
+import { StatusBadgeComponent } from '@shared/components';
 
 import { AppSvgIconComponent } from '../../../../../../shared/components/app-svg-icon/app-svg-icon.component';
 import { CopyButtonComponent } from '../../../../../../shared/components/copy-button/copy-button.component';
@@ -45,10 +47,12 @@ const AT_END_CLASS = 'cdt-tree-detail__body--at-end';
     selector: 'app-cdt-decision-tree-detail',
     imports: [
         AppSvgIconComponent,
+        CdkScrollable,
         CopyButtonComponent,
         MatTooltipModule,
         TooltipOnOverflowDirective,
         CdtDecisionTreeCodeComponent,
+        StatusBadgeComponent,
     ],
     templateUrl: './cdt-decision-tree-detail.component.html',
     styleUrls: ['./cdt-decision-tree-detail.component.scss'],

@@ -22,9 +22,11 @@ import {
     DeleteButtonComponent,
     dialogShellConfig,
     EditButtonComponent,
+    largeDialogShellConfig,
     LoadingSpinnerComponent,
     SearchComponent,
     SelectItem,
+    StatusBadgeComponent,
     StopButtonComponent,
     TableColumnPickerComponent,
     TableRow,
@@ -47,10 +49,10 @@ import {
 } from '../../../components/allowed-models-view-dialog/allowed-models-view-dialog.component';
 import { CreateOrganizationDialogComponent } from '../../../components/create-organization-dialog/create-organization-dialog.component';
 import { OrgAvatarComponent } from '../../../components/org-avatar/org-avatar.component';
-import { StatusBadgeComponent } from '../../../components/status-badge/status-badge.component';
 import { OrganizationsStorageService } from '../../../services/admin/organizations-storage.service';
 import { HardDeleteFlowService } from '../../../services/hard-delete-flow.service';
 import {
+    accessStatusTone,
     buildOrganizationDeleteContent,
     formatRetentionDays,
     instanceDefaultTimezoneLabel,
@@ -112,6 +114,8 @@ export class OrganizationsTabComponent {
 
     /** Superadmin-only: create/deactivate/reactivate are platform actions per catalog. */
     readonly isSuperadmin = this.permissionsService.isSuperadmin;
+
+    protected readonly statusTone = accessStatusTone;
 
     readonly columns: AppTableColumnDef[] = [
         { key: 'organization', label: 'Organization', width: '200px', pinned: 'start' },
@@ -182,23 +186,19 @@ export class OrganizationsTabComponent {
 
     onCreateOrganization(): void {
         if (!this.isSuperadmin) return;
-        const ref = this.dialog.open(CreateOrganizationDialogComponent, {
-            width: 'calc(100vw - 2rem)',
-            height: 'calc(100vh - 2rem)',
-            disableClose: true,
-        });
+        const ref = this.dialog.open(CreateOrganizationDialogComponent, largeDialogShellConfig());
         this.refreshOnClose(ref);
     }
 
     onEditOrganization(row: TableRow): void {
         const org = this.organizations().find((o) => o.id === row['id']);
         if (!org) return;
-        const ref = this.dialog.open(CreateOrganizationDialogComponent, {
-            width: 'calc(100vw - 2rem)',
-            height: 'calc(100vh - 2rem)',
-            disableClose: true,
-            data: org,
-        });
+        const ref = this.dialog.open(
+            CreateOrganizationDialogComponent,
+            largeDialogShellConfig({
+                data: org,
+            })
+        );
         this.refreshOnClose(ref);
     }
 

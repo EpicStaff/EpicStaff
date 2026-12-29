@@ -2,8 +2,8 @@ import { DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
 import { provideHttpClient } from '@angular/common/http';
 import { provideHttpClientTesting } from '@angular/common/http/testing';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { Subject } from 'rxjs';
 
+import { createFakeDialogRef, FakeDialogRef } from '../dialog-shell/testing/fake-dialog-ref';
 import { ConfirmationDialogComponent, ConfirmationDialogData } from './confirmation-dialog.component';
 
 const BASE_DATA: ConfirmationDialogData = {
@@ -22,10 +22,10 @@ class ResizeObserverStub {
 beforeEach(() => vi.stubGlobal('ResizeObserver', ResizeObserverStub));
 afterEach(() => vi.unstubAllGlobals());
 
-let dialogRef: { close: ReturnType<typeof vi.fn>; keydownEvents: Subject<KeyboardEvent>; config: object };
+let dialogRef: FakeDialogRef;
 
 function render(data: ConfirmationDialogData): ComponentFixture<ConfirmationDialogComponent> {
-    dialogRef = { close: vi.fn(), keydownEvents: new Subject<KeyboardEvent>(), config: {} };
+    dialogRef = createFakeDialogRef();
     TestBed.configureTestingModule({
         imports: [ConfirmationDialogComponent],
         providers: [

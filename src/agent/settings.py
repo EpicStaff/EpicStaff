@@ -34,6 +34,9 @@ if not env.bool("RUN_IN_DOCKER", False):
 
 LOG_LEVEL = env.log_level("AGENT_LOG_LEVEL", allowed=env.LOG_LEVELS_WITH_BENCH)
 
+# Answers /metrics and /health; never published, and nginx does not proxy it.
+MONITORING_PORT = env.int("AGENT_MONITORING_PORT")
+
 REDIS_HOST = env.str("REDIS_HOST")
 REDIS_PORT = env.int("REDIS_PORT")
 REDIS_USER = env.str("REDIS_USER")
@@ -70,7 +73,6 @@ AGENT_SCHEMA_VALIDATION_TIMEOUT = positive_seconds(
     "AGENT_SCHEMA_VALIDATION_TIMEOUT", env.time("AGENT_SCHEMA_VALIDATION_TIMEOUT")
 )
 
-CODE_EXEC_CHANNEL = env.str("CODE_EXEC_CHANNEL")
 CODE_RESULT_CHANNEL = env.str("CODE_RESULT_CHANNEL")
 
 SANDBOX_HOST = env.str("SANDBOX_HOST")

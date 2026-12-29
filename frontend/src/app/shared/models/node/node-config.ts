@@ -18,6 +18,7 @@ export const NODE_ICONS: Record<NodeType, string> = {
     [NodeType.SCHEDULE_TRIGGER]: 'ti ti-calendar',
     [NodeType.KNOWLEDGE_RETRIEVER]: 'ti ti-books',
     [NodeType.KEY_VALUE]: 'ti ti-database',
+    [NodeType.HUMAN_APPROVAL]: 'ti ti-user-check',
 };
 
 export const NODE_COLORS: Record<NodeType, string> = {
@@ -38,4 +39,5 @@ export const NODE_COLORS: Record<NodeType, string> = {
     [NodeType.SCHEDULE_TRIGGER]: '#FF5C00',
     [NodeType.KNOWLEDGE_RETRIEVER]: '#D9D9DE',
     [NodeType.KEY_VALUE]: '#14B8A6',
+    [NodeType.HUMAN_APPROVAL]: '#F43F5E',
 };

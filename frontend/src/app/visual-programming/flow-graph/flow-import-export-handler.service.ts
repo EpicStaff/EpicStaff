@@ -2,8 +2,17 @@ import { HttpErrorResponse } from '@angular/common/http';
 import { DestroyRef, inject, Injectable } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { NodeType } from '@shared/models';
+import {
+    DecisionConfigStorageService,
+    ImportedEntityStoragesService,
+    LlmConfigStorageService,
+    SkippedImportToastService,
+    StorageService,
+} from '@shared/services';
 import { httpFailureReason } from '@shared/utils';
+import { Observable } from 'rxjs';
 
+import { ImportResult } from '../../core/models/import-result.model';
 import { PartialExportRequest } from '../../core/services/import-export.service';
 import { TransferExportService } from '../../core/services/transfer-export.service';
 import { TransferJobsService } from '../../core/services/transfer-jobs.service';
@@ -30,7 +39,12 @@ export class FlowImportExportService {
     private readonly transferJobs = inject(TransferJobsService);
     private readonly transferExport = inject(TransferExportService);
     private readonly flowCopyImportFacade = inject(FlowCopyImportFacadeService);
+    private readonly importedEntityStorages = inject(ImportedEntityStoragesService);
+    /** The config lists the editor checks nodes against. */
+    private readonly validatedConfigStorages: ReadonlyArray<StorageService & { getAllConfigs(): Observable<unknown> }> =
+        [inject(LlmConfigStorageService), inject(DecisionConfigStorageService)];
     private readonly toastService = inject(ToastService);
+    private readonly skippedImportToast = inject(SkippedImportToastService);
     private readonly destroyRef = inject(DestroyRef);
 
     // ── Export: selected as JSON ────────────────────────────────────
@@ -157,6 +171,7 @@ export class FlowImportExportService {
             edge_list: [],
             knowledge_node_list: [],
             key_value_node_list: [],
+            human_approval_node_list: [],
         };
 
         for (const node of nodes) {
@@ -206,6 +221,9 @@ export class FlowImportExportService {
                 case NodeType.KEY_VALUE:
                     body.key_value_node_list.push(id);
                     break;
+                case NodeType.HUMAN_APPROVAL:
+                    body.human_approval_node_list.push(id);
+                    break;
             }
         }
 
@@ -226,8 +244,10 @@ export class FlowImportExportService {
             .pipe(takeUntilDestroyed(this.destroyRef))
             .subscribe({
                 next: (response) => {
+                    this.refreshImportedDependencies(response.summary);
                     if (onImported(response.content)) {
                         this.toastService.success('Import successful', 3000, 'bottom-right');
+                        this.skippedImportToast.warnAboutSkipped(response);
                     } else {
                         this.toastService.warning(
                             'Import discarded: the editor was busy. Try again.',
@@ -243,5 +263,18 @@ export class FlowImportExportService {
                         'bottom-right'
                     ),
             });
+    }
+
+    /**
+     * The import can create dependency rows (LLM configs, decision configs, models...) the imported nodes point at:
+     * drops the cached lists that are now stale, and loads the cleared LLM and decision config lists again at once,
+     * because the editor checks its nodes (agent nodes, decision tables) against them and skips the check while a
+     * list is not loaded.
+     */
+    private refreshImportedDependencies(summary: ImportResult): void {
+        const clearedStorages = this.importedEntityStorages.invalidateImported(summary);
+        for (const storage of this.validatedConfigStorages.filter((storage) => clearedStorages.has(storage))) {
+            storage.getAllConfigs().pipe(takeUntilDestroyed(this.destroyRef)).subscribe();
+        }
     }
 }

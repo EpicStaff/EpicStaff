@@ -7,6 +7,10 @@ from django.contrib.auth import get_user_model
 from django.contrib.contenttypes.models import ContentType
 from django.db import transaction
 from django.db.models import Q
+from import_export.constants import NODE_MAPPING_KEY
+from import_export.enums import EntityType
+from import_export.id_mapper import IDMapper
+from import_export.version_conversions.base import VersionConverter
 from proxies.sandbox.models import SandboxVenvBinding
 from rbac.authorship import (
     RecordedLastEdit,
@@ -26,15 +30,11 @@ from tables.graph_versioning.constants import (
     _VENV_CODE_FIELDS_BY_NODE_TYPE,
 )
 from tables.graph_versioning.handlers import HANDLER_REGISTRY, _MissingSets
-from tables.import_export.constants import NODE_MAPPING_KEY
-from tables.import_export.enums import EntityType, NodeType
-from tables.import_export.id_mapper import IDMapper
 from tables.import_export.strategies.graph import GraphStrategy
 from tables.import_export.strategies.nodes.node_maps import (
     NODE_RELATIONS,
     NODE_TYPE_TO_ENTITY_TYPE,
 )
-from tables.import_export.version_conversions.base import VersionConverter
 from tables.models import (
     Graph,
     KeyValueNode,
@@ -44,6 +44,7 @@ from tables.models import (
 from tables.models.base_models import without_internal_rows
 from tables.models.graph_models import StartNode, TelegramTriggerNode
 from tables.models.python_models import linked_secrets_prefetch
+from tables.node_types import NodeType
 from tables.services.copy_services.helpers import next_copy_name
 from tables.services.key_value_table_service import KeyValueTableService
 from tables.services.machine_file_access.versions import _add_to_snapshot

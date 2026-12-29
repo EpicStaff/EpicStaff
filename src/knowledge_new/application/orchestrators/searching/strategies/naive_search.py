@@ -2,6 +2,7 @@ from application.commands import RunSearch
 from application.orchestrators.searching.base import AbstractSearchOrchestrator
 from application.results import SearchResult
 from application.sealed_secrets import open_sealed_secrets
+from domain.enums import EmbeddingPurpose
 from domain.errors import EmbeddingConfigNotFoundError
 from domain.models import NaiveSearchConfig, SearchUsage
 from infrastructure.naive.embedders import build_embedder
@@ -39,7 +40,7 @@ class NaiveSearchOrchestrator(AbstractSearchOrchestrator):
             embedding_config,
             self.spend_meter,
         )
-        embedding = await embedder.embed(command.query)
+        embedding = await embedder.embed(command.query, EmbeddingPurpose.QUERY)
 
         async with self.uow:
             chunks = await self.uow.naive_rag_repo.search_chunks(

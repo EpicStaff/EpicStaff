@@ -1,4 +1,4 @@
-import { DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
+import { DIALOG_DATA } from '@angular/cdk/dialog';
 import { OverlayContainer } from '@angular/cdk/overlay';
 import { HttpInterceptorFn, provideHttpClient, withInterceptors } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
@@ -11,6 +11,14 @@ import { CurrentUserRefreshService } from '../../../services/auth/current-user-r
 import { ConfigService } from '../../../services/config';
 import { ToastComponent } from '../../../services/notifications';
 import { entityRefusalEnvelope } from '../../testing/error-envelope.testing';
+import {
+    clickBackdrop,
+    closeResults,
+    createFakeDialogRef,
+    FakeDialogRef,
+    pressEscape,
+    provideFakeDialogRef,
+} from '../dialog-shell/testing/fake-dialog-ref';
 import { WebhookTriggerDialogComponent, WebhookTriggerDialogData } from './webhook-trigger-dialog.component';
 
 const TRIGGER_URL = '/api/webhook-triggers/4/';
@@ -48,14 +56,14 @@ interface Setup {
     fixture: ComponentFixture<WebhookTriggerDialogComponent>;
     host: HTMLElement;
     httpMock: HttpTestingController;
-    close: ReturnType<typeof vi.fn>;
+    dialogRef: FakeDialogRef;
+    close: FakeDialogRef['close'];
     keydown: Subject<KeyboardEvent>;
 }
 
 /** Renders the dialog for a user without Secrets read: both secret lists answer 403. */
 function render(data: WebhookTriggerDialogData, interceptors: HttpInterceptorFn[] = []): Setup {
-    const close = vi.fn();
-    const keydown = new Subject<KeyboardEvent>();
+    const dialogRef = createFakeDialogRef();
     TestBed.configureTestingModule({
         imports: [WebhookTriggerDialogComponent],
         providers: [
@@ -64,7 +72,7 @@ function render(data: WebhookTriggerDialogData, interceptors: HttpInterceptorFn[
             // Reached only for a 403 that may mean the role changed; the refusals tested here never get there.
             { provide: CurrentUserRefreshService, useValue: {} },
             { provide: ConfigService, useValue: { apiUrl: '/api/' } as unknown as ConfigService },
-            { provide: DialogRef, useValue: { close, keydownEvents: keydown } },
+            provideFakeDialogRef(dialogRef),
             { provide: DIALOG_DATA, useValue: data },
         ],
     });
@@ -78,7 +86,14 @@ function render(data: WebhookTriggerDialogData, interceptors: HttpInterceptorFn[
         );
     }
     fixture.detectChanges();
-    return { fixture, host: fixture.nativeElement as HTMLElement, httpMock, close, keydown };
+    return {
+        fixture,
+        host: fixture.nativeElement as HTMLElement,
+        httpMock,
+        dialogRef,
+        close: dialogRef.close,
+        keydown: dialogRef.keydownEvents,
+    };
 }
 
 function clickButton(host: HTMLElement, label: string): void {
@@ -322,5 +337,21 @@ describe('WebhookTriggerDialogComponent', () => {
             expect(request.request.body).not.toHaveProperty('auth_secret_id');
             request.flush({ ...HIDDEN_SECRET_TRIGGER, path: 'orders-v2' });
         });
+    });
+});
+
+describe('WebhookTriggerDialogComponent closing', () => {
+    beforeEach(() => vi.stubGlobal('ResizeObserver', ResizeObserverStub));
+    afterEach(() => vi.unstubAllGlobals());
+
+    // A stray click next to the form must not lose it; Esc is a deliberate close.
+    it('closes with nothing saved on Esc and stays open on a backdrop click', () => {
+        const setup = render({ trigger: TRIGGER });
+
+        clickBackdrop(setup.dialogRef);
+        expect(setup.close).not.toHaveBeenCalled();
+
+        pressEscape(setup.dialogRef);
+        expect(closeResults(setup.close)).toEqual([undefined]);
     });
 });

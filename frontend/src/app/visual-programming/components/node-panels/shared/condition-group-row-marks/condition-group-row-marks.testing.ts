@@ -31,6 +31,7 @@ export function conditionGroupsDiff(
         nodeKey: (canvasId: string | null | undefined) => canvasId ?? null,
         executionTimeoutLimits: TEST_EXECUTION_TIMEOUT_LIMITS,
         flowFilePath: () => null,
+        canViewMembers: true,
     };
     const canvasNode = tableNodeWith(type, canvasGroups);
     return {

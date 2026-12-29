@@ -1,8 +1,13 @@
 import { Dialog, DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
 import { ChangeDetectionStrategy, Component, computed, DestroyRef, inject, OnInit, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { MatTooltip } from '@angular/material/tooltip';
-import { AppSvgIconComponent, ButtonComponent, UserAvatarComponent } from '@shared/components';
+import {
+    ButtonComponent,
+    DialogShellComponent,
+    dialogShellConfig,
+    largeDialogShellConfig,
+    UserAvatarComponent,
+} from '@shared/components';
 import {
     ActionCode,
     CatalogResponse,
@@ -34,11 +39,10 @@ import { PermissionsTableComponent } from '../permissions-table/permissions-tabl
     styleUrls: ['./role-info-dialog.component.scss'],
     changeDetection: ChangeDetectionStrategy.OnPush,
     imports: [
-        AppSvgIconComponent,
         ButtonComponent,
+        DialogShellComponent,
         PermissionsTableComponent,
         UserAvatarComponent,
-        MatTooltip,
         RoleDisplayNamePipe,
     ],
     providers: [PermissionExtensionRowsService, RoleAccessDraft, RoleAccessRowsLoader],
@@ -108,25 +112,18 @@ export class RoleInfoDialogComponent implements OnInit {
         const source = this.role;
         this.dialogRef.close();
         this.dialog
-            .open<DuplicateRoleResponse, CopyRoleDialogData>(CopyRoleDialogComponent, {
-                width: '480px',
-                disableClose: true,
-                data: { source },
-            })
+            .open<DuplicateRoleResponse, CopyRoleDialogData>(
+                CopyRoleDialogComponent,
+                dialogShellConfig({ data: { source } })
+            )
             // This dialog is closed by then; `closed` emits once and completes.
             .closed.subscribe((copy) => {
                 if (!copy || copy.org_id !== source.org_id) return;
-                this.dialog.open<CreateRoleDialogResult, CreateRoleDialogData>(CreateRoleDialogComponent, {
-                    width: 'calc(100vw - 2rem)',
-                    height: 'calc(100vh - 2rem)',
-                    disableClose: true,
-                    data: { role: copy },
-                });
+                this.dialog.open<CreateRoleDialogResult, CreateRoleDialogData>(
+                    CreateRoleDialogComponent,
+                    largeDialogShellConfig({ data: { role: copy } })
+                );
             });
-    }
-
-    onClose(): void {
-        this.dialogRef.close();
     }
 
     /** The draft holds the role as saved; the first rows and summaries of its items are loaded into it. A role shown

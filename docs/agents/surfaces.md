@@ -114,7 +114,7 @@ respectively, and unique constraints renamed accordingly (e.g.
 | `SurfacePythonTool` | `surface` | `python_tool` (FK → `tools.PythonCodeTool`), `mode` (`ToolMode`), `name`, `description`, `settings` (the connection the agent sees) | none — a surface can connect the same tool several times |
 | `SurfaceMcpTool` | `surface` | `mcp_tool` (FK → `tools.McpTool`), `mode` (`ToolMode`) | `(surface, mcp_tool)` — `uniq_surface_mcp_tool` |
 | `SurfaceStorageItem` | `surface` | `storage_file` (FK → `tables.StorageFile`), `can_list`, `can_view`, `can_edit`, `can_delete` (each `StorageAccess`, default `UNSET`) | `(surface, storage_file)` — `uniq_surface_storage_item` |
-| `SurfaceKnowledge` | `surface` | `collection` (FK → `tables.SourceCollection`) | `(surface, collection)` — `uniq_surface_knowledge` |
+| `SurfaceKnowledge` | `surface` | `collection` (FK → `knowledge.SourceCollection`) | `(surface, collection)` — `uniq_surface_knowledge` |
 
 `SurfaceKnowledge` optionally has up to three `OneToOneField` search-config rows
 attached to it (at most one of each is expected to be set per collection, chosen

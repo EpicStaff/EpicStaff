@@ -29,7 +29,7 @@ from rest_framework import status
 from rbac.models import OrganizationUser
 from rbac.models.enums import Permission, ResourceType
 from tables.models.graph_models import AgentNode, TaskNode
-from tables.models.knowledge_models.collection_models import SourceCollection
+from knowledge.models.collection_models import SourceCollection
 from tables.models.label_models import Label
 from tools.models import McpTool
 from tables.services.recycle_bin.deleting import move_to_recycle_bin

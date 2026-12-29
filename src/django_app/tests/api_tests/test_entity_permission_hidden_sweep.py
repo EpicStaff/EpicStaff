@@ -45,8 +45,8 @@ from rbac.identity.tickets import sse_ticket_service
 from rbac.models import Organization, OrganizationUser
 from rbac.models.enums import Permission, ResourceType
 from realtime.models import ConversationRecording, RealtimeAgentChat, RealtimeAgentDefinition, RealtimeChannel
-from tables.import_export.enums import EntityType
-from tables.import_export.registry import entity_registry
+from import_export.enums import EntityType
+from import_export.registry import entity_registry
 from tables.import_export.services.partial_export_service import (
     GraphPartialExportService,
     NodeRef,
@@ -63,7 +63,7 @@ from tables.models.graph_models import (
     GraphOrganizationUser,
     GraphVersion,
 )
-from tables.models.knowledge_models import NaiveRagChunk
+from knowledge.models import NaiveRagChunk
 from tools.models import PythonCodeToolConfig
 from tables.services.recycle_bin.deleting import move_to_recycle_bin
 from tables.services.storage_service.db_sync import StorageFileSync
@@ -1060,7 +1060,7 @@ if settings.PLUGINS_ENABLED:
 
 # ---- the stored world, built once for the module ----
 
-_KNOWLEDGE_BUCKET = "tables.services.knowledge_services.document_content_storage.knowledge_bucket"
+_KNOWLEDGE_BUCKET = "knowledge.services.document_content_storage.knowledge_bucket"
 
 
 def _bin(kind, item):
@@ -1161,7 +1161,7 @@ def storage(world, knowledge_bucket):
         patch(_KNOWLEDGE_BUCKET, return_value=world.documents_bucket),
         patch("tables.views.storage_views.get_storage_manager", return_value=manager),
         patch(
-            "tables.views.knowledge_views.document_management_views.get_storage_manager",
+            "knowledge.views.document_management_views.get_storage_manager",
             return_value=manager,
         ),
     ):

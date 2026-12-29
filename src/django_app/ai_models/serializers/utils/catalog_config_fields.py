@@ -21,6 +21,7 @@ from ai_models.services.catalog_model_resolver import (
 )
 from ai_models.services.config_review import config_review_reasons
 from ai_models.services.config_validation import ConfigValidationService
+from ai_models.services.missing_secrets import MissingSecretLookup
 from ai_models.services.model_access import ModelAccessService
 
 REMOVED_CONFIG_FIELDS = (
@@ -90,7 +91,7 @@ class CatalogConfigFieldsMixin(serializers.Serializer):
     send that pair back with `model`: it is ignored when it names that same model, and
     refused when it names another. A create without `parameters` stores the model's
     defaults. `needs_review` and `review_reasons` say how far a stored config has drifted
-    from the catalog.
+    from the catalog and which secrets it names that the organization does not have.
 
     Every write is refused while the resulting model is not allowed by the organization's
     model policy, even one that changes no catalog field, so a config whose model was
@@ -147,7 +148,7 @@ class CatalogConfigFieldsMixin(serializers.Serializer):
         reasons_by_config = self.__dict__.setdefault("_review_reasons_by_config", {})
         if config.pk not in reasons_by_config:
             reasons_by_config[config.pk] = config_review_reasons(
-                self.model_kind, config, self._model_access()
+                self.model_kind, config, self._model_access(), self._missing_secrets()
             )
         return reasons_by_config[config.pk]
 
@@ -167,6 +168,10 @@ class CatalogConfigFieldsMixin(serializers.Serializer):
         # One service per serializer: it caches the policy, so a list response, whose
         # configs one serializer renders, reads it once.
         return self.__dict__.setdefault("_model_access_service", ModelAccessService())
+
+    def _missing_secrets(self) -> MissingSecretLookup:
+        # One per serializer, as `_model_access`: a list response reads the secret names once.
+        return self.__dict__.setdefault("_missing_secret_lookup", MissingSecretLookup())
 
     def _changes_catalog_fields(self, attrs: dict) -> bool:
         # A model the pair resolves to a new custom row has no pk yet, so it never

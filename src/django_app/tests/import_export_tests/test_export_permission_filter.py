@@ -25,10 +25,10 @@ from rbac.access.effective import EffectivePermissions
 from rbac.models import OrganizationUser, Role
 from rbac.models.enums import Permission, ResourceType
 from rbac.models.role import RolePermission
-from tables.import_export.enums import EntityType
-from tables.import_export.permissions import ExportAccessPolicy
-from tables.import_export.registry import entity_registry
-from tables.import_export.services.export_service import ExportService
+from import_export.enums import EntityType
+from import_export.permissions import ExportAccessPolicy
+from import_export.registry import entity_registry
+from import_export.services.export_service import ExportService
 from tables.models import (
     AgentNode,
     ClassificationDecisionTableNode,
@@ -37,8 +37,8 @@ from tables.models import (
     StartNode,
     SubGraphNode,
     TaskNode,
-    TransferJob,
 )
+from import_export.models import TransferJob
 from tables.models.label_models import Label
 from tests.helpers import data_to_json_file
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403

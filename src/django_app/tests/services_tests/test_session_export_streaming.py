@@ -18,16 +18,17 @@ from django.db import connection
 from django.test.utils import CaptureQueriesContext
 
 from rbac.models.enums import Permission, ResourceType
-from tables.import_export.constants import IMPORT_VERSION
-from tables.import_export.enums import EntityType
-from tables.import_export.export_format_strategies import CsvExportFormatStrategy
+from import_export.constants import IMPORT_VERSION
+from import_export.enums import EntityType
+from import_export.export_format_strategies import CsvExportFormatStrategy
 from tables.import_export.export_tabular_projections.session import SessionTabularProjection
-from tables.import_export.registry import entity_registry
-from tables.import_export.services.export_service import ExportService
-from tables.models import Graph, GraphSessionMessage, Session, TransferJob
+from import_export.registry import entity_registry
+from import_export.services.export_service import ExportService
+from tables.models import Graph, GraphSessionMessage, Session
+from import_export.models import TransferJob
 from tables.models.session_models import SessionPrincipal, SessionTrigger
-from tables.services.transfer_jobs.export_definitions import export_definition
-from tables.services.transfer_jobs.job_service import TransferJobService
+from import_export.transfer_jobs.export_definitions import export_definition
+from import_export.transfer_jobs.job_service import TransferJobService
 from tests.helpers import UNRESTRICTED_EXPORT_POLICY
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 from tests.transfer_job_helpers import run_job
@@ -56,7 +57,7 @@ def subflow(acme):
 
 @pytest.fixture(autouse=True)
 def no_queue(monkeypatch):
-    from tables.services.transfer_jobs import job_service
+    from import_export.transfer_jobs import job_service
 
     monkeypatch.setattr(job_service, "enqueue_transfer_job", lambda job: None)
 

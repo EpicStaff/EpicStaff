@@ -8,7 +8,6 @@ from tables.import_export.services.partial_export_service import (
 )
 from tables.models import PythonCode
 from tables.models.session_models import Session, SessionTrigger
-from tables.serializers.naive_rag_serializers import DocumentConfigEstimateOverrideSerializer
 from tables.serializers.utils.bulk_ids import BULK_DELETE_MAX_IDS, BulkIdListField
 from tables.serializers.utils.list_fields import BoundedListField
 from tables.services.code_run_targets import CODE_RUN_TARGETS
@@ -175,53 +174,6 @@ class BaseToolSerializer(serializers.Serializer):
         return repr
 
 
-class ProcessDocumentChunkingSerializer(serializers.Serializer):
-    document_id = serializers.IntegerField(required=True)
-
-
-class ProcessCollectionEmbeddingSerializer(serializers.Serializer):
-    collection_id = serializers.IntegerField(required=True)
-
-
-class ProcessRagIndexingSerializer(serializers.Serializer):
-    """
-    Serializer for RAG indexing endpoint
-    Business logic is in IndexingService
-    """
-
-    rag_id = serializers.IntegerField(required=True, min_value=1)
-    rag_type = serializers.ChoiceField(required=True, choices=["naive", "graph"])
-    document_config_ids = serializers.ListField(child=serializers.IntegerField(min_value=1))
-
-
-class ProcessRagIndexingEstimateSerializer(ProcessRagIndexingSerializer):
-    """Estimate request: the indexing body plus optional unsaved per-document chunking settings."""
-
-    document_configs = DocumentConfigEstimateOverrideSerializer(
-        many=True, required=False, default=list
-    )
-
-    def validate_document_configs(self, document_configs):
-        config_ids = [item["document_config_id"] for item in document_configs]
-        if len(config_ids) != len(set(config_ids)):
-            raise serializers.ValidationError("document_config_id must be unique.")
-        return document_configs
-
-    def validate(self, attrs):
-        extra_ids = {item["document_config_id"] for item in attrs["document_configs"]} - set(
-            attrs["document_config_ids"]
-        )
-        if extra_ids:
-            raise serializers.ValidationError(
-                {
-                    "document_configs": (
-                        f"document_config_id not in document_config_ids: {sorted(extra_ids)}"
-                    )
-                }
-            )
-        return attrs
-
-
 class BulkDeleteQuerySerializer(DryRunQuerySerializer):
     dry_run = serializers.BooleanField(
         default=False,
@@ -291,6 +243,15 @@ class UsageBucketSerializer(serializers.Serializer):
 class UsageReportSerializer(serializers.Serializer):
     blocked = serializers.BooleanField()
     by_resource_type = UsageBucketSerializer(many=True, source="buckets")
+    waiting_sessions = serializers.IntegerField(
+        required=False, help_text="Flows only: sessions of the flow waiting for approval."
+    )
+
+    def to_representation(self, instance):
+        representation = super().to_representation(instance)
+        if representation.get("waiting_sessions") is None:
+            representation.pop("waiting_sessions", None)
+        return representation
 
 
 class SkippedEntrySerializer(serializers.Serializer):
@@ -317,51 +278,15 @@ class BulkDeleteResultSerializer(serializers.Serializer):
 
 
 class GraphNodesPartialExportSerializer(serializers.Serializer):
-    python_node_list = serializers.ListField(
-        child=serializers.IntegerField(min_value=1), required=False, default=list
-    )
-    audio_transcription_node_list = serializers.ListField(
-        child=serializers.IntegerField(min_value=1), required=False, default=list
-    )
-    file_extractor_node_list = serializers.ListField(
-        child=serializers.IntegerField(min_value=1), required=False, default=list
-    )
-    key_value_node_list = serializers.ListField(
-        child=serializers.IntegerField(min_value=1), required=False, default=list
-    )
-    subgraph_node_list = serializers.ListField(
-        child=serializers.IntegerField(min_value=1), required=False, default=list
-    )
-    webhook_trigger_node_list = serializers.ListField(
-        child=serializers.IntegerField(min_value=1), required=False, default=list
-    )
-    telegram_trigger_node_list = serializers.ListField(
-        child=serializers.IntegerField(min_value=1), required=False, default=list
-    )
-    decision_table_node_list = serializers.ListField(
-        child=serializers.IntegerField(min_value=1), required=False, default=list
-    )
-    classification_decision_table_node_list = serializers.ListField(
-        child=serializers.IntegerField(min_value=1), required=False, default=list
-    )
-    graph_note_list = serializers.ListField(
-        child=serializers.IntegerField(min_value=1), required=False, default=list
-    )
-    schedule_trigger_node_list = serializers.ListField(
-        child=serializers.IntegerField(min_value=1), required=False, default=list
-    )
-    knowledge_node_list = serializers.ListField(
-        child=serializers.IntegerField(min_value=1), required=False, default=list
-    )
-    agent_node_list = serializers.ListField(
-        child=serializers.IntegerField(min_value=1), required=False, default=list
-    )
-    task_node_list = serializers.ListField(
-        child=serializers.IntegerField(min_value=1), required=False, default=list
-    )
-    edge_list = serializers.ListField(
-        child=serializers.IntegerField(min_value=1), required=False, default=list
-    )
+    """Ids of the nodes and edges to export, one list per node list key."""
+
+    def get_fields(self):
+        return {
+            list_key: serializers.ListField(
+                child=serializers.IntegerField(min_value=1), required=False, default=list
+            )
+            for list_key in (*LIST_KEY_TO_ENTITY_TYPE, "edge_list")
+        }
 
     def validate(self, attrs):
         if not any(attrs.get(key) for key in LIST_KEY_TO_ENTITY_TYPE):
@@ -415,10 +340,6 @@ class ImportRequestSerializer(serializers.Serializer):
                 {"replace_existing": "replace_existing=True requires preserve_uuids=True."}
             )
         return attrs
-
-
-class InspectImportRequestSerializer(serializers.Serializer):
-    file = serializers.FileField()
 
 
 class CodeRunTargetSerializer(serializers.Serializer):

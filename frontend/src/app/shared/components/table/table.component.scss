@@ -276,13 +276,11 @@
 .table-header-group {
     align-self: stretch;
     box-sizing: border-box;
-    // 20px row: a 16px line with 2px above and below.
     height: 1.25rem;
     padding: 0.125rem 0.75rem;
     font-family: Inter, sans-serif;
     font-size: var(--text-body-small-size);
     font-weight: var(--text-body-small-weight);
-    line-height: 1rem;
     color: var(--text-secondary-60);
     text-transform: uppercase;
     text-align: center;

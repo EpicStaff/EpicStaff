@@ -13,17 +13,9 @@ from rbac.models import Organization
 from ai_models.models import EmbeddingConfig, EmbeddingModel, LLMConfig, LLMModel, Provider
 from ai_models.services.connection_arguments import embedding_config_connection
 from tables.models.graph_models import Graph, KnowledgeNode
-from tables.models.knowledge_models.collection_models import (
-    BaseRagType,
-    DocumentMetadata,
-    SourceCollection,
-)
-from tables.models.knowledge_models.graphrag_models import (
-    GraphRag,
-    GraphRagDocument,
-    GraphRagIndexConfig,
-)
-from tables.models.knowledge_models.naive_rag_models import NaiveRag
+from knowledge.models.collection_models import BaseRagType, DocumentMetadata, SourceCollection
+from knowledge.models.graphrag_models import GraphRag, GraphRagDocument, GraphRagIndexConfig
+from knowledge.models.naive_rag_models import NaiveRag
 from tables.exceptions import ConfigNeedsReviewError
 from tables.services.converter_service import ConverterService
 from realtime.services.realtime_surface_service import RealtimeSurfaceService
@@ -347,7 +339,7 @@ def knowledge_client(monkeypatch):
     """Replace the HTTP client to knowledge_new; records what the view sends."""
     client = MagicMock()
     client.__enter__.return_value = client
-    monkeypatch.setattr("tables.views.views.KnowledgeClient", lambda: client)
+    monkeypatch.setattr("knowledge.views.rag_indexing_views.KnowledgeClient", lambda: client)
     return client
 
 

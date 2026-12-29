@@ -912,7 +912,7 @@ def _resolve_knowledge_metadata(
     if not ids:
         return []
 
-    from tables.models.knowledge_models.collection_models import SourceCollection
+    from knowledge.models.collection_models import SourceCollection
 
     collections = SourceCollection.objects.filter(pk__in=ids).annotate(
         document_count=Count("documents")

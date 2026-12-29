@@ -3,10 +3,7 @@
     [class.expanded]="isExpanded()"
 >
     <div class="logo-container">
-        <a
-            class="app-logo"
-            (click)="onLogoClick()"
-        >
+        <a class="app-logo">
             <span class="logo-mark">
                 <!-- The visible product name names the logo when expanded; otherwise the logo does. -->
                 <app-logo-mark
@@ -139,13 +136,12 @@
                 </li>
             }
             @if (menu().length > 0) {
-                <li
-                    class="sidenav-divider full-width-when-expanded"
-                    role="separator"
-                ></li>
                 @for (item of menu(); track item.path) {
                     @let isActive = item === activeMenuItem();
-                    <li class="sidenav-nav-item">
+                    <li
+                        class="sidenav-nav-item full-width-when-expanded"
+                        [class.sidenav-divider-above]="$first"
+                    >
                         <a
                             class="sidenav-nav-link"
                             [routerLink]="item.link"
@@ -172,13 +168,10 @@
         } @else {
             @for (item of topNavItems; track item.id) {
                 @if (item.isPermitted()) {
-                    @if (item.separatedAbove) {
-                        <li
-                            class="sidenav-divider full-width-when-expanded"
-                            role="separator"
-                        ></li>
-                    }
-                    <li class="sidenav-nav-item">
+                    <li
+                        class="sidenav-nav-item full-width-when-expanded"
+                        [class.sidenav-divider-above]="item.separatedAbove"
+                    >
                         <a
                             class="sidenav-nav-link"
                             [attr.data-tour]="
@@ -231,11 +224,7 @@
 
             @if (isAppsListLoaded()) {
                 <li
-                    class="sidenav-divider full-width-when-expanded"
-                    role="separator"
-                ></li>
-                <li
-                    class="sidenav-nav-item"
+                    class="sidenav-nav-item sidenav-divider-above full-width-when-expanded"
                     cdkOverlayOrigin
                     #appsOrigin="cdkOverlayOrigin"
                 >
@@ -528,11 +517,7 @@
 
         @if (user(); as user) {
             <li
-                class="sidenav-divider"
-                role="separator"
-            ></li>
-            <li
-                class="sidenav-nav-item user-menu-item"
+                class="sidenav-nav-item sidenav-divider-above user-menu-item"
                 appClickOutside
                 (appClickOutside)="closeUserMenu()"
                 (keydown.escape)="closeUserMenuOnEscape($event)"

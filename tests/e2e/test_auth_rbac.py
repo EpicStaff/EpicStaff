@@ -12,7 +12,6 @@ from helpers.bootstrap import EMAIL_DOMAIN, RUNNER_ROLE_PERMISSIONS, Bootstrap, 
 
 
 def test_stack_is_ready_and_needs_first_setup(bootstrap: Bootstrap) -> None:
-    assert bootstrap.steps["health"].status_code == 200
     state = bootstrap.steps["first_setup_state"]
     assert state.status_code == 200
     assert state.body == {"needs_setup": True, "setup_mode": "open"}

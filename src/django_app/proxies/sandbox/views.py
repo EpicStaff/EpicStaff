@@ -5,6 +5,11 @@ from django.db.models import Exists, OuterRef, Value
 from django.http import HttpResponse
 from django.shortcuts import get_object_or_404
 from drf_spectacular.utils import extend_schema, extend_schema_view
+from import_export.enums import EntityType
+from import_export.models import TransferJob
+from import_export.serializers import ExportJobCreateSerializer
+from import_export.services.import_export_service import ViewSetImportExportService
+from import_export.views.mixins import ExportJobActionMixin, InspectActionMixin
 from rbac.access.action_map import DEFAULT_ACTION_MAP
 from rbac.access.gates import DenyPluginCredential, HasOrgPermission
 from rbac.authorship.policy import resolve_author
@@ -18,18 +23,12 @@ from rest_framework.request import Request
 from rest_framework.response import Response
 from rest_framework.viewsets import GenericViewSet
 from src.shared.models import UserAction
-from tables.import_export.enums import EntityType
-from tables.models import TransferJob
 from tables.serializers.serializers import ImportRequestSerializer
-from tables.serializers.transfer_job_serializers import ExportJobCreateSerializer
-from tables.services.import_export_service import ViewSetImportExportService
 from tables.services.machine_file_access.ceiling import _ceiling_for_request
 from tables.services.machine_file_access.tool_lock import PythonToolCodeLock
 from tables.services.secrets.request_actor import actor_from_request
 from tables.services.secrets.secret_use_checks import check_venv_write
-from tables.services.transfer_jobs.export_definitions import export_definition
 from tables.swagger_schemas.tools_schemas import CUSTOM_LIBRARY_IMPORT_POST, VENV_IMPORT_POST
-from tables.views.mixins import ExportJobActionMixin, InspectActionMixin
 from user_audit.recorder import record_user_action
 from user_audit.targets import TargetDescription, target_type
 
@@ -151,7 +150,7 @@ class SandboxVenvBindingViewSet(
     permission_classes = [IsAuthenticated, HasOrgPermission]
     rbac_resource_type = ResourceType.VENVS
     rbac_action_map = {**DEFAULT_ACTION_MAP, **TRANSFER_ACTION_MAP, **FAVORITE_ACTION_MAP}
-    export_job_definition = export_definition(TransferJob.MainEntity.VENV)
+    export_job_main_entity = TransferJob.MainEntity.VENV
     import_export_service = ViewSetImportExportService(EntityType.VENV)
     favorites_related_name = "favorited_venvs"
     lookup_value_regex = "[0-9]+"
@@ -297,7 +296,7 @@ class SandboxCustomLibraryBindingViewSet(
     permission_classes = [IsAuthenticated, HasOrgPermission]
     rbac_resource_type = ResourceType.CUSTOM_LIBRARIES
     rbac_action_map = {**DEFAULT_ACTION_MAP, **TRANSFER_ACTION_MAP, **FAVORITE_ACTION_MAP}
-    export_job_definition = export_definition(TransferJob.MainEntity.CUSTOM_LIBRARY)
+    export_job_main_entity = TransferJob.MainEntity.CUSTOM_LIBRARY
     import_export_service = ViewSetImportExportService(EntityType.CUSTOM_LIBRARY)
     favorites_related_name = "favorited_custom_libraries"
     lookup_value_regex = "[0-9]+"

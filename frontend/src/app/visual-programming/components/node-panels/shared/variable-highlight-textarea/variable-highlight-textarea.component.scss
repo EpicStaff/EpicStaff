@@ -15,7 +15,7 @@
     padding: 0.5rem 0.75rem;
     font-family: inherit;
     font-size: 0.875rem;
-    line-height: 1.4;
+    line-height: var(--text-body-line-height);
     letter-spacing: normal;
     white-space: pre-wrap;
     word-wrap: break-word;
@@ -48,6 +48,15 @@
     &.vht-field--disabled {
         opacity: 0.7;
     }
+
+    // Matches `app-textarea`'s read-only field: faded, and no focus border.
+    &.vht-field--readonly {
+        opacity: 0.7;
+
+        &:focus-within {
+            border-color: var(--color-divider-subtle);
+        }
+    }
 }
 
 .vht-backdrop {
@@ -55,7 +64,7 @@
     position: absolute;
     inset: 0;
     z-index: 0;
-    color: var(--color-ks-text);
+    color: var(--color-text-primary);
     background: transparent;
     pointer-events: none;
     overflow: hidden;
@@ -81,7 +90,7 @@
     @include highlight.transparent-text;
 
     &::placeholder {
-        color: var(--color-ks-transparent-text-60);
+        color: var(--color-text-secondary);
     }
 
     &:disabled {
@@ -97,7 +106,8 @@
 // fades then, so the mark's border and badge read as on any other field.
 @include diff-value-mark.marked('.vht-field');
 
-:host-context(.diff-value-marked) .vht-field--disabled {
+:host-context(.diff-value-marked) .vht-field--disabled,
+:host-context(.diff-value-marked) .vht-field--readonly {
     opacity: 1;
 
     .vht-backdrop,

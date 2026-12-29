@@ -11,18 +11,18 @@ from django.db import DatabaseError, connection
 from django.utils import timezone
 from django.test.utils import CaptureQueriesContext
 
+from knowledge.constants import DocumentContentScope
 from rbac.access.effective import EffectivePermissions
 from rbac.access.entity_permissions.resolver import EntityPermissionResolver
 from rbac.models import Organization
-from tables.constants.knowledge_constants import DocumentContentScope
-from tables.exceptions import (
-    ContentHashConflictError,
+from tables.exceptions import ContentHashConflictError
+from knowledge.exceptions import (
     DocumentIndexingInProgressException,
     DocumentNotEditableException,
     DocumentNotFoundException,
     FileSizeExceededException,
 )
-from tables.models.knowledge_models import (
+from knowledge.models import (
     BaseRagType,
     DocumentContent,
     DocumentMetadata,
@@ -32,10 +32,10 @@ from tables.models.knowledge_models import (
     NaiveRagDocumentConfig,
     SourceCollection,
 )
-from tables.services.knowledge_services.document_management_service import (
+from knowledge.services.document_management_service import (
     DocumentManagementService,
 )
-from tables.services.knowledge_services.naive_rag_service import NaiveRagService
+from knowledge.services.naive_rag_service import NaiveRagService
 from tests.knowledge_content import stored_document_bytes, stored_document_content
 
 OLD_TEXT = b"old text"

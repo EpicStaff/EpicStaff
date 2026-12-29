@@ -127,13 +127,13 @@ class World:
 
     def collection(self):
         collection = self.make(
-            "tables.SourceCollection", collection_name=self.name("collection"), org=self.org
+            "knowledge.SourceCollection", collection_name=self.name("collection"), org=self.org
         )
-        naive = self.make("tables.BaseRagType", rag_type="naive", source_collection=collection)
-        self.make("tables.NaiveRag", base_rag_type=naive, embedder=self.embedding_config())
-        graph = self.make("tables.BaseRagType", rag_type="graph", source_collection=collection)
+        naive = self.make("knowledge.BaseRagType", rag_type="naive", source_collection=collection)
+        self.make("knowledge.NaiveRag", base_rag_type=naive, embedder=self.embedding_config())
+        graph = self.make("knowledge.BaseRagType", rag_type="graph", source_collection=collection)
         self.make(
-            "tables.GraphRag",
+            "knowledge.GraphRag",
             base_rag_type=graph,
             embedder=self.embedding_config(),
             llm=self.llm_config(),
@@ -342,6 +342,7 @@ class World:
             "tables.Condition", condition_group=group, condition_name="c", condition="True"
         )
         self.make("tables.ScheduleTriggerNode", graph=graph, node_name=self.name("schedule"))
+        self.make("tables.HumanApprovalNode", graph=graph, node_name=self.name("approval"))
 
     def voice_channel(self):
         """A voice channel with Twilio settings."""
@@ -775,8 +776,8 @@ def test_a_connection_marker_reaches_its_secret_as_a_header_marker_does(world):
 @pytest.mark.django_db
 def test_an_embedding_config_s_markers_are_followed_too(world):
     secret = world.secret()
-    collection = world.make("tables.SourceCollection", collection_name=world.name("kb"), org=world.org)
-    base = world.make("tables.BaseRagType", rag_type="naive", source_collection=collection)
+    collection = world.make("knowledge.SourceCollection", collection_name=world.name("kb"), org=world.org)
+    base = world.make("knowledge.BaseRagType", rag_type="naive", source_collection=collection)
     connection_secret = world.secret()
     embedder = world.make(
         "ai_models.EmbeddingConfig",
@@ -785,7 +786,7 @@ def test_an_embedding_config_s_markers_are_followed_too(world):
         extra_headers=_marker_headers(secret.name),
         connection={"base_url": f"https://gateway.example/epicstaff_secret({connection_secret.name})"},
     )
-    world.make("tables.NaiveRag", base_rag_type=base, embedder=embedder)
+    world.make("knowledge.NaiveRag", base_rag_type=base, embedder=embedder)
     flow = world.make("tables.Graph", name=world.name("kb-flow"), org=world.org)
     world.make("tables.KnowledgeNode", graph=flow, node_name="knowledge", source_collection=collection)
 

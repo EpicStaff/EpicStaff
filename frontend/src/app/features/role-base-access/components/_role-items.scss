@@ -8,7 +8,7 @@
     font-size: var(--text-body-small-size);
     font-weight: var(--text-body-small-weight);
     line-height: var(--text-body-small-line-height);
-    color: var(--color-ks-transparent-text-60);
+    color: var(--color-text-secondary);
 }
 
 .error {
@@ -41,8 +41,8 @@
 }
 
 .tag {
-    color: var(--color-ks-transparent-text-60);
-    border: 1px solid var(--color-ks-transparent-text-20);
+    color: var(--color-text-secondary);
+    border: 1px solid var(--color-white-tertiary);
 }
 
 .retry-button {
@@ -51,7 +51,7 @@
     padding: 0;
     border: none;
     background: none;
-    color: var(--color-ks-transparent-text-60);
+    color: var(--color-text-secondary);
     cursor: pointer;
     font: inherit;
     text-decoration: underline;

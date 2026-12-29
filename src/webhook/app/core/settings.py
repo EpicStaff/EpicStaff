@@ -21,6 +21,8 @@ else:
 class Settings:
     # --- Server ---
     WEBHOOK_PORT: int = env.int("WEBHOOK_PORT")
+    # Answers /metrics and /health; never published, and nginx does not proxy it.
+    WEBHOOK_MONITORING_PORT: int = env.int("WEBHOOK_MONITORING_PORT")
     LOG_LEVEL: str = env.log_level("WEBHOOK_LOG_LEVEL")
 
     # --- Redis ---

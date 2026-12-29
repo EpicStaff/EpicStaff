@@ -8,7 +8,6 @@ from agents.services.surface_content_service import (
     INLINE_SURFACE_CONTENT,
 )
 from rbac.authorship import resolve_author
-from tables.import_export.enums import NodeType
 from tables.models import Graph
 from tables.models.base_models import SOFT_DELETE_FIELD_NAMES
 from tables.models.graph_models import (
@@ -24,6 +23,7 @@ from tables.models.graph_models import (
     EndNode,
     FileExtractorNode,
     GraphNote,
+    HumanApprovalNode,
     KeyValueNode,
     KnowledgeNode,
     PythonNode,
@@ -35,7 +35,8 @@ from tables.models.graph_models import (
     TelegramTriggerNodeField,
     WebhookTriggerNode,
 )
-from tables.models.knowledge_models import KNOWLEDGE_NODE_SEARCH_CONFIG_MODELS
+from tables.models.knowledge_node_search_config_models import KNOWLEDGE_NODE_SEARCH_CONFIG_MODELS
+from tables.node_types import NodeType
 from tables.services.copy_services.helpers import copy_python_code, get_base_node_fields
 from tables.services.copy_services.inline_surface_copy_helpers import (
     copy_agent_node_tasks,
@@ -328,6 +329,31 @@ def copy_decision_table_node(
     return new_node
 
 
+def copy_human_approval_node(
+    graph: Graph, node: HumanApprovalNode, user, node_number: int | None, actor: SecretActor | None
+) -> HumanApprovalNode:
+    """Copy the node with its approvers; its routes are remapped by GraphCopyService."""
+    new_node = HumanApprovalNode.objects.create(
+        graph=graph,
+        node_number=node_number,
+        created_by=resolve_author(user),
+        **get_base_node_fields(node),
+        message=node.message,
+        response_type=node.response_type,
+        choices=node.choices,
+        allow_multiple_choices=node.allow_multiple_choices,
+        allow_other_answer=node.allow_other_answer,
+        timeout_enabled=node.timeout_enabled,
+        timeout_seconds=node.timeout_seconds,
+        approved_next_node_id=node.approved_next_node_id,
+        rejected_next_node_id=node.rejected_next_node_id,
+        answered_next_node_id=node.answered_next_node_id,
+        timeout_next_node_id=node.timeout_next_node_id,
+    )
+    new_node.approver_users.set(node.approver_users.all())
+    return new_node
+
+
 def copy_classification_decision_table_node(
     graph: Graph,
     node: ClassificationDecisionTableNode,
@@ -518,6 +544,7 @@ NODE_COPY_HANDLERS: dict[NodeType, tuple[str, Callable]] = {
         copy_classification_decision_table_node,
     ),
     NodeType.TASK_NODE: ("task_node_list", copy_task_node),
+    NodeType.HUMAN_APPROVAL_NODE: ("human_approval_node_list", copy_human_approval_node),
     NodeType.AGENT_NODE: ("agent_node_list", copy_agent_node),
     NodeType.KNOWLEDGE_NODE: (
         "knowledge_node_list",

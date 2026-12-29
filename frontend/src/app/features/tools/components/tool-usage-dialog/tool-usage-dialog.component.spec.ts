@@ -1,7 +1,8 @@
-import { DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
+import { DIALOG_DATA } from '@angular/cdk/dialog';
 import { TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 
+import { provideFakeDialogRef } from '../../../../shared/components/dialog-shell/testing/fake-dialog-ref';
 import { GetToolUsage } from '../../models/tool-config.model';
 import { ToolUsageDialogComponent } from './tool-usage-dialog.component';
 
@@ -36,7 +37,7 @@ function render(): HTMLElement {
     TestBed.configureTestingModule({
         providers: [
             provideRouter([]),
-            { provide: DialogRef, useValue: { close: vi.fn() } },
+            provideFakeDialogRef(),
             { provide: DIALOG_DATA, useValue: { toolName: 'Web search', usage: USAGE } },
         ],
     });

@@ -10,9 +10,9 @@ from datetime import UTC, datetime
 import pytest
 
 from tables.graph_versioning.manager import GraphVersioningManager
-from tables.import_export.enums import EntityType
-from tables.import_export.id_mapper import IDMapper
-from tables.import_export.registry import entity_registry
+from import_export.enums import EntityType
+from import_export.id_mapper import IDMapper
+from import_export.registry import entity_registry
 from tables.models import Graph
 from tables.models.graph_models import ScheduleTriggerNode
 from tables.services.copy_services.graph_copy_service import GraphCopyService

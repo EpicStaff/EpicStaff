@@ -10,11 +10,11 @@ from django.utils import timezone
 from tests.fixtures import *  # noqa: F401,F403
 
 from agents.models import AgentDefinition, Surface, SurfaceMcpTool, SurfacePythonTool, ToolMode
-from tables.import_export.constants import OWNED_SURFACE_ENTRIES_KEY
-from tables.import_export.enums import EntityType
-from tables.import_export.id_mapper import IDMapper
-from tables.import_export.registry import entity_registry
-from tables.import_export.utils import nest_owned_surface_entries
+from agents.import_export.constants import OWNED_SURFACE_ENTRIES_KEY
+from import_export.enums import EntityType
+from import_export.id_mapper import IDMapper
+from import_export.registry import entity_registry
+from agents.import_export.agent_surface_preparation import nest_owned_surface_entries
 from tables.models import PythonCode
 from tests.helpers import UNRESTRICTED_EXPORT_POLICY
 from tools.models import McpTool, PythonCodeTool

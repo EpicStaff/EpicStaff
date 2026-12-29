@@ -1,8 +1,11 @@
+import asyncio
+import contextlib
 from typing import cast
 
 from foundation.s3_file_storage import S3FileStorage
 from foundation.utils import task_scheduler
 from foundation.utils.litestar import lifespan
+from foundation.utils.monitoring.server import start_monitoring_server
 from litestar import Litestar
 from piccolo.engine import Engine, engine_finder
 
@@ -109,6 +112,21 @@ async def start_scheduled_tasks(app: Litestar):
     task_scheduler.schedule(build_declared_venv, interval=5)
 
     await task_scheduler.start()
+
+
+@lifespan.on_startup
+async def start_monitoring(app: Litestar):
+    app.state.monitoring_task = start_monitoring_server(settings.MONITORING_PORT)
+
+
+@lifespan.on_shutdown
+async def stop_monitoring(app: Litestar):
+    task = app.state.get("monitoring_task")
+    if task:
+        task.cancel()
+        # Waited for: the port must be free before the next start claims it.
+        with contextlib.suppress(asyncio.CancelledError):
+            await task
 
 
 @lifespan.on_shutdown

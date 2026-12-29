@@ -1,0 +1,51 @@
+# The messages that wait between the services, whatever carries them. The dashboards read the
+# message broker through these series alone: the broker is Redis Streams today, and when it is
+# replaced, the rule changes and the dashboards stay.
+#
+# Each series carries the compose service of its reader in `service`, taken from the start of
+# the reader's name: a new reader (consumer group) must start with the prefix of its service
+# below, or it shows on no service dashboard.
+groups:
+  - name: epicstaff_messaging
+    interval: 15s
+    rules:
+      # Messages published to a queue that its reader has not been given yet: one series for
+      # each queue and reader. A number that grows means the reader does not keep up.
+      # The Redis exporter reports it for each stream and reader group as the key
+      # "lag:<stream>:<group>" (src/monitoring/redis_exporter/streams.lua).
+      - record: epicstaff:messaging_unread
+        expr: |
+          label_replace(
+            label_replace(
+              max by (queue, reader) (
+                label_replace(
+                  label_replace(
+                    redis_script_values{key=~"lag:.+"}, "queue", "$1", "key", "lag:([^:]+):.+"
+                  ),
+                  "reader", "$1", "key", "lag:[^:]+:(.+)"
+                )
+              ),
+              "service", "agent", "reader", "agent-.+"
+            ),
+            "service", "django_jobs", "reader", "django-.+"
+          )
+
+      # Messages each reader has been given since its queue began: a counter, so its growth
+      # in a minute is the messages that passed. The exporter reports it as the key
+      # "read:<stream>:<group>".
+      - record: epicstaff:messaging_read_total
+        expr: |
+          label_replace(
+            label_replace(
+              max by (queue, reader) (
+                label_replace(
+                  label_replace(
+                    redis_script_values{key=~"read:.+"}, "queue", "$1", "key", "read:([^:]+):.+"
+                  ),
+                  "reader", "$1", "key", "read:[^:]+:(.+)"
+                )
+              ),
+              "service", "agent", "reader", "agent-.+"
+            ),
+            "service", "django_jobs", "reader", "django-.+"
+          )

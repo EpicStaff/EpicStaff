@@ -1,4 +1,4 @@
-import { DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
+import { DIALOG_DATA } from '@angular/cdk/dialog';
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting, TestRequest } from '@angular/common/http/testing';
 import { Component } from '@angular/core';
@@ -8,6 +8,7 @@ import { ActionCode, GraphSessionStatus } from '@shared/models';
 
 import { PermissionsService } from '../../../../services/auth/permissions.service';
 import { ConfigService } from '../../../../services/config';
+import { provideFakeDialogRef } from '../../../../shared/components/dialog-shell/testing/fake-dialog-ref';
 import { GraphDto } from '../../models/graph.model';
 import { GraphSessionLight } from '../../services/flows-sessions.service';
 import { FlowSessionsListComponent } from './flow-sessions-list.component';
@@ -52,7 +53,7 @@ describe('FlowSessionsListComponent', () => {
                     useValue: { can: () => true, canAny: () => true } as unknown as PermissionsService,
                 },
                 { provide: DIALOG_DATA, useValue: { flow: { id: FLOW_ID, name: 'Orders' } as GraphDto } },
-                { provide: DialogRef, useValue: { close: () => undefined } },
+                provideFakeDialogRef(),
             ],
         });
         http = TestBed.inject(HttpTestingController);
@@ -201,7 +202,7 @@ describe('FlowSessionsListComponent started-by link', () => {
                     useValue: { can: () => true, canAny: () => true } as unknown as PermissionsService,
                 },
                 { provide: DIALOG_DATA, useValue: { flow: { id: FLOW_ID, name: 'Orders' } as GraphDto } },
-                { provide: DialogRef, useValue: { close: () => undefined } },
+                provideFakeDialogRef(),
             ],
         });
         const http = TestBed.inject(HttpTestingController);
@@ -219,7 +220,13 @@ describe('FlowSessionsListComponent started-by link', () => {
         http.expectOne((request) => request.url === '/api/sessions/').flush({ count: 1, results: [dispatched] });
         fixture.detectChanges();
 
-        (fixture.nativeElement as HTMLElement).querySelector<HTMLAnchorElement>('a.trigger-link')!.click();
+        const link = (fixture.nativeElement as HTMLElement).querySelector<HTMLAnchorElement>('a.trigger-link')!;
+        expect(link.getAttribute('href')).toBe('/graph/3/session/12');
+        const label = link.querySelector('.status-badge__label')?.textContent ?? '';
+        expect(label).toContain('Parent flow');
+        expect(label).toContain('#12');
+
+        link.click();
         await fixture.whenStable();
 
         expect(TestBed.inject(Router).url).toBe('/graph/3/session/12');
@@ -249,7 +256,7 @@ describe('FlowSessionsListComponent actions follow the flow', () => {
                         flow: { id: FLOW_ID, name: 'Orders', entity_actions_allowed: entityActions } as GraphDto,
                     },
                 },
-                { provide: DialogRef, useValue: { close: () => undefined } },
+                provideFakeDialogRef(),
             ],
         });
         const fixture = TestBed.createComponent(FlowSessionsListComponent);

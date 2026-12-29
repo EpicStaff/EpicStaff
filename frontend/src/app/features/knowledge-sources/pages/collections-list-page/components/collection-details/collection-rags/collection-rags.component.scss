@@ -71,12 +71,7 @@
     }
 
     .status {
-        display: flex;
-        gap: 4px;
-        align-items: center;
         margin-left: auto;
-        font-size: 0.75rem;
-        color: var(--fog-alpha-80);
     }
 
     .usage-toggle {
@@ -86,7 +81,7 @@
         padding: 0;
         border: none;
         background: none;
-        color: var(--color-ks-transparent-text-80);
+        color: var(--color-text-primary);
         cursor: pointer;
 
         &:focus-visible {
@@ -116,10 +111,9 @@
         gap: 6px 16px;
         margin: 0;
         padding: 12px;
-        background: var(--color-ks-transparent-black-28);
+        background: var(--color-transparent-black);
         font-size: var(--text-body-small-size);
         font-weight: var(--text-body-small-weight);
-        line-height: var(--text-body-small-line-height);
 
         &__row {
             display: contents;
@@ -128,7 +122,7 @@
         &__label {
             margin: 0;
             text-align: end;
-            color: var(--color-ks-transparent-text-60);
+            color: var(--color-text-secondary);
         }
 
         &__value {
@@ -147,7 +141,7 @@
     }
 
     .nav {
-        color: var(--color-ks-transparent-text-80);
+        color: var(--color-text-primary);
 
         &.action {
             display: inline-flex;
@@ -161,7 +155,7 @@
             cursor: pointer;
             &:is(:hover, :focus-visible) {
                 transition: 0.3s;
-                background-color: var(--color-ks-hover-row);
+                background-color: var(--color-hover-row);
             }
         }
     }

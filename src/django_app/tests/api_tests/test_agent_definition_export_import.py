@@ -26,10 +26,10 @@ from rbac.models.enums import Permission, ResourceType
 from ai_models.models import LLMConfig, LLMModel, Provider
 from rest_framework.request import Request
 from rest_framework.test import APIRequestFactory, force_authenticate
-from tables.import_export.archive import ENVELOPE_MEMBER
-from tables.import_export.enums import EntityType
-from tables.import_export.registry import entity_registry
-from tables.import_export.schemas import ImportSettings
+from import_export.archive import ENVELOPE_MEMBER
+from import_export.enums import EntityType
+from import_export.registry import entity_registry
+from import_export.schemas import ImportSettings
 from tables.import_export.services.partial_export_service import (
     GraphPartialExportService,
     NodeRef,
@@ -37,13 +37,13 @@ from tables.import_export.services.partial_export_service import (
 from tables.import_export.services.partial_import_service import PartialImportService
 from tables.models import AgentNode, Graph
 from tables.models.label_models import Label
-from tables.models import TransferJob
-from tables.models.knowledge_models import DocumentMetadata, SourceCollection
+from import_export.models import TransferJob
+from knowledge.models import DocumentMetadata, SourceCollection
 from tables.models.python_models import PythonCode
 from tables.models.user import User
-from tables.services.transfer_jobs.archive_store import TransferArchiveStore
-from tables.services.transfer_jobs.job_service import TransferJobService
-from tables.services.transfer_jobs.runner import TransferJobRunner
+from import_export.transfer_jobs.archive_store import TransferArchiveStore
+from import_export.transfer_jobs.job_service import TransferJobService
+from import_export.transfer_jobs.runner import TransferJobRunner
 from tests.api_tests.role_grant_clients import FULL_CRUD, client_with_grants
 from tests.error_envelope import error_codes
 from tests.helpers import UNRESTRICTED_EXPORT_POLICY

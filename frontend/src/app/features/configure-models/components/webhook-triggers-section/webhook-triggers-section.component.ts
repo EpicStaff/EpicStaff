@@ -28,6 +28,7 @@ import {
     SearchComponent,
     SelectComponent,
     SelectItem,
+    StatusBadgeComponent,
     WebhookLegacyUrlComponent,
     WebhookTriggerDialogComponent,
     WebhookTriggerDialogData,
@@ -49,6 +50,7 @@ import { LoadingState } from '../../../../core/enums/loading-state.enum';
 import { PermissionsService } from '../../../../services/auth/permissions.service';
 import { ToastService } from '../../../../services/notifications';
 import { RecycleBinSettingsService } from '../../../../services/recycle-bin';
+import { TRIGGER_DISPLAY } from '../../../flows/components/flow-sessions-dialog/trigger-display.constants';
 
 /** The card's note on who may send, or null when anyone may (the default, not worth a badge). */
 function sendersBadge(trigger: WebhookTriggerModel): string | null {
@@ -57,11 +59,6 @@ function sendersBadge(trigger: WebhookTriggerModel): string | null {
     // "Senders", not "addresses": the Telegram entry is a named set of ranges, not an address.
     return `${count} allowed ${count === 1 ? 'sender' : 'senders'}`;
 }
-
-const TRIGGER_TYPES: Record<WebhookTriggerAuthKind, { label: string; icon: string }> = {
-    webhook: { label: 'Webhook', icon: 'ti-world' },
-    telegram: { label: 'Telegram', icon: 'ti-brand-telegram' },
-};
 
 function splitLiveUrl(trigger: WebhookTriggerModel): { urlHead: string; urlTail: string } {
     const url = trigger.live_url ?? '';
@@ -88,6 +85,7 @@ function splitLiveUrl(trigger: WebhookTriggerModel): { urlHead: string; urlTail:
         WebhookTriggerEnabledSwitchComponent,
         SearchComponent,
         SelectComponent,
+        StatusBadgeComponent,
     ],
     changeDetection: ChangeDetectionStrategy.OnPush,
 })
@@ -130,8 +128,8 @@ export class WebhookTriggersSectionComponent implements OnInit {
                 isOffline,
                 statusLabel: isOffline ? 'Offline' : 'Online',
                 type,
-                typeLabel: TRIGGER_TYPES[type].label,
-                typeIcon: TRIGGER_TYPES[type].icon,
+                // The same chip the flow sessions give a run started by this kind of trigger.
+                typeDisplay: TRIGGER_DISPLAY[type],
                 ...splitLiveUrl(t),
             };
         })
@@ -220,7 +218,7 @@ export class WebhookTriggersSectionComponent implements OnInit {
         this.dialog
             .open<WebhookTriggerModel | null, WebhookTriggerDialogData>(
                 WebhookTriggerDialogComponent,
-                dialogShellConfig({ disableClose: true, data: { trigger } })
+                dialogShellConfig({ data: { trigger } })
             )
             .closed.pipe(takeUntilDestroyed(this.destroyRef))
             .subscribe((saved) => {

@@ -4,8 +4,8 @@ from collections.abc import Collection, Mapping
 from contextlib import nullcontext
 
 from django.db.models import Model
-from tables.import_export.constants import NODE_MAPPING_KEY
-from tables.import_export.id_mapper import IDMapper
+from import_export.constants import NODE_MAPPING_KEY
+from import_export.id_mapper import IDMapper
 from tables.models import Graph
 from tables.services.graph_bulk_save_service.registry import NODE_TYPE_REGISTRY
 from tables.services.machine_file_access.ceiling import MachineFileAccessCeiling

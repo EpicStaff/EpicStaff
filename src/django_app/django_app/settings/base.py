@@ -15,14 +15,19 @@ ALLOWED_HOSTS = env.list("DJANGO_ALLOWED_HOSTS")
 SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
 
 INSTALLED_APPS = [
-    "health_check",
     "django.contrib.auth",
     "django.contrib.contenttypes",
     "django.contrib.sessions",
     "django.contrib.messages",
     "django.contrib.staticfiles",
     "rbac",
+    # Before "tables": the apps after it register their strategies and export jobs
+    # with the import/export framework from their `ready()`.
+    "import_export",
     "tables",
+    # After "tables": an organization delete purges the organization's storage (tables)
+    # before it deletes the knowledge collections, as it did before knowledge had an app.
+    "knowledge",
     "tools",
     "dashboard",
     "ai_models",
@@ -48,6 +53,7 @@ MIDDLEWARE = [
     "django.middleware.security.SecurityMiddleware",
     "plugins.gateway.origin_policy_middleware.PluginOriginPolicyMiddleware",
     "corsheaders.middleware.CorsMiddleware",
+    "monitoring.middleware.RequestMetricsMiddleware",
     "django_app.admission.RequestAdmissionMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
     "django.middleware.common.CommonMiddleware",
@@ -138,6 +144,12 @@ ORG_STORAGE_QUOTA = env.byte_size("DJANGO_ORG_STORAGE_QUOTA")
 MAX_STREAM_UPLOAD_FILE_SIZE = env.byte_size("DJANGO_MAX_STREAM_UPLOAD_FILE_SIZE")
 MAX_ARCHIVE_FILE_SIZE = env.byte_size("DJANGO_MAX_ARCHIVE_FILE_SIZE")
 MAX_VOICE_RECORDING_SIZE = env.byte_size("MAX_VOICE_RECORDING_SIZE")
+# Largest pause body crew may send for a session reaching a Human approval node.
+SESSION_CHECKPOINT_MAX_BYTES = env.byte_size("DJANGO_SESSION_CHECKPOINT_MAX_SIZE")
+if SESSION_CHECKPOINT_MAX_BYTES is None:
+    raise ImproperlyConfigured("DJANGO_SESSION_CHECKPOINT_MAX_SIZE cannot be none.")
+# The manager's resume retry sweep reads it too: both must agree when a retry is due.
+SESSION_RESUME_RETRY_AFTER_SECONDS = env.int("SESSION_RESUME_RETRY_AFTER_SECONDS")
 MAX_KNOWLEDGE_ARCHIVE_SIZE = env.byte_size("DJANGO_MAX_KNOWLEDGE_ARCHIVE_SIZE")
 MAX_KNOWLEDGE_ARCHIVE_ENTRIES = env.int("DJANGO_MAX_KNOWLEDGE_ARCHIVE_ENTRIES")
 MAX_KNOWLEDGE_ARCHIVE_UNCOMPRESSED_SIZE = env.byte_size(
@@ -183,6 +195,10 @@ def read_request_admission(environment: Env) -> tuple[int, float | None]:
 MAX_CONCURRENT_REQUESTS, REQUEST_ADMISSION_TIMEOUT = read_request_admission(env)
 
 MALLOC_TRIM_INTERVAL = env.time("DJANGO_MALLOC_TRIM_INTERVAL")
+
+# Where django_jobs answers /metrics and /health (the serve_monitoring command). The web
+# servers answer both on their own ports and do not use it.
+DJANGO_JOBS_MONITORING_PORT = env.int("DJANGO_JOBS_MONITORING_PORT")
 
 
 def read_recycle_bin_retention_days(environment: Env) -> int:

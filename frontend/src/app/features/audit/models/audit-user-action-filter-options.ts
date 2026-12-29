@@ -22,6 +22,10 @@ export const USER_ACTION_OPTIONS: AuditEnumOption[] = [
     { value: 'deactivated', label: 'Deactivated' },
     { value: 'reactivated', label: 'Reactivated' },
     { value: 'superadmin_granted', label: 'Superadmin granted' },
+    { value: 'approved', label: 'Approved' },
+    { value: 'rejected', label: 'Rejected' },
+    { value: 'answered', label: 'Answered' },
+    { value: 'timed_out', label: 'Timed out' },
     { value: 'import_entity', label: 'Import entity' },
 ];
 

@@ -17,7 +17,7 @@ import {
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { MatTooltip, MatTooltipModule } from '@angular/material/tooltip';
 import { EFResizeHandleType, FFlowModule } from '@foblex/flow';
-import { AppSvgIconComponent, GoToButtonComponent } from '@shared/components';
+import { AppSvgIconComponent, GoToButtonComponent, StatusBadgeComponent } from '@shared/components';
 import { KEY_VALUE_MODE_COLORS, NODE_COLORS, NODE_ICONS, NodeType } from '@shared/models';
 import { flowUrl } from '@shared/utils';
 
@@ -39,6 +39,7 @@ import {
     DecisionTableNodeModel,
     EndNodeModel,
     GraphNoteModel,
+    HumanApprovalNodeModel,
     KeyValueNodeModel,
     NodeModel,
     PythonNodeModel,
@@ -60,6 +61,7 @@ import { FontSizeSelectComponent } from '../font-size-select/font-size-select.co
 import { ClassificationDecisionTableNodeComponent } from '../nodes-components/classification-decision-table-node/classification-decision-table-node.component';
 import { DecisionTableNodeComponent } from '../nodes-components/decision-table-node/decision-table-node.component';
 import { GraphNoteComponent } from '../nodes-components/graph-note/graph-note.component';
+import { HumanApprovalNodeComponent } from '../nodes-components/human-approval-node/human-approval-node.component';
 import { NoteColorPickerComponent } from '../note-color-picker/note-color-picker.component';
 
 @Component({
@@ -73,9 +75,11 @@ import { NoteColorPickerComponent } from '../note-color-picker/note-color-picker
         ClickOrDragDirective,
         DecisionTableNodeComponent,
         ClassificationDecisionTableNodeComponent,
+        HumanApprovalNodeComponent,
         GraphNoteComponent,
         GoToButtonComponent,
         AppSvgIconComponent,
+        StatusBadgeComponent,
         MatTooltipModule,
         FontSizeSelectComponent,
         NoteColorPickerComponent,
@@ -250,6 +254,8 @@ export class FlowBaseNodeComponent implements OnInit {
                 return 'type-table';
             case NodeType.NOTE:
                 return 'type-note';
+            case NodeType.HUMAN_APPROVAL:
+                return 'type-human-approval';
             default:
                 return `type-default${blockedClass}`;
         }
@@ -279,6 +285,19 @@ export class FlowBaseNodeComponent implements OnInit {
         return this.node.type === NodeType.CLASSIFICATION_TABLE
             ? (this.node as ClassificationDecisionTableNodeModel)
             : null;
+    }
+
+    public get humanApprovalNode(): HumanApprovalNodeModel | null {
+        return this.node.type === NodeType.HUMAN_APPROVAL ? (this.node as HumanApprovalNodeModel) : null;
+    }
+
+    /** The node types that draw their own ports and outline (rows with a port each) instead of the default node. */
+    protected get drawsOwnPorts(): boolean {
+        return (
+            this.node.type === NodeType.TABLE ||
+            this.node.type === NodeType.CLASSIFICATION_TABLE ||
+            this.node.type === NodeType.HUMAN_APPROVAL
+        );
     }
 
     public get startNode() {

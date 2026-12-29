@@ -156,6 +156,8 @@ describe('WebhookTriggersSectionComponent', () => {
             WebhookTriggerDialogComponent,
             expect.objectContaining({ data: { trigger: expect.objectContaining({ id: 7, path: 'invoices' }) } })
         );
+        // The dialog has no Esc of its own: an opener's disableClose would leave Esc doing nothing.
+        expect(dialogOpen.mock.calls[0][1]).not.toHaveProperty('disableClose', true);
     }
 
     beforeEach(() => vi.stubGlobal('ResizeObserver', ResizeObserverStub));

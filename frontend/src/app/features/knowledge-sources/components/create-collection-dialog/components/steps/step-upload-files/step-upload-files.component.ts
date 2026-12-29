@@ -42,6 +42,7 @@ import { PermissionsService } from '../../../../../../../services/auth/permissio
 import { ToastService } from '../../../../../../../services/notifications';
 import { CREATE_KNOWLEDGE_TOUR_ANCHORS } from '../../../../../../create-knowledge-tour/create-knowledge-tour-anchors';
 import { COLLECTION_DESCRIPTION_MAX_LENGTH, FILE_TYPES } from '../../../../../constants/constants';
+import { isValidListDocument } from '../../../../../helpers/is-valid-list-document.util';
 import { CreateCollectionDtoResponse } from '../../../../../models/collection.model';
 import { DisplayedListDocument } from '../../../../../models/document.model';
 import { CollectionsStorageService } from '../../../../../services/collections-storage.service';
@@ -147,16 +148,17 @@ export class StepUploadFilesComponent implements OnInit, AfterViewInit {
                     ...d,
                     isValidType: true,
                     isValidSize: true,
+                    isNonEmpty: true,
                 }));
             const uploading = this.documentsStorageService
                 .uploadingDocuments()
                 .filter((d) => d.source_collection === collectionId);
 
-            // Invalid dropped files (wrong type/size) never reach uploadDocuments, so they
+            // Invalid dropped files (wrong type/size, empty) never reach uploadDocuments, so they
             // only ever exist in this signal's own prior state — carry them forward or this
             // rebuild (re-triggered by any upload anywhere finishing, not just this collection's)
             // silently wipes them instead of leaving them visible with their error state.
-            const invalidLocal = untracked(() => this.documents().filter((d) => !d.isValidType || !d.isValidSize));
+            const invalidLocal = untracked(() => this.documents().filter((d) => !isValidListDocument(d)));
 
             this.documents.set([...realDocs, ...uploading, ...invalidLocal]);
         });
@@ -294,7 +296,7 @@ export class StepUploadFilesComponent implements OnInit, AfterViewInit {
             return;
         }
         // 5: upload filtered and valid files to backend (no takeUntilDestroyed to keep uploading on dialog close/step switch)
-        const placeholders = transformed.filter((d) => d.isValidType && d.isValidSize);
+        const placeholders = transformed.filter(isValidListDocument);
         this.documentsStorageService.uploadDocuments(collectionId, toUpload, placeholders).subscribe();
     }
 

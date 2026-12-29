@@ -26,9 +26,9 @@ from rbac.access.entity_permissions.resolver import EntityPermissionResolver
 from rbac.models import OrganizationUser
 from rbac.models.enums import Permission, ResourceType
 from tables.graph_versioning.services import GraphVersioningService
-from tables.import_export.enums import EntityType
-from tables.import_export.registry import entity_registry
-from tables.import_export.services.export_service import ExportService
+from import_export.enums import EntityType
+from import_export.registry import entity_registry
+from import_export.services.export_service import ExportService
 from tables.models import (
     ClassificationDecisionTableNode,
     Graph,
@@ -36,7 +36,6 @@ from tables.models import (
     PythonCode,
     Secret,
     Session,
-    TransferJob,
 )
 from tables.models.graph_models import (
     KnowledgeNode,
@@ -45,7 +44,8 @@ from tables.models.graph_models import (
     TaskNode,
     TelegramTriggerNode,
 )
-from tables.services.transfer_jobs import job_service
+from import_export.models import TransferJob
+from import_export.transfer_jobs import job_service
 from tools.models import McpTool, PythonCodeTool
 from tests.entity_permission_fixtures import (
     ITEM_FACTORIES,

@@ -12,6 +12,8 @@ import {
     LoadingSpinnerComponent,
     PaginationControlsComponent,
     Spinner2Component,
+    StatusBadgeComponent,
+    StatusBadgeTone,
     TableRow,
 } from '@shared/components';
 import { UserDatePipe } from '@shared/pipes';
@@ -26,7 +28,6 @@ import { PluginDialogsService } from '../../services/plugin-dialogs.service';
 import { PluginsAdminStorageService } from '../../services/plugins-admin-storage.service';
 import {
     PLUGIN_GRANT_ACTION_LABELS,
-    PluginBadgeTone,
     PluginDataRemovalLine,
     pluginDataRemovalLine,
     pluginGrantStateLabel,
@@ -34,7 +35,6 @@ import {
     pluginRetryProgress,
 } from '../../utils/plugin-display.util';
 import { toPluginErrorView } from '../../utils/plugin-error-message.util';
-import { PluginBadgeComponent } from '../plugin-badge/plugin-badge.component';
 import { PluginDataRemovalActionsComponent } from '../plugin-data-removal-actions/plugin-data-removal-actions.component';
 
 export const PLUGIN_GRANTS_PAGE_SIZE = 20;
@@ -112,7 +112,7 @@ interface ConfirmedGrantAction {
         LoadingSpinnerComponent,
         MatTooltip,
         PaginationControlsComponent,
-        PluginBadgeComponent,
+        StatusBadgeComponent,
         PluginDataRemovalActionsComponent,
         Spinner2Component,
     ],
@@ -226,7 +226,7 @@ export class PluginGrantsTableComponent {
         return pluginGrantStateLabel(grant);
     }
 
-    protected stateTone(grant: PluginGrant): PluginBadgeTone {
+    protected stateTone(grant: PluginGrant): StatusBadgeTone {
         return pluginGrantStateTone(grant.state);
     }
 

@@ -1,74 +1,12 @@
 .dialog-wrapper {
-    display: flex;
-    flex-direction: column;
-    background-color: var(--color-nodes-sidepanel-bg);
-    color: var(--color-text-primary);
-    border-radius: 12px;
-    border: 1px solid var(--color-divider-subtle);
-    margin: 0 auto;
-
-    // the dialog is centred, so this leaves 18px above and below and 20px on each side
-    height: calc(100vh - 2 * 18px);
-    width: calc(100vw - 2 * 20px);
-
-    .dialog-header {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        padding: 1.5rem 2.5rem 1.25rem;
-        gap: 1rem;
-        border-bottom: 1px solid var(--color-divider-subtle);
-        flex-shrink: 0;
-
-        h2 {
-            flex: 1 1 auto;
-            min-width: 0;
-            margin: 0;
-            font-size: var(--text-h3-size);
-            font-weight: var(--text-h3-weight);
-            line-height: var(--text-h3-line-height);
-            // overflow: hidden clips at the padding box; with line-height 1 descenders
-            // (g, y, p) sit below the line box, so this padding keeps them visible
-            padding-block: 0.125rem;
-            white-space: nowrap;
-            overflow: hidden;
-            text-overflow: ellipsis;
-        }
-
-        .close-button {
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            flex-shrink: 0;
-            width: var(--control-height-md);
-            height: var(--control-height-md);
-            padding: 0;
-            border-radius: var(--radius-lg);
-            border: 1px solid var(--accent-color);
-            background: transparent;
-            color: var(--accent-color);
-            cursor: pointer;
-
-            &:hover {
-                border-color: var(--accent-color-hover);
-                color: var(--accent-color-hover);
-            }
-
-            &:focus-visible {
-                outline: 2px solid var(--accent-color);
-                outline-offset: 2px;
-            }
-        }
-    }
-
-    .dialog-body {
+    &.dialog-body {
         display: flex;
         flex: 1;
         min-height: 0;
     }
 
     .dialog-content {
-        padding: 1.5rem 2.5rem 1rem;
+        padding: 24px var(--space-4xl);
         display: flex;
         flex-direction: column;
         flex: 1;
@@ -118,7 +56,6 @@
     gap: 1rem;
     font-size: var(--text-body-size);
     font-weight: var(--text-body-weight);
-    line-height: var(--text-body-line-height);
     color: var(--color-text-primary);
     white-space: nowrap;
 }
@@ -128,7 +65,7 @@
 
     // the shared input-number frames itself with the generic input border; keep the red border of an out-of-range value
     ::ng-deep .input__wrapper:not(.input__wrapper--invalid) {
-        border-color: var(--color-ks-line);
+        border-color: var(--color-line);
     }
 }
 
@@ -145,7 +82,6 @@
         .search__input {
             font-size: var(--text-body-size);
             font-weight: var(--text-body-weight);
-            line-height: var(--text-body-line-height);
             color: var(--color-text-primary);
 
             &::placeholder {
@@ -244,7 +180,7 @@
     transition: width 0.3s ease;
 
     &.right-panel--open {
-        padding: 1.5rem 2.5rem 1rem 1.25rem;
+        padding: 24px var(--space-4xl) 24px 20px;
         border-left: 1px solid var(--color-divider-regular);
     }
 
@@ -289,17 +225,6 @@
         align-items: center;
         gap: 8px;
         flex-shrink: 0;
-    }
-
-    .preview-session-id-badge {
-        font-size: var(--text-body-small-large-size);
-        font-weight: var(--text-body-small-large-weight);
-        color: var(--accent-color);
-        background: color-mix(in srgb, var(--accent-color) 12%, transparent);
-        border: 1px solid color-mix(in srgb, var(--accent-color) 30%, transparent);
-        padding: 2px 8px;
-        border-radius: 4px;
-        white-space: nowrap;
     }
 
     .preview-open-btn {

@@ -11,17 +11,12 @@ import pytest
 from rbac.access.effective import EffectivePermissions
 from rbac.models import Organization
 from rbac.models.enums import Permission, ResourceType
-from tables.import_export.archive import ENVELOPE_MEMBER, ExportArchiveWriter, ImportArchive
-from tables.import_export.enums import EntityType
-from tables.import_export.permissions import ExportAccessPolicy
-from tables.import_export.strategies import source_collection as strategy_module
-from tables.import_export.strategies.source_collection import SourceCollectionStrategy
-from tables.models.knowledge_models import (
-    GraphRag,
-    GraphRagDocument,
-    GraphRagIndexConfig,
-    SourceCollection,
-)
+from import_export.archive import ENVELOPE_MEMBER, ExportArchiveWriter, ImportArchive
+from import_export.enums import EntityType
+from import_export.permissions import ExportAccessPolicy
+from knowledge.import_export.strategies import source_collection as strategy_module
+from knowledge.import_export.strategies.source_collection import SourceCollectionStrategy
+from knowledge.models import GraphRag, GraphRagDocument, GraphRagIndexConfig, SourceCollection
 from tests.import_export_tests.knowledge_builders import (
     COMPLETED_CONFIG,
     bin_row,
@@ -118,6 +113,8 @@ def test_entry_points_only_at_files_that_travel(strategy, collection, embedding_
 
     [naive_entry] = entry["naive_rags"]
     assert (naive_entry["id"], naive_entry["embedder"]) == (naive.naive_rag_id, embedding_config.id)
+    # Tells the import that the vectors are not from a release that embedded them as queries.
+    assert naive_entry["embedded_as_documents"] is True
     assert [
         (config["id"], config["document"], config["chunks_path"])
         for config in naive_entry["document_configs"]

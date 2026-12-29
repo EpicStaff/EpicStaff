@@ -3,7 +3,7 @@ import { Component, computed, DestroyRef, inject, OnInit, signal } from '@angula
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { ButtonComponent, DialogShellComponent, LoadingSpinnerComponent } from '@shared/components';
 import { UserDatePipe } from '@shared/pipes';
-import { filter, finalize, Observable } from 'rxjs';
+import { finalize, Observable } from 'rxjs';
 
 import { PluginPreviewItemView, PluginPreviewListView } from '../../models/plugin-preview-view.model';
 import { PluginPreviewTrigger, PluginSuspendPreview } from '../../models/plugin-suspend-preview.model';
@@ -149,12 +149,6 @@ export class PluginSuspendDialogComponent implements OnInit {
     private readonly destroyRef = inject(DestroyRef);
 
     ngOnInit(): void {
-        this.dialogRef.keydownEvents
-            .pipe(
-                filter((event) => event.key === 'Escape'),
-                takeUntilDestroyed(this.destroyRef)
-            )
-            .subscribe(() => this.close());
         this.loadPreview();
     }
 

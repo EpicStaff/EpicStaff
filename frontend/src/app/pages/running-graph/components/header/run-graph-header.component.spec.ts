@@ -2,10 +2,12 @@ import { Dialog } from '@angular/cdk/dialog';
 import { provideHttpClient } from '@angular/common/http';
 import { provideHttpClientTesting } from '@angular/common/http/testing';
 import { CUSTOM_ELEMENTS_SCHEMA } from '@angular/core';
-import { TestBed } from '@angular/core/testing';
+import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { MatTooltip } from '@angular/material/tooltip';
+import { By } from '@angular/platform-browser';
 import { provideRouter, RouterLink } from '@angular/router';
-import { HasEntityActionDirective } from '@shared/directives';
+import { StatusBadgeComponent } from '@shared/components';
+import { HasEntityActionDirective, TooltipOnOverflowDirective } from '@shared/directives';
 import { ActionCode, GraphSessionStatus, ResourceCode } from '@shared/models';
 import { UserDatePipe } from '@shared/pipes';
 import { EMPTY, of } from 'rxjs';
@@ -20,6 +22,30 @@ import { PermissionsService } from '../../../../services/auth/permissions.servic
 import { RunGraphPageService } from '../../services/run-graph-page.service';
 import { MemoryService } from '../memory-sidebar/service/memory.service';
 import { RunningGraphHeaderComponent } from './run-graph-header.component';
+
+// The trigger shows through the real status badge, so its label and link render; the header's other children stay stubs.
+const TRIGGER_TEST_IMPORTS = [UserDatePipe, RouterLink, MatTooltip, TooltipOnOverflowDirective, StatusBadgeComponent];
+
+/** The TRIGGER item of the session meta row. */
+function triggerItem(host: HTMLElement): HTMLElement {
+    const item = Array.from(host.querySelectorAll<HTMLElement>('.session-meta-item')).find(
+        (candidate) => candidate.querySelector('.session-meta-item__label')?.textContent?.trim() === 'TRIGGER:'
+    );
+    if (!item) throw new Error('The session meta row has no TRIGGER item');
+    return item;
+}
+
+// A cut trigger label watches its width for an overflow tooltip; jsdom has no ResizeObserver.
+function stubResizeObserver(): void {
+    vi.stubGlobal(
+        'ResizeObserver',
+        class {
+            observe(): void {}
+            unobserve(): void {}
+            disconnect(): void {}
+        }
+    );
+}
 
 describe('RunningGraphHeaderComponent stop button', () => {
     function render(canRun: boolean, flowActions?: ActionCode[]): HTMLElement {
@@ -78,7 +104,15 @@ describe('RunningGraphHeaderComponent dispatched trigger', () => {
         triggered_by_session_graph_name: graphName,
     });
 
-    function renderChip(trigger: SessionTrigger): HTMLElement {
+    beforeEach(stubResizeObserver);
+    afterEach(() => {
+        vi.restoreAllMocks();
+        vi.unstubAllGlobals();
+    });
+
+    let fixture: ComponentFixture<RunningGraphHeaderComponent>;
+
+    function renderTrigger(trigger: SessionTrigger): HTMLElement {
         const dispatchedSession: GraphSessionLight = {
             id: 5,
             graph_id: 3,
@@ -108,19 +142,36 @@ describe('RunningGraphHeaderComponent dispatched trigger', () => {
             ],
         });
         TestBed.overrideComponent(RunningGraphHeaderComponent, {
-            set: { imports: [UserDatePipe, RouterLink, MatTooltip], schemas: [CUSTOM_ELEMENTS_SCHEMA] },
+            set: { imports: TRIGGER_TEST_IMPORTS, schemas: [CUSTOM_ELEMENTS_SCHEMA] },
         });
-        const fixture = TestBed.createComponent(RunningGraphHeaderComponent);
+        fixture = TestBed.createComponent(RunningGraphHeaderComponent);
         fixture.componentRef.setInput('graphId', 3);
         fixture.componentRef.setInput('sessionId', '5');
         fixture.detectChanges();
-        return (fixture.nativeElement as HTMLElement).querySelector('.trigger-chip') as HTMLElement;
+        return triggerItem(fixture.nativeElement as HTMLElement);
     }
 
-    it('links to the session that started this one', () => {
-        const chip = renderChip(dispatched(7, 'Parent flow'));
+    it('links to the session that started this one, naming its flow and session', () => {
+        const link = renderTrigger(dispatched(7, 'Parent flow')).querySelector('a');
 
-        expect(chip.querySelector('a')?.getAttribute('href')).toBe('/graph/7/session/12');
+        expect(link?.getAttribute('href')).toBe('/graph/7/session/12');
+        const label = link?.querySelector('.status-badge__label')?.textContent ?? '';
+        expect(label).toContain('Parent flow');
+        expect(label).toContain('#12');
+    });
+
+    it('shows a cut flow name in a tooltip on the link itself, which a keyboard can reach', async () => {
+        vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockReturnValue(200);
+        vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(100);
+        renderTrigger(dispatched(7, 'Parent flow'));
+        await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+
+        const link = fixture.debugElement.query(By.css('a.trigger-link'));
+        const linkTooltip = link.injector.get(MatTooltip, null, { self: true });
+        expect(linkTooltip?.message).toContain('Parent flow');
+        expect(linkTooltip?.disabled).toBe(false);
+        const label = link.query(By.css('.status-badge__label'));
+        expect(label.injector.get(MatTooltip, null, { self: true })).toBeNull();
     });
 
     it.each([
@@ -130,7 +181,10 @@ describe('RunningGraphHeaderComponent dispatched trigger', () => {
             trigger: { trigger_type: 'dispatched_by_flow', trigger_id: 12 } as SessionTrigger,
         },
     ])('shows no link when $name', ({ trigger }) => {
-        expect(renderChip(trigger).querySelector('a')).toBeNull();
+        const item = renderTrigger(trigger);
+
+        expect(item.querySelector('a')).toBeNull();
+        expect(item.querySelector('.status-badge__label')?.textContent?.trim()).toBe('Dispatched by a flow');
     });
 });
 
@@ -145,6 +199,9 @@ describe('RunningGraphHeaderComponent session outside the loaded list', () => {
         finished_at: createdAt,
         trigger: { trigger_type: 'manual', trigger_id: null, is_test_run: false },
     });
+
+    beforeEach(stubResizeObserver);
+    afterEach(() => vi.unstubAllGlobals());
 
     it('shows the type, creation time and trigger of the open session', () => {
         const openSession = session(241, '2026-09-02T13:00:39Z');
@@ -168,7 +225,7 @@ describe('RunningGraphHeaderComponent session outside the loaded list', () => {
             ],
         });
         TestBed.overrideComponent(RunningGraphHeaderComponent, {
-            set: { imports: [UserDatePipe, RouterLink, MatTooltip], schemas: [CUSTOM_ELEMENTS_SCHEMA] },
+            set: { imports: TRIGGER_TEST_IMPORTS, schemas: [CUSTOM_ELEMENTS_SCHEMA] },
         });
         const fixture = TestBed.createComponent(RunningGraphHeaderComponent);
         fixture.componentRef.setInput('graphId', 48);
@@ -179,11 +236,11 @@ describe('RunningGraphHeaderComponent session outside the loaded list', () => {
             (fixture.nativeElement as HTMLElement).querySelectorAll('.session-meta-item__value'),
             (el) => el.textContent?.trim()
         );
-        const chip = (fixture.nativeElement as HTMLElement).querySelector('.trigger-chip');
+        const trigger = triggerItem(fixture.nativeElement as HTMLElement).querySelector('.status-badge__label');
 
         expect(values[0]).toBe('Live');
         expect(values[1]).toBeTruthy();
-        expect(chip?.textContent?.trim()).toBe('Manual Run');
+        expect(trigger?.textContent?.trim()).toBe('Manual Run');
         expect(fixture.componentInstance.previousSessionId).toBe(236);
         expect(fixture.componentInstance.nextSessionId).toBe(240);
     });

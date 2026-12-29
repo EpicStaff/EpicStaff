@@ -1,38 +1,37 @@
-<div
-    class="dialog"
+<app-dialog-shell
+    #shell
+    size="large"
+    bodyLayout="fill"
+    [dialogTitle]="title"
+    [subtitle]="data.organizationName"
+    [showClose]="false"
+    [beforeClose]="confirmClose"
     (appEnterSubmit)="onSave()"
     [appEnterSubmitDisabled]="isSaving() || !kinds()"
 >
-    <div class="header">
-        <div
-            class="title"
-            [id]="titleId"
-        >
-            <span class="text-h3">{{ title }}</span>
-            <span class="title__organization text-body">{{ data.organizationName }}</span>
-        </div>
+    <app-button
+        dialogHeaderActions
+        type="outline-primary"
+        (click)="shell.close()"
+    >
+        Cancel
+    </app-button>
+    <app-button
+        dialogHeaderActions
+        type="primary"
+        (click)="onSave()"
+        [disabled]="!kinds()"
+        [ariaDisabled]="isSaving()"
+    >
+        Save
+    </app-button>
 
-        <div class="actions">
-            <app-button
-                type="outline-primary"
-                (click)="onCancel()"
-            >
-                Cancel
-            </app-button>
-
-            <app-button
-                type="primary"
-                (click)="onSave()"
-                [disabled]="!kinds()"
-                [ariaDisabled]="isSaving()"
-            >
-                Save
-            </app-button>
-        </div>
-    </div>
-
+    <!-- On its own in its block: a slot item reaches its slot only as the block's one root element. -->
     @if (kinds()) {
-        <div class="tabs">
+        <div
+            class="tabs"
+            dialogBodyHeader
+        >
             @for (tab of tabs(); track tab.kind) {
                 <app-tab-button
                     [active]="tab.kind === activeKind()"
@@ -49,7 +48,9 @@
                 </app-tab-button>
             }
         </div>
+    }
 
+    @if (kinds()) {
         @if (activeTab(); as tab) {
             <div class="body">
                 @if (tab.kind === 'decision') {
@@ -115,7 +116,11 @@
                         />
                     </div>
 
-                    <div class="groups">
+                    <!-- cdkScrollable: tooltips opened from a model follow the list when it scrolls. -->
+                    <div
+                        class="groups"
+                        cdkScrollable
+                    >
                         @for (group of groups(); track group.provider) {
                             <div class="group">
                                 <div class="group__header">
@@ -195,4 +200,4 @@
     } @else {
         <span class="status status--failed text-body-small">Allowed models could not be loaded.</span>
     }
-</div>
+</app-dialog-shell>

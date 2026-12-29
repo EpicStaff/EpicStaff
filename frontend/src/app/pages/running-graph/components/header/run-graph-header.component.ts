@@ -15,7 +15,13 @@ import { MatBadgeModule } from '@angular/material/badge';
 import { MatButtonModule } from '@angular/material/button';
 import { MatTooltip } from '@angular/material/tooltip';
 import { Router, RouterModule } from '@angular/router';
-import { AppSvgIconComponent, HiddenItemLockComponent, StatusBadgeComponent } from '@shared/components';
+import {
+    AppSvgIconComponent,
+    GraphSessionStatusBadgeComponent,
+    HiddenItemLockComponent,
+    largeDialogShellConfig,
+    StatusBadgeComponent,
+} from '@shared/components';
 import { DATE_TIME_FORMAT_24H } from '@shared/constants';
 import { HasEntityActionDirective, TooltipOnOverflowDirective } from '@shared/directives';
 import { ActionCode, GraphSessionStatus, isTerminalSessionStatus, ResourceCode } from '@shared/models';
@@ -31,6 +37,7 @@ import {
     SESSION_RUN_TYPE_LABELS,
     StartedByFlowLink,
     TriggerDisplay,
+    UNKNOWN_TRIGGER_DISPLAY,
 } from '../../../../features/flows/components/flow-sessions-dialog/trigger-display.constants';
 import { GraphDto } from '../../../../features/flows/models/graph.model';
 import { GraphSessionLight, GraphSessionService } from '../../../../features/flows/services/flows-sessions.service';
@@ -49,6 +56,7 @@ import { SessionFilesButtonComponent } from './session-files-button/session-file
         MatBadgeModule,
         UserDatePipe,
         AppSvgIconComponent,
+        GraphSessionStatusBadgeComponent,
         HiddenItemLockComponent,
         StatusBadgeComponent,
         MemoriesSidebarComponent,
@@ -94,7 +102,7 @@ export class RunningGraphHeaderComponent implements OnChanges, OnDestroy {
 
     get triggerDisplay(): TriggerDisplay {
         const trigger = this.currentSession?.trigger;
-        if (!trigger) return { label: 'Unknown', icon: null, color: null };
+        if (!trigger) return { ...UNKNOWN_TRIGGER_DISPLAY, label: 'Unknown' };
         return getTriggerDisplay(trigger.trigger_type);
     }
 
@@ -205,10 +213,7 @@ export class RunningGraphHeaderComponent implements OnChanges, OnDestroy {
     }
     openSessionsDialog(): void {
         if (this.graphData) {
-            this.dialog.open(FlowSessionsListComponent, {
-                data: { flow: this.graphData },
-                panelClass: 'custom-dialog-panel',
-            });
+            this.dialog.open(FlowSessionsListComponent, largeDialogShellConfig({ data: { flow: this.graphData } }));
         }
     }
 

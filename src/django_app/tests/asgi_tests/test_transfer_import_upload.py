@@ -15,17 +15,18 @@ from rest_framework_simplejwt.tokens import AccessToken
 
 from agents.models import AgentDefinition
 from rbac.models.enums import Permission, ResourceType
-from tables.import_export.archive import ENVELOPE_MEMBER
-from tables.import_export.enums import EntityType
-from tables.import_export.registry import entity_registry
-from tables.import_export.services.export_service import ExportService
-from tables.models import Graph, TransferJob
+from import_export.archive import ENVELOPE_MEMBER
+from import_export.enums import EntityType
+from import_export.registry import entity_registry
+from import_export.services.export_service import ExportService
+from tables.models import Graph
+from import_export.models import TransferJob
 from tables.services.storage_service.upload.admission import get_upload_admission
-from tables.services.transfer_jobs import job_service
-from tables.services.transfer_jobs.job_service import import_uploads_in_progress
-from tables.services.transfer_jobs.archive_store import TransferArchiveStore
+from import_export.transfer_jobs import job_service
+from import_export.transfer_jobs.job_service import import_uploads_in_progress
+from import_export.transfer_jobs.archive_store import TransferArchiveStore
 from tables.services.trigger_nodes import TRIGGER_NODE_TYPES
-from tables.views import transfer_import_upload_view
+from import_export.views import transfer_import_upload_view
 from tests.helpers import UNRESTRICTED_EXPORT_POLICY
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 from tests.storage_backend_fake import FakeStorageBackend
@@ -440,7 +441,7 @@ async def test_trigger_nodes_need_use_rights_before_anything_is_stored(
 async def test_a_collection_archive_is_stored_and_queued(
     custom_role_user, acme, backend, enqueued, temp_files
 ):
-    from tables.models.knowledge_models import SourceCollection
+    from knowledge.models import SourceCollection
 
     user = await sync_to_async(_user)(custom_role_user, acme)
 

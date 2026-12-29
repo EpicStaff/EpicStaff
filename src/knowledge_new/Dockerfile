@@ -120,6 +120,10 @@ ENV PATH="/app/.venv/bin:$PATH" \
     NLTK_DATA=/app/.cache/nltk_data \
     LITELLM_LOCAL_MODEL_COST_MAP=True
 
+# Our embedder owns rate-limit retries. litellm turns max_retries=0 into this
+# default, so only the env var stops the OpenAI SDK retrying underneath us.
+ENV DEFAULT_MAX_RETRIES=0
+
 WORKDIR /app/src/knowledge
 
 # Code and venv stay root-owned (read-only for the runtime user).

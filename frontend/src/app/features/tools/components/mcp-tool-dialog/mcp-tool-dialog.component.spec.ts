@@ -3,10 +3,11 @@ import { signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { ActionCode, GetMcpToolRequest } from '@shared/models';
 import { SecretsStorageService } from '@shared/services';
-import { of, Subject } from 'rxjs';
+import { of } from 'rxjs';
 
 import { PermissionsService } from '../../../../services/auth/permissions.service';
 import { ToastService } from '../../../../services/notifications';
+import { createFakeDialogRef } from '../../../../shared/components/dialog-shell/testing/fake-dialog-ref';
 import { McpToolsService } from '../../services/mcp-tools/mcp-tools.service';
 import { McpToolDialogComponent } from './mcp-tool-dialog.component';
 
@@ -46,7 +47,7 @@ function create(selectedTool: GetMcpToolRequest | undefined, roleCan: boolean) {
     };
     TestBed.configureTestingModule({
         providers: [
-            { provide: DialogRef, useValue: { close: vi.fn(), keydownEvents: new Subject<KeyboardEvent>() } },
+            { provide: DialogRef, useValue: createFakeDialogRef() },
             { provide: DIALOG_DATA, useValue: { selectedTool } },
             { provide: McpToolsService, useValue: mcpToolsService },
             { provide: ToastService, useValue: { success: vi.fn(), error: vi.fn() } },

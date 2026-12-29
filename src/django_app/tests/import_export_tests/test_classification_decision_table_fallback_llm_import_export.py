@@ -6,8 +6,8 @@ as a dependency and the node is re-pointed at the config the import mapped it to
 
 import pytest
 from ai_models.models import LLMConfig, LLMModel, Provider
-from tables.import_export.enums import EntityType
-from tables.import_export.id_mapper import IDMapper
+from import_export.enums import EntityType
+from import_export.id_mapper import IDMapper
 from tables.import_export.strategies.nodes.classification_decision_table_node import (
     ClassificationDecisionTableNodeStrategy,
 )

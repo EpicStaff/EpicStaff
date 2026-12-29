@@ -19,6 +19,7 @@ import {
     ConfirmationDialogService,
     dialogShellConfig,
     DragDropAreaComponent,
+    largeDialogShellConfig,
     SelectComponent,
     SelectItem,
     SpinnerComponent,
@@ -40,6 +41,7 @@ import { NewCollectionDropZoneComponent } from '../../../../components/new-colle
 import { FILE_TYPES } from '../../../../constants/constants';
 import { CollectionDropTargetDirective } from '../../../../directives/collection-drop-target.directive';
 import { collectFileTypes, isStoredDocument } from '../../../../helpers/collection-stats.util';
+import { isValidListDocument } from '../../../../helpers/is-valid-list-document.util';
 import { CreateCollectionDtoResponse } from '../../../../models/collection.model';
 import { DisplayedListDocument } from '../../../../models/document.model';
 import { CollectionDetailsDialogService } from '../../../../services/collection-details-dialog.service';
@@ -147,16 +149,17 @@ export class CollectionDetailsComponent {
                     ...d,
                     isValidType: true,
                     isValidSize: true,
+                    isNonEmpty: true,
                 }));
             const uploading = this.documentsStorageService
                 .uploadingDocuments()
                 .filter((d) => d.source_collection === collectionId);
 
-            // Invalid dropped files (wrong type/size) never reach uploadDocuments, so they
+            // Invalid dropped files (wrong type/size, empty) never reach uploadDocuments, so they
             // only ever exist in this signal's own prior state — carry them forward or this
             // rebuild (re-triggered by any upload anywhere finishing, not just this collection's)
             // silently wipes them instead of leaving them visible with their error state.
-            const invalidLocal = untracked(() => this.documents().filter((d) => !d.isValidType || !d.isValidSize));
+            const invalidLocal = untracked(() => this.documents().filter((d) => !isValidListDocument(d)));
 
             this.documents.set([...realDocs, ...uploading, ...invalidLocal]);
         });
@@ -266,7 +269,7 @@ export class CollectionDetailsComponent {
             return;
         }
         // 5: upload filtered and valid files to backend (no takeUntilDestroyed to keep uploading on page switch)
-        const placeholders = transformed.filter((d) => d.isValidType && d.isValidSize);
+        const placeholders = transformed.filter(isValidListDocument);
         this.documentsStorageService.uploadDocuments(collectionId, toUpload, placeholders).subscribe();
     }
 
@@ -301,12 +304,12 @@ export class CollectionDetailsComponent {
     onFilePreview(id: number): void {
         const collection = this.fullCollection();
         if (!collection) return;
-        this.dialog.open(CreateCollectionDialogComponent, {
-            width: 'calc(100vw - 2rem)',
-            height: 'calc(100vh - 2rem)',
-            data: { collection_id: collection.collection_id, isUpdate: true, initialDocumentId: id },
-            disableClose: true,
-        });
+        this.dialog.open(
+            CreateCollectionDialogComponent,
+            largeDialogShellConfig({
+                data: { collection_id: collection.collection_id, isUpdate: true, initialDocumentId: id },
+            })
+        );
     }
 
     onFileDownload(id: number): void {
@@ -350,12 +353,12 @@ export class CollectionDetailsComponent {
 
         if (!collection) return;
 
-        const dialog = this.dialog.open(CreateCollectionDialogComponent, {
-            width: 'calc(100vw - 2rem)',
-            height: 'calc(100vh - 2rem)',
-            data: { collection_id: collection.collection_id, isUpdate: true },
-            disableClose: true,
-        });
+        const dialog = this.dialog.open(
+            CreateCollectionDialogComponent,
+            largeDialogShellConfig({
+                data: { collection_id: collection.collection_id, isUpdate: true },
+            })
+        );
 
         dialog.closed
             .pipe(

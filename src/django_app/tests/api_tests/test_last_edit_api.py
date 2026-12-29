@@ -12,10 +12,10 @@ from agents.models import AgentDefinition
 from rbac.authorship import record_last_edit, record_last_edits
 from rbac.identity.api_keys.principals import SystemServicePrincipal
 from rbac.models import OrganizationUser, ResourceLastEdit
-from tables.import_export.enums import EntityType
-from tables.import_export.permissions import ExportAccessPolicy
-from tables.import_export.registry import entity_registry
-from tables.import_export.services.export_service import ExportService
+from import_export.enums import EntityType
+from import_export.permissions import ExportAccessPolicy
+from import_export.registry import entity_registry
+from import_export.services.export_service import ExportService
 from tables.models import (
     GraphNote,
     Label,
@@ -25,7 +25,7 @@ from tables.models import (
 from realtime.models import OpenAIRealtimeConfig
 from ai_models.models import EmbeddingConfig
 from tables.models.graph_models import ConditionGroup, DecisionTableNode, Edge, PythonNode
-from tables.models.knowledge_models import SourceCollection
+from knowledge.models import SourceCollection
 from tables.models.python_models import PythonCode
 from tests.fixtures import *  # noqa: F401,F403
 from tests.user_summary_helpers import expected_user_summary

@@ -1,11 +1,28 @@
 import { Dialog as CdkDialog, DialogModule } from '@angular/cdk/dialog';
 import { OverlayModule } from '@angular/cdk/overlay';
-import { ChangeDetectionStrategy, Component, EventEmitter, inject, Input, input, Output, signal } from '@angular/core';
+import {
+    ChangeDetectionStrategy,
+    Component,
+    computed,
+    EventEmitter,
+    inject,
+    Input,
+    input,
+    Output,
+    signal,
+} from '@angular/core';
 import { MatTooltip, MatTooltipModule } from '@angular/material/tooltip';
 import { Router, RouterModule } from '@angular/router';
 // import { RunGraphService } from '../../../../../../features/flows/services/run-graph-session.service';
 // import { ToastService } from '../../../../../../services/notifications';
-import { AppSvgIconComponent, dialogShellConfig, Spinner2Component, StatusBadgeComponent } from '@shared/components';
+import {
+    AppSvgIconComponent,
+    dialogShellConfig,
+    GraphSessionStatusBadgeComponent,
+    Spinner2Component,
+    StatusBadgeComponent,
+    StatusBadgeTone,
+} from '@shared/components';
 import { CollapseOnOverflowDirective, HasEntityActionDirective, TooltipOnOverflowDirective } from '@shared/directives';
 import { ActionCode, GraphSessionStatus, ResourceCode } from '@shared/models';
 import { LABELS_STORE } from '@shared/services';
@@ -21,6 +38,32 @@ import { FlowSaveStatus } from './flow-save-status.model';
 import { GraphPresenceIndicatorsComponent } from './presence-indicator/graph-presence-indicators.component';
 import { SaveDropdownComponent } from './save-dropdown/save-dropdown.component';
 
+interface SaveStatusView {
+    label: string;
+    tone: StatusBadgeTone;
+    /** Null while saving: the badge shows a spinner instead. */
+    icon: string | null;
+    tooltip: string;
+}
+
+const SAVE_STATUS_VIEWS: Readonly<Record<FlowSaveStatus, SaveStatusView>> = {
+    saved: { label: 'Saved', tone: 'accent', icon: 'check', tooltip: 'All changes saved' },
+    saving: { label: 'Saving…', tone: 'info', icon: null, tooltip: 'Saving changes' },
+    unsaved: { label: 'Unsaved changes', tone: 'neutral', icon: 'circle', tooltip: 'Unsaved changes' },
+    reconnecting: {
+        label: 'Reconnecting…',
+        tone: 'neutral',
+        icon: 'refresh',
+        tooltip: 'Reconnecting to the server. Changes by other editors will show up once the connection is back.',
+    },
+    'connection-lost': {
+        label: 'Connection lost',
+        tone: 'orange',
+        icon: 'connection-lost',
+        tooltip: 'Connection to the server was lost. Reload the page to see changes by other editors.',
+    },
+};
+
 @Component({
     selector: 'app-flow-header',
     imports: [
@@ -35,6 +78,7 @@ import { SaveDropdownComponent } from './save-dropdown/save-dropdown.component';
         GraphPresenceIndicatorsComponent,
         MatTooltipModule,
         HasEntityActionDirective,
+        GraphSessionStatusBadgeComponent,
         StatusBadgeComponent,
     ],
     templateUrl: './flow-header.component.html',
@@ -65,6 +109,10 @@ export class FlowHeaderComponent {
     @Output() exportFlow = new EventEmitter<void>();
 
     public isSaveDropdownOpen = signal(false);
+    protected readonly saveStatusView = computed<SaveStatusView | null>(() => {
+        const status = this.saveStatus();
+        return status ? SAVE_STATUS_VIEWS[status] : null;
+    });
     protected readonly previewBlockedMessages = PREVIEW_BLOCKED_MESSAGES;
     protected readonly tourAnchors = CREATE_FLOW_TOUR_ANCHORS;
 

@@ -10,12 +10,9 @@ from django.db.models.deletion import Collector
 from django.utils import timezone
 from src.shared.models import UserAction
 from tables.exceptions import CrossOrgCascadeError
-from tables.models import SourceCollection, StorageFile
+from tables.models import StorageFile
 from tables.models.base_models import SoftDeleteFields, SoftDeleteMixin
 from tables.services.cascade_org_guard import CascadeOrgGuard
-from tables.services.knowledge_services.collection_management_service import (
-    CollectionManagementService,
-)
 from tables.services.recycle_bin.registry import bin_resource_for, bin_resources
 from tables.services.storage_service import get_storage_manager
 from tables.services.storage_service.recycle_bin import StorageRecycleBinService
@@ -53,6 +50,11 @@ class PurgeService:
         batch = root.soft_delete_batch
         # Read now: the purge clears the root's primary key.
         target = describe_for_record(root)
+
+        # A recycle-bin hook can't hold this case: the collection's purge removes data only
+        # it used after the root is gone, which `before_purge` runs too early for.
+        from knowledge.models import SourceCollection
+        from knowledge.services.collection_management_service import CollectionManagementService
 
         if isinstance(root, SourceCollection):
             CollectionManagementService.purge_collection(root)

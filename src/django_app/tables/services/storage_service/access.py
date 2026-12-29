@@ -12,9 +12,9 @@ from rbac.access.entity_permissions.errors import EntityPermissionDeniedError
 from rbac.access.entity_permissions.registry import kind_for
 from rbac.access.entity_permissions.resolver import EntityPermissionResolver
 from rbac.models.enums import Permission
-from tables.import_export.utils import clean_base_name
 from tables.models import StorageFile
 from tables.services.storage_service.naming import ensure_unique_file_name
+from utils.naming import clean_base_name
 
 _FOLDER = "folder"
 

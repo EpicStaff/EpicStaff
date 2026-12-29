@@ -1,5 +1,6 @@
 import { ActionCode, AuthorshipFields, FileAccessDroppedWarning, UserSummary } from '@shared/models';
 
+import { ImportResult, SkippedImportEntry } from '../../../core/models/import-result.model';
 import { AgentNode } from '../../../visual-programming/core/models/agent-node.model';
 import { GetAudioToTextNodeRequest } from '../../../visual-programming/core/models/audio-to-text.model';
 import { GetClassificationDecisionTableNodeRequest } from '../../../visual-programming/core/models/classification-decision-table-node.model';
@@ -10,6 +11,7 @@ import { GetFileExtractorNodeRequest } from '../../../visual-programming/core/mo
 import { FlowModel } from '../../../visual-programming/core/models/flow.model';
 import { FlowFilePermission } from '../../../visual-programming/core/models/flow-files.model';
 import { GraphNote } from '../../../visual-programming/core/models/graph-note.model';
+import { GetHumanApprovalNodeRequest } from '../../../visual-programming/core/models/human-approval-node.model';
 import { GetKeyValueNodeRequest } from '../../../visual-programming/core/models/key-value-node.model';
 import { GetKnowledgeRetrieverNodeRequest } from '../../../visual-programming/core/models/knowledge-retriever-node.model';
 import { PythonNode } from '../../../visual-programming/core/models/python-node.model';
@@ -103,6 +105,8 @@ export interface GraphDto extends GetGraphLightRequest {
     key_value_node_list: GetKeyValueNodeRequest[];
     /** The flow's Flow files: the files and folders its nodes may use. */
     storage_file_permissions: FlowFilePermission[];
+    /** Optional: a graph saved before this node type existed, and fixtures built for one, do not carry it. */
+    human_approval_node_list?: GetHumanApprovalNodeRequest[];
 }
 
 /** A graph's nodes and edges, in the shape `GET graphs/{id}/` returns them (no Flow files: only `*_list` keys). */
@@ -115,7 +119,10 @@ export type GraphContentDto = Pick<GraphDto, Extract<keyof GraphDto, `${string}_
  */
 export interface PartialImportResponse {
     content: GraphContentDto;
-    summary: Record<string, unknown>;
+    /** The dependency rows the import created or reused, per entity type, like a full flow import's result. */
+    summary: ImportResult;
+    /** The file entries the import left out. */
+    skipped: SkippedImportEntry[];
 }
 
 export interface CreateGraphDtoRequest {

@@ -1,4 +1,4 @@
-import { DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
+import { DIALOG_DATA } from '@angular/cdk/dialog';
 import { provideHttpClient } from '@angular/common/http';
 import { provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
@@ -8,6 +8,7 @@ import { of } from 'rxjs';
 
 import { PermissionsService } from '../../../../services/auth/permissions.service';
 import { ConfigService } from '../../../../services/config';
+import { provideFakeDialogRef } from '../../../../shared/components/dialog-shell/testing/fake-dialog-ref';
 import { StorageGraph, StorageItemInfo } from '../../models/storage.models';
 import { StorageDetailsDialogComponent } from './storage-details-dialog.component';
 
@@ -36,7 +37,7 @@ function mount(
                 useValue: { can, loadCatalog: () => of({ actions: [], resource_types: [] }) },
             },
             { provide: DIALOG_DATA, useValue: { ...data, usedIn } },
-            { provide: DialogRef, useValue: { close: vi.fn() } },
+            provideFakeDialogRef(),
         ],
     });
     const fixture = TestBed.createComponent(StorageDetailsDialogComponent);

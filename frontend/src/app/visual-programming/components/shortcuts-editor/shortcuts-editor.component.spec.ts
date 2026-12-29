@@ -82,12 +82,17 @@ describe('ShortcutsEditorComponent', () => {
         return pickers.length > 1 ? pickers[1] : null;
     }
 
-    function optionsFor(input: HTMLInputElement, options: Element, query: string): string[] {
+    function optionsFor(input: HTMLInputElement, query: string): string[] {
         input.focus();
         input.value = query;
         input.dispatchEvent(new Event('input'));
         render();
-        return Array.from(options.querySelectorAll('[role="option"]'), text);
+        const listId = input.getAttribute('aria-controls');
+        const list = listId ? document.getElementById(listId) : null;
+        const found = list
+            ? list.querySelectorAll('[role="option"]')
+            : document.querySelectorAll('.shortcut-picker__overlay-panel [role="option"]');
+        return Array.from(found, text);
     }
 
     function pickFlow(name: string): void {
@@ -96,9 +101,12 @@ describe('ShortcutsEditorComponent', () => {
         input.value = name.slice(0, 3);
         input.dispatchEvent(new Event('input'));
         render();
-        const option = Array.from(input.parentElement!.querySelectorAll('[role="option"]')).find(
-            (candidate) => text(candidate) === name
-        );
+        const listId = input.getAttribute('aria-controls');
+        const list = listId ? document.getElementById(listId) : null;
+        const options = list
+            ? list.querySelectorAll('[role="option"]')
+            : document.querySelectorAll('.shortcut-picker__overlay-panel [role="option"]');
+        const option = Array.from(options).find((candidate) => text(candidate) === name);
         if (!option) throw new Error(`No "${name}" flow in the picker`);
         (option as HTMLElement).click();
         render();
@@ -217,7 +225,7 @@ describe('ShortcutsEditorComponent', () => {
     describe('flow actions the user may not use', () => {
         function pickableFlowActions(): string[] {
             startAdding();
-            const options = optionsFor(actionPicker(), editor()!, '');
+            const options = optionsFor(actionPicker(), '');
             click(buttonNamed('Cancel', editor()!));
             return options.filter((label) => FLOW_LABELS.includes(label));
         }
@@ -502,8 +510,8 @@ describe('ShortcutsEditorComponent', () => {
             pickAction('Subgraph');
             const input = flowPicker()!;
 
-            expect(optionsFor(input, input.parentElement!, '')).toEqual(['Billing', 'Support']);
-            expect(optionsFor(input, input.parentElement!, 'sup')).toEqual(['Support']);
+            expect(optionsFor(input, '')).toEqual(['Billing', 'Support']);
+            expect(optionsFor(input, 'sup')).toEqual(['Support']);
         });
 
         it('does not offer Subgraph when no other flow can be picked, but keeps and edits an existing row', () => {
@@ -512,7 +520,7 @@ describe('ShortcutsEditorComponent', () => {
             openEditor([THIS_FLOW]);
 
             startAdding();
-            expect(optionsFor(actionPicker(), editor()!, 'Subg')).toEqual([]);
+            expect(optionsFor(actionPicker(), 'Subg')).toEqual([]);
             click(buttonNamed('Cancel', editor()!));
 
             click(buttonNamed('Edit Subgraph: Flow not available shortcut'));

@@ -29,6 +29,7 @@ import { filter, switchMap } from 'rxjs';
 
 import { FileSizePipe } from '../../../../../../../shared/pipes/file-size.pipe';
 import { filterDocumentsByType } from '../../../../../helpers/filter-documents-by-type.util';
+import { isValidListDocument } from '../../../../../helpers/is-valid-list-document.util';
 import { DisplayedListDocument } from '../../../../../models/document.model';
 import { DocumentsStorageService } from '../../../../../services/documents-storage.service';
 
@@ -120,4 +121,5 @@ export class CollectionFilesComponent {
 
     protected readonly ActionCode = ActionCode;
     protected readonly ResourceCode = ResourceCode;
+    protected readonly isValidListDocument = isValidListDocument;
 }

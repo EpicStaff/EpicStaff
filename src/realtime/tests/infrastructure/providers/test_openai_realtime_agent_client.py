@@ -17,6 +17,9 @@ from infrastructure.providers.openai.event_handlers.agent_server_event_handler i
     HIDDEN_ITEM_ID_PREFIX,
 )
 from infrastructure.providers.openai.openai_realtime_agent_client import OpenaiRealtimeAgentClient
+from src.shared.models import PythonCodeData, PythonCodeToolData
+from tool_executors.python_code_tool_executor import PythonCodeToolExecutor
+from tool_executors.stop_agent_tool_executor import StopAgentToolExecutor
 from tests.conftest import INJECTED_TOOL_RESULT, SECRET_SENTINEL, unwrap_tool_result
 
 
@@ -135,6 +138,44 @@ async def test_session_update_voice_falls_back_to_the_clients_voice(client, conf
 
     (event,) = _sent(client)
     assert event["session"]["audio"]["output"]["voice"] == expected
+
+
+def _python_tool_executor():
+    return PythonCodeToolExecutor(
+        python_code_tool_data=PythonCodeToolData(
+            id=1,
+            name="get weather",
+            description="Returns the weather in a city",
+            python_code=PythonCodeData(code="def main(): return 1", entrypoint="main"),
+        ),
+        python_code_executor_service=AsyncMock(),
+    )
+
+
+def _stop_tool_executor():
+    return StopAgentToolExecutor(stop_prompt="Say goodbye to stop", chat_mode_controller=AsyncMock())
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("make_executor", "name", "description"),
+    [
+        (_python_tool_executor, "get_weather", "Returns the weather in a city"),
+        (_stop_tool_executor, "stop_agent_tool", "Say goodbye to stop"),
+    ],
+    ids=["python-tool", "stop-tool"],
+)
+async def test_tool_description_reaches_openai(make_executor, name, description):
+    """Without its description the model has only the tool's name to decide when to call it."""
+    tool = await make_executor().get_realtime_tool_model()
+    client = OpenaiRealtimeAgentClient(api_key="test_key", connection_key="conn_1", rt_tools=[tool])
+    client.send_server = AsyncMock()
+
+    await client.update_session(config={})
+
+    (event,) = _sent(client)
+    (sent_tool,) = event["session"]["tools"]
+    assert (sent_tool["name"], sent_tool.get("description")) == (name, description)
 
 
 @pytest.mark.asyncio

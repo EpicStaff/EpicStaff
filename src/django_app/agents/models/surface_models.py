@@ -238,7 +238,7 @@ class SurfaceStorageItem(BaseSurfaceStorageItem, SoftDeleteFields):
 class BaseSurfaceKnowledge(models.Model):
     soft_delete_reference_fields = ("collection",)
     collection = models.ForeignKey(
-        "tables.SourceCollection",
+        "knowledge.SourceCollection",
         on_delete=models.CASCADE,
         related_name="%(app_label)s_%(class)s_set",
         help_text="SourceCollection available within this surface.",

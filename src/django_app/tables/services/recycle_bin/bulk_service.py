@@ -7,6 +7,7 @@ from django.db import transaction
 from django.db.models import Model, QuerySet
 from rest_framework.exceptions import APIException
 from tables.exceptions import NotInRecycleBinError, OrgSaveInProgressError
+from tables.services.approvals.approver_change_access import approver_change_access
 from tables.services.checked_save_locks import lock_org_checked_saves
 from tables.services.recycle_bin.bin_service import RecycleBinService
 from tables.services.recycle_bin.bulk_results import BulkFailure, BulkPurgeResult, BulkRestoreResult
@@ -42,8 +43,9 @@ class RecycleBinBulkService:
         """Restore `ids` in order, or every item of `binned` when `ids` is None.
 
         An item `user` may not restore (it brings trigger nodes back without flows:USE,
-        or code declaring secrets without secrets:USE) is reported as failed with that
-        refusal; the others are still restored.
+        Human node approvers back without flows:USE and memberships:READ, or code declaring
+        secrets without secrets:USE) is reported as failed with that refusal; the others are
+        still restored.
 
         For a resource with `restore_without_owner` (flow versions), the items go newest
         first and share one set of new owners: the first version of a binned flow that
@@ -162,12 +164,13 @@ class RecycleBinBulkService:
 
 
 def _assert_user_may_restore(resource: BinResource, user, org_id: int, root) -> None:
-    """Ask what restoring `root` brings back of the caller: its trigger nodes, its secret code, its file access.
+    """Ask what restoring `root` brings back of the caller: its trigger nodes, its approvers, its secret code, its file access.
 
     The one chain a single and a bulk restore both run, after the viewset's own check of
     the item. A system restore (`RestoreService.restore` alone) asks none of it.
     """
     trigger_node_access.assert_user_may_restore(user, org_id, root)
+    approver_change_access.assert_user_may_restore(user, org_id, root)
     secret_code_access.assert_user_may_restore(user, org_id, root)
     if resource._assert_may_restore_file_access is not None:
         resource._assert_may_restore_file_access(user, org_id, root)

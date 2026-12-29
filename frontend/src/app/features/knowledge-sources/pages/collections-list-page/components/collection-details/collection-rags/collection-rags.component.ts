@@ -17,7 +17,12 @@ import {
 } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { MatTooltip } from '@angular/material/tooltip';
-import { AppSvgIconComponent, ConfirmationDialogService } from '@shared/components';
+import {
+    AppSvgIconComponent,
+    ConfirmationDialogService,
+    largeDialogShellConfig,
+    StatusBadgeComponent,
+} from '@shared/components';
 import { HasEntityActionDirective } from '@shared/directives';
 import { ActionCode, ResourceCode } from '@shared/models';
 import { isFocusLost } from '@shared/utils';
@@ -40,7 +45,7 @@ import { RagDeleteRegistryService } from '../../../../../services/rag-delete-reg
     selector: 'app-collection-details-rags',
     templateUrl: 'collection-rags.component.html',
     styleUrls: ['./collection-rags.component.scss'],
-    imports: [AppSvgIconComponent, MatTooltip, HasEntityActionDirective],
+    imports: [AppSvgIconComponent, MatTooltip, HasEntityActionDirective, StatusBadgeComponent],
     changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class CollectionRagsComponent {
@@ -153,12 +158,12 @@ export class CollectionRagsComponent {
         dialogComponent: ComponentType<RagConfigurationDialogComponent>
     ): void {
         const collectionId = this.collection().collection_id;
-        const dialog = this.dialog.open(dialogComponent, {
-            width: 'calc(100vw - 2rem)',
-            height: 'calc(100vh - 2rem)',
-            data: { ragId, ragType, collectionId },
-            disableClose: true,
-        });
+        const dialog = this.dialog.open(
+            dialogComponent,
+            largeDialogShellConfig({
+                data: { ragId, ragType, collectionId },
+            })
+        );
 
         dialog.closed
             .pipe(

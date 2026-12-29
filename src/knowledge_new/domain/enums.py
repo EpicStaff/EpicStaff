@@ -13,6 +13,7 @@ __all__ = [
     "ChunkStrategyEnum",
     "DocumentErrorCode",
     "DocumentStatusEnum",
+    "EmbeddingPurpose",
     "FileExtensionEnum",
     "GraphOutputTableEnum",
     "GraphSearchMethodEnum",
@@ -82,6 +83,13 @@ class IndexStatusEnum(StrEnum):
     CANCELLED = "cancelled"
     PARTIAL = "partial"
     OUTDATED = "outdated"
+
+
+class EmbeddingPurpose(StrEnum):
+    """What a text is embedded for: some models embed a document and a query differently."""
+
+    DOCUMENT = "document"
+    QUERY = "query"
 
 
 class FileExtensionEnum(StrEnum):

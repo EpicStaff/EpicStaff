@@ -43,7 +43,7 @@ from tables.serializers.base_serializer import (
     BaseGraphEntityMixin,
     ContentHashWritableMixin,
 )
-from tables.serializers.knowledge_serializers import NestedSearchConfigSerializer
+from tables.serializers.knowledge_node_search_config_serializers import NestedSearchConfigSerializer
 from tables.serializers.model_serializers.node_serializers.flow_file_pick_serializers import (
     FlowFilePicksSerializerMixin,
 )
@@ -66,6 +66,10 @@ from tables.services.machine_file_access.ceiling import _ceiling_for_request
 from tables.services.machine_file_access.stored_rows import _StoredNodeRows
 from tables.services.machine_file_access.surface_rows import _assert_node_surfaces_may_be_set
 from tables.services.rag_assignment_service import SearchConfigService
+from tables.validators.human_approval_node_validator import (
+    InlineSubflowHumanNodeGuard,
+    inline_subflow_refusal,
+)
 from tables.validators.key_value_entries_validator import KeyValueEntriesValidator
 from utils.logger import logger
 
@@ -868,6 +872,16 @@ class SubGraphNodeSerializer(
 
         if graph and subgraph and graph == subgraph:
             raise serializers.ValidationError("Graph and subgraph cannot be the same.")
+
+        separate_session = attrs.get(
+            "separate_session", getattr(self.instance, "separate_session", False)
+        )
+        if (
+            subgraph is not None
+            and not separate_session
+            and InlineSubflowHumanNodeGuard.has_human_node(subgraph.id)
+        ):
+            raise serializers.ValidationError([inline_subflow_refusal()])
 
         return attrs
 

@@ -71,7 +71,7 @@ _KINDS: tuple[EntityPermissionKind, ...] = (
     FlatEntityPermissionKind(
         code="knowledge_source",
         resource_type=ResourceType.KNOWLEDGE_SOURCES,
-        model_label="tables.SourceCollection",
+        model_label="knowledge.SourceCollection",
         rule_model_label="rbac.RoleKnowledgeSourceEntityPermission",
         link_field="source_collection",
         entity_actions=_VIEW_EDIT_DELETE_EXPORT,

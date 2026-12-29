@@ -1,6 +1,7 @@
 import { DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
 import { TestBed } from '@angular/core/testing';
 
+import { createFakeDialogRef } from '../../../../shared/components/dialog-shell/testing/fake-dialog-ref';
 import { RestoreWarning } from '../../models/graph.model';
 import { RestoreWarningsDialogComponent, RestoreWarningsDialogData } from './restore-warnings-dialog.component';
 
@@ -24,12 +25,12 @@ describe('RestoreWarningsDialogComponent', () => {
     afterEach(() => vi.unstubAllGlobals());
 
     it('shows the message of a dropped file action, and clicking it opens nothing', () => {
-        const close = vi.fn();
+        const dialogRef = createFakeDialogRef();
         const data: RestoreWarningsDialogData = { warnings: [FILE_ACCESS_DROPPED] };
         TestBed.configureTestingModule({
             imports: [RestoreWarningsDialogComponent],
             providers: [
-                { provide: DialogRef, useValue: { close } as unknown as DialogRef },
+                { provide: DialogRef, useValue: dialogRef },
                 { provide: DIALOG_DATA, useValue: data },
             ],
         });
@@ -42,6 +43,6 @@ describe('RestoreWarningsDialogComponent', () => {
 
         expect(item.textContent?.trim()).toBe(FILE_ACCESS_DROPPED.message);
         expect(root.querySelector('.warning-item--clickable')).toBeNull();
-        expect(close).not.toHaveBeenCalled();
+        expect(dialogRef.close).not.toHaveBeenCalled();
     });
 });

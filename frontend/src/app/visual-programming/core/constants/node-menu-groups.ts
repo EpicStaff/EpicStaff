@@ -18,7 +18,7 @@ export const NODE_MENU_GROUPS = [
         ],
     },
     { title: 'Agents', types: [NodeType.TASK, NodeType.AGENT] },
-    { title: 'Logic', types: [NodeType.CLASSIFICATION_TABLE, NodeType.TABLE] },
+    { title: 'Logic', types: [NodeType.CLASSIFICATION_TABLE, NodeType.TABLE, NodeType.HUMAN_APPROVAL] },
     { title: 'Triggers', types: [NodeType.SCHEDULE_TRIGGER, NodeType.WEBHOOK_TRIGGER, NodeType.TELEGRAM_TRIGGER] },
     { title: 'Other', types: [NodeType.NOTE, NodeType.END] },
 ] as const satisfies readonly NodeMenuGroup[];
@@ -38,6 +38,7 @@ export const NODE_MENU_LABELS: Record<MenuNodeType, string> = {
     [NodeType.FILE_EXTRACTOR]: 'File Extractor',
     [NodeType.AUDIO_TO_TEXT]: 'Audio to text',
     [NodeType.KNOWLEDGE_RETRIEVER]: 'Knowledge Retriever',
+    [NodeType.HUMAN_APPROVAL]: 'Human approval',
     [NodeType.END]: 'End',
     [NodeType.NOTE]: 'Note',
 };

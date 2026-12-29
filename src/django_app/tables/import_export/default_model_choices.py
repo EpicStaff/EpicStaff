@@ -19,11 +19,11 @@ from agents.models import AgentDefinition
 from ai_models.default_model_config import UsesDefaultModelConfig
 from ai_models.models import DefaultModels
 from django.db.models import Exists
+from import_export.constants import SOURCE_DEFAULT_LLM_CONFIG_KEY
+from import_export.enums import EntityType
 
-from tables.import_export.enums import EntityType, NodeType
 from tables.models import ClassificationDecisionTableNode, Graph
-
-SOURCE_DEFAULT_LLM_CONFIG_KEY = "source_default_llm_config"
+from tables.node_types import NodeType
 
 _DEFAULT_MODEL_ROLES = (
     AgentDefinition.default_model_role,
@@ -68,7 +68,7 @@ def flow_cdt_source_default_llm_config_id(graph: Graph) -> int | None:
     )
 
 
-def resolve_default_model_choices(export_data: dict, org_id: int | None) -> dict:
+def resolve_default_model_choices(export_data: dict, *, organization_id: int | None) -> dict:
     """Return the bundle with every `SOURCE_DEFAULT_LLM_CONFIG_KEY` resolved and dropped.
 
     For an entry whose `use_default_llm_config` is on:
@@ -94,16 +94,19 @@ def resolve_default_model_choices(export_data: dict, org_id: int | None) -> dict
     Reads the file defensively, so the import preview can resolve a file that has not
     passed the import's shape checks.
 
+    Registered as an import pre-transform (`register_import_pre_transform`).
+
     Args:
-        org_id: The organization imported into. None means no organization defaults.
+        organization_id: The organization imported into. None means no organization
+            defaults.
 
     Returns:
         `export_data` itself when no entry carries the key. Otherwise a resolved copy
         that shares every list and entry it does not change with `export_data`, which is
         never modified. Costs one query when a flagged entry carries the id of one of the
-        file's own LLM configs and `org_id` is set, none otherwise.
+        file's own LLM configs and `organization_id` is set, none otherwise.
     """
-    resolution = _resolve(export_data, org_id)
+    resolution = _resolve(export_data, organization_id)
     if resolution is None:
         return export_data
     return _without_llm_configs(resolution.data, resolution.unused_carried_config_ids)

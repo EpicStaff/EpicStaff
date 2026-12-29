@@ -22,6 +22,7 @@ import {
     HintMessageComponent,
     JsonEditorComponent,
     SelectComponent,
+    StatusBadgeComponent,
     ToggleSwitchComponent,
     ValidationErrorsComponent,
 } from '@shared/components';
@@ -75,6 +76,7 @@ const CODE_DEBOUNCE_MS = 1500;
         ParametersTableViewComponent,
         NodeSecretsFieldComponent,
         LabelsFieldComponent,
+        StatusBadgeComponent,
         ToolSaveStatusComponent,
         ValidationErrorsComponent,
     ],

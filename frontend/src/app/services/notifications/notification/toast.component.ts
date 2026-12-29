@@ -194,8 +194,7 @@ import { ToastAction, ToastMessage, ToastPosition, ToastService } from '../toast
                 -webkit-box-orient: vertical;
                 overflow: hidden;
                 text-overflow: ellipsis;
-                line-height: 1.4;
-                max-height: 4.2em;
+                max-height: calc(3 * var(--text-body-small-line-height) * 1em);
                 word-break: break-word;
                 min-width: 0;
 
@@ -247,7 +246,7 @@ import { ToastAction, ToastMessage, ToastPosition, ToastService } from '../toast
                 flex-shrink: 0;
 
                 &:hover {
-                    background: var(--color-ks-hover-row);
+                    background: var(--color-hover-row);
                     color: #e0e0e0;
                 }
             }

@@ -7,13 +7,13 @@ import pytest
 from django.utils import timezone
 
 from rbac.governance.users import UserManagementService
-from tables.import_export.enums import EntityType
-from tables.import_export.export_format_strategies import CsvExportFormatStrategy
+from import_export.enums import EntityType
+from import_export.export_format_strategies import CsvExportFormatStrategy
 from tables.import_export.export_tabular_projections.session import (
     SessionTabularProjection,
 )
-from tables.import_export.registry import entity_registry
-from tables.import_export.services.export_service import ExportService
+from import_export.registry import entity_registry
+from import_export.services.export_service import ExportService
 from tables.models.graph_models import Graph, GraphSessionMessage, ScheduleTriggerNode
 from tables.models.session_models import Session, SessionPrincipal
 from tables.services.graph_message_store import GraphMessageStore
@@ -30,7 +30,7 @@ def _stub_publish(monkeypatch, session_manager: SessionManagerService | None = N
     empty SessionData, so code that walks it keeps up with new fields."""
     sm = session_manager or SessionManagerService()
 
-    def empty_session_data(session, start_node, token_budget=None, run_type=""):
+    def empty_session_data(session, **kwargs):
         graph = GraphData(name="g", entrypoint="__end__", end_node=None)
         return SessionData(id=session.id, org_id=session.graph.org_id, audit_retention_days=0, graph=graph)
 
