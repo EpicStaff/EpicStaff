@@ -219,14 +219,14 @@ interface PanelInstanceView {
                     [messages]="nodeLevelSaveErrors()"
                 />
 
-                <main>
+                <div class="panel-body">
                     <ng-container
                         [ngComponentOutlet]="panelComponent()"
                         [ngComponentOutletInputs]="componentInputs()"
                         [ngComponentOutletInjector]="outletInjector"
                         #outlet="ngComponentOutlet"
                     ></ng-container>
-                </main>
+                </div>
             </aside>
         }
     `,
