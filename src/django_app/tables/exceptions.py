@@ -1002,16 +1002,16 @@ class ApprovalAlreadyDecidedError(CustomAPIExeption):
 
 
 class ApproversNeedRunPermissionError(CustomAPIExeption):
-    """A write would add or change Human approval node approvers without USE on flows.
+    """A write would add or change Human approval node approvers without Run (USE) on the flow.
 
-    Approvers decide how the flow runs, so changing them needs the permission to run it.
+    A flow that exists needs Run on itself; a flow being created needs Run in the
+    permissions for new flows. Approvers decide how the flow runs, so changing them needs
+    the permission to run it.
     """
 
     status_code = 403
     default_code = "approvers_need_run_permission"
-    default_detail = (
-        "Approvers decide how the flow runs, so changing them requires the Use permission on flows."
-    )
+    default_detail = "Approvers decide how the flow runs, so changing them requires the Run permission on the flow."
 
 
 class ApproversNeedMemberViewPermissionError(CustomAPIExeption):

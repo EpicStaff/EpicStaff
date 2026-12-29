@@ -103,12 +103,13 @@ describe('FlowReadOnlyService', () => {
         /** The real PermissionsService holding exactly `roleActions` on flows, with `openFlowActions` on the open flow. */
         function serviceForOpenFlow(
             roleActions: ActionCode[],
-            openFlowActions: ActionCode[] | undefined
+            openFlowActions: ActionCode[] | undefined,
+            memberActions: ActionCode[] = []
         ): FlowReadOnlyService {
             TestBed.configureTestingModule({
                 providers: [provideHttpClient(), { provide: FLOW_EDITOR_PREVIEW, useValue: false }],
             });
-            grantPermissions({ [ResourceCode.Flows]: roleActions });
+            grantPermissions({ [ResourceCode.Flows]: roleActions, [ResourceCode.Memberships]: memberActions });
             const service = TestBed.inject(FlowReadOnlyService);
             service.bindOpenFlow(signal({ entity_actions_allowed: openFlowActions }));
             return service;
@@ -136,6 +137,30 @@ describe('FlowReadOnlyService', () => {
 
             expect(service.canEditTriggerNodes()).toBe(canEdit);
             expect(service.isNodeTypeReadOnly(NodeType.WEBHOOK_TRIGGER)).toBe(!canEdit);
+        });
+
+        it.each([
+            {
+                // The role's Flows:Use comes from Run on another flow; this flow gives Edit only.
+                flow: 'allows Edit but not Run, while the role has Run',
+                role: FLOW_ACTIONS_WITH_USE,
+                open: [ActionCode.Read, ActionCode.Update],
+                canChange: false,
+                missing: 'flows-use',
+            },
+            {
+                flow: 'allows Edit and Run, while the role does not have Run',
+                role: FLOW_ACTIONS_WITHOUT_USE,
+                open: [ActionCode.Read, ActionCode.Update, ActionCode.Use],
+                canChange: true,
+                missing: null,
+            },
+        ])('approvers may be changed when the open flow $flow: $canChange', ({ role, open, canChange, missing }) => {
+            const service = serviceForOpenFlow(role, open, [ActionCode.Read]);
+
+            expect(service.canChangeApprovers()).toBe(canChange);
+            expect(service.approversMissingPermission()).toBe(missing);
+            expect(service.canCreateNodeType(NodeType.HUMAN_APPROVAL)).toBe(canChange);
         });
 
         it.each([NodeType.FILE_EXTRACTOR, NodeType.AUDIO_TO_TEXT])(

@@ -40,7 +40,7 @@ def restore_version_into_new_flow(
             the user lacks the reference action on
             (`GraphVersioningService.create_graph_from_version`).
         ApproversNeedRunPermissionError: A new flow would get Human approval node
-            approvers and the user lacks flows:USE.
+            approvers and Run is not in the user's permissions for new flows.
         ApproversNeedMemberViewPermissionError: A new flow would get Human approval node
             approvers and the user lacks memberships:READ.
     """

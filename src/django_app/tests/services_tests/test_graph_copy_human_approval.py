@@ -2,9 +2,11 @@
 a new flow from a version or a recycle-bin restore.
 
 A copied flow's node routes to the copy's own nodes. Approvers decide how the flow runs,
-so a copy, a new flow from a version or a recycle-bin restore of a flow with approvers,
-and a version restore that brings back other approvers than the live flow has, need FLOWS:USE
-and MEMBERSHIPS:READ.
+so bringing back a flow with approvers needs Run and MEMBERSHIPS:READ: Run in the role's
+permissions for new flows for a copy, a new flow from a version or a version bin restore
+as a new flow (the flow is created),
+Run on the flow itself for a recycle-bin restore or a version restore that brings back other
+approvers than the live flow has.
 """
 
 import pytest
@@ -45,7 +47,7 @@ def test_copy_points_the_routes_at_the_copied_nodes(acme, admin_acme, member_onl
         rejected_next_node_id=tell_customer.id,
     )
 
-    copy = GraphCopyService().copy(source, org_id=acme.id)
+    copy = GraphCopyService().copy(source, org_id=acme.id).instance
 
     copied_nodes = {
         node["node_name"]: node["id"]
@@ -103,7 +105,7 @@ def test_copy_keeps_the_choices_form_and_points_answered_at_the_copied_node(
 ):
     editor = org_client(admin_acme, acme)
 
-    copy = GraphCopyService().copy(choices_flow, org_id=acme.id)
+    copy = GraphCopyService().copy(choices_flow, org_id=acme.id).instance
 
     (copied_node,) = stored_human_nodes(editor, copy)
     copied_pay_out = _python_node_id(editor, copy, "Pay out")

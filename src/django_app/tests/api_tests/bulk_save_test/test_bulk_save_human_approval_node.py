@@ -2,7 +2,7 @@
 comes back the same from the graph GET, and refuses settings it cannot run with.
 
 Approvers decide how the flow runs, so a save that adds or removes approvers also needs
-FLOWS:USE and MEMBERSHIPS:READ; a save that leaves the approver lists alone needs only
+Run on the flow and MEMBERSHIPS:READ; a save that leaves the approver lists alone needs only
 FLOWS:UPDATE. Approver names and emails are shown only to a reader with MEMBERSHIPS:READ.
 """
 
@@ -15,6 +15,7 @@ from rbac.models import OrganizationUser
 from rbac.models.enums import Permission, ResourceType
 from tables.models import Graph
 from tests.custom_role_fixtures import *  # noqa: F401,F403
+from tests.entity_permission_fixtures import give_rule, make_role
 from tests.human_approval_helpers import (
     MESSAGE,
     OPTIONS,
@@ -615,6 +616,44 @@ def test_an_approver_change_with_flows_update_use_and_member_view_is_saved(
     assert sorted(node["approver_user_ids"]) == sorted(
         [*stored_node["approver_user_ids"], approver_change_case["liam"].id]
     )
+
+
+@pytest.mark.django_db
+def test_changing_approvers_needs_run_on_this_flow(
+    editor, flow, acme, member_only, django_user_model
+):
+    # Edit on every flow; Run only on "Payouts" through the role's own rule on it.
+    payouts, _start = flow_with_start(acme, "Payouts")
+    role = make_role(
+        acme,
+        "Payouts runner",
+        **{
+            ResourceType.FLOWS.value: int(Permission.READ | Permission.UPDATE),
+            ResourceType.MEMBERSHIPS.value: int(Permission.READ),
+        },
+    )
+    give_rule(role, payouts, Permission.READ | Permission.UPDATE | Permission.USE)
+    runner = add_member(django_user_model, acme, role, "payouts.runner@acme.example", "Pat Runner")
+    client = org_client(runner, acme)
+
+    saved = save_flow(
+        client,
+        payouts,
+        human_approval_node_list=[human_node_payload(payouts, approver_user_ids=[member_only.id])],
+    )
+    refused = save_flow(
+        client,
+        flow,
+        human_approval_node_list=[human_node_payload(flow, approver_user_ids=[member_only.id])],
+    )
+
+    assert saved.status_code == status.HTTP_200_OK, saved.content
+    assert [node["approver_user_ids"] for node in stored_human_nodes(editor, payouts)] == [
+        [member_only.id]
+    ]
+    assert refused.status_code == status.HTTP_403_FORBIDDEN, refused.content
+    assert refused.data["errors"][0]["code"] == APPROVERS_DENIED_CODE
+    assert stored_human_nodes(editor, flow) == []
 
 
 @pytest.mark.django_db

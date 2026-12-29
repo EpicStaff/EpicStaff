@@ -1,9 +1,10 @@
 """A Human approval node travels in a flow export: member approvers by email, mapped back
 to the members of the importing organization, and its routes to the imported nodes.
 
-Approvers decide how the flow runs, so bringing a node with approvers in by a flow import
-or a paste (partial import) needs FLOWS:USE and MEMBERSHIPS:READ as well as the import's own
-permission.
+Approvers decide how the flow runs, so bringing a node with approvers in needs Run and
+MEMBERSHIPS:READ as well as the import's own permission: Run in the role's permissions for
+new flows for a flow import that creates the flow, Run on the flow itself for an import that
+replaces it or a paste (partial import) into it.
 An import that would replace a flow whose sessions wait for approval is refused.
 """
 

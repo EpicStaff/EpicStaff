@@ -32,6 +32,7 @@ from tables.models import Graph
 from tables.models.base_models import BaseGlobalNode
 from tables.models.graph_models import Edge
 from tables.serializers.model_serializers.graph_serializers import GraphSerializer
+from tables.services.approvals.approver_change_access import approver_change_access
 from tables.services.checked_save_locks import lock_org_checked_saves
 from tables.services.trigger_nodes import TriggerNodeInspector, trigger_node_access
 
@@ -110,7 +111,7 @@ class PartialImportService:
                 and numbered from its counter, but not added to it.
             effective_permissions: `None` means a trusted internal caller: the
                 permission checks (CREATE on new dependencies, and the import guards'
-                USE for trigger nodes and for approvers) are skipped.
+                Run for trigger nodes and for approvers) are skipped.
             serializer_context: Context for the read serializers rendering
                 `content`, normally the view's serializer context.
             archive: The uploaded `.zip`, open, when the file is one; strategies read
@@ -141,10 +142,12 @@ class PartialImportService:
         # checked again when the flow is saved, the persisted dependencies here.
         id_mapper = IDMapper._for_importer(_entity_permissions_of(effective_permissions, org_id))
         id_mapper.skipped = [*skipped, *excluded]
-        # Refused here, before the transaction opens, so nothing is written: pasted
-        # approvers need the approver change access (an import guard). A pasted trigger
-        # node is live once saved into `graph`, so it needs Run on that flow; only the
-        # collected node entries are imported, so only they count.
+        # Refused here, before the transaction opens, so nothing is written. A pasted
+        # trigger node is live once saved into `graph`, and pasted approvers decide how it
+        # runs, so each needs Run on that flow; only the collected node entries are
+        # imported, so only they count. The pasted nodes are saved later by the flow save,
+        # but a paste it would refuse is refused now, so the editor never shows nodes it
+        # cannot save.
         run_import_guards(
             ImportGuardContext(
                 export_data=export_data,
@@ -155,10 +158,12 @@ class PartialImportService:
                 stage="after_prepare",
             )
         )
-        if effective_permissions is not None and TriggerNodeInspector.has_any_in_node_entries(
-            nodes_data
-        ):
-            trigger_node_access._assert_may_recreate_into(id_mapper._entity_permissions, graph)
+        if effective_permissions is not None:
+            if TriggerNodeInspector.has_any_in_node_entries(nodes_data):
+                trigger_node_access._assert_may_recreate_into(id_mapper._entity_permissions, graph)
+            approver_change_access.assert_may_paste(
+                id_mapper._entity_permissions, graph, nodes_data
+            )
 
         # What strategies create outside the transaction (in other services, in object
         # storage); a rollback has to undo it by hand.
