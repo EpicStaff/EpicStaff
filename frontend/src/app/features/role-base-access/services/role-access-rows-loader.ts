@@ -89,12 +89,8 @@ export class RoleAccessRowsLoader {
         ];
         return forkJoin(firstLoads.map((load) => load.pipe(catchError(() => of(null))))).pipe(
             map(() => undefined),
-            // On completion only: an opening replaced by another leaves the held top states to that one.
-            tap({
-                complete: () => {
-                    if (this.currentSource() === source) this.draft.releaseTopStates();
-                },
-            })
+            // On completion only: the caller unsubscribes an opening replaced by another, which then never completes.
+            tap({ complete: () => this.draft.releaseTopStates() })
         );
     }
 

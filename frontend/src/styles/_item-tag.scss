@@ -1,0 +1,16 @@
+// The tag after an item's name ("No access", "Items inside differ"). Shared by the role editor's item rows and the
+// file access list, so both draw it alike. No line height of its own: the tag takes the row's.
+@mixin tag {
+    flex-shrink: 0;
+    padding: 0 8px;
+    border: 1px solid var(--color-white-tertiary);
+    border-radius: 4px;
+    color: var(--color-text-secondary);
+    font-size: var(--text-caption-size);
+    font-weight: var(--text-caption-weight);
+}
+
+// The "Items inside differ" tag: a folder whose items hold other permissions than the folder.
+@mixin differ {
+    color: var(--color-yellow);
+}

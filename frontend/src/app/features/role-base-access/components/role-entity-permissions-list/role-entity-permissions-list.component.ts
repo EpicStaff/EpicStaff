@@ -16,6 +16,7 @@ import { ActionCode, RoleEntityPermissionRow } from '@shared/models';
 import { catchError, finalize, forkJoin, Subscription, throwError } from 'rxjs';
 
 import { PermissionsService } from '../../../../services/auth/permissions.service';
+import { ResettableRoleItems } from '../../models/resettable-role-items.model';
 import { RoleAccessDraft } from '../../services/role-access-draft';
 import { RoleAccessRowsLoader } from '../../services/role-access-rows-loader';
 import {
@@ -71,7 +72,7 @@ const GROUP_LABELS: Partial<Record<FlatEntityKind, string>> = {
     templateUrl: './role-entity-permissions-list.component.html',
     styleUrls: ['./role-entity-permissions-list.component.scss'],
 })
-export class RoleEntityPermissionsListComponent {
+export class RoleEntityPermissionsListComponent implements ResettableRoleItems {
     /** The kinds of the type; tools pass `['python_tool', 'mcp_tool']` and get two groups. */
     readonly entityKinds = input.required<FlatEntityKind[]>();
     /** The actions an item of the type can hold (the catalog's `entity_actions`); every other column shows the dash. */

@@ -9,15 +9,11 @@
     display: none;
 }
 
-// The warning note's yellow (`app-warning-note`), holding a header line and, opened, a table.
+// The warning note's frame, holding a header line and, opened, a table, stacked full width.
 .note {
-    display: flex;
     flex-direction: column;
+    align-items: stretch;
     gap: 0.5rem;
-    padding: 0.25rem 0.5rem;
-    border-left: 2px solid var(--color-yellow);
-    border-radius: var(--radius-sm);
-    background: var(--color-transparent-yellow);
 }
 
 .note__header {
@@ -79,7 +75,9 @@
 
     th {
         color: var(--color-text-secondary);
+        font-size: var(--text-body-small-large-size);
         font-weight: var(--text-body-small-large-weight);
+        line-height: var(--text-body-small-large-line-height);
     }
 
     th:last-child,
@@ -102,11 +100,6 @@
 .note__action {
     display: inline-flex;
     color: var(--color-text-primary);
-
-    svg {
-        width: 14px;
-        height: 14px;
-    }
 
     &--given {
         color: var(--color-white-tertiary);

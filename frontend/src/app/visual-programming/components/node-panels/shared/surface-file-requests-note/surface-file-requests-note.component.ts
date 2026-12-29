@@ -1,7 +1,7 @@
 import { NgTemplateOutlet } from '@angular/common';
 import { Component, computed, inject, input, linkedSignal } from '@angular/core';
 import { MatTooltip } from '@angular/material/tooltip';
-import { AppSvgIconComponent } from '@shared/components';
+import { AppSvgIconComponent, WarningNoteComponent } from '@shared/components';
 
 import { SurfaceFileRequestNoteEntry } from '../../../../core/helpers/surface-file-requests.util';
 import {
@@ -37,10 +37,10 @@ interface AskedAction {
  */
 @Component({
     selector: 'app-surface-file-requests-note',
-    imports: [AppSvgIconComponent, MatTooltip, NgTemplateOutlet],
+    imports: [AppSvgIconComponent, MatTooltip, NgTemplateOutlet, WarningNoteComponent],
     template: `
         @if (rows().length > 0) {
-            <div class="note">
+            <app-warning-note class="note">
                 <div class="note__header">
                     <button
                         type="button"
@@ -88,10 +88,10 @@ interface AskedAction {
                                                     [attr.aria-label]="action.hint"
                                                     [matTooltip]="action.hint"
                                                 >
-                                                    <!-- Not app-svg-icon: it carries its own aria-label attribute. -->
-                                                    <svg aria-hidden="true">
-                                                        <use [attr.href]="'#icon-' + action.icon" />
-                                                    </svg>
+                                                    <app-svg-icon
+                                                        [icon]="action.icon"
+                                                        size="14px"
+                                                    />
                                                 </span>
                                             }
                                         </span>
@@ -102,7 +102,7 @@ interface AskedAction {
                     </table>
                     <ng-container [ngTemplateOutlet]="affectedLines" />
                 }
-            </div>
+            </app-warning-note>
         } @else {
             <ng-container [ngTemplateOutlet]="affectedLines" />
         }

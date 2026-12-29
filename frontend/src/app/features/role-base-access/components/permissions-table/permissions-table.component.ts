@@ -22,10 +22,11 @@ import {
     HintMessageComponent,
     SearchComponent,
 } from '@shared/components';
-import { TooltipOnOverflowDirective } from '@shared/directives';
+import { TemplateContextDirective, TooltipOnOverflowDirective } from '@shared/directives';
 import { ActionCode, CatalogAction, CatalogResponse, ResourceCode } from '@shared/models';
 
 import { ACTION_ICONS } from '../../constants/permission-table.constant';
+import { ResettableRoleItems } from '../../models/resettable-role-items.model';
 import { RoleAccessDraft, TopState } from '../../services/role-access-draft';
 import { FLAT_ENTITY_KINDS_OF_RESOURCE, ITEM_NOUNS_OF_RESOURCE, ItemNouns } from '../../utils/role-access.util';
 import {
@@ -42,6 +43,12 @@ import { catalogMatrixGroups, permissionKey } from './permission-matrix.util';
 interface MatrixCell {
     row: PermissionMatrixRow;
     action: ActionCode;
+}
+
+/** What the row for future items of a type is drawn from: the type, and its items (the list or the tree). */
+interface DefaultActionsRowContext {
+    $implicit: PermissionMatrixRow;
+    items: ResettableRoleItems;
 }
 
 const CELL_STATES: Record<TopState, RoleAccessCellState> = { all: 'on', some: 'some', none: 'off' };
@@ -63,6 +70,7 @@ const CELL_STATES: Record<TopState, RoleAccessCellState> = { all: 'on', some: 's
         RoleAccessRowComponent,
         RoleEntityPermissionsListComponent,
         RoleFileEntityPermissionsTreeComponent,
+        TemplateContextDirective,
         TooltipOnOverflowDirective,
     ],
 })
@@ -377,11 +385,13 @@ export class PermissionsTableComponent {
         if (errors.size === 0) return;
         untracked(this.resourceRows)
             .find((row) => errors.has(row.nativeElement.dataset['resourceCode'] ?? ''))
-            ?.nativeElement.scrollIntoView?.({ block: 'start', behavior: 'smooth' });
+            ?.nativeElement.scrollIntoView({ block: 'start', behavior: 'smooth' });
     });
 
     protected readonly flatEntityKinds = FLAT_ENTITY_KINDS_OF_RESOURCE;
     protected readonly filesResource: string = ResourceCode.Files;
+    /** Types the context of the `defaultActionsRow` template; only its type is used. */
+    protected readonly defaultActionsRowContext = {} as DefaultActionsRowContext;
 
     protected readonly draft = inject(RoleAccessDraft);
     private readonly hostEl = inject<ElementRef<HTMLElement>>(ElementRef);
@@ -702,7 +712,7 @@ export class PermissionsTableComponent {
                     // The row takes the focus, so the keyboard goes on from the row the warning is on.
                     el.focus({ preventScroll: true });
                     // The scrolling dialog body stops it below the sticky column headers (its scroll-padding-top).
-                    el.scrollIntoView?.({ block: 'start', behavior: 'smooth' });
+                    el.scrollIntoView({ block: 'start', behavior: 'smooth' });
                     return;
                 }
                 requestAnimationFrame(step);

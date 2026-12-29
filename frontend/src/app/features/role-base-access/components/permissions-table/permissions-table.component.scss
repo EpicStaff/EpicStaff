@@ -1,5 +1,4 @@
 @use '../../../../../styles/accordion';
-@use '../../../../../styles/row-highlight';
 
 :host {
     display: flex;
@@ -140,15 +139,15 @@ app-role-access-row:focus-visible {
 
 // Stays in view under the column headers while the items of its type scroll by. Looks like the item rows under it
 // (their background and top line), drawn opaque over the dialog's colour so the items scrolling beneath stay hidden.
+// The row paints the background itself, under its own hover.
 .default-actions-row {
+    --role-access-row-default-background:
+        linear-gradient(var(--color-background-tertiary), var(--color-background-tertiary)),
+        var(--color-modals-background);
     position: sticky;
     top: 60px;
     z-index: 1;
     border-top: 1px solid var(--color-divider-subtle);
-    background:
-        linear-gradient(var(--color-background-tertiary), var(--color-background-tertiary)),
-        var(--color-modals-background);
-    @include row-highlight.on-hover;
 }
 
 // "Reset all" ends the name cell of the row for future items.

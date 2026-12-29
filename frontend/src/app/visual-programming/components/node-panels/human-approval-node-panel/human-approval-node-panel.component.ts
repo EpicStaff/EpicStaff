@@ -168,7 +168,7 @@ export class HumanApprovalNodePanelComponent extends BaseSidePanel<HumanApproval
      * runs, and picking them shows the members (`FlowReadOnlyService.canChangeApprovers`).
      */
     protected readonly approversLocked = computed(() => this.isReadOnly() || !this.flowReadOnly.canChangeApprovers());
-    /** Editable flow, but no Flows:Use: a hint under the picker says why it is locked. */
+    /** Editable flow, but no Run permission on it: a hint under the picker says why it is locked. */
     protected readonly approversNeedRunPermission = computed(
         () => !this.isReadOnly() && this.flowReadOnly.approversMissingPermission() === 'flows-use'
     );
@@ -314,8 +314,8 @@ export class HumanApprovalNodePanelComponent extends BaseSidePanel<HumanApproval
 
     /**
      * The dropdown opened with an empty search: the first members show at once, never the last search's. A locked
-     * dropdown opens read-only and asks for nothing: the candidates need Flows:Update, Flows:Use and Members:Read (a
-     * 403 would make the forbidden interceptor reload the page).
+     * dropdown opens read-only and asks for nothing: the candidates need Update and Run on this flow and Members:Read
+     * (a 403 would make the forbidden interceptor reload the page).
      */
     protected onApproversOpened(): void {
         this.stopSearch();

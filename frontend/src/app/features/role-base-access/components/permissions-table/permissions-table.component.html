@@ -290,6 +290,7 @@
      list or the tree). It ends with "Reset all" of the type's items, which the list or the tree (`items`) carries out. -->
 <ng-template
     #defaultActionsRow
+    [appTemplateContext]="defaultActionsRowContext"
     let-resource
     let-items="items"
 >
@@ -307,7 +308,7 @@
             [text]="defaultActionsHelp(resource)"
         />
         @if (!readonly()) {
-            <!-- The hover sits on the host, so it still shows while the button is disabled. -->
+            <!-- The button's own tooltip: it also shows on keyboard focus, and while the button is disabled. -->
             <app-button
                 class="reset-all"
                 type="ghost"
@@ -315,7 +316,7 @@
                 leftIcon="refresh"
                 ariaLabel="Reset all"
                 [iconOnly]="true"
-                [matTooltip]="resetAllHelp(resource)"
+                [tooltip]="resetAllHelp(resource)"
                 [disabled]="items.resetAllDisabled()"
                 (click)="items.resetAll()"
             />

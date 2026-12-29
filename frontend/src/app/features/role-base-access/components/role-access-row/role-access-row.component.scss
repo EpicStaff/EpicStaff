@@ -17,9 +17,10 @@
     background: var(--color-transparent-black);
 }
 
+// A parent may give the row its own opaque background (the sticky row for future items), still under the hover.
 :host([data-kind='default']) {
     height: 28px;
-    background: var(--color-background-primary);
+    background: var(--role-access-row-default-background, var(--color-background-primary));
 }
 
 // After the kinds: the highlight wins over each kind's own background.

@@ -486,17 +486,11 @@ describe('PermissionsTableComponent per-item rules', () => {
                     disabled: true,
                     text: '',
                 });
-                // A disabled button gets no pointer events: the hover sits on an element that is not disabled.
+                // The button's own hover (app-button shows its `tooltip` input, also while disabled).
                 const hover = fixture.debugElement
-                    .queryAll(By.directive(MatTooltip))
-                    .find((tooltipHost) => tooltipHost.injector.get(MatTooltip).message === HOVERS[code]);
-                expect(hover).toBeDefined();
-                const hoverHost = hover!.nativeElement as HTMLElement;
-                expect({
-                    inRow: defaultActionsRow().contains(hoverHost),
-                    hostDisabled: hoverHost.matches(':disabled'),
-                    tooltipDisabled: hover!.injector.get(MatTooltip).disabled,
-                }).toEqual({ inRow: true, hostDisabled: false, tooltipDisabled: false });
+                    .query((found) => found.nativeElement === button)
+                    .injector.get(MatTooltip).message;
+                expect(hover).toBe(HOVERS[code]);
                 expect(element().querySelector('[aria-label="Reset all help"]')).toBeNull();
             }
         );
@@ -679,7 +673,10 @@ describe('PermissionsTableComponent related permissions', () => {
         host = fixture.componentInstance;
         fixture.detectChanges();
     });
-    afterEach(() => vi.unstubAllGlobals());
+    afterEach(() => {
+        vi.unstubAllGlobals();
+        delete (Element.prototype as Partial<Element>).scrollIntoView;
+    });
 
     const element = (): HTMLElement => fixture.nativeElement as HTMLElement;
     const textOf = (found: Element): string => (found.textContent ?? '').replace(/\s+/g, ' ').trim();
@@ -751,6 +748,8 @@ describe('PermissionsTableComponent related permissions', () => {
         tickRunsEdit();
         // jsdom does not scroll.
         element().querySelector<HTMLElement>('.perm-table')!.scrollTo = vi.fn();
+        // jsdom has no scrollIntoView.
+        Element.prototype.scrollIntoView = vi.fn();
 
         click(buttonIn(element().querySelector('.perm-toolbar')!, 'Show Next')!);
 

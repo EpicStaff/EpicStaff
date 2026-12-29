@@ -23,7 +23,8 @@ export const READ_ONLY_FLOW_MESSAGE = 'You have read-only access to this flow.';
 export const HIDDEN_REFERENCES_MESSAGE =
     "Nodes that reference items you don't have access to can't be copied or moved.";
 
-export const HUMAN_APPROVAL_NODES_NEED_USE_MESSAGE = 'Adding Human approval nodes needs the Run permission on flows.';
+export const HUMAN_APPROVAL_NODES_NEED_USE_MESSAGE =
+    'Adding Human approval nodes needs the Run permission on this flow.';
 
 export const HUMAN_APPROVAL_NODES_NEED_MEMBER_VIEW_MESSAGE =
     'Adding Human approval nodes needs the Read permission on members.';

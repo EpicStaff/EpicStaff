@@ -21,6 +21,7 @@ import { ActionCode, RoleFileEntityPermissionRow } from '@shared/models';
 import { Subscription } from 'rxjs';
 
 import { PermissionsService } from '../../../../services/auth/permissions.service';
+import { ResettableRoleItems } from '../../models/resettable-role-items.model';
 import { RoleAccessDraft } from '../../services/role-access-draft';
 import { RoleAccessRowsLoader } from '../../services/role-access-rows-loader';
 import { appliedSearchTerm, itemAccessCells } from '../../utils/role-access.util';
@@ -110,7 +111,7 @@ const RESET_MENU_POSITIONS: ConnectedPosition[] = [
     templateUrl: './role-file-entity-permissions-tree.component.html',
     styleUrls: ['./role-file-entity-permissions-tree.component.scss'],
 })
-export class RoleFileEntityPermissionsTreeComponent {
+export class RoleFileEntityPermissionsTreeComponent implements ResettableRoleItems {
     /** The actions a file can hold (the catalog's `entity_actions` of files); a folder holds Create too. */
     readonly actions = input.required<readonly ActionCode[]>();
     readonly readonly = input(false);

@@ -712,11 +712,11 @@ app-nodes-search {
 
     // Yellow while only warnings are listed, red once an error is.
     &.has-issues {
-        color: var(--color-warning);
+        color: var(--color-yellow);
     }
 
     &.has-errors {
-        color: var(--color-error);
+        color: var(--color-red);
     }
 }
 

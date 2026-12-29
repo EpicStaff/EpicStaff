@@ -507,7 +507,7 @@ export class CreateRoleDialogComponent implements OnInit {
     private handleError(err: HttpErrorResponse): void {
         const code = extractErrorCode(err);
         if (code === 'role_name_conflict') {
-            this.showNameConflict();
+            this.showNameError(ROLE_NAME_CONFLICT);
             return;
         }
         if (code === 'permission_escalation_denied') {
@@ -526,9 +526,9 @@ export class CreateRoleDialogComponent implements OnInit {
     }
 
     /** Under Role Name, which takes the focus (and so scrolls into view). */
-    private showNameConflict(): void {
+    private showNameError(reason: string): void {
         const name = this.form.controls.name;
-        name.setErrors({ server: [ROLE_NAME_CONFLICT] });
+        name.setErrors({ server: [reason] });
         name.markAsTouched();
         this.nameInput().inputEl.nativeElement.focus();
     }
@@ -567,6 +567,10 @@ export class CreateRoleDialogComponent implements OnInit {
         const byResource = new Map<string, string[]>();
         const unplaced: string[] = [];
         for (const error of errors) {
+            if (error.field === 'name') {
+                this.showNameError(error.reason);
+                continue;
+            }
             const control = this.form.get(error.field);
             if (control) {
                 control.setErrors({ server: [error.reason] });

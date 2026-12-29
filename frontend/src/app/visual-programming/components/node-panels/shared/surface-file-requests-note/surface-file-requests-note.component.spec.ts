@@ -145,7 +145,7 @@ describe('SurfaceFileRequestsNoteComponent', () => {
         expect(text(cells[0][1])).toContain('Finance');
         expect(text(cells[0][1])).toContain('Payroll');
         const iconLabels = cells.map((rowCells) =>
-            Array.from(rowCells[2].querySelectorAll('[aria-label]')).map((icon) => icon.getAttribute('aria-label'))
+            Array.from(rowCells[2].querySelectorAll('[role="img"]')).map((icon) => icon.getAttribute('aria-label'))
         );
         expect(iconLabels).toEqual([
             ['List — the flow does not give it', 'View — the flow gives it', 'Edit — the flow does not give it'],
