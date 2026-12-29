@@ -33,6 +33,7 @@ jobs:
       plugins_js: ${{ steps.filter.outputs.plugins_js }}
       nginx: ${{ steps.filter.outputs.nginx }}
       nginx_plugin_labs: ${{ steps.filter.outputs.nginx_plugin_labs }}
+      monitoring: ${{ steps.filter.outputs.monitoring }}
       plugin_node_lab: ${{ steps.filter.outputs.plugin_node_lab }}
       py_services: ${{ steps.filter.outputs.py_services }}
       retention: ${{ steps.filter.outputs.retention }}
@@ -98,6 +99,12 @@ jobs:
           # callback pages a plugin host serves, checked by rendering them in the
           # pinned nginx image (check_templates.sh), which also checks that the stack
           # and the labs' compose files mount every start-up script and set every variable.
+          # The Prometheus target list and the Grafana dashboards, checked without starting
+          # either, the metrics of the nginx containers, live in the pinned nginx image
+          # (src/monitoring/tests), and the rights of the crewdb roles, the monitoring one
+          # among them (src/crewdb/tests/check_roles.sh).
+          filter monitoring '^(src/monitoring/|src/crewdb/|src/shared/redis_streams/|src/env\.yaml$|\.github/workflows/pr\.yml$)'
+
           filter nginx '^(src/nginx/(templates|docker-entrypoint\.d|plugin-platform)/|src/nginx/tests/check_templates\.sh$|src/nginx/tests/(gateway|development)/compose\.yaml$|src/docker-compose\.yaml$|src/docker-compose\.plugins-dev\.yaml$|\.github/workflows/pr\.yml$)'
 
           # The plugin host and API listener labs: the same templates and start-up scripts
@@ -1040,6 +1047,41 @@ jobs:
       - name: Render and check the nginx templates
         run: bash src/nginx/tests/check_templates.sh
 
+  # Prometheus's target list as render-targets.sh writes it at start, and every Grafana dashboard:
+  # valid JSON that reads only series something produces. Neither container is started.
+  monitoring-checks:
+    needs: changes
+    if: needs.changes.outputs.monitoring == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Check the Prometheus target list
+        run: bash src/monitoring/tests/check_targets.sh
+
+      - name: Check the rules written at the start of Prometheus
+        run: bash src/monitoring/tests/check_static_rules.sh
+
+      - name: Check the limits of the monitoring containers
+        run: python3 src/monitoring/tests/check_monitoring_limits.py
+
+      - name: Check the service dashboards are built from their script
+        run: python3 src/monitoring/grafana/build_service_dashboards.py --check
+
+      - name: Check the Grafana dashboards
+        run: python3 src/monitoring/tests/check_dashboards.py
+
+      - name: Check the watched Redis streams
+        run: python3 src/monitoring/tests/check_streams.py
+
+      - name: Check the metrics of the nginx containers
+        run: bash src/monitoring/tests/check_nginx_metrics.sh
+
+      # Among the crewdb roles, the one the metrics exporter signs in with.
+      - name: Check the crewdb roles
+        run: bash src/crewdb/tests/check_roles.sh
+
   # The plugin hosts and the API listeners, live: src/nginx/tests/gateway/run.sh (the gateway
   # check, the published pages, the internal API listener, a short load run) and
   # src/nginx/tests/development/run.sh (development mode on and off: the page decision, the
@@ -1153,6 +1195,7 @@ jobs:
       - plugin-sdk-checks
       - nginx-templates
       - nginx-plugin-labs
+      - monitoring-checks
       - plugin-node-lab
       - build
     if: always()
