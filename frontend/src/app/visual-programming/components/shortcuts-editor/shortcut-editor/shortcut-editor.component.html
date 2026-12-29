@@ -7,7 +7,7 @@
         listLabel="Actions"
         emptyText="No matching actions"
         [groups]="actionGroups()"
-        [startOpen]="shortcut() === null"
+        [startOpen]="shortcut() === null && size() !== 'page'"
         [selected]="action()"
         (selectedChange)="onActionChange($event)"
         (advance)="onActionAdvance()"
@@ -85,18 +85,20 @@
     }
 </div>
 
-<div class="shortcut-editor__actions">
-    <app-button
-        [type]="cancelType()"
-        [mod]="buttonMod()"
-        (click)="closed.emit()"
-        >Cancel</app-button
-    >
-    <app-button
-        type="primary"
-        [mod]="buttonMod()"
-        [disabled]="!canSave()"
-        (click)="save()"
-        >Save</app-button
-    >
-</div>
+@if (size() !== 'page') {
+    <div class="shortcut-editor__actions">
+        <app-button
+            [type]="cancelType()"
+            [mod]="buttonMod()"
+            (click)="closed.emit()"
+            >Cancel</app-button
+        >
+        <app-button
+            type="primary"
+            [mod]="buttonMod()"
+            [disabled]="!canSave()"
+            (click)="save()"
+            >Save</app-button
+        >
+    </div>
+}

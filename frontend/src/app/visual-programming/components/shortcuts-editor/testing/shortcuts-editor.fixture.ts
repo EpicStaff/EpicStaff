@@ -300,9 +300,12 @@ export function createShortcutsFixture<T>(component: Type<T>) {
         input.value = label.slice(0, 4);
         input.dispatchEvent(new Event('input'));
         render();
-        const option = Array.from(editor()!.querySelectorAll('[role="option"]')).find(
-            (candidate) => text(candidate) === label
-        );
+        const listId = input.getAttribute('aria-controls');
+        const list = listId ? document.getElementById(listId) : null;
+        const options = list
+            ? list.querySelectorAll('[role="option"]')
+            : document.querySelectorAll('.shortcut-picker__overlay-panel [role="option"]');
+        const option = Array.from(options).find((candidate) => text(candidate) === label);
         if (!option) throw new Error(`No "${label}" option in the picker`);
         (option as HTMLElement).click();
         render();
