@@ -15,6 +15,9 @@ if not env.bool("RUN_IN_DOCKER", False):
 HOST = env.str("REALTIME_HOST")
 REALTIME_PORT = env.int("REALTIME_PORT")
 REALTIME_WORKERS = env.int("REALTIME_SGI_WORKERS")
+# First port that answers /metrics and /health: each worker process takes one, from this
+# port up. Never published, and nginx does not proxy it.
+REALTIME_MONITORING_PORT = env.int("REALTIME_MONITORING_PORT")
 
 REALTIME_DEBUG_MODE: bool = _is_debug
 REALTIME_RELOAD: bool = _is_debug

@@ -24,6 +24,7 @@ from unittest.mock import AsyncMock, call, patch
 
 import pytest
 from infrastructure.persistence.stream_token_repository import StreamTokenRepository
+from prometheus_client import REGISTRY
 from utils.singleton_meta import SingletonMeta
 
 
@@ -222,6 +223,30 @@ async def test_voice_stream_channel_route_rejects_channel_without_agent_definiti
     mock_client_cls.assert_not_called()
     ws.accept.assert_not_awaited()
     ws.close.assert_awaited_once_with(code=1008)
+
+
+def _open_websockets() -> float:
+    return REGISTRY.get_sample_value("epicstaff_open_streams", {"kind": "websocket"}) or 0
+
+
+@pytest.mark.asyncio
+async def test_a_voice_stream_counts_as_an_open_websocket_while_it_is_handled(
+    channel_with_agent, monkeypatch
+):
+    from api.main import voice_stream_channel
+
+    open_during_the_call = []
+
+    async def watching_handler(*args, **kwargs):
+        open_during_the_call.append(_open_websockets())
+
+    monkeypatch.setattr("api.main._voice_stream_handler", watching_handler)
+    open_before = _open_websockets()
+
+    await voice_stream_channel("chan-1", _make_ws(), stream_token=None)
+
+    assert open_during_the_call == [open_before + 1]
+    assert _open_websockets() == open_before
 
 
 @pytest.mark.asyncio
