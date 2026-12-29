@@ -282,6 +282,7 @@ transitive-pins = [
 
 [package.dev-dependencies]
 dev = [
+    { name = "foundation", extra = ["cryptographer", "litestar", "monitoring", "s3-storage"] },
     { name = "pytest" },
     { name = "pytest-asyncio" },
 ]
@@ -306,6 +307,7 @@ provides-extras = ["litestar", "s3-storage", "cryptographer", "monitoring", "tra
 
 [package.metadata.requires-dev]
 dev = [
+    { name = "foundation", extras = ["cryptographer", "litestar", "monitoring", "s3-storage"] },
     { name = "pytest", specifier = ">=9.1.1" },
     { name = "pytest-asyncio", specifier = ">=1.4.0" },
 ]

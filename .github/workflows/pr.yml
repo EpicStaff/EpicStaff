@@ -125,14 +125,15 @@ jobs:
           #   src/shared/      -- imported by the services (django_app 49 and crew 48
           #                       `src.shared` imports, agent 91 `shared` imports,
           #                       plus crew's shared/dotdict path dependency)
-          #   src/foundation/  -- a path dependency of django_app, crew, agent,
-          #                       realtime and sandbox_new
+          #   src/foundation/  -- a path dependency of agent, auditor, chat, crew,
+          #                       django_app, knowledge_new, manager, realtime,
+          #                       sandbox_new and webhook
           #   Makefile         -- defines the *-tests targets these jobs invoke
           #   this file        -- same self-testing rule as the filters above
           backend_wide='src/shared/|src/foundation/|Makefile$|\.github/workflows/pr\.yml$'
 
           # crew, agent, plugin_sdk, store_cli, es_plugins, plugins_egress, realtime,
-          # webhook, knowledge_new and shared need no database and nothing from
+          # webhook, knowledge_new, shared and foundation need no database and nothing from
           # the filesystem beyond an interpreter, so one matrix job covers them
           # all and this picks its legs. A new
           # service of that kind is not picked up by itself: add it to this
@@ -143,7 +144,7 @@ jobs:
           # shared's own leg runs the suites under src/shared/ (file tools,
           # storage path containment, SSRF guards); its directory is already in
           # $backend_wide, so any change there runs it.
-          for svc in crew agent plugin_sdk store_cli es_plugins plugins_egress realtime webhook knowledge_new shared; do
+          for svc in crew agent plugin_sdk store_cli es_plugins plugins_egress realtime webhook knowledge_new shared foundation; do
             # es_plugins installs src/plugin_sdk (package rules, signatures and
             # the runtime file contract), so a change there runs its suite too,
             # and its policy contract test runs the egress proxy's host helper

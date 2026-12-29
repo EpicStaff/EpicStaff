@@ -43,7 +43,9 @@ requires = ["uv_build>=0.12.19,<0.13.0"]
 build-backend = "uv_build"
 
 [dependency-groups]
+# The package's own extras: its tests cover every one of them.
 dev = [
+    "foundation[cryptographer,litestar,monitoring,s3-storage]",
     "pytest>=9.1.1",
     "pytest-asyncio>=1.4.0",
 ]
