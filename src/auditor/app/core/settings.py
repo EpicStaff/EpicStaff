@@ -15,6 +15,8 @@ VERSION = env.str("VERSION", "0.1.0")
 
 AUDITOR_DEBUG = env.bool("AUDITOR_DEBUG", False)
 AUDITOR_PORT = env.int("AUDITOR_PORT", 8060)
+# Answers /metrics and /health; never published, and nginx does not proxy it.
+AUDITOR_MONITORING_PORT = env.int("AUDITOR_MONITORING_PORT")
 AUDITOR_LOG_LEVEL = env.str("AUDITOR_LOG_LEVEL", "INFO")
 
 AUDITOR_EXPORT_DATA_DIR = env.str("AUDITOR_EXPORT_DATA_DIR", "/app/export_data")

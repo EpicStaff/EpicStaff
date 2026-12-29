@@ -1,13 +1,16 @@
+import asyncio
+import contextlib
 from collections.abc import Mapping
 from http import HTTPStatus
 
-from app.controllers import health_routes
 from app.controllers.domain_router import build_domain_router
 from app.core import settings
 from app.db.redis_client import build_redis_client
 from app.domains.base import MissingScopeError
 from app.domains.registry import DOMAINS
 from app.filtering.ast import FilterError
+from app.monitoring.http_metrics import RequestMetricsMiddleware
+from app.monitoring.server import start_monitoring_server
 from app.repositories.base import AuditRepository
 from app.repositories.factory import build_audit_repository
 from app.services.export_job_service import ExportJobFailedError, ExportJobService
@@ -237,10 +240,15 @@ async def lifespan(app: FastAPI):
         for domain in DOMAINS.values()
     }
     app.state.export_job_service = ExportJobService(build_redis_client(settings))
+    monitoring_task = start_monitoring_server(settings.AUDITOR_MONITORING_PORT)
 
     yield
 
     logger.info("Application shutting down...")
+    if monitoring_task:
+        monitoring_task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await monitoring_task
     for repository in app.state.repositories.values():
         await repository.close()
     await app.state.export_job_service.close()
@@ -270,9 +278,10 @@ def create_app() -> FastAPI:
         allow_headers=["*"],
     )
 
+    app.add_middleware(RequestMetricsMiddleware)
+
     register_exception_handlers(app)
 
-    app.include_router(health_routes.router)
     for domain in DOMAINS.values():
         app.include_router(build_domain_router(domain))
 
