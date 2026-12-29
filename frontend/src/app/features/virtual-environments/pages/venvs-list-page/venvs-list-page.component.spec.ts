@@ -204,6 +204,16 @@ describe('VenvsListPageComponent', () => {
         expect(answerList([venv(1, 'alpha', 'completed')]).params.get('search')).toBe('alp');
     });
 
+    it('keeps polling a venv that waits for a custom library, and tells me once it is ready', () => {
+        answerList([venv(1, 'alpha', 'waiting')]);
+        expect(renderedNames()).toEqual(['alpha']);
+
+        vi.advanceTimersByTime(POLL_INTERVAL_MS);
+        answerList([venv(1, 'alpha', 'completed')]);
+
+        expect(TestBed.inject(ToastService).success).toHaveBeenCalledOnce();
+    });
+
     function click(selector: string): void {
         host.querySelector<HTMLElement>(selector)!.click();
         fixture.detectChanges();

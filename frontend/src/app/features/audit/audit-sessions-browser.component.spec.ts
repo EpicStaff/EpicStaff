@@ -359,3 +359,91 @@ describe('AuditSessionsBrowserComponent list preferences', () => {
         expect(searchRequestBody(http).filters).toBeUndefined();
     });
 });
+
+describe('AuditSessionsBrowserComponent session status', () => {
+    const sessionEvent = (
+        id: string,
+        status: AuditSessionEvent['status'],
+        kind: AuditSessionEvent['kind'] = 'session'
+    ): AuditSessionEvent => ({
+        id,
+        parent_id: '',
+        session_id: 11,
+        session_message_id: null,
+        kind,
+        status,
+        name: 'Billing',
+        flow_name: 'Billing',
+        node_type: '',
+        input: null,
+        output: null,
+        error: null,
+        details: {},
+        event_time: '2026-10-30T10:00:00Z',
+        record_time: null,
+        ord_id: 1,
+        filter_matched: true,
+    });
+
+    beforeEach(() => {
+        vi.stubGlobal('ResizeObserver', ResizeObserverStub);
+        localStorage.clear();
+        TestBed.configureTestingModule({
+            providers: [
+                provideHttpClient(),
+                provideHttpClientTesting(),
+                provideRouter([]),
+                { provide: ConfigService, useValue: { apiUrl: '/api/', auditorUrl: '/auditor/' } },
+                { provide: AuditTokenService, useValue: { getToken: () => of('audit-token') } },
+                { provide: ActiveOrgService, useValue: { activeOrgId: () => ORG_ID } },
+                { provide: PermissionsService, useValue: { can: () => true, setSuperadmin: () => undefined } },
+            ],
+        });
+    });
+
+    afterEach(() => {
+        vi.unstubAllGlobals();
+        localStorage.clear();
+    });
+
+    it('paints each status row by kind and state', () => {
+        signIn(ALICE_ID);
+        const { fixture, http } = openPage();
+        http.expectOne(SEARCH_URL).flush({
+            items: [
+                sessionEvent('done', 'completed'),
+                sessionEvent('broken', 'failed'),
+                sessionEvent('live', null),
+                // A status from a newer auditor: the row still renders, plain.
+                sessionEvent('newer', 'cancelled' as AuditSessionEvent['status']),
+                sessionEvent('node-done', 'completed', 'node'),
+                sessionEvent('event-done', 'completed', 'event'),
+            ],
+            next_cursor: null,
+            partial: false,
+        });
+        fixture.detectChanges();
+
+        const table = (fixture.nativeElement as HTMLElement).querySelector('.audit-table')!;
+        const statusColumn = Array.from(table.querySelectorAll('thead th')).findIndex(
+            (header) => header.textContent?.trim() === 'Status'
+        );
+        const statuses = Array.from(table.querySelectorAll('tbody tr')).map((row) => {
+            const badge = row.querySelectorAll('td')[statusColumn].querySelector('.status-badge')!;
+            return [
+                badge.querySelector('.status-badge__label')?.textContent?.trim(),
+                Array.from(badge.classList).find((name) =>
+                    /^status-badge--(accent|success|error|info|neutral)$/.test(name)
+                ),
+            ];
+        });
+        expect(statuses).toEqual([
+            ['Completed', 'status-badge--success'],
+            ['Failed', 'status-badge--error'],
+            ['Running', 'status-badge--info'],
+            ['Cancelled', 'status-badge--neutral'],
+            ['Completed', 'status-badge--accent'],
+            ['Completed', 'status-badge--accent'],
+        ]);
+    });
+});

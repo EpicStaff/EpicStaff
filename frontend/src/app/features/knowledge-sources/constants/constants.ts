@@ -1,4 +1,4 @@
-import { SelectItem } from '@shared/components';
+import { SelectItem, StatusBadgeTone } from '@shared/components';
 import { SidebarWidthOptions } from '@shared/services';
 
 import { RagName, RagTypeLevel } from '../enums/rag';
@@ -96,14 +96,14 @@ export const RAG_TYPE_CONFIG: Record<RagType, { name: string; icon: string }> = 
     hybrid: { name: 'Hybrid RAG', icon: 'tab-group' },
 };
 
-export const RAG_STATUS_CONFIG: Record<RagStatus, { color: string; icon: string; text: string }> = {
-    new: { color: 'var(--color-ks-status-blue)', icon: 'processing', text: 'New' },
-    processing: { color: 'var(--color-ks-status-processing)', icon: 'processing', text: 'Processing' },
-    completed: { color: 'var(--color-ks-status-completed)', icon: 'check', text: 'Completed' },
-    outdated: { color: 'var(--color-ks-status-warning)', icon: 'clock', text: 'Outdated' },
-    cancelled: { color: 'var(--color-ks-status-warning)', icon: 'x', text: 'Cancelled' },
-    partial: { color: 'var(--color-ks-status-warning)', icon: 'check', text: 'Partial' },
-    failed: { color: 'var(--color-ks-status-failed)', icon: 'x', text: 'Failed' },
+export const RAG_STATUS_CONFIG: Record<RagStatus, { tone: StatusBadgeTone; icon: string; text: string }> = {
+    new: { tone: 'info', icon: 'processing', text: 'New' },
+    processing: { tone: 'info', icon: 'processing', text: 'Processing' },
+    completed: { tone: 'accent', icon: 'check', text: 'Completed' },
+    outdated: { tone: 'warning', icon: 'clock', text: 'Outdated' },
+    cancelled: { tone: 'warning', icon: 'x', text: 'Cancelled' },
+    partial: { tone: 'warning', icon: 'check', text: 'Partial' },
+    failed: { tone: 'error', icon: 'x', text: 'Failed' },
 };
 
 export const RAG_TYPES: Rag[] = [

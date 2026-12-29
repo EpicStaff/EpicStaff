@@ -103,17 +103,13 @@
         gap: 8px;
     }
 
-    &__temp,
-    &__badge {
+    &__temp {
         display: inline-flex;
         align-items: center;
         gap: 4px;
         font-size: var(--text-body-small-size);
         font-weight: var(--text-body-small-weight);
         line-height: 1;
-    }
-
-    &__temp {
         color: var(--fog-alpha-60);
     }
 
@@ -125,16 +121,6 @@
     }
 
     &__badge {
-        height: 20px;
-        border-radius: 4px;
         cursor: default;
-
-        &--review {
-            color: var(--color-warning);
-        }
-
-        &--default {
-            color: var(--accent-color);
-        }
     }
 }

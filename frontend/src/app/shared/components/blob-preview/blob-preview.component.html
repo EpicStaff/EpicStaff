@@ -10,10 +10,13 @@
         </div>
     } @else {
         @if (showBadge() && previewBadge && previewType() !== 'pdf') {
-            <div class="blob-preview__badge">
+            <!-- The file type leads in the primary text colour; the badge's own label says what the preview allows. -->
+            <app-status-badge
+                class="blob-preview__badge"
+                label="only view"
+            >
                 <span class="blob-preview__badge-type">{{ previewBadge }}</span>
-                <span class="blob-preview__badge-suffix">only view</span>
-            </div>
+            </app-status-badge>
         }
         <div
             class="blob-preview__scroll"

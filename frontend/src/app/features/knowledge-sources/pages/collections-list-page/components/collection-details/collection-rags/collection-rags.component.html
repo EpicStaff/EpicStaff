@@ -51,16 +51,13 @@
                     >
                         {{ config.embedder_name }}
                     </span>
-                    <div
+                    <app-status-badge
                         class="status"
-                        [style.color]="ragStatusConfig[config.status].color"
-                    >
-                        <app-svg-icon
-                            [icon]="ragStatusConfig[config.status].icon"
-                            size="1rem"
-                        />
-                        {{ ragStatusConfig[config.status].text }}
-                    </div>
+                        variant="text"
+                        [label]="ragStatusConfig[config.status].text"
+                        [tone]="ragStatusConfig[config.status].tone"
+                        [icon]="ragStatusConfig[config.status].icon"
+                    />
                     <button
                         *appHasPermission="[ResourceCode.KnowledgeSources, ActionCode.Delete]"
                         type="button"

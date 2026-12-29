@@ -71,12 +71,7 @@
     }
 
     .status {
-        display: flex;
-        gap: 4px;
-        align-items: center;
         margin-left: auto;
-        font-size: 0.75rem;
-        color: var(--fog-alpha-80);
     }
 
     .usage-toggle {

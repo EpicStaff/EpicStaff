@@ -11,7 +11,7 @@ import {
 } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { MatTooltip } from '@angular/material/tooltip';
-import { AppSvgIconComponent, ButtonComponent, SpinnerComponent } from '@shared/components';
+import { AppSvgIconComponent, ButtonComponent, SpinnerComponent, StatusBadgeComponent } from '@shared/components';
 import { ActionCode, ResourceCode } from '@shared/models';
 import { EMPTY, Subject } from 'rxjs';
 import { switchMap, takeUntil } from 'rxjs/operators';
@@ -37,6 +37,7 @@ import { ChunkSearchBarComponent, ChunkSearchParams } from './chunk-search-bar/c
         SpinnerComponent,
         NgTemplateOutlet,
         MatTooltip,
+        StatusBadgeComponent,
     ],
 })
 export class DocumentChunksSectionComponent implements OnDestroy {

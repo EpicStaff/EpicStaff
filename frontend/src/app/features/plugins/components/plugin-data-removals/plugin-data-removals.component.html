@@ -46,7 +46,7 @@
         >
             @if (jobOf(row); as job) {
                 <div aria-live="polite">
-                    <app-plugin-badge
+                    <app-status-badge
                         [label]="stateLabel(job)"
                         [tone]="stateTone(job)"
                     />

@@ -83,7 +83,7 @@ describe('ProfilePageComponent with the API keys tab open', () => {
 
     function renderedStatuses(harness: RouterTestingHarness): string[] {
         const element: HTMLElement = harness.fixture.nativeElement;
-        return Array.from(element.querySelectorAll('app-profile-api-keys-tab app-rbac-status-badge')).map(
+        return Array.from(element.querySelectorAll('app-profile-api-keys-tab app-status-badge')).map(
             (badge) => badge.textContent?.trim() ?? ''
         );
     }

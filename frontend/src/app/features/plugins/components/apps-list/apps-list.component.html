@@ -44,7 +44,12 @@
                     <span class="apps-list__name">
                         <span class="apps-list__name-text text-body-medium">{{ app.name }}</span>
                         @if (newIdentifiers().has(app.identifier)) {
-                            <span class="apps-list__new">New</span>
+                            <app-status-badge
+                                class="apps-list__new"
+                                label="New"
+                                tone="success"
+                                variant="text"
+                            />
                         }
                     </span>
                     @if (app.description) {

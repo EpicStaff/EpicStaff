@@ -80,25 +80,6 @@
     }
 }
 
-@mixin status-dot {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    color: var(--success-color);
-
-    &::before {
-        content: '';
-        width: 8px;
-        height: 8px;
-        border-radius: 50%;
-        background: currentColor;
-    }
-
-    &--waiting {
-        color: var(--color-status-waiting);
-    }
-}
-
 @mixin table-wrap {
     overflow: auto;
     border: 1px solid var(--color-table-border);

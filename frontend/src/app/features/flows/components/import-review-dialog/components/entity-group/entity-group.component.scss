@@ -111,23 +111,7 @@
         }
     }
 
-    .status-no-code,
-    .status-secrets {
-        display: inline-flex;
-        align-items: center;
+    .item-status {
         flex-shrink: 0;
-        height: 28px;
-        padding: 4px 8px;
-        border-radius: 4px;
-        background-color: var(--transparent-white-8);
-        color: var(--color-text-primary);
-        font-size: var(--text-body-small-size);
-        font-weight: var(--text-body-small-weight);
-        white-space: nowrap;
-    }
-
-    .status-secrets {
-        background-color: var(--red-alpha-6);
-        color: var(--color-error);
     }
 }

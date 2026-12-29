@@ -1,26 +1,24 @@
 @if (clickable()) {
     <button
         type="button"
-        class="status-badge"
-        [ngClass]="reviewed() ? 'status-reviewed' : 'status-needs-review'"
+        class="review-status-toggle"
         [attr.aria-pressed]="reviewed()"
         (click)="onToggle($event)"
     >
-        <app-svg-icon
-            [icon]="reviewed() ? 'review-checkmark' : 'review-circle'"
-            size="10px"
-        ></app-svg-icon>
-        {{ label() }}
+        <ng-container [ngTemplateOutlet]="badge" />
     </button>
 } @else {
-    <span
-        class="status-badge"
-        [ngClass]="reviewed() ? 'status-reviewed' : 'status-needs-review'"
+    <ng-container [ngTemplateOutlet]="badge" />
+}
+
+<ng-template #badge>
+    <app-status-badge
+        [label]="label()"
+        [tone]="tone()"
     >
         <app-svg-icon
-            [icon]="reviewed() ? 'review-checkmark' : 'review-circle'"
+            [icon]="icon()"
             size="10px"
-        ></app-svg-icon>
-        {{ label() }}
-    </span>
-}
+        />
+    </app-status-badge>
+</ng-template>

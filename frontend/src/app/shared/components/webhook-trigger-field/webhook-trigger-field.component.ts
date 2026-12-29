@@ -49,10 +49,10 @@ import { CustomInputComponent } from '../form-input/form-input.component';
 import { collectControlIssues, Issue, scrollAndFocusControl } from '../issues-panel';
 import { RadioButtonComponent } from '../radio-button/radio-button.component';
 import { SelectComponent, SelectItem } from '../select/select.component';
+import { StatusBadgeComponent } from '../status-badge/status-badge.component';
 import { StringListComponent } from '../string-list/string-list.component';
 import { TooltipComponent } from '../tooltip/tooltip.component';
 import { WebhookLegacyUrlComponent } from '../webhook-legacy-url/webhook-legacy-url.component';
-import { WebhookTriggerOfflineTagComponent } from '../webhook-trigger-offline-tag/webhook-trigger-offline-tag.component';
 import {
     allowedSenderEntryError,
     displayedSenderEntry,
@@ -125,7 +125,7 @@ let nextFieldId = 0;
         ToggleSwitchComponent,
         MatTooltipModule,
         WebhookLegacyUrlComponent,
-        WebhookTriggerOfflineTagComponent,
+        StatusBadgeComponent,
     ],
     templateUrl: './webhook-trigger-field.component.html',
     styleUrls: ['./webhook-trigger-field.component.scss'],

@@ -6,6 +6,7 @@ import {
     AppTableComponent,
     LoadingSpinnerComponent,
     PaginationControlsComponent,
+    StatusBadgeComponent,
     TableRow,
 } from '@shared/components';
 import { UserDatePipe } from '@shared/pipes';
@@ -24,7 +25,6 @@ import {
     pluginActivityRequestLine,
     pluginActivityTargetText,
 } from '../../utils/plugin-activity-display.util';
-import { PluginBadgeComponent } from '../plugin-badge/plugin-badge.component';
 
 /** What the activity endpoints return per page unless asked otherwise. */
 export const PLUGIN_ACTIVITY_PAGE_SIZE = 50;
@@ -71,7 +71,7 @@ const DETAILS_COLUMN: AppTableColumnDef = { key: 'details', label: 'Details', wi
         LoadingSpinnerComponent,
         MatTooltip,
         PaginationControlsComponent,
-        PluginBadgeComponent,
+        StatusBadgeComponent,
     ],
     templateUrl: './plugin-activity-list.component.html',
     styleUrl: './plugin-activity-list.component.scss',
