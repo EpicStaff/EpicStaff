@@ -118,6 +118,7 @@ EpicStaff is built for engineers shipping multi-agent systems to production. A n
 | Code Execution | Inject and run Python code within nodes. Read, modify, and manipulate flow variables dynamically to handle custom logic during workflow traversal. |
 | Flow Messages | Debug flow execution seamlessly. Read detailed, structured state messages and execution logs for each specific node in real-time. |
 | Webhooks | Trigger flow executions programmatically. Initiate workflows via HTTP POST payloads from any external system, application, or custom source. |
+| Human Approval Node | Pause a running session for a human decision. The node checkpoints the flow state, waits for an approver's Boolean, Choices or Text answer (with an optional timeout branch), then resumes the same session with its variables intact and writes the answer to a flow variable. |
 | Persistent Agent Memory | Dual-Layer Memory: Short-term window context combined with long-term stateful memory across multiple sessions, stored in PostgreSQL (with pgvector) and Redis. |
 </details>
 
@@ -137,7 +138,7 @@ EpicStaff is designed for operations teams that need to build, own, and audit AI
 | Web Scraping & Image Generation | Scales content creation and research by automatically gathering web data and generating visual assets without requiring additional operational resources. |
 | Webhook Triggers | Set up the agent workflow to respond to external events, like new emails, changes in CRM, or webhooks. It'll automatically start a chat with the customer, update the database, generate a report. |
 | Voice Agent Capabilities | Control workflows with your voice. Speak naturally to your agents in multiple languages for completely hands-free automation. |
-|Human Input Control| Maintains human oversight over sensitive operations by pausing workflows for manual review and validation before an agent executes a final decision.
+| Human Approval Node | Keep people in charge of the decisions that matter. The workflow stops and asks the right team members to approve, choose an option or write an answer, right in EpicStaff. It goes on only after someone answers, and every decision records who made it and when. |
 
 </details>
 

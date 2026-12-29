@@ -547,6 +547,9 @@
     --color-required-asterisk: var(--accent-color);
     --color-secondary-btn-background: var(--graphite-800);
     --color-secondary-btn-background-hover: var(--white-alpha-9);
+    --color-background-primary: var(--graphite-900);
+    --color-hover-button: #2a2c2e;
+    --color-white-tertiary: var(--fog-alpha-16);
     --color-ghost-btn-hover: var(--purple-alpha-8);
     --color-ghost-btn-active: var(--purple-alpha-15);
     --color-action-btn-background: var(--graphite-800);
@@ -617,7 +620,7 @@
     // ------------------------------------------------------------------
     --color-text-muted: #666666;
     --color-card-background: #1e1e1e;
-    --color-line: var(--graphite-700);
+    --color-line: #2b2d2f;
 
     // ------------------------------------------------------------------
     // SEMANTIC — status indicators (info/warning/processing/failed)

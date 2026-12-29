@@ -10,8 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import json
-from datetime import datetime
-from unittest.mock import ANY, AsyncMock, Mock
+from unittest.mock import AsyncMock, Mock
 
 import httpx
 import pytest
@@ -518,51 +517,73 @@ def _without_approvers(flow: dict) -> dict:
     return {**flow, "human_approval_node_list": [{**human_node, "has_approvers": False}]}
 
 
+def _started_nodes(redis_service) -> list[str]:
+    return [
+        message["name"]
+        for message in _messages(redis_service)
+        if message["message_data"]["message_type"] == "start"
+    ]
+
+
+def _error_cards(redis_service) -> list[tuple[str, dict]]:
+    return [
+        (message["name"], message["message_data"]["error"])
+        for message in _messages(redis_service)
+        if message["message_data"]["message_type"] == "error"
+    ]
+
+
 @pytest.mark.parametrize(
-    ("flow", "expected_type", "expected_paid"),
+    "flow",
     [
-        pytest.param(_refund_flow(), "boolean", 70, id="boolean-takes-the-approved-route"),
-        pytest.param(
-            _refund_flow(approved=None), "boolean", None, id="boolean-empty-approved-route-ends"
-        ),
-        pytest.param(
-            _choices_flow("Pay out"), "choices", 70, id="choices-takes-the-answered-route"
-        ),
-        pytest.param(_choices_flow(None), "choices", None, id="choices-empty-answered-route-ends"),
-        # Nobody picked anything, so there is no Other flag either.
-        pytest.param(
-            _choices_flow("Pay out", allow_other=True),
-            "choices",
-            70,
-            id="choices-with-other-has-no-flag",
-        ),
-        pytest.param(_text_flow("Pay out"), "text", 70, id="text-takes-the-answered-route"),
-        pytest.param(_text_flow(None), "text", None, id="text-empty-answered-route-ends"),
+        pytest.param(_refund_flow(), id="boolean"),
+        pytest.param(_choices_flow("Pay out"), id="choices"),
+        pytest.param(_text_flow("Pay out"), id="text"),
     ],
 )
-async def test_a_node_without_approvers_runs_past_without_pausing(
-    make_service, redis_service, flow, expected_type, expected_paid
+async def test_a_node_without_approvers_fails_the_session_and_takes_no_route(
+    make_service, redis_service, flow
 ):
     django = Django()
 
     await _run(await make_service(django), _session(_without_approvers(flow)))
 
+    assert _statuses(redis_service)[-1]["status"] == "error"
     assert django.pauses == []
     assert "approval_requested" not in _types(_messages(redis_service))
-    assert _statuses(redis_service)[-1]["status"] == "end"
-    variables = _final_variables(redis_service)
-    # Nobody answered, so there is no answer key; the system skipped the node.
-    assert variables["approval"] == {
-        "status": "skipped",
-        "type": expected_type,
-        "comment": None,
-        "decided_by": {"kind": "system", "user_id": None},
-        "decided_by_display": "System",
-        "decided_at": ANY,
-    }
-    assert datetime.fromisoformat(variables["approval"]["decided_at"]).utcoffset() is not None
-    assert variables.get("paid") == expected_paid
-    assert "told" not in variables
+    assert _started_nodes(redis_service) == ["Prepare", "Refund approval"]
+    ((node_name, error),) = _error_cards(redis_service)
+    assert node_name == "Refund approval"
+    assert error["code"] == "node_not_configured"
+    assert "has no active approvers" in error["detail"]
+
+
+async def test_after_a_resume_the_next_node_without_approvers_fails_the_session(
+    make_service, redis_service
+):
+    flow = _refund_flow(approved="Final approval")
+    (first_node,) = flow["human_approval_node_list"]
+    final_node = {**_human_node("Pay out", None), "id": 32, "node_name": "Final approval"}
+    flow["human_approval_node_list"] = [first_node, final_node]
+    posted = await _paused(make_service, redis_service, flow)
+    redis_service.aadd_graph_message.reset_mock()
+    redis_service.aupdate_session_status.reset_mock()
+    flow["human_approval_node_list"] = [first_node, {**final_node, "has_approvers": False}]
+    django = Django()
+
+    await _run(
+        await make_service(django), _session(flow, resume=_resume(posted, DECISION_APPROVED))
+    )
+
+    assert _statuses(redis_service)[-1]["status"] == "error"
+    assert django.pauses == []
+    # Only the first node was decided; the second one took no route.
+    assert _types(_messages(redis_service)).count("approval_decided") == 1
+    assert _started_nodes(redis_service) == ["Final approval"]
+    ((node_name, error),) = _error_cards(redis_service)
+    assert node_name == "Final approval"
+    assert error["code"] == "node_not_configured"
+    assert "has no active approvers" in error["detail"]
 
 
 async def test_a_paused_node_whose_approvers_left_still_follows_the_decision(

@@ -1,3 +1,4 @@
+import { ConnectedPosition, OverlayModule } from '@angular/cdk/overlay';
 import {
     afterNextRender,
     Component,
@@ -27,15 +28,13 @@ export interface PickerGroup {
     readonly options: readonly PickerOption[];
 }
 
-interface ListPlacement {
-    readonly opensUp: boolean;
-    readonly maxHeight: number;
-}
-
 /** The settings page's dialog lets its lists out past its own edges, so they get more room there. */
 const LIST_MAX_HEIGHT_PX: Readonly<Record<ShortcutFieldSize, number>> = { popover: 200, page: 400 };
-const LIST_MIN_HEIGHT_PX = 96;
-const LIST_GAP_PX = 4;
+
+const LIST_POSITIONS: ConnectedPosition[] = [
+    { originX: 'start', originY: 'bottom', overlayX: 'start', overlayY: 'top', offsetY: 4 },
+    { originX: 'start', originY: 'top', overlayX: 'start', overlayY: 'bottom', offsetY: -4 },
+];
 
 interface ShownOption extends PickerOption {
     readonly elementId: string;
@@ -51,6 +50,7 @@ let nextPickerId = 0;
 
 @Component({
     selector: 'app-shortcut-picker',
+    imports: [OverlayModule],
     templateUrl: './shortcut-picker.component.html',
     styleUrl: './shortcut-picker.component.scss',
     host: { '[class.shortcut-picker--page]': "size() === 'page'" },
@@ -67,12 +67,13 @@ export class ShortcutPickerComponent implements OnInit {
     readonly advance = output<void>();
 
     private readonly pickerInput = viewChild.required<ElementRef<HTMLInputElement>>('pickerInput');
+    private readonly anchorElement = viewChild.required<ElementRef<HTMLElement>>('anchorElement');
     private readonly optionElements = viewChildren<ElementRef<HTMLElement>>('optionElement');
 
     protected readonly query = signal('');
     protected readonly isListOpen = signal(false);
     protected readonly activeIndex = signal(0);
-    protected readonly listPlacement = signal<ListPlacement>({ opensUp: false, maxHeight: LIST_MAX_HEIGHT_PX.popover });
+    protected readonly panelWidthPx = signal(0);
 
     protected readonly shownGroups = computed<readonly ShownGroup[]>(() => {
         const selected = this.selected();
@@ -93,6 +94,15 @@ export class ShortcutPickerComponent implements OnInit {
 
     protected readonly activeOption = computed(() => (this.isListOpen() ? this.options()[this.activeIndex()] : null));
 
+    protected readonly positions = LIST_POSITIONS;
+
+    protected readonly maxHeightPx = computed(() => LIST_MAX_HEIGHT_PX[this.size()]);
+    protected readonly overlayPanelClass = computed<string[]>(() => {
+        const classes = ['shortcut-picker__overlay-panel'];
+        if (this.size() === 'page') classes.push('shortcut-picker__overlay-panel--page');
+        return classes;
+    });
+
     protected readonly idPrefix = `shortcut-picker-${nextPickerId++}`;
 
     private readonly injector = inject(Injector);
@@ -103,9 +113,13 @@ export class ShortcutPickerComponent implements OnInit {
         if (selected !== null) {
             this.query.set(this.labelOf(selected));
         } else if (this.startOpen()) {
-            this.isListOpen.set(true);
-            afterNextRender(() => this.placeList(), { injector: this.injector });
+            afterNextRender(() => this.openOverlay(), { injector: this.injector });
         }
+    }
+
+    private openOverlay(): void {
+        this.panelWidthPx.set(this.anchorElement().nativeElement.offsetWidth);
+        this.isListOpen.set(true);
     }
 
     focus(): void {
@@ -134,16 +148,14 @@ export class ShortcutPickerComponent implements OnInit {
         this.selected.set(null);
         this.activeIndex.set(0);
         if (!this.isListOpen()) {
-            this.placeList();
-            this.isListOpen.set(true);
+            this.openOverlay();
         }
     }
 
     protected openList(): void {
         if (!this.isListOpen()) {
             this.activeIndex.set(this.selectedOptionIndex());
-            this.placeList();
-            this.isListOpen.set(true);
+            this.openOverlay();
         }
     }
 
@@ -191,26 +203,6 @@ export class ShortcutPickerComponent implements OnInit {
         this.isListOpen.set(false);
     }
 
-    private placeList(): void {
-        const input = this.pickerInput().nativeElement;
-        const maxHeight = LIST_MAX_HEIGHT_PX[this.size()];
-        // On the page the list may go past the dialog's edges, so only the window bounds it.
-        const boundary = this.size() === 'page' ? windowBoundaryOf(input) : layoutBoundaryOf(input);
-        if (boundary === null) {
-            this.listPlacement.set({ opensUp: false, maxHeight });
-            return;
-        }
-        const inputRect = input.getBoundingClientRect();
-        const roomBelow = boundary.bottom - inputRect.bottom - LIST_GAP_PX;
-        const roomAbove = inputRect.top - boundary.top - LIST_GAP_PX;
-        const opensUp = roomBelow < maxHeight && roomAbove > roomBelow;
-        const room = opensUp ? roomAbove : roomBelow;
-        this.listPlacement.set({
-            opensUp,
-            maxHeight: Math.max(LIST_MIN_HEIGHT_PX, Math.min(maxHeight, room)),
-        });
-    }
-
     private labelOf(id: string): string {
         for (const group of this.groups()) {
             const option = group.options.find((candidate) => candidate.id === id);
@@ -230,30 +222,10 @@ export class ShortcutPickerComponent implements OnInit {
     }
 
     private revealActiveOption(): void {
-        afterNextRender(
-            () => {
-                const activeId = this.activeOption()?.elementId;
-                const element = this.optionElements().find((option) => option.nativeElement.id === activeId);
-                element?.nativeElement.scrollIntoView?.({ block: 'nearest' });
-            },
-            { injector: this.injector }
-        );
+        afterNextRender(() => {
+            const activeId = this.activeOption()?.elementId;
+            const element = this.optionElements().find((option) => option.nativeElement.id === activeId);
+            element?.nativeElement.scrollIntoView?.({ block: 'nearest' });
+        });
     }
-}
-
-function layoutBoundaryOf(element: HTMLElement): DOMRect | null {
-    const view = element.ownerDocument.defaultView;
-    for (let parent = element.parentElement; parent && view; parent = parent.parentElement) {
-        const style = view.getComputedStyle(parent);
-        const isColumnFlow = style.columnCount !== '' && style.columnCount !== 'auto';
-        if (isColumnFlow || style.overflowY !== 'visible') {
-            return parent.getBoundingClientRect();
-        }
-    }
-    return null;
-}
-
-function windowBoundaryOf(element: HTMLElement): { top: number; bottom: number } | null {
-    const view = element.ownerDocument.defaultView;
-    return view ? { top: 0, bottom: view.innerHeight } : null;
 }

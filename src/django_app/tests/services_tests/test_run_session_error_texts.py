@@ -14,6 +14,7 @@ from tables.models import (
     EndNode,
     FileExtractorNode,
     Graph,
+    HumanApprovalNode,
     KnowledgeNode,
     PythonCode,
     PythonNode,
@@ -108,6 +109,33 @@ def _knowledge_node(*, in_child: bool):
     return build
 
 
+def _human_nodes_without_approvers(org) -> Graph:
+    main, main_start = _flow(org, "Main")
+    first, _second = (
+        HumanApprovalNode.objects.create(
+            graph=main, node_name=name, node_number=number, message="Approve?"
+        )
+        for name, number in (("Approve", 6), ("Approve again", 7))
+    )
+    _connect(main, main_start, first)
+    return main
+
+
+def _human_node_without_approvers_in_child(org) -> Graph:
+    main, main_start = _flow(org, "Main")
+    child, child_start = _flow(org, "Child")
+    # Only a separate-session subflow may hold a Human approval node.
+    subflow_node = SubGraphNode.objects.create(
+        graph=main, subgraph=child, node_name="Run child", node_number=1, separate_session=True
+    )
+    _connect(main, main_start, subflow_node)
+    human_node = HumanApprovalNode.objects.create(
+        graph=child, node_name="Approve", node_number=6, message="Approve?"
+    )
+    _connect(child, child_start, human_node)
+    return main
+
+
 def _subflow_runs_own_flow(org) -> Graph:
     main, main_start = _flow(org, "Main")
     _subflow(main, main_start, main, "Again", 1)
@@ -195,6 +223,17 @@ REFUSED_FLOWS = [
         _knowledge_node(in_child=True),
         'Knowledge Retriever node "Search #4" has no collection, RAG or query in flow "Child".',
         id="subflow-knowledge-not-set-up",
+    ),
+    pytest.param(
+        _human_nodes_without_approvers,
+        'Human approval node "Approve #6" has no active approvers. '
+        'Human approval node "Approve again #7" has no active approvers.',
+        id="human-approval-no-approvers",
+    ),
+    pytest.param(
+        _human_node_without_approvers_in_child,
+        'Human approval node "Approve #6" has no active approvers in flow "Child".',
+        id="separate-session-subflow-human-approval-no-approvers",
     ),
     pytest.param(
         _subflow_runs_own_flow,

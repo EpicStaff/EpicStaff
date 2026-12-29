@@ -33,7 +33,6 @@ import {
     GetLlmConfigRequest,
     GraphSessionStatus,
     isTerminalSessionStatus,
-    NODE_COLORS,
     NodeType,
     ResourceCode,
 } from '@shared/models';
@@ -115,7 +114,6 @@ import { RunSessionSSEService } from '../../../../pages/running-graph/services/g
 import { PermissionsService } from '../../../../services/auth/permissions.service';
 import { ProfileService } from '../../../../services/auth/profile.service';
 import { ConfigService } from '../../../../services/config';
-import { EasterEggTriggerService } from '../../../../services/easter-egg-trigger.service';
 import { ToastAction, ToastService } from '../../../../services/notifications';
 import { getNodeTitle } from '../../../../visual-programming/core/enums/node-title.util';
 import { hasMissingCdtLlmConfig } from '../../../../visual-programming/core/helpers/cdt-default-llm.util';
@@ -132,7 +130,6 @@ import {
     ScheduleTriggerNodeModel,
     SubGraphNodeModel,
 } from '../../../../visual-programming/core/models/node.model';
-import { SnakeGameOverlayComponent } from '../../../../visual-programming/easter-egg/snake-game/snake-game-overlay.component';
 import { FlowGraphComponent } from '../../../../visual-programming/flow-graph/flow-graph.component';
 import { FlowVersionPreviewComponent } from '../../../../visual-programming/flow-version-preview/flow-version-preview.component';
 import { CdtExplanationsApiService } from '../../../../visual-programming/services/cdt-explanations-api.service';
@@ -277,7 +274,6 @@ export const TRIGGER_NODE_CHANGES_NEED_USE_MESSAGE =
         FlowAssistantPanelComponent,
         VersionHistoryPanelComponent,
         FlowVersionPreviewComponent,
-        SnakeGameOverlayComponent,
     ],
     templateUrl: './flow-visual-programming.component.html',
     styleUrl: './flow-visual-programming.component.scss',
@@ -290,19 +286,8 @@ export class FlowVisualProgrammingComponent implements OnInit, OnDestroy, CanCom
     private readonly wsService = inject(GraphCollaborationWsService);
     private readonly profileService = inject(ProfileService);
     private readonly cdtExplanationsApiService = inject(CdtExplanationsApiService);
-    private readonly easterEggTrigger = inject(EasterEggTriggerService);
-    private readonly flowGraphHost = viewChild(FlowGraphComponent, { read: ElementRef<HTMLElement> });
     /** The sessions panel; there only while it is open. */
     private readonly messagesPanel = viewChild(FlowMessagesPanelComponent);
-    private readonly isSnakeGameActive = signal(false);
-    /** Board element the snake-game overlay covers; null while no game is running. */
-    protected readonly snakeGameBoard = computed<HTMLElement | null>(() =>
-        this.isSnakeGameActive() ? (this.flowGraphHost()?.nativeElement ?? null) : null
-    );
-    /** Read-only node id to node-type colour lookup for the snake-game intro; only evaluated while a game runs. */
-    protected readonly snakeGameNodeColors = computed<ReadonlyMap<string, string>>(
-        () => new Map(this.flowService.nodes().map((node) => [node.id, NODE_COLORS[node.type]]))
-    );
     private readonly flowReadOnly = inject(FlowReadOnlyService);
     private readonly keymap = inject(KeymapService);
     private readonly nodeAuthorshipStore = inject(NodeAuthorshipStore);
@@ -501,7 +486,6 @@ export class FlowVisualProgrammingComponent implements OnInit, OnDestroy, CanCom
             this.previewedVersion.set(null);
             this.selectedVersionId.set(null);
             this.isVersionHistoryOpen.set(false);
-            this.isSnakeGameActive.set(false);
             this.undoRedoService.setUndoStack([]);
             this.undoRedoService.setRedoStack([]);
             const warnings = this.createGraphWarningService.readPending();
@@ -523,10 +507,6 @@ export class FlowVisualProgrammingComponent implements OnInit, OnDestroy, CanCom
             this.liveCdtStorageIds = cdtStorageIds;
             if (cdtRemoved) this.cleanupCdtGridState(flowState);
         });
-        this.easterEggTrigger.activated$
-            .pipe(takeUntilDestroyed(this.destroyRef))
-            .subscribe(() => this.startSnakeGame());
-
         this.sidePanelService.saveNodeRequest$
             .pipe(takeUntilDestroyed(this.destroyRef))
             .subscribe((node) => this.handleNodeSaveRequest(node));
@@ -625,10 +605,6 @@ export class FlowVisualProgrammingComponent implements OnInit, OnDestroy, CanCom
     public ngOnInit(): void {
         this.unsavedChangesRegistry.register(this);
         this.legacyFlowSettingsImport.start();
-    }
-
-    protected closeSnakeGame(): void {
-        this.isSnakeGameActive.set(false);
     }
 
     public refreshCurrentFlow(): void {
@@ -1901,12 +1877,6 @@ export class FlowVisualProgrammingComponent implements OnInit, OnDestroy, CanCom
         const viewport = this.flowGraphComponent?.captureViewport() ?? this.savedViewport();
         if (graphId === undefined || viewport === null) return;
         this.viewportMemory.remember(graphId, viewport);
-    }
-
-    /** Starts the purely visual snake easter egg over the open flow; ignored while loading or already playing. */
-    private startSnakeGame(): void {
-        if (!this.isLoaded() || this.isSnakeGameActive() || !this.flowGraphHost()) return;
-        this.isSnakeGameActive.set(true);
     }
 
     /**

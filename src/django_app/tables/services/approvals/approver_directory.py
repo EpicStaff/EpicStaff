@@ -94,6 +94,17 @@ class OrgApproverDirectory:
             return None
         return is_org_member and user.is_active
 
+    def active_members_among(self, users: Iterable[User]) -> list[User]:
+        """Return the active members among `users`, in id order.
+
+        Runs one query, or none when `users` come from `with_membership`.
+        """
+        users = sorted(users, key=lambda user: user.pk)
+        if users and self.is_active_member(users[0]) is None:
+            active_ids = self.active_member_ids(user.pk for user in users)
+            return [user for user in users if user.pk in active_ids]
+        return [user for user in users if self.is_active_member(user)]
+
     def active_member_ids_by_email(self, emails: Iterable[str]) -> dict[str, int]:
         """Return `{lowercased email: user_id}` for the emails of active members."""
         lowered = {email.lower() for email in emails}
