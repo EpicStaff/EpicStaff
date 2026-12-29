@@ -29,6 +29,7 @@ export interface AuditSessionEvent {
     status: AuditEventStatus | null;
     name: string;
     flow_name: string;
+    started_by?: string;
     node_type: string;
     input: Record<string, unknown> | null;
     output: Record<string, unknown> | null;

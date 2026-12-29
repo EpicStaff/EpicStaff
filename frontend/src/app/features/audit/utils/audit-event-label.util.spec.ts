@@ -39,10 +39,13 @@ describe('auditInitiatorLabel', () => {
         expect(auditInitiatorLabel(event)).toBe('Triggered by flow · a@b.c');
     });
 
-    it('is empty for sessions recorded before the initiator existed and for non-session rows', () => {
+    it('is empty for sessions recorded before the initiator existed', () => {
         expect(auditInitiatorLabel(sessionEvent())).toBe('');
-        expect(
-            auditInitiatorLabel(sessionEvent({ kind: 'user', trigger_type: 'manual', user_email: 'a@b.c' }, 'node'))
-        ).toBe('');
+    });
+
+    it('shows who started the session on node and event rows', () => {
+        expect(auditInitiatorLabel({ ...sessionEvent(undefined, 'node'), started_by: 'a@b.c' })).toBe('a@b.c');
+        expect(auditInitiatorLabel({ ...sessionEvent(undefined, 'event'), started_by: 'a@b.c' })).toBe('a@b.c');
+        expect(auditInitiatorLabel(sessionEvent(undefined, 'node'))).toBe('');
     });
 });

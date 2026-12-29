@@ -1,5 +1,5 @@
 version = 1
-revision = 3
+revision = 5
 requires-python = "==3.12.10"
 
 [[package]]
@@ -271,8 +271,8 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
-    { name = "boto3", marker = "extra == 's3-storage'", specifier = "==1.43.111" },
-    { name = "boto3-stubs", marker = "extra == 's3-storage'", specifier = "==1.43.111" },
+    { name = "boto3", marker = "extra == 's3-storage'", specifier = "==1.43.125" },
+    { name = "boto3-stubs", marker = "extra == 's3-storage'", specifier = "==1.43.125" },
     { name = "certifi", marker = "extra == 'transitive-pins'", specifier = "==2026.10.23" },
     { name = "cryptography", marker = "extra == 'cryptographer'", specifier = "==50.0.1" },
     { name = "httpx", specifier = "==0.28.1" },

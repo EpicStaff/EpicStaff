@@ -51,7 +51,10 @@ export function auditNameLabel(event: AuditSessionEvent): string | null {
 
 export function auditInitiatorLabel(event: AuditSessionEvent): string {
     const initiator = event.details?.['initiator'] as AuditSessionInitiator | undefined;
-    if (event.kind !== 'session' || !initiator) {
+    if (event.kind !== 'session') {
+        return event.started_by ?? '';
+    }
+    if (!initiator) {
         return '';
     }
     const triggerType = TRIGGER_TYPE_LABELS.get(initiator.trigger_type) ?? humanize(initiator.trigger_type);

@@ -171,6 +171,44 @@ async def test_emitted_events_carry_retention_days(audit_client, message_data, e
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(("message_data", "event_count"), MESSAGE_TYPES)
+async def test_emitted_events_carry_who_started_the_session(
+    audit_client, message_data, event_count
+):
+    register_session_audit_context(
+        RETENTION_SESSION_ID,
+        SessionAuditContext(
+            org_id=1, flow_name="flow", audit_retention_days=0, started_by="a@b.c"
+        ),
+    )
+
+    emit_session_audit_event(encoded_message(RETENTION_SESSION_ID, message_data))
+    await _wait_for_events(audit_client, event_count)
+
+    assert [event.started_by for event in audit_client.events] == ["a@b.c"] * event_count
+
+
+@pytest.mark.asyncio
+async def test_session_start_documents_carry_who_started_the_session():
+    client = RecordingAuditClient()
+
+    await SessionAuditWriter(client).add_session_start(
+        session_id=RETENTION_SESSION_ID,
+        org_id=1,
+        flow_name="flow",
+        started_by="a@b.c",
+        event_id="session-start",
+        retention_days=0,
+    )
+    await _wait_for_events(client, 2)
+
+    assert [(event.kind, event.started_by) for event in client.events] == [
+        ("session", "a@b.c"),
+        ("event", "a@b.c"),
+    ]
+
+
+@pytest.mark.asyncio
 async def test_event_of_a_session_without_audit_context_is_dropped_with_a_warning(
     audit_client, captured_logs
 ):

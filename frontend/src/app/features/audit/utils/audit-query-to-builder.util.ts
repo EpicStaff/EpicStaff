@@ -52,7 +52,7 @@ const CONDITION_FIELDS = new Map<string, ConditionField>([
     ['message_text', { stateKey: 'messageText', operators: DEEP_TEXT_OPERATORS, hasKey: false }],
 ]);
 
-const SELECT_FIELDS = ['kind', 'status', 'node_type', 'flow_name', 'agent', 'tool'];
+const SELECT_FIELDS = ['kind', 'status', 'node_type', 'flow_name', 'started_by', 'agent', 'tool'];
 
 // The fields a domain's Builder shows, as the matching below needs them.
 interface BuilderFields {
@@ -231,6 +231,10 @@ function applyFieldFilter(node: AuditFilterNode, state: AuditFilterState): boole
     }
     if (field === 'flow_name' && isList && state.flow.values.length === 0) {
         state.flow = { op, values };
+        return true;
+    }
+    if (field === 'started_by' && isList && state.startedBy.values.length === 0) {
+        state.startedBy = { op, values };
         return true;
     }
     if (field === 'agent' && isList && state.agent.values.length === 0 && values.every((id) => /^\d+$/.test(id))) {

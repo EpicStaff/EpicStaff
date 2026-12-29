@@ -121,6 +121,10 @@ function compileSessionFilters(state: AuditFilterState): AuditFilterNode[] {
         leaves.push({ field: 'flow_name', op: state.flow.op, value: state.flow.values });
     }
 
+    if (state.startedBy.values.length > 0) {
+        leaves.push({ field: 'started_by', op: state.startedBy.op, value: state.startedBy.values });
+    }
+
     if (state.agent.values.length > 0) {
         leaves.push({ field: 'agent', op: state.agent.op, value: state.agent.values.map(Number) });
     }

@@ -30,4 +30,5 @@ SESSIONS: AuditDomain[SessionAuditEvent] = AuditDomain(
         search_description=SEARCH_SESSIONS_DESCRIPTION,
         search_examples=SEARCH_REQUEST_EXAMPLES,
     ),
+    value_fields=frozenset({"started_by"}),
 )

@@ -152,6 +152,7 @@ export const QUERY_FIELDS: string[] = [
     'session_id',
     'name',
     'flow_name',
+    'started_by',
     'node_type',
     'status',
     'event_time',

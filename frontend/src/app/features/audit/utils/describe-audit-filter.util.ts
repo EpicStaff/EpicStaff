@@ -285,6 +285,17 @@ export function describeAuditFilter(
         chips.push(operatorChip('flow', 'Flow', OPERATOR_LABELS[state.flow.op], state.flow.values.join(', ')));
     }
 
+    if (state.startedBy.values.length > 0) {
+        chips.push(
+            operatorChip(
+                'startedBy',
+                'Started by',
+                OPERATOR_LABELS[state.startedBy.op],
+                state.startedBy.values.join(', ')
+            )
+        );
+    }
+
     const idValue = describeId(state.id);
     if (idValue !== null) {
         chips.push({ key: 'id', label: 'ID', value: idValue });
@@ -337,6 +348,8 @@ export function clearAuditFilterField(state: AuditFilterState, key: string): Aud
             return { ...state, kinds: [] };
         case 'flow':
             return { ...state, flow: { op: 'in', values: [] } };
+        case 'startedBy':
+            return { ...state, startedBy: { op: 'in', values: [] } };
         case 'id':
             return { ...state, id: { mode: 'in', from: '', to: '', value: '', values: [] } };
         case 'status':

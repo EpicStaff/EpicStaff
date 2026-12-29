@@ -314,12 +314,13 @@ class SessionManagerService(metaclass=SingletonMeta):
 
         org_id = session.graph.org_id
         initiator = None
-        if not is_resume:
-            principal = session.principal
+        principal = getattr(session, "principal", None)
+        trigger = getattr(session, "trigger", None)
+        if principal is not None and trigger is not None:
             initiator = SessionInitiator(
                 kind=principal.kind,
-                trigger_type=session.trigger.trigger_type,
-                trigger_node_name=session.trigger.node_name,
+                trigger_type=trigger.trigger_type,
+                trigger_node_name=trigger.node_name,
                 user_email=principal.email,
                 api_key_name=principal.api_key.name if principal.api_key_id else None,
                 plugin_identifier=principal.plugin_identifier,

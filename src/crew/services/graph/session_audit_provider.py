@@ -21,13 +21,16 @@ class SessionAuditContext:
     org_id: int
     flow_name: str
     audit_retention_days: int
+    started_by: str = ""
 
     @classmethod
     def from_session_data(cls, session_data: SessionData) -> "SessionAuditContext":
+        initiator = session_data.initiator
         return cls(
             org_id=session_data.org_id,
             flow_name=session_data.graph.name,
             audit_retention_days=session_data.audit_retention_days,
+            started_by=(initiator.user_email or "") if initiator else "",
         )
 
 
@@ -164,6 +167,7 @@ def emit_session_audit_event(encoded_message: str) -> None:
                 session_id=session_id,
                 org_id=org_id,
                 flow_name=flow_name,
+                started_by=context.started_by,
                 node_name=node_name,
                 node_type=node_type,
                 execution_order=execution_order,
@@ -178,6 +182,7 @@ def emit_session_audit_event(encoded_message: str) -> None:
                 session_id=session_id,
                 org_id=org_id,
                 flow_name=flow_name,
+                started_by=context.started_by,
                 node_name=node_name,
                 node_type=node_type,
                 execution_order=execution_order,
@@ -194,6 +199,7 @@ def emit_session_audit_event(encoded_message: str) -> None:
                 session_id=session_id,
                 org_id=org_id,
                 flow_name=flow_name,
+                started_by=context.started_by,
                 node_name=node_name,
                 node_type=node_type,
                 execution_order=execution_order,
@@ -208,6 +214,7 @@ def emit_session_audit_event(encoded_message: str) -> None:
                 session_id=session_id,
                 org_id=org_id,
                 flow_name=flow_name,
+                started_by=context.started_by,
                 node_name=node_name,
                 execution_order=execution_order,
                 details=message_data,

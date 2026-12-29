@@ -210,6 +210,7 @@ export class AuditSessionsBrowserComponent implements OnInit {
         this.persistFilter(this.draftFilterStorageKey, this.draftFilter())
     );
     public flowNames = signal<string[]>([]);
+    public startedByValues = signal<string[]>([]);
     public exportingFormat = signal<ExportFormat | null>(null);
     public allRows = computed(() => buildAuditRows(this.rawEvents()));
     public isRowCollapsed(id: string): boolean {
@@ -296,6 +297,7 @@ export class AuditSessionsBrowserComponent implements OnInit {
     public ngOnInit(): void {
         this.loadFirstPage();
         this.loadFlowNames();
+        this.loadStartedByValues();
         this.loadAgents();
         this.loadTools();
         this.startPolling();
@@ -476,6 +478,16 @@ export class AuditSessionsBrowserComponent implements OnInit {
                 error: () => {
                     this.flowNames.set([]);
                 },
+            });
+    }
+
+    public loadStartedByValues(): void {
+        this.auditApiService
+            .getFieldValues('sessions', 'started_by')
+            .pipe(takeUntilDestroyed(this.destroyRef))
+            .subscribe({
+                next: ({ values }) => this.startedByValues.set(values),
+                error: () => this.startedByValues.set([]),
             });
     }
 

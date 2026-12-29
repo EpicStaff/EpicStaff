@@ -15,6 +15,10 @@ export const AUDIT_FILTER_FIELDS: Record<string, AuditFilterFieldMeta> = {
         kinds: ALL_KINDS,
         isActive: (state) => state.flow.values.length > 0,
     },
+    startedBy: {
+        kinds: ALL_KINDS,
+        isActive: (state) => state.startedBy.values.length > 0,
+    },
     status: {
         kinds: ['event'],
         isActive: (state) => state.statuses.length > 0,
