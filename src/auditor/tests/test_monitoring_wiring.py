@@ -8,7 +8,7 @@ from prometheus_client import REGISTRY
 
 from app import main
 from app.core import settings
-from app.monitoring.server import claim_port
+from foundation.utils.monitoring.server import claim_port
 
 pytestmark = pytest.mark.asyncio
 
