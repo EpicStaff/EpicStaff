@@ -63,7 +63,7 @@
             color: var(--white);
             min-width: 0;
             flex: 0 1 auto;
-            padding-block: 0.15em;
+            padding-block: var(--text-heading-clip-padding);
             overflow: hidden;
             text-overflow: ellipsis;
             white-space: nowrap;

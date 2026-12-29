@@ -92,7 +92,7 @@
     flex: 0 1 auto;
     min-width: 0;
     margin: 0;
-    padding-block: 0.15em;
+    padding-block: var(--text-heading-clip-padding);
     font-size: var(--text-h3-size);
     font-weight: var(--text-h3-weight);
     overflow: hidden;

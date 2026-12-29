@@ -230,6 +230,7 @@ import { StopReasonBadgeComponent } from '../stop-reason-badge/stop-reason-badge
                         color: #5672cd;
                         font-weight: 400;
                         margin-right: 5px;
+                        line-height: var(--text-body-line-height);
                     }
                 }
 
