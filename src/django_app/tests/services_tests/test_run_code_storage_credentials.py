@@ -293,3 +293,37 @@ def test_result_completes_the_run_and_revokes_its_credentials(
     assert _temporary_accounts("exec-1").exists() is row_left
     result.refresh_from_db()
     assert result.status == PythonCodeResult.Status.COMPLETED
+
+
+@pytest.mark.django_db
+def test_a_result_for_a_run_that_is_no_longer_pending_revokes_nothing(
+    gateway, org, user, python_code
+):
+    """A late or duplicate result finishes nothing, so it must not touch the run's credentials."""
+    result = PythonCodeResult.objects.create(
+        execution_id="exec-1", org_id=org.id, created_by=user, python_code=python_code,
+        status=PythonCodeResult.Status.COMPLETED,
+    )
+    TemporaryStorageAccount.objects.create(python_code_result=result, access_key="temp-key")
+
+    _deliver_result("exec-1")
+
+    assert gateway.deleted == []
+    assert _temporary_accounts("exec-1").exists()
+
+
+@pytest.mark.django_db
+def test_a_result_whose_save_fails_still_revokes_its_credentials(gateway, org, user, python_code):
+    """The sandbox has finished the run, so its credentials must not outlive a failed save."""
+    result = PythonCodeResult.objects.create(
+        execution_id="exec-1", org_id=org.id, created_by=user, python_code=python_code,
+        status=PythonCodeResult.Status.PENDING,
+    )
+    TemporaryStorageAccount.objects.create(python_code_result=result, access_key="temp-key")
+
+    with patch.object(
+        RunPythonCodeService, "save_execution_result", side_effect=RuntimeError("database is down")
+    ):
+        _deliver_result("exec-1")
+
+    assert gateway.deleted == ["temp-key"]
