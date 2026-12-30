@@ -8,6 +8,7 @@ status the gateway renders it as.
 from utils.exceptions import CustomAPIExeption
 
 __all__ = [
+    "CustomLibraryInUseError",
     "UnknownCustomLibraryError",
     "VenvInRecycleBinError",
     "VenvInUseError",
@@ -50,6 +51,14 @@ class VenvNameTakenError(CustomAPIExeption):
     status_code = 400
     default_detail = "This organization already has a virtual environment with that name."
     default_code = "venv_name_taken"
+
+
+class CustomLibraryInUseError(CustomAPIExeption):
+    """Raised when a live virtual environment still installs a custom library being deleted."""
+
+    status_code = 409
+    default_detail = "This custom library is still installed by a virtual environment."
+    default_code = "custom_library_in_use"
 
 
 class VenvInRecycleBinError(CustomAPIExeption):

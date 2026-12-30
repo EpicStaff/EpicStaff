@@ -33,7 +33,12 @@ from tools.models import PythonCodeTool
 
 from proxies.models import AbstractBinding
 from proxies.sandbox.clients import SandboxCustomLibraryClient, SandboxVenvClient
-from proxies.sandbox.errors import UnknownCustomLibraryError, VenvInUseError, VenvNameTakenError
+from proxies.sandbox.errors import (
+    CustomLibraryInUseError,
+    UnknownCustomLibraryError,
+    VenvInUseError,
+    VenvNameTakenError,
+)
 from proxies.sandbox.models import SandboxCustomLibraryBinding, SandboxVenvBinding
 
 __all__ = ["CustomLibraryService", "VenvService"]
@@ -532,20 +537,42 @@ class CustomLibraryService:
         return binding, library
 
     def delete(self, binding: SandboxCustomLibraryBinding) -> str | None:
-        """Delete a library no venv names any more, upstream and here.
+        """Delete a library no live venv installs, upstream and here. Permanent.
 
-        Which venvs name it is the sandbox's to answer, not this database's: it
-        refuses with a 409 while one still does, and the binding is then left alone.
+        Only live venvs count: a binned venv waits in a scope of its own upstream, so the
+        sandbox's own check (a 409 while a venv still names the library) never sees it
+        either. That check stays the backstop for a venv created during this delete.
 
         Returns:
             The library's name, read just before it is removed, since nothing can
             tell it afterwards; None when the sandbox could not be asked.
+
+        Raises:
+            CustomLibraryInUseError: A live venv installs it. Rendered as 409.
         """
         with self.client_class() as client:
             name = _name_or_none(client, binding.resource_id)
+            if name is not None:
+                users = self._live_venv_names_installing(binding.org_id, name)
+                if users:
+                    raise CustomLibraryInUseError(
+                        f"This custom library is installed by {VenvService._name_list(users)}. "
+                        "Remove it from them before deleting it."
+                    )
             client.remove(binding.resource_id)
         binding.delete()
         return name
+
+    @staticmethod
+    def _live_venv_names_installing(org_id: int, library_name: str) -> list[str]:
+        """The organization's live venvs that install the library `library_name`, sorted."""
+        wanted = canonicalize_name(library_name)
+        _page, pairs = VenvService().list_page(SandboxVenvBinding.objects.filter(org_id=org_id))
+        return sorted(
+            venv.get("name") or ""
+            for venv, _binding in pairs
+            if wanted in VenvService._declared_custom_library_names({"libs": venv.get("libs")})
+        )
 
     def bindings_by_name(self, org_id: int) -> dict[str, SandboxCustomLibraryBinding]:
         """Every library of the organization, keyed by its canonical name.
