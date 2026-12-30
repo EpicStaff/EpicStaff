@@ -13,6 +13,7 @@ from prometheus_client import REGISTRY
 
 from common.contracts import ExecutionResultMessage
 from common.failure_codes import SandboxFailureCode
+from common.result_recipients import ResultRecipient
 from manager.application.registry import ExecutionRegistry
 from manager.domain.enums import ExecutionStatus
 from manager.presentation.result_consumer import ResultConsumer
@@ -65,7 +66,7 @@ async def run_until(consumer: ResultConsumer, check: Callable[[], bool]) -> None
 async def test_queued_results_reach_the_publisher(registry):
     queue = queued(registry, "exec-1")
     publisher = FakeResultPublisher()
-    queue.put_nowait(ExecutionResultMessage(execution_id="exec-1"))
+    queue.put_nowait(ExecutionResultMessage(execution_id="exec-1", reply_to=ResultRecipient.AGENT))
 
     await run_until(ResultConsumer(queue, publisher, registry), lambda: publisher.published)
 
@@ -76,8 +77,8 @@ async def test_a_failing_publish_does_not_stall_the_following_results(registry):
     queue = queued(registry, "exec-1", "exec-2")
     publisher = FakeResultPublisher()
     publisher.fail_for = {"exec-1"}
-    queue.put_nowait(ExecutionResultMessage(execution_id="exec-1"))
-    queue.put_nowait(ExecutionResultMessage(execution_id="exec-2"))
+    queue.put_nowait(ExecutionResultMessage(execution_id="exec-1", reply_to=ResultRecipient.AGENT))
+    queue.put_nowait(ExecutionResultMessage(execution_id="exec-2", reply_to=ResultRecipient.AGENT))
 
     await run_until(ResultConsumer(queue, publisher, registry), lambda: publisher.published)
 
@@ -87,7 +88,7 @@ async def test_a_failing_publish_does_not_stall_the_following_results(registry):
 async def test_an_execution_is_done_only_after_its_result_is_published(registry):
     queue = queued(registry, "exec-1")
     publisher = StatusRecordingPublisher(registry)
-    queue.put_nowait(ExecutionResultMessage(execution_id="exec-1"))
+    queue.put_nowait(ExecutionResultMessage(execution_id="exec-1", reply_to=ResultRecipient.AGENT))
 
     await run_until(ResultConsumer(queue, publisher, registry), lambda: publisher.published)
 
@@ -99,7 +100,7 @@ async def test_an_execution_whose_publish_failed_is_still_done(registry):
     queue = queued(registry, "exec-1")
     publisher = FakeResultPublisher()
     publisher.fail_for = {"exec-1"}
-    queue.put_nowait(ExecutionResultMessage(execution_id="exec-1"))
+    queue.put_nowait(ExecutionResultMessage(execution_id="exec-1", reply_to=ResultRecipient.AGENT))
 
     await run_until(
         ResultConsumer(queue, publisher, registry),
@@ -116,7 +117,7 @@ async def test_whether_the_job_ran_reaches_the_drain_rate(registry, clock, ran, 
     queue = queued(registry, *execution_ids, "long-run")
     publisher = FakeResultPublisher()
     for execution_id in execution_ids:
-        queue.put_nowait(ExecutionResultMessage(execution_id=execution_id, ran=ran))
+        queue.put_nowait(ExecutionResultMessage(execution_id=execution_id, ran=ran, reply_to=ResultRecipient.AGENT))
 
     await run_until(ResultConsumer(queue, publisher, registry), lambda: registry.active_count == 1)
     clock.advance(2)
@@ -145,7 +146,8 @@ async def test_a_finished_execution_counts_under_its_outcome(
     publisher = FakeResultPublisher()
     queue.put_nowait(
         ExecutionResultMessage(
-            execution_id="exec-1", returncode=returncode, failure_code=failure_code
+            execution_id="exec-1", returncode=returncode, failure_code=failure_code,
+            reply_to=ResultRecipient.AGENT,
         )
     )
 

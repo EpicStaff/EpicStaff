@@ -9,6 +9,7 @@ from typing import NamedTuple
 
 from common.contracts import ExecutionResultMessage
 from common.failure_codes import SandboxFailureCode
+from common.result_recipients import ResultRecipient
 from manager.application.ports import AbstractJobDispatcher, AbstractJobFailureSink
 from manager.domain.models import Job as ManagerJob
 from manager.infrastructure.transport.result_publisher import AbstractResultPublisher
@@ -40,7 +41,7 @@ class Failure(NamedTuple):
     execution_id: str
     failure: SandboxFailureCode
     session_id: int | None
-    reply_to_crew_channel: bool
+    reply_to: ResultRecipient
 
 
 class FakeJobFailureSink(AbstractJobFailureSink):
@@ -53,10 +54,10 @@ class FakeJobFailureSink(AbstractJobFailureSink):
         failure: SandboxFailureCode,
         *,
         session_id: int | None,
-        reply_to_crew_channel: bool,
+        reply_to: ResultRecipient,
     ) -> None:
         self.failures.append(
-            Failure(execution_id, failure, session_id, reply_to_crew_channel)
+            Failure(execution_id, failure, session_id, reply_to)
         )
 
 

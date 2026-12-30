@@ -19,6 +19,7 @@ import asyncio
 import pytest
 
 from common.failure_codes import SandboxFailureCode
+from common.result_recipients import ResultRecipient
 from manager.application.holding import JobHoldingRegistry
 from manager.application.intake import IntakeGate, SandboxOverloadedError
 from manager.application.orchestrators import JobOrchestrator
@@ -57,7 +58,7 @@ SUBMISSION = {
     "storage_org_prefix": None,
     "storage_credentials": None,
     "timeout": None,
-    "reply_to_crew_channel": False,
+    "reply_to": ResultRecipient.AGENT,
     "scope": None,
 }
 
@@ -593,7 +594,7 @@ async def test_only_the_jobs_past_their_hold_deadline_are_failed(
     clock.advance(1)
     await orchestrator.flush_pending()
 
-    assert failure_sink.failures == [("exec-1", SandboxFailureCode.HOLD_TIMEOUT, 7, False)]
+    assert failure_sink.failures == [("exec-1", SandboxFailureCode.HOLD_TIMEOUT, 7, ResultRecipient.AGENT)]
     assert registry.status("exec-2") is ExecutionStatus.HELD
     assert [job.execution_id for job in holding.release(venv.id)] == ["exec-2"]
 
