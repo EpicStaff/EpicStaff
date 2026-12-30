@@ -172,7 +172,9 @@ class VenvCRUDOrchestrator:
             SystemVenvProtectedError: The venv is built by the sandbox itself.
         """
         async with self.uow:
-            venv = await self.uow.venv_repo.retrieve(id=id)
+            # Locked: the write below carries the build state as read, and a build
+            # finishing in between would otherwise be put back to how it was.
+            venv = await self.uow.venv_repo.retrieve_for_update(id)
             if venv is None:
                 raise VenvNotFoundError(venv_id=id)
             if venv.system_key is not None:
