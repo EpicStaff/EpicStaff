@@ -8,7 +8,7 @@ class Migration(migrations.Migration):
 
     dependencies = [
         ('proxies', '0006_sandboxvenvbinding_soft_delete'),
-        ('tables', '0339_move_transfer_job_to_import_export_app'),
+        ('tables', '0340_secret_is_placeholder'),
     ]
 
     operations = [

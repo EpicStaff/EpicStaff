@@ -5,8 +5,8 @@ from django.db import connection
 from django.db.migrations.executor import MigrationExecutor
 from django.utils import timezone
 
-BEFORE = [("tables", "0340_pythoncode_venv_set_null"), ("tools", "0006_remove_tool_filter_presets")]
-AFTER = [("tables", "0341_delete_orphaned_python_code")]
+BEFORE = [("tables", "0341_pythoncode_venv_set_null"), ("tools", "0006_remove_tool_filter_presets")]
+AFTER = [("tables", "0342_delete_orphaned_python_code")]
 
 
 def _migrate(targets):

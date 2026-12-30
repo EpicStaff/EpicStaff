@@ -42,7 +42,7 @@ def delete_orphaned_python_code(apps, schema_editor):
 
 class Migration(migrations.Migration):
     dependencies = [
-        ("tables", "0340_pythoncode_venv_set_null"),
+        ("tables", "0341_pythoncode_venv_set_null"),
         ("tools", "0006_remove_tool_filter_presets"),
     ]
 
