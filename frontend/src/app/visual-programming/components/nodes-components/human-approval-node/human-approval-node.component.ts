@@ -8,7 +8,7 @@ import { ClickOrDragDirective } from '../../../core/directives/click-or-drag.dir
 import { getNodeTitle } from '../../../core/enums/node-title.util';
 import { showsNodeNumber } from '../../../core/helpers/node-number.util';
 import { HUMAN_APPROVAL_HEADER_HEIGHT, HUMAN_APPROVAL_ROW_HEIGHT } from '../../../core/helpers/node-size.util';
-import { buildNodeHeaderWarning, NodeHeaderWarning } from '../../../core/helpers/node-warning-badge.util';
+import { buildNodeWarningChip, NodeWarningChip } from '../../../core/helpers/node-warning-badge.util';
 import { HumanApprovalNodeModel } from '../../../core/models/node.model';
 import { CustomPortId, ViewPort } from '../../../core/models/port.model';
 import { FlowService } from '../../../services/flow.service';
@@ -45,9 +45,11 @@ export class HumanApprovalNodeComponent {
     protected readonly isNodeNumberPinned = computed(
         () => this.isNumberedNode() && this.flowSettings.alwaysShowNodeNumbers()
     );
-    protected readonly warningBadge = computed<NodeHeaderWarning | null>(() =>
-        buildNodeHeaderWarning(this.flowIssues.nodeWarnings(this.node()))
-    );
+    protected readonly warningBadge = computed<NodeWarningChip | null>(() => {
+        const warnings = this.flowIssues.nodeWarnings(this.node());
+        if (warnings.length >= 2) return buildNodeWarningChip(warnings.map((warning) => warning.tooltip));
+        return warnings.length === 1 ? { ...warnings[0], tooltipClass: '' } : null;
+    });
 
     protected readonly isReadOnly = inject(FlowReadOnlyService).isReadOnly;
     protected readonly nodeColors = NODE_COLORS;

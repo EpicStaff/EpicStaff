@@ -26,18 +26,20 @@ import { FlowFileAccessStore } from './flow-file-access.store';
 import { FlowReadOnlyService } from './flow-readonly.service';
 import { NodeSaveErrorsStore } from './node-save-errors.store';
 
-/** The run is refused for these; the Issues panel lists them as errors. */
 const NO_AGENT_BADGE: NodeWarningBadge = {
-    kind: 'error',
+    kind: 'warning',
     label: 'No agent',
     tooltip: 'This node has no agent assigned (the agent may have been deleted). Assign an agent to this node.',
 };
 
 const NO_APPROVERS_BADGE: NodeWarningBadge = {
-    kind: 'error',
+    kind: 'warning',
     label: 'No approvers',
     tooltip: 'Add at least one active approver in the node panel.',
 };
+
+/** Badges the Issues panel lists as errors: the run is refused. */
+const RUN_BLOCKING_BADGES = new Set<NodeWarningBadge>([NO_AGENT_BADGE, NO_APPROVERS_BADGE]);
 
 const RUN_CHECKED_NODE_TYPES = new Set<NodeType>([
     NodeType.FILE_EXTRACTOR,
@@ -105,9 +107,6 @@ export class FlowIssuesService {
         ];
     });
 
-    /** Whether any listed issue is an error (the flow can't run or save as it is), not only warnings. */
-    public readonly hasErrors = computed(() => this.issues().some((issue) => issue.type === 'error'));
-
     public hasMissingKeyValueTable(node: NodeModel): boolean {
         return node.type === NodeType.KEY_VALUE && node.data.key_value_table === null;
     }
@@ -167,7 +166,7 @@ export class FlowIssuesService {
                 tooltip: this.isReadOnly() ? 'No table selected' : 'Select a table in the node panel',
             },
             this.hasMissingFileAccess(node) && {
-                kind: 'warning',
+                kind: 'notice',
                 label: 'Missing file access',
                 tooltip: 'The agent gets less file access in this flow than its surfaces ask.',
             },
@@ -267,7 +266,10 @@ export class FlowIssuesService {
         const minTimeoutSeconds = this.executionTimeoutLimits.limits().minSeconds;
         const issues: (Pick<Issue, 'type' | 'title' | 'message'> | false)[] = [
             ...this.nodeWarnings(node).map((badge) => ({
-                type: badge.kind === 'warning' ? ('warning' as const) : ('error' as const),
+                type:
+                    badge.kind === 'blocked' || RUN_BLOCKING_BADGES.has(badge)
+                        ? ('error' as const)
+                        : ('warning' as const),
                 title: badge.label,
                 message: badge.tooltip,
             })),

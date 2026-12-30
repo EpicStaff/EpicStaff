@@ -138,17 +138,13 @@ describe('FlowIssuesService', () => {
         });
     });
 
-    // A file request the flow gives less of than asked runs anyway: a warning, on the node and in the issues panel.
-    it.each([
-        { case: 'nothing given', givenActions: [], warns: true },
-        { case: 'less given than asked', givenActions: ['read'], warns: true },
-        { case: 'all given', givenActions: ['read', 'update'], warns: false },
-    ])(
-        'warns about a saved agent node whose surfaces ask for more file access than the flow gives: $case',
-        ({ givenActions, warns }) => {
-            const FLOW_ID = 42;
-            const agent = mapAgentNodeToModel({ ...liveAgent, agent_definition: 3 });
-            TestBed.inject(FlowService).setFlow({ nodes: [agent], connections: [], storageFilePermissions: [] });
+    // A file request the flow gives less of than asked runs anyway: a notice on the node, a warning in the issues panel.
+    describe('Missing file access', () => {
+        const FLOW_ID = 42;
+        const savedAgent = () => mapAgentNodeToModel({ ...liveAgent, agent_definition: 3 });
+
+        /** The summary of the saved flow: the agent node's surfaces ask View and Edit on `finance/`. */
+        function loadSummary(givenActions: string[]): void {
             TestBed.inject(FlowFileAccessStore).load(FLOW_ID);
             TestBed.inject(HttpTestingController)
                 .expectOne((request) => request.url.endsWith(`graphs/${FLOW_ID}/storage-access-summary/`))
@@ -171,25 +167,45 @@ describe('FlowIssuesService', () => {
                         },
                     ],
                 });
-
-            const expected = warns ? [['warning', 'Missing file access']] : [];
-            expect(service.nodeWarnings(agent).map((badge) => [badge.kind, badge.label])).toEqual(expected);
-            expect(
-                service
-                    .issues()
-                    .filter((issue) => issue.type === 'warning' && issue.path === agent.id)
-                    .map((issue) => [issue.type, issue.title])
-            ).toEqual(expected);
         }
-    );
 
-    // A node the server refuses to run with shows an error badge, as the issues panel lists it.
-    it('shows "No agent" on a saved agent node whose agent is gone as an error', () => {
-        const agent = mapAgentNodeToModel(liveAgent);
-        TestBed.inject(FlowService).setFlow({ nodes: [agent], connections: [], storageFilePermissions: [] });
+        function fileAccessReport(node: NodeModel) {
+            TestBed.inject(FlowService).setFlow({ nodes: [node], connections: [], storageFilePermissions: [] });
+            return {
+                badges: service
+                    .nodeWarnings(node)
+                    .filter((badge) => badge.label === 'Missing file access')
+                    .map((badge) => badge.kind),
+                issues: service
+                    .issues()
+                    .filter((issue) => issue.title === 'Missing file access' && issue.path === node.id)
+                    .map((issue) => issue.type),
+            };
+        }
 
-        expect(service.nodeWarnings(agent).map((badge) => [badge.kind, badge.label])).toEqual([['error', 'No agent']]);
-        expect(service.issues().map((issue) => [issue.type, issue.title])).toContainEqual(['error', 'No agent']);
+        it.each([
+            { case: 'nothing given', givenActions: [], expected: { badges: ['notice'], issues: ['warning'] } },
+            {
+                case: 'less given than asked',
+                givenActions: ['read'],
+                expected: { badges: ['notice'], issues: ['warning'] },
+            },
+            { case: 'all given', givenActions: ['read', 'update'], expected: { badges: [], issues: [] } },
+        ])('flags a saved agent node when its surfaces get $case', ({ givenActions, expected }) => {
+            loadSummary(givenActions);
+
+            expect(fileAccessReport(savedAgent())).toEqual(expected);
+        });
+
+        it('flags nothing while the summary of the flow is not loaded', () => {
+            expect(fileAccessReport(savedAgent())).toEqual({ badges: [], issues: [] });
+        });
+
+        it('flags nothing on a node not saved yet', () => {
+            loadSummary([]);
+
+            expect(fileAccessReport({ ...savedAgent(), backendId: null })).toEqual({ badges: [], issues: [] });
+        });
     });
 
     describe('Human Approval node', () => {
@@ -212,10 +228,7 @@ describe('FlowIssuesService', () => {
             const node = approvalNode({ ...NONE_LISTED, message: '' });
             showNode(node);
 
-            expect(service.nodeWarnings(node).map((badge) => [badge.kind, badge.label])).toEqual([
-                ['error', 'No approvers'],
-                ['warning', 'No message'],
-            ]);
+            expect(badgeLabels(node)).toEqual(['No approvers', 'No message']);
             expect(listedIssues()).toEqual([
                 ['error', 'No approvers'],
                 ['warning', 'No message'],

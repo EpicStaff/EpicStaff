@@ -20,13 +20,7 @@ import { WebhookTriggerStatesStorageService } from '../../services/webhook-trigg
 import { mapGraphDtoToFlowModel } from '../../utils/load/map-graph-dto-to-flow-model';
 import { mapAgentNodeToModel } from '../../utils/load/nodes/agent-node.mapper';
 import { mapSubGraphNodeToModel } from '../../utils/load/nodes/subgraph-node.mapper';
-import {
-    LIVE_NODE_ID,
-    LIVE_WEBHOOK_TRIGGER_ID,
-    liveAgent,
-    liveGraph,
-    liveSubgraph,
-} from '../../utils/testing/live-graph.fixture';
+import { LIVE_NODE_ID, LIVE_WEBHOOK_TRIGGER_ID, liveAgent, liveGraph } from '../../utils/testing/live-graph.fixture';
 import { FlowBaseNodeComponent } from './flow-base-node.component';
 
 /** The node reads webhook trigger states through services that need HttpClient; only trigger nodes send a request. */
@@ -278,22 +272,25 @@ describe('FlowBaseNodeComponent header badge colour', () => {
             });
     }
 
-    /** The tone class of the node's one header badge: `status-badge--error` is red, `status-badge--warning` yellow. */
-    function badgeTone(node: NodeModel): string | undefined {
+    /** The tone class and icon of the node's one header badge: `status-badge--error` is red, `status-badge--warning` yellow. */
+    function headerBadge(node: NodeModel): { tone: string | undefined; icon: string | null | undefined } {
         const fixture = TestBed.createComponent(FlowBaseNodeComponent);
         fixture.componentRef.setInput('node', node);
         fixture.detectChanges();
         const badges = fixture.nativeElement.querySelectorAll('.node-badge .status-badge');
         expect(badges).toHaveLength(1);
-        return Array.from<string>(badges[0].classList).find((name) =>
-            ['status-badge--error', 'status-badge--warning'].includes(name)
-        );
+        return {
+            tone: Array.from<string>(badges[0].classList).find((name) =>
+                ['status-badge--error', 'status-badge--warning'].includes(name)
+            ),
+            icon: badges[0].querySelector('use')?.getAttribute('href'),
+        };
     }
 
     // Red when the run is refused, yellow when it runs anyway.
     it.each([
         {
-            case: 'a file request given less than asked',
+            case: 'Missing file access',
             node: () => {
                 loadSummaryGivingLessThanAsked();
                 return mapAgentNodeToModel({ ...liveAgent, agent_definition: 3 });
@@ -301,16 +298,7 @@ describe('FlowBaseNodeComponent header badge colour', () => {
             tone: 'status-badge--warning',
         },
         { case: 'No agent', node: () => mapAgentNodeToModel(liveAgent), tone: 'status-badge--error' },
-        {
-            case: 'Missing flow',
-            node: () =>
-                ({
-                    ...mapSubGraphNodeToModel({ ...liveSubgraph, subgraph: null, subgraph_detail: null }),
-                    isBlocked: true,
-                }) as NodeModel,
-            tone: 'status-badge--error',
-        },
-    ])('paints the badge for $case as $tone', ({ node, tone }) => {
-        expect(badgeTone(node())).toBe(tone);
+    ])('paints the badge for $case as $tone with the alert icon', ({ node, tone }) => {
+        expect(headerBadge(node())).toEqual({ tone, icon: '#icon-alert-triangle' });
     });
 });

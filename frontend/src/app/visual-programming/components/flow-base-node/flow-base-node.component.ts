@@ -29,10 +29,9 @@ import { ClickOrDragDirective } from '../../core/directives/click-or-drag.direct
 import { getNodeTitle } from '../../core/enums/node-title.util';
 import { showsNodeNumber } from '../../core/helpers/node-number.util';
 import {
-    buildNodeHeaderWarning,
+    buildNodeWarningChip,
     enableTooltipOnlyWhenTruncated,
-    NODE_WARNING_BADGE_STYLES,
-    NodeHeaderWarning,
+    NodeWarningBadge,
 } from '../../core/helpers/node-warning-badge.util';
 import {
     AgentNodeModel,
@@ -120,7 +119,6 @@ export class FlowBaseNodeComponent implements OnInit {
     public NodeType = NodeType;
     protected readonly nodeColors = NODE_COLORS;
     protected readonly nodeIcons = NODE_ICONS;
-    protected readonly warningBadgeStyles = NODE_WARNING_BADGE_STYLES;
     public readonly eResizeHandleType = EFResizeHandleType;
 
     public portConnections = computed((): Record<string, CustomPortId[]> => {
@@ -371,8 +369,12 @@ export class FlowBaseNodeComponent implements OnInit {
     }
 
     /** The one badge the header shows: the single warning as it is, or a chip when there are several. */
-    protected get headerWarning(): NodeHeaderWarning | null {
-        return buildNodeHeaderWarning(this.flowIssues.nodeWarnings(this.node));
+    protected get headerWarning(): (NodeWarningBadge & { tooltipClass: string }) | null {
+        const badges = this.flowIssues.nodeWarnings(this.node);
+        if (badges.length === 0) return null;
+        if (badges.length === 1) return { ...badges[0], tooltipClass: '' };
+        const chip = buildNodeWarningChip(badges.map((badge) => badge.tooltip || badge.label));
+        return { kind: 'warning', ...chip };
     }
 
     protected onTitleHover(tooltip: MatTooltip, nameElement: HTMLElement): void {
