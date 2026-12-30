@@ -132,9 +132,11 @@ class FakeSandbox:
             self.rejections_left -= 1
             return httpx.Response(503, headers={"Retry-After": str(REJECTED_RETRY_AFTER_S)})
 
+        # Like the sandbox: the channel of the service the request names.
+        channel = f"{RESULTS}:{body['reply_to']}"
         for reply in self._answer(body):
             if isinstance(reply, bytes):
-                await self._redis.publish(RESULTS, reply)
+                await self._redis.publish(channel, reply)
             else:
                 result = CodeResultData(
                     execution_id=body["execution_id"],
@@ -143,7 +145,7 @@ class FakeSandbox:
                     stdout="",
                     returncode=0,
                 )
-                await self._redis.publish(RESULTS, result.model_dump_json())
+                await self._redis.publish(channel, result.model_dump_json())
 
         return httpx.Response(202, json={"execution_id": body["execution_id"]})
 
@@ -581,7 +583,7 @@ async def test_a_submit_after_the_subscription_broke_gets_its_result(monkeypatch
 
 async def _resubscribed(server: FakePubSubServer) -> None:
     # The resubscribe happens on the reader task; wait for it before publishing.
-    while not server.channels.get(RESULTS):
+    while not server.channels.get(f"{RESULTS}:agent"):
         await asyncio.sleep(0)
 
 
