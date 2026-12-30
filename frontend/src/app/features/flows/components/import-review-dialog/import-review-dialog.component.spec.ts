@@ -209,7 +209,6 @@ describe('ImportReviewDialogComponent secrets the code names', () => {
                 },
                 { provide: RuffWasmService, useValue: { check: () => Promise.resolve([]) } },
                 { provide: RuffDiagnosticsService, useValue: { setMarkers: () => {}, hasSyntaxErrors: () => false } },
-                // Voice is off: it hides only the voice tabs of the recycle bin, never the Secrets tab.
                 { provide: ConfigService, useValue: { isRealtimeEnabled: false } },
                 // The editor module stays in the dialog's standalone injector; it needs its config to resolve.
                 provideMonacoEditor(),
@@ -289,7 +288,7 @@ describe('ImportReviewDialogComponent secrets the code names', () => {
 
     it("shows the bare name in the code's secrets row, not what the import will do with it", () => {
         const { host } = render([toolItem(['LIVE_KEY'])], {
-            secretOutcomes: { LIVE_KEY: 'in_recycle_bin' },
+            secretOutcomes: { LIVE_KEY: 'created' },
             createsMissingSecrets: true,
         });
 
@@ -319,11 +318,19 @@ describe('ImportReviewDialogComponent secrets the code names', () => {
         });
     }
 
+    function signInReadingSecrets(): void {
+        TestBed.inject(PermissionsService).setActivePermissions({
+            org_id: 1,
+            is_superadmin: false,
+            role: null,
+            permissions: { [ResourceCode.Secrets]: [ActionCode.Read] } as ActivePermissions['permissions'],
+        });
+    }
+
     it.each([
         { outcome: 'bound', pill: 'Exists' },
         { outcome: 'created', pill: 'Will be created' },
         { outcome: 'not_found', pill: 'Not bound: no secret with this name' },
-        { outcome: 'in_recycle_bin', pill: 'Not bound: in recycle bin' },
         { outcome: 'invalid_name', pill: 'Not bound: name not allowed' },
         { outcome: 'not_referenceable', pill: 'Not bound: not allowed for this credential' },
         // A newer server may send an outcome this frontend does not know yet.
@@ -332,113 +339,13 @@ describe('ImportReviewDialogComponent secrets the code names', () => {
         const { host } = render(
             [toolItem(['LIVE_KEY'])],
             { secretOutcomes: { LIVE_KEY: outcome }, createsMissingSecrets: true },
-            previewOfFlowAndTool()
+            previewOfFlowAndTool(),
+            signInReadingSecrets
         );
 
         expect(secretRows(host)).toEqual([{ name: 'LIVE_KEY', outcome: pill }]);
-    });
-
-    describe('a binned secret links to its recycle-bin tab', () => {
-        const BINNED_NAME = 'my key&x';
-        const SECRETS_READ = { [ResourceCode.Secrets]: [ActionCode.Read] };
-        // The caller holds other permissions, only not READ on secrets: the Secrets recycle-bin tab is hidden.
-        const NO_SECRETS_READ = {
-            [ResourceCode.Flows]: [ActionCode.Read],
-            [ResourceCode.Secrets]: [ActionCode.Update],
-        };
-
-        function signIn(permissions: Partial<Record<ResourceCode, ActionCode[]>>): void {
-            TestBed.inject(PermissionsService).setActivePermissions({
-                org_id: 1,
-                is_superadmin: false,
-                role: null,
-                permissions: permissions as ActivePermissions['permissions'],
-            });
-        }
-
-        function renderBinned(
-            outcomes: Record<string, string> | null,
-            beforeCreate: () => void = () => {}
-        ): { host: HTMLElement; fixture: ComponentFixture<ImportReviewDialogComponent> } {
-            return render(
-                [toolItem([BINNED_NAME])],
-                { secretOutcomes: outcomes, createsMissingSecrets: true },
-                previewOfFlowAndTool(),
-                beforeCreate
-            );
-        }
-
-        function renderSignedIn(
-            outcomes: Record<string, string> | null,
-            permissions: Partial<Record<ResourceCode, ActionCode[]>>
-        ): HTMLElement {
-            return renderBinned(outcomes, () => signIn(permissions)).host;
-        }
-
-        function secretRow(host: HTMLElement): Element {
-            const rows = host.querySelectorAll('[data-test="review-secrets-section"] [data-test="review-secret-row"]');
-            expect(rows).toHaveLength(1);
-            return rows[0];
-        }
-
-        /** The anchor the recycle-bin go-to button renders in the row, or null when the row has none. */
-        function recycleBinLink(row: Element): HTMLAnchorElement | null {
-            return row.querySelector<HTMLAnchorElement>('[data-test="review-secret-recycle-bin-link"] a');
-        }
-
-        it('shows the name as plain text followed by a link to the Secrets tab of the recycle bin, searched to it, in a new tab', () => {
-            const row = secretRow(renderSignedIn({ [BINNED_NAME]: 'in_recycle_bin' }, SECRETS_READ));
-
-            const link = recycleBinLink(row);
-            expect(link).not.toBeNull();
-            expect(link!.getAttribute('href')).toBe('/recycle-bin/secrets?search=my%20key%26x');
-            expect(link!.getAttribute('target')).toBe('_blank');
-            expect(link!.getAttribute('rel')).toBe('noopener noreferrer');
-            expect(normalized(row).startsWith(BINNED_NAME)).toBe(true);
-            expect(normalized(link)).not.toContain(BINNED_NAME);
-            expect(row.querySelector('[data-test="review-secret-outcome"]')).not.toBeNull();
-        });
-
-        it('shows the link once READ on secrets loads after the dialog opened', () => {
-            const { host, fixture } = renderBinned({ [BINNED_NAME]: 'in_recycle_bin' });
-            expect(recycleBinLink(secretRow(host))).toBeNull();
-
-            signIn(SECRETS_READ);
-            fixture.detectChanges();
-
-            expect(recycleBinLink(secretRow(host))?.getAttribute('href')).toBe(
-                '/recycle-bin/secrets?search=my%20key%26x'
-            );
-        });
-
-        it.each<{
-            case: string;
-            outcomes: Record<string, string>;
-            permissions: Partial<Record<ResourceCode, ActionCode[]>>;
-        }>([
-            {
-                case: 'binned, for a caller who may not see the Secrets recycle-bin tab',
-                outcomes: { [BINNED_NAME]: 'in_recycle_bin' },
-                permissions: NO_SECRETS_READ,
-            },
-            { case: 'bound', outcomes: { [BINNED_NAME]: 'bound' }, permissions: SECRETS_READ },
-            { case: 'not found', outcomes: { [BINNED_NAME]: 'not_found' }, permissions: SECRETS_READ },
-        ])('shows the plain name with its outcome and no link: $case', ({ outcomes, permissions }) => {
-            const row = secretRow(renderSignedIn(outcomes, permissions));
-
-            expect(row.querySelector('[data-test="review-secret-recycle-bin-link"]')).toBeNull();
-            expect(row.querySelector('a')).toBeNull();
-            expect(normalized(row).startsWith(BINNED_NAME)).toBe(true);
-            expect(row.querySelector('[data-test="review-secret-outcome"]')).not.toBeNull();
-        });
-
-        it('shows the plain name and no link when the outcomes are not known', () => {
-            const row = secretRow(renderSignedIn(null, SECRETS_READ));
-
-            expect(row.querySelector('[data-test="review-secret-recycle-bin-link"]')).toBeNull();
-            expect(row.querySelector('a')).toBeNull();
-            expect(normalized(row)).toBe(BINNED_NAME);
-        });
+        // Nothing to go to: the review names what the import will do, whatever the user may read.
+        expect(host.querySelector('[data-test="review-secret-row"] a')).toBeNull();
     });
 
     it('lists exactly the names the outcomes cover, sorted, with a card counting them in the Import Summary total', () => {

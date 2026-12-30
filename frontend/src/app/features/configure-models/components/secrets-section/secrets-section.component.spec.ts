@@ -15,7 +15,7 @@ import { SecretsSectionComponent } from './secrets-section.component';
 const API_URL = 'http://api/';
 const SECRETS_URL = `${API_URL}secrets/`;
 
-function secret(id: number, name: string): Secret {
+function secret(id: number, name: string, { is_placeholder } = { is_placeholder: false }): Secret {
     return {
         id,
         name,
@@ -26,6 +26,7 @@ function secret(id: number, name: string): Secret {
         updated_at: '2026-10-01T10:00:00Z',
         usage_count: { readable: 0, hidden: 0 },
         created_by: null,
+        is_placeholder,
     };
 }
 
@@ -212,6 +213,51 @@ describe('SecretsSectionComponent bulk delete', () => {
     });
 });
 
+/** Opens the row's Change value dialog, types `value` and saves it; the answer to the request is up to the test. */
+function changeValue(fixture: ComponentFixture<SecretsSectionComponent>, name: string, value: string): void {
+    const appRef = TestBed.inject(ApplicationRef);
+    host(fixture).querySelector<HTMLButtonElement>(`button[aria-label="Change value of ${name}"]`)!.click();
+    appRef.tick();
+
+    const dialog = document.querySelector<HTMLElement>('app-add-secret-dialog')!;
+    const valueInput = dialog.querySelector<HTMLTextAreaElement>('textarea')!;
+    valueInput.value = value;
+    valueInput.dispatchEvent(new Event('input'));
+    appRef.tick();
+    Array.from(dialog.querySelectorAll<HTMLButtonElement>('app-button button'))
+        .find((button) => button.textContent!.trim() === 'Save')!
+        .click();
+}
+
+describe('SecretsSectionComponent placeholder secrets', () => {
+    /** The table row of a secret: the closest element around its Change value button that also shows its name. */
+    function rowText(fixture: ComponentFixture<SecretsSectionComponent>, name: string): string {
+        let row: Element = host(fixture).querySelector(`button[aria-label="Change value of ${name}"]`)!;
+        while (!row.textContent!.includes(name)) row = row.parentElement!;
+        return row.textContent!;
+    }
+
+    it('marks only the secrets that hold a placeholder value, until their value is changed', () => {
+        const createdByImport = secret(4, 'Imported key', { is_placeholder: true });
+        const alsoCreatedByImport = secret(5, 'Imported token', { is_placeholder: true });
+        const { fixture, http } = render();
+        fixture.detectChanges();
+        answerListLoad(http, [OPENAI, createdByImport, alsoCreatedByImport]);
+        fixture.detectChanges();
+
+        expect(rowText(fixture, 'Imported key')).toContain('Needs value');
+        expect(rowText(fixture, 'Imported token')).toContain('Needs value');
+        expect(rowText(fixture, 'OpenAI key')).not.toContain('Needs value');
+
+        changeValue(fixture, 'Imported key', 'sk-real-value');
+        http.expectOne({ method: 'PUT', url: `${SECRETS_URL}4/value/` }).flush(secret(4, 'Imported key'));
+        fixture.detectChanges();
+
+        expect(rowText(fixture, 'Imported key')).not.toContain('Needs value');
+        expect(rowText(fixture, 'Imported token')).toContain('Needs value');
+    });
+});
+
 describe('SecretsSectionComponent row actions', () => {
     it.each([
         ['update but not delete', [ActionCode.Read, ActionCode.Update], true, false],
@@ -238,19 +284,8 @@ describe('SecretsSectionComponent row actions', () => {
         fixture.detectChanges();
         answerListLoad(http, [OPENAI, ANTHROPIC]);
         fixture.detectChanges();
-        const appRef = TestBed.inject(ApplicationRef);
 
-        host(fixture).querySelector<HTMLButtonElement>('button[aria-label="Change value of Anthropic key"]')!.click();
-        appRef.tick();
-
-        const dialog = document.querySelector<HTMLElement>('app-add-secret-dialog')!;
-        const valueInput = dialog.querySelector<HTMLTextAreaElement>('textarea')!;
-        valueInput.value = 'sk-new-value';
-        valueInput.dispatchEvent(new Event('input'));
-        appRef.tick();
-        Array.from(dialog.querySelectorAll<HTMLButtonElement>('app-button button'))
-            .find((button) => button.textContent!.trim() === 'Save')!
-            .click();
+        changeValue(fixture, 'Anthropic key', 'sk-new-value');
 
         const request = http.expectOne({ method: 'PUT', url: `${SECRETS_URL}2/value/` });
         expect(request.request.body).toEqual({ value: 'sk-new-value' });

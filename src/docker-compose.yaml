@@ -1283,7 +1283,7 @@ services:
     hostname: chat
     profiles: ["chat"]
     environment:
-      <<: [*docker-env, *redis-env]
+      <<: [*docker-env, *redis-env, *secrets-transport-env]
       # Answers /metrics and /health; never published.
       CHAT_MONITORING_PORT: ${CHAT_MONITORING_PORT:?}
       CHAT_PORT: ${CHAT_PORT:?}

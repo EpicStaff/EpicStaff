@@ -553,9 +553,8 @@ class GraphViewSet(
                     "existing secrets the imported code was bound to; it is absent when "
                     "neither happened. Beside it, `missing_secrets` (`{entity_type, "
                     "name, field, secret_name, reason}` per name left unbound; reason "
-                    "`not_found`, `in_recycle_bin`, `invalid_name` or `not_referenceable`; "
-                    "without secrets:READ, `in_recycle_bin` and `not_referenceable` are "
-                    "reported as `not_found`)."
+                    "`not_found`, `invalid_name` or `not_referenceable`; without "
+                    "secrets:READ, `not_referenceable` is reported as `not_found`)."
                 )
             ),
             403: FLOW_WITH_TRIGGER_NODES_OR_SECRET_CODE_403_RESPONSE,

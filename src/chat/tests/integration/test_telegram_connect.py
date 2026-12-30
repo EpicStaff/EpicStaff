@@ -14,9 +14,12 @@ from common.utils import new_id, utcnow
 from infrastructure.crypto.cipher import FernetCipher
 from infrastructure.database.repositories import TELEGRAM_BOT_LOCK_SPACE, TELEGRAM_DESK_LOCK_SPACE
 from loguru import logger
+from settings import load_settings
 from sqlalchemy import text
-from tests.bot_api import DELIVERY_URL, add_bot_desk, desk_admin
+from src.shared.envtools import Env
+from tests.bot_api import DELIVERY_URL, KEY_HOLDER, add_bot_desk, desk_admin
 from tests.errors import first_error
+from tests.fake_django import seal
 from tests.telegram_api import (
     BOT_ID,
     BOT_TOKEN,
@@ -90,7 +93,7 @@ def _raise(error_type):
 
 # ---- connecting ----------------------------------------------------------------------------------
 
-async def test_connect_checks_the_bot_registers_our_webhook_and_stores_neither_token_nor_secret(tg_client, uow_factory, session_factory, django, telegram):
+async def test_connect_checks_the_bot_registers_our_webhook_and_stores_neither_token_nor_secret(settings, tg_client, uow_factory, session_factory, django, telegram):
     binding = await _desk(tg_client, uow_factory, django)
     response = await connect(tg_client, django, binding)
     assert response.status_code == 200, response.text
@@ -107,19 +110,103 @@ async def test_connect_checks_the_bot_registers_our_webhook_and_stores_neither_t
     # Only Telegram's own API is ever called.
     assert {(request.url.scheme, request.url.host) for request in telegram.requests} == {("https", TELEGRAM_HOST)}
     stored = await _stored_row(session_factory, binding.id)
-    assert BOT_TOKEN not in stored and secret not in stored
+    [sealed] = django.sealed_values
+    assert BOT_TOKEN not in stored and secret not in stored and sealed not in stored
+    # The desk's own copy of the token, under the chat's key.
+    assert FernetCipher(settings.CHAT_ENCRYPTION_KEY).decrypt(json.loads(stored)["telegram_token_encrypted"]) == BOT_TOKEN
     read = await tg_client.get(f"{OPERATOR}/bindings/{binding.id}", headers=owner_headers(django))
     listed = await tg_client.get(f"{OPERATOR}/bindings", headers=owner_headers(django))
     for answer in (response, read, listed):
-        assert BOT_TOKEN not in answer.text and secret not in answer.text
+        assert BOT_TOKEN not in answer.text and secret not in answer.text and sealed not in answer.text
     assert read.json()["telegram"] == shown
 
 
+async def test_connect_asks_epicstaff_for_the_secret_with_the_system_key_naming_the_operator_and_their_org(settings, tg_client, uow_factory, django):
+    binding = await _desk(tg_client, uow_factory, django, org_id=2)
+    response = await connect(tg_client, django, binding)
+    assert response.status_code == 200, response.text
+    [asked] = django.sealed_value_requests
+    assert asked.headers["X-Api-Key"] == settings.DJANGO_API_KEY
+    assert json.loads(asked.content) == {"token": KEY_HOLDER, "org_id": 2, "secret_id": django.add_secret(BOT_TOKEN, 2)}
+
+
+async def test_no_database_transaction_is_open_while_epicstaff_answers_with_the_secret(tg_client, uow_factory, session_factory, django):
+    # A slow EpicStaff must hold neither a pooled connection nor the desk's Telegram lock.
+    binding = await _desk(tg_client, uow_factory, django)
+    open_transactions = []
+
+    async def count_open_transactions_then_answer(request):
+        async with session_factory() as session:
+            open_transactions.append(await session.scalar(text(
+                "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND backend_type = 'client backend' "
+                "AND xact_start IS NOT NULL AND pid <> pg_backend_pid()"
+            )))
+        return httpx.Response(200, json={"value": seal(BOT_TOKEN)})
+
+    django.respond_sealed_value = count_open_transactions_then_answer
+    response = await connect(tg_client, django, binding)
+    assert response.status_code == 200, response.text
+    assert open_transactions == [0]
+
+
+async def test_a_value_sealed_with_a_previous_transport_key_still_connects(session_factory, uow_factory, settings, django, redis_client, telegram, monkeypatch):
+    # The transport key was replaced, and EpicStaff has not restarted on the new one yet.
+    monkeypatch.setenv("SECRETS_TRANSPORT_KEY", "a-newer-transport-key-0123456789")
+    monkeypatch.setenv("SECRETS_TRANSPORT_PREVIOUS_KEYS", "an-older-transport-key-012345678, the-previous-transport-key-01234")
+    rotated = load_settings(Env()).model_copy(update={"CHAT_DB_NAME": settings.CHAT_DB_NAME})
+    django.respond_sealed_value = lambda request: httpx.Response(200, json={"value": seal(BOT_TOKEN, "the-previous-transport-key-01234")})
+    async with telegram_app(rotated, django, redis_client, telegram) as client:
+        response = await connect(client, django, await _desk(client, uow_factory, django))
+    assert response.status_code == 200, response.text
+    assert response.json()["telegram"]["bot_username"] == BOT_USERNAME
+
+
+def _answer(status: int, **content):
+    return lambda request: httpx.Response(status, **content)
+
+
+@pytest.mark.parametrize(("answer", "status", "code", "attr"), [
+    (_answer(401, json={"code": "invalid_token"}), 401, "invalid_token", None),
+    (_answer(403, json={"code": "permission_denied"}), 403, "secret_use_forbidden", "secret_id"),
+    (_answer(404, json={"code": "not_found"}), 400, "unknown_secret", "secret_id"),
+    (_answer(400, json={"code": "validation_error"}), 503, "upstream_unavailable", None),
+    (_answer(500), 503, "upstream_unavailable", None),
+    (_answer(302, headers={"Location": "/login/"}), 503, "upstream_unavailable", None),
+    (_raise(httpx.ReadTimeout), 503, "upstream_unavailable", None),
+    (_raise(httpx.ConnectError), 503, "upstream_unavailable", None),
+    (_answer(200, text="<html></html>"), 503, "upstream_unavailable", None),
+    (_answer(200, json=["value"]), 503, "upstream_unavailable", None),
+    (_answer(200, json={}), 503, "upstream_unavailable", None),
+    (_answer(200, json={"value": None}), 503, "upstream_unavailable", None),
+    (_answer(200, json={"value": 7}), 503, "upstream_unavailable", None),
+    (_answer(200, json={"value": OTHER_BOT_TOKEN}), 503, "upstream_unavailable", None),
+    (_answer(200, json={"value": seal(OTHER_BOT_TOKEN, "another-deployments-transport-key")}), 503, "upstream_unavailable", None),
+], ids=[
+    "401", "403", "404", "400", "500", "a redirect", "timeout", "unreachable", "not JSON", "not an object",
+    "no value", "a null value", "a number", "a value not sealed", "sealed with another key",
+])
+async def test_a_secret_epicstaff_does_not_hand_over_leaves_the_desk_on_its_bot_and_calls_no_telegram(tg_client, uow_factory, session_factory, django, telegram, answer, status, code, attr):
+    binding, _ = await add_telegram_desk(tg_client, uow_factory, django, telegram)
+    before = await _stored_row(session_factory, binding.id)
+    telegram.requests.clear()
+    django.user_actions.clear()
+    django.respond_sealed_value = answer
+    response = await connect(tg_client, django, binding, OTHER_BOT_TOKEN)
+    refusal = first_error(response)
+    assert (response.status_code, refusal["code"], refusal["attr"]) == (status, code, attr), response.text
+    assert OTHER_BOT_TOKEN not in response.text
+    assert telegram.requests == []
+    assert await _stored_row(session_factory, binding.id) == before
+    assert django.user_actions == []
+
+
 @pytest.mark.parametrize("token", ["abc", "1:short", "1:x/../y" + "a" * 30], ids=["no colon", "too short", "a path"])
-async def test_a_malformed_token_is_refused_before_telegram_is_called(tg_client, uow_factory, django, telegram, token):
+async def test_a_secret_that_holds_no_bot_token_is_refused_before_telegram_is_called(tg_client, uow_factory, django, telegram, token):
     binding = await _desk(tg_client, uow_factory, django)
     response = await connect(tg_client, django, binding, token)
-    assert (response.status_code, first_error(response)["code"], first_error(response)["attr"]) == (400, "validation_error", "bot_token")
+    assert (response.status_code, first_error(response)["code"], first_error(response)["attr"]) == (400, "validation_error", "secret_id")
+    # Another secret chosen by mistake: its value is not shown.
+    assert token not in response.text
     assert telegram.requests == []
     assert await _shown(tg_client, django, binding) is None
 
@@ -141,7 +228,7 @@ async def test_a_rejected_token_or_an_unreachable_telegram_connects_nothing(tg_c
     response = await connect(tg_client, django, binding)
     assert (response.status_code, first_error(response)["code"]) == (status, code), response.text
     if code == "telegram_token_rejected":
-        assert first_error(response)["attr"] == "bot_token"
+        assert first_error(response)["attr"] == "secret_id"
         assert telegram.calls("setWebhook") == []
     assert BOT_TOKEN not in response.text
     assert await _shown(tg_client, django, binding) is None
@@ -367,7 +454,7 @@ async def test_the_telegram_routes_need_chats_update_and_stay_in_the_org(tg_clie
         assert (forbidden.status_code, first_error(forbidden)["code"]) == (403, "forbidden"), call.__name__
         hidden = await call(tg_client, django, binding, headers=outsider)
         assert (hidden.status_code, first_error(hidden)["code"]) == (404, "not_found"), call.__name__
-    unknown = await tg_client.post(f"{OPERATOR}/bindings/{new_id()}/telegram", json={"bot_token": BOT_TOKEN}, headers=owner_headers(django))
+    unknown = await tg_client.post(f"{OPERATOR}/bindings/{new_id()}/telegram", json={"secret_id": django.add_secret(BOT_TOKEN)}, headers=owner_headers(django))
     assert (unknown.status_code, first_error(unknown)["code"]) == (404, "not_found")
     assert telegram.requests == []
     assert await _shown(tg_client, django, binding) is None
@@ -389,7 +476,7 @@ async def test_connect_replace_and_disconnect_are_each_recorded_once_without_tok
         assert value not in recorded
 
 
-async def test_the_token_reaches_no_log_record(tg_client, uow_factory, django, telegram, caplog):
+async def test_neither_the_token_nor_its_sealed_value_reaches_a_log_record(tg_client, uow_factory, django, telegram, caplog):
     records: list[str] = []
     sink_id = logger.add(records.append, level="DEBUG", format="{message} {exception}")
     # httpx logs every request line, URL included, at INFO.
@@ -403,10 +490,16 @@ async def test_the_token_reaches_no_log_record(tg_client, uow_factory, django, t
         rejected = await connect(tg_client, django, binding)
         telegram.respond["getMe"] = _raise(httpx.ReadTimeout)
         assert (await connect(tg_client, django, binding)).status_code == 502
+        # Neither is what EpicStaff handed over and the chat could not use.
+        assert (await connect(tg_client, django, binding, "not-a-bot-token-marker")).status_code == 400
+        unopenable = seal(BOT_TOKEN, "another-deployments-transport-key")
+        django.respond_sealed_value = _answer(200, json={"value": unopenable})
+        assert (await connect(tg_client, django, binding)).status_code == 503
     finally:
         logger.remove(sink_id)
     logged = records + [record.getMessage() for record in caplog.records]
-    assert [record for record in logged if BOT_TOKEN in record] == []
+    for value in (BOT_TOKEN, "not-a-bot-token-marker", unopenable, *django.sealed_values):
+        assert [record for record in logged if value in record] == []
     assert [record for record in logged if "description-marker" in record] == []
     assert "description-marker" not in rejected.text
 
@@ -723,7 +816,8 @@ def _refused_as_busy(response) -> None:
 
 
 async def _connect_as(client, binding, headers):
-    return await client.post(f"{OPERATOR}/bindings/{binding.id}/telegram", json={"bot_token": BOT_TOKEN}, headers=headers)
+    # The desk is looked up before the secret, so any id does.
+    return await client.post(f"{OPERATOR}/bindings/{binding.id}/telegram", json={"secret_id": 1}, headers=headers)
 
 
 async def _disconnect_as(client, binding, headers):
@@ -822,7 +916,7 @@ async def test_a_token_or_address_that_cannot_connect_is_refused_for_what_it_is_
     async with telegram_app(settings, django, redis_client, telegram, base_url="http://localhost") as insecure_client:
         async with _desk_busy(session_factory, binding.id):
             insecure = await asyncio.wait_for(connect(insecure_client, django, binding), NO_WAIT)
-    assert (bad_token.status_code, first_error(bad_token)["code"], first_error(bad_token)["attr"]) == (400, "validation_error", "bot_token")
+    assert (bad_token.status_code, first_error(bad_token)["code"], first_error(bad_token)["attr"]) == (400, "validation_error", "secret_id")
     assert (unknown_with_bad_token.status_code, first_error(unknown_with_bad_token)["code"]) == (404, "not_found")
     assert (insecure.status_code, first_error(insecure)["code"]) == (409, "telegram_needs_https")
     assert telegram.requests == []

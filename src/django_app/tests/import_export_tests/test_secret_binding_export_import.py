@@ -68,7 +68,7 @@ from user_audit import background, recorder
 
 pytestmark = pytest.mark.django_db
 
-PLACEHOLDER_VALUE = "replace-me"
+PLACEHOLDER_VALUE = "placeholder-EDIT"
 REFUSAL_CODE = CodeWithSecretsRequiresSecretsUsePermissionError.default_code
 FULL = Permission.CREATE | Permission.READ | Permission.UPDATE | Permission.USE
 
@@ -525,55 +525,107 @@ def test_an_import_job_reports_the_secrets_it_bound_and_the_names_it_left_unboun
     assert result["skipped"] == []
 
 
+def test_the_secrets_api_marks_the_created_placeholder_and_no_reused_secret(importer, acme, beta):
+    _secret(acme, "LIVE_KEY")
+    export_data = _file_naming(PYTHON_NODE_SITE, beta, ["LIVE_KEY", "MISSING_KEY"])
+    client = importer(SECRETS_USE_CREATE)
+
+    response = _import(client, PYTHON_NODE_SITE.import_url, export_data)
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    listed = client.get("/api/secrets/").json()["results"]
+    assert {secret["name"]: secret.get("is_placeholder") for secret in listed} == {
+        "LIVE_KEY": False,
+        "MISSING_KEY": True,
+    }
+    [created] = response.data["Secret"]["created"]["items"]
+    placeholder = client.get(f"/api/secrets/{created['id']}/").json()
+    assert placeholder["is_placeholder"] is True
+    assert placeholder["tail"] == "EDIT"
+
+
+# ── a name held only by a secret in the recycle bin ──────────────────────────
+
+
+def _binned_secret(org, name: str) -> dict:
+    """Put a secret of that name in the recycle bin; return its stored row."""
+    secret = _secret(org, name)
+    secret.delete()
+    return _stored_row(secret.pk)
+
+
+def _stored_row(secret_id: int) -> dict:
+    return Secret.all_objects.filter(pk=secret_id).values().get()
+
+
 @pytest.mark.parametrize(
-    ("secrets_permissions", "reason"),
+    "secrets_permissions",
     [
-        pytest.param(SECRETS_USE_CREATE, "in_recycle_bin", id="with-read"),
-        # Listing the recycle bin needs READ: the reason must not reveal the binned secret.
-        pytest.param(SECRETS_USE_WITHOUT_READ, "not_found", id="without-read"),
+        pytest.param(SECRETS_USE_CREATE, id="with-read"),
+        pytest.param(SECRETS_USE_CREATE_WITHOUT_READ, id="without-read"),
     ],
 )
-def test_a_name_held_only_by_a_binned_secret_creates_nothing(
-    importer, acme, beta, secrets_permissions, reason
+def test_a_name_held_only_by_a_binned_secret_gets_a_placeholder_like_a_missing_one(
+    importer, acme, beta, secrets_permissions
 ):
-    binned = _secret(acme, "BINNED_KEY", value="binned-value")
-    binned.delete()
+    binned_row = _binned_secret(acme, "BINNED_KEY")
     export_data = _file_naming(PYTHON_NODE_SITE, beta, ["BINNED_KEY"])
 
     response = _import(importer(secrets_permissions), PYTHON_NODE_SITE.import_url, export_data)
 
     assert response.status_code == status.HTTP_200_OK, response.content
-    assert not PYTHON_NODE_SITE.imported_code(response.data).secrets.exists()
-    [still_binned] = Secret.all_objects.filter(org=acme, name="BINNED_KEY")
-    assert still_binned.pk == binned.pk
-    assert still_binned.active is False
-    assert secret_encryption.decrypt(encryptedtext=still_binned.value) == "binned-value"
-    assert response.data["missing_secrets"] == [_missing(PYTHON_NODE_SITE, "BINNED_KEY", reason)]
-    _assert_no_secret_entry(response.data)
-
-
-def test_without_read_a_binned_name_is_not_found_and_only_a_name_held_nowhere_gets_a_placeholder(
-    importer, acme, beta
-):
-    """CREATE without READ: the binned name is masked as not found, yet still creates no
-    placeholder (a restore would collide with it); a name no secret holds is created."""
-    binned = _secret(acme, "BINNED_KEY")
-    binned.delete()
-    export_data = _file_naming(PYTHON_NODE_SITE, beta, ["BINNED_KEY", "MISSING_KEY"])
-
-    response = _import(
-        importer(SECRETS_USE_CREATE_WITHOUT_READ), PYTHON_NODE_SITE.import_url, export_data
-    )
-
-    assert response.status_code == status.HTTP_200_OK, response.content
-    assert list(Secret.all_objects.filter(org=acme, name="BINNED_KEY")) == [binned]
-    placeholder = Secret.objects.get(org=acme, name="MISSING_KEY")
+    assert response.data["missing_secrets"] == []
+    placeholder = Secret.objects.get(org=acme, name="BINNED_KEY")
+    assert placeholder.pk != binned_row["id"]
+    assert secret_encryption.decrypt(encryptedtext=placeholder.value) == PLACEHOLDER_VALUE
     imported = PYTHON_NODE_SITE.imported_code(response.data)
     assert list(imported.secrets.values_list("pk", flat=True)) == [placeholder.pk]
     assert response.data["Secret"] == _secret_entry(created=[placeholder])
+    assert _stored_row(binned_row["id"]) == binned_row
+
+
+@pytest.mark.parametrize(
+    "secrets_permissions",
+    [
+        pytest.param(SECRETS_USE, id="with-read"),
+        pytest.param(SECRETS_USE_WITHOUT_READ, id="without-read"),
+    ],
+)
+def test_without_create_a_name_held_only_by_a_binned_secret_is_not_found(
+    importer, acme, beta, secrets_permissions
+):
+    binned_row = _binned_secret(acme, "BINNED_KEY")
+    export_data = _file_naming(PYTHON_NODE_SITE, beta, ["BINNED_KEY"])
+
+    response = _import(importer(secrets_permissions), PYTHON_NODE_SITE.import_url, export_data)
+
+    assert response.status_code == status.HTTP_200_OK, response.content
     assert response.data["missing_secrets"] == [
         _missing(PYTHON_NODE_SITE, "BINNED_KEY", "not_found")
     ]
+    assert not PYTHON_NODE_SITE.imported_code(response.data).secrets.exists()
+    _assert_no_secret_entry(response.data)
+    assert list(Secret.all_objects.filter(org=acme).values()) == [binned_row]
+
+
+def test_restoring_the_binned_secret_renames_it_and_the_code_keeps_the_placeholder(
+    importer, acme, beta
+):
+    binned_row = _binned_secret(acme, "BINNED_KEY")
+    export_data = _file_naming(PYTHON_NODE_SITE, beta, ["BINNED_KEY"])
+    client = importer(SECRETS_USE_CREATE)
+    imported = _import(client, PYTHON_NODE_SITE.import_url, export_data)
+    assert imported.status_code == status.HTTP_200_OK, imported.content
+    assert imported.data["missing_secrets"] == []
+    [placeholder] = imported.data["Secret"]["created"]["items"]
+
+    response = client.post(f"/api/secrets/{binned_row['id']}/restore/")
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    names_by_id = dict(Secret.objects.filter(org=acme).values_list("pk", "name"))
+    assert names_by_id == {binned_row["id"]: "BINNED_KEY-2", placeholder["id"]: "BINNED_KEY"}
+    bound = PYTHON_NODE_SITE.imported_code(imported.data).secrets
+    assert list(bound.values_list("pk", "name")) == [(placeholder["id"], "BINNED_KEY")]
 
 
 @pytest.mark.parametrize(
@@ -845,8 +897,8 @@ def test_an_import_job_run_naming_secrets_without_use_is_refused_and_writes_noth
 
 def test_a_trusted_internal_import_binds_what_resolves_and_creates_no_secret(acme, beta):
     """An internal caller (no effective permissions) is not refused for naming secrets,
-    but it creates no placeholder either: a missing name is reported as not found, and a
-    binned one by its precise reason."""
+    but it creates no placeholder either: a missing name is reported as not found, and so
+    is one only a binned secret holds."""
     live = _secret(acme, "LIVE_KEY")
     _secret(acme, "BINNED_KEY").delete()
     export_data = _file_naming(
@@ -865,7 +917,7 @@ def test_a_trusted_internal_import_binds_what_resolves_and_creates_no_secret(acm
     assert "created_secrets" not in outcome
     assert outcome["missing_secrets"] == [
         _missing(PYTHON_NODE_SITE, "MISSING_KEY", "not_found"),
-        _missing(PYTHON_NODE_SITE, "BINNED_KEY", "in_recycle_bin"),
+        _missing(PYTHON_NODE_SITE, "BINNED_KEY", "not_found"),
     ]
     assert not Secret.all_objects.filter(name="MISSING_KEY").exists()
     assert Secret.all_objects.filter(org=acme, name="BINNED_KEY").count() == 1
@@ -983,7 +1035,7 @@ def test_pasted_nodes_show_their_bindings_and_a_placeholder_survives(importer, a
     assert response.data["missing_secrets"] == []
 
 
-def test_pasting_without_read_reports_a_binned_name_as_not_found(importer, acme, beta):
+def test_pasting_without_create_reports_a_binned_name_as_not_found(importer, acme, beta):
     binned = _secret(acme, "BINNED_KEY")
     binned.delete()
     source_node = PythonNode.objects.create(
@@ -995,7 +1047,7 @@ def test_pasting_without_read_reports_a_binned_name_as_not_found(importer, acme,
     export_data[EntityType.PYTHON_NODE][0]["python_code"]["secret_names"] = ["BINNED_KEY"]
     target = Graph.objects.create(name="Paste target", org=acme)
 
-    response = _partial_import(importer(SECRETS_USE_WITHOUT_READ), target, export_data)
+    response = _partial_import(importer(SECRETS_USE), target, export_data)
 
     assert response.status_code == status.HTTP_200_OK, response.content
     [pasted] = response.data["content"]["python_node_list"]
@@ -1178,7 +1230,7 @@ def test_inspect_tells_what_the_import_would_do_with_each_name_and_writes_nothin
     assert response.data["secret_outcomes"] == {
         "LIVE_KEY": "bound",
         "MISSING_KEY": missing_outcome,
-        "BINNED_KEY": "in_recycle_bin",
+        "BINNED_KEY": missing_outcome,
         'bad"name': "invalid_name",
     }
     assert _row_counts() == before

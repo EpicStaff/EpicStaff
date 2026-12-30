@@ -39,22 +39,25 @@ from domain.telegram import (
     parse_webhook_info,
     secret_hash,
 )
+from foundation.cryptographer import AbstractCryptographer, CryptographerError
 from loguru import logger
 from sqlalchemy.exc import SQLAlchemyError
 from src.shared.models import UserAction
 
 from application.ports import (
     AbstractCipher,
+    AbstractSecretSource,
     AbstractTelegramApi,
     AbstractUnitOfWork,
     AbstractUserActionRecorder,
+    CallerCredentials,
     DeskAction,
     TelegramApiResult,
 )
 
 # Where Telegram posts a desk's updates (`TelegramController`).
 WEBHOOK_ENDPOINT = "{base}/chat/telegram/v1/bindings/{binding_id}/updates"
-INVALID_TOKEN_MESSAGE = "This is not a bot token from @BotFather."
+INVALID_TOKEN_MESSAGE = "This secret does not hold a bot token from @BotFather."
 
 
 def new_webhook_secret() -> str:
@@ -72,12 +75,18 @@ class TelegramConnector:
         *,
         api: AbstractTelegramApi,
         cipher: AbstractCipher,
+        secrets: AbstractSecretSource,
+        transport_cryptographer: AbstractCryptographer,
         user_actions: AbstractUserActionRecorder,
         public_base_url: str,
     ):
+        """`cipher` is for what the desk stores, `transport_cryptographer` for what `secrets`
+        hands over; their keys are different ones."""
         self._uow = uow_factory
         self._api = api
         self._cipher = cipher
+        self._secrets = secrets
+        self._transport_cryptographer = transport_cryptographer
         self._user_actions = user_actions
         self._base_url = public_base_url.rstrip("/")
 
@@ -88,21 +97,25 @@ class TelegramConnector:
     async def connect(
         self,
         binding_id: UUID,
-        org_id: int,
-        user_id: int,
-        bot_token: str,
+        caller: CallerCredentials,
+        secret_id: int,
         *,
         replace_webhook: bool,
     ) -> Binding:
-        """Connect the desk to the bot of `bot_token`, replacing the bot it had, if any.
+        """Connect the desk to the bot whose token the caller's secret holds, replacing the bot
+        it had, if any.
 
-        Checks, in this order: the desk, the token's format, the public address, that no other
-        Telegram change of the desk runs, the bot API, the token with Telegram (`getMe`), that
+        The desk stores its own copy of the token: a later change of the secret does not reach
+        it. EpicStaff is asked for the secret with no transaction and no lock open, so a slow
+        answer holds neither a pooled connection nor the desk.
+
+        Checks, in this order: the desk, the secret, the token's format, the public address, that no
+        other Telegram change of the desk runs, the bot API, the token with Telegram (`getMe`), that
         no other connect of the bot runs, that no other desk has the bot, and the bot's current
-        webhook (`getWebhookInfo`). Then registers the desk's webhook with a secret
-        (`setWebhook`) and stores the encrypted token and the secret's hash, clearing any
-        pending secret. Updates Telegram still holds are dropped unless the bot's webhook
-        already was the desk's: those are the desk's own, delivered under the new secret.
+        webhook (`getWebhookInfo`). Then registers the desk's webhook with a secret (`setWebhook`)
+        and stores the encrypted token and the secret's hash, clearing any pending secret. Updates
+        Telegram still holds are dropped unless the bot's webhook already was the desk's: those are
+        the desk's own, delivered under the new secret.
 
         Reconnecting the same bot is no conflict: its webhook is already the desk's. Its secret
         is the desk's pending one when an earlier reconnect left one that decrypts, else a new
@@ -125,8 +138,14 @@ class TelegramConnector:
         reconnect's webhook stays while the desk does, as its pending secret still admits it.
 
         Raises:
-            NotFoundError: No such desk in `org_id`.
-            InvalidFieldError: `bot_token` is not in @BotFather's format; Telegram is not called.
+            NotFoundError: No such desk in the caller's org.
+            InvalidTokenError: The caller's token is no longer valid.
+            SecretUseForbiddenError: The caller may not use the org's secrets.
+            UnknownSecretError: The caller's org has no such secret.
+            UpstreamUnavailableError: EpicStaff gave no usable answer, or a value no configured
+                SECRETS_TRANSPORT_KEY opens.
+            InvalidFieldError: The secret's value is not in @BotFather's format; Telegram is not
+                called.
             TelegramNeedsHttpsError: CHAT_PUBLIC_BASE_URL is no address Telegram posts to.
             TelegramChangeInProgressError: Another Telegram change of the desk, its delete, or
                 another desk's connect of the same bot is running; nothing is changed.
@@ -141,17 +160,19 @@ class TelegramConnector:
         async with self._uow() as uow:
             # The desk first, so an unknown desk answers 404 whatever the input; read without
             # the lock, which bad input then never takes.
-            if await uow.bindings.get(binding_id, org_id=org_id) is None:
+            if await uow.bindings.get(binding_id, org_id=caller.org_id) is None:
                 raise NotFoundError()
-            if not is_bot_token(bot_token):
-                raise InvalidFieldError("bot_token", INVALID_TOKEN_MESSAGE)
-            if not accepts_webhook_base(self._base_url):
-                raise TelegramNeedsHttpsError()
-            binding = await self.lock_desk(uow, binding_id, org_id)
+        bot_token = await self._secret_value(caller, secret_id)
+        if not is_bot_token(bot_token):
+            raise InvalidFieldError("secret_id", INVALID_TOKEN_MESSAGE)
+        if not accepts_webhook_base(self._base_url):
+            raise TelegramNeedsHttpsError()
+        async with self._uow() as uow:
+            binding = await self.lock_desk(uow, binding_id, caller.org_id)
             binding = await self._register(
-                uow, binding, org_id, bot_token, replace_webhook=replace_webhook
+                uow, binding, caller.org_id, bot_token, replace_webhook=replace_webhook
             )
-        await self._record(org_id, user_id, binding)
+        await self._record(caller.org_id, caller.user_id, binding)
         return binding
 
     async def reregister_webhook(self, binding_id: UUID, org_id: int, user_id: int) -> Binding:
@@ -275,6 +296,19 @@ class TelegramConnector:
             if not reconnects or isinstance(error, NotFoundError):
                 await self._remove_webhook(bot_token, binding.id)
             raise
+
+    async def _secret_value(self, caller: CallerCredentials, secret_id: int) -> str:
+        """The secret's value in the clear; never logged."""
+        sealed_value = await self._secrets.sealed_value(caller, secret_id)
+        try:
+            return self._transport_cryptographer.decrypt(sealed_value)
+        except CryptographerError as error:
+            logger.error(
+                "No configured SECRETS_TRANSPORT_KEY opens secret {}; the chat service and "
+                "django_app must have the same one",
+                secret_id,
+            )
+            raise UpstreamUnavailableError("The secret's sealed value cannot be opened") from error
 
     def _stored_token(self, binding: Binding) -> str:
         """The desk's bot token in the clear; never logged.

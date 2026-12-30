@@ -1,8 +1,12 @@
+from django.contrib.auth.base_user import AbstractBaseUser
 from drf_spectacular.extensions import OpenApiAuthenticationExtension
 from rest_framework.authentication import BaseAuthentication
+from rest_framework.exceptions import AuthenticationFailed
 from rest_framework.permissions import BasePermission
 from rest_framework.request import Request
 from rest_framework_simplejwt.authentication import JWTAuthentication
+from rest_framework_simplejwt.exceptions import InvalidToken, TokenError
+from rest_framework_simplejwt.tokens import Token
 
 from rbac.identity.api_keys.authenticator import ApiKeyAuthenticator
 from rbac.models import ApiKey
@@ -64,6 +68,20 @@ class JwtAuthentication(JWTAuthentication):
 
     def authenticate_header(self, request: Request) -> str:
         return "Bearer"
+
+
+def authenticate_access_token(raw_token: str) -> tuple[AbstractBaseUser, Token] | None:
+    """Return the user an access token handed over by a service belongs to, and the token.
+
+    The same rule as Bearer authentication: signature, expiry, token type, user exists and
+    is active, and the password binding. None when the token fails any of them.
+    """
+    jwt_authentication = JwtAuthentication()
+    try:
+        token = jwt_authentication.get_validated_token(raw_token)
+        return jwt_authentication.get_user(token), token
+    except (InvalidToken, AuthenticationFailed, TokenError):
+        return None
 
 
 class ApiKeyAuthentication(BaseAuthentication):

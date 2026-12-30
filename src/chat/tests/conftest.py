@@ -55,6 +55,9 @@ for name, value in {
     "CHAT_EXTRA_DATA_MAX_BYTES": "8192",
     "CHAT_DELIVERY_ALLOW_PRIVATE_URLS": "false",
     "CHAT_ENCRYPTION_KEY": "chat-encryption-key-for-tests-0123",
+    "SECRETS_TRANSPORT_KEY": "secrets-transport-key-for-tests-01",
+    "SECRETS_TRANSPORT_PREVIOUS_KEYS": "none",
+    "SECRETS_TRANSPORT_HKDF_INFO": "epicstaff.secrets.transport.v1",
 }.items():
     os.environ.setdefault(name, value)
 

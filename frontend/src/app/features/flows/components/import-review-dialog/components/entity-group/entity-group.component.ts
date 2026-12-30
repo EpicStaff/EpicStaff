@@ -1,22 +1,13 @@
 import { NgTemplateOutlet } from '@angular/common';
 import { ChangeDetectionStrategy, Component, computed, inject, input, signal } from '@angular/core';
-import { AppSvgIconComponent, GoToButtonComponent, StatusBadgeComponent } from '@shared/components';
+import { AppSvgIconComponent, StatusBadgeComponent } from '@shared/components';
 import { NodeType } from '@shared/models';
 
 import { EntityTypeResult, ImportResultItem } from '../../../../../../core/models/import-result.model';
-import { PermissionsService } from '../../../../../../services/auth/permissions.service';
-import { ConfigService } from '../../../../../../services/config';
-import { CanFunction } from '../../../../../recycle-bin/models/recycle-bin.model';
-import { recycleBinSearchUrl } from '../../../../../recycle-bin/utils/recycle-bin-link.util';
 import { ENTITY_DISPLAY_FIELDS } from '../../constants/import-review.constants';
 import { ReviewSessionStore } from '../../review-session.store';
 import { getEntityTypeLabel, getGroupIconColor } from '../../utils/entity-icon.util';
-import {
-    isSecretInRecycleBin,
-    SECRET_ENTITY_TYPE,
-    SecretOutcomePill,
-    secretOutcomePill,
-} from '../../utils/review-secrets.util';
+import { SECRET_ENTITY_TYPE, SecretOutcomePill, secretOutcomePill } from '../../utils/review-secrets.util';
 import { EntityFieldEntry, EntityFieldsListComponent } from '../entity-fields-list/entity-fields-list.component';
 import { EntityIconComponent } from '../entity-icon/entity-icon.component';
 import { FlowReviewNodesComponent } from '../flow-review-nodes/flow-review-nodes.component';
@@ -29,7 +20,6 @@ type ItemStatus = 'created' | 'reused';
     imports: [
         NgTemplateOutlet,
         AppSvgIconComponent,
-        GoToButtonComponent,
         EntityIconComponent,
         ReviewStatusBadgeComponent,
         FlowReviewNodesComponent,
@@ -56,8 +46,6 @@ export class EntityGroupComponent {
     protected readonly getGroupIconColor = getGroupIconColor;
 
     private readonly expandedItems = signal<Set<string>>(new Set());
-    private readonly permissionsService = inject(PermissionsService);
-    private readonly configService = inject(ConfigService);
 
     public isRowExpandable(item: ImportResultItem): boolean {
         if (this.entityType() !== 'Flow') return false;
@@ -131,16 +119,6 @@ export class EntityGroupComponent {
     /** What the import will do with a secret, as a state pill; null outside the Secret group or when it is not known. */
     public secretOutcomePill(item: ImportResultItem): SecretOutcomePill | null {
         return this.isSecretGroup() ? secretOutcomePill(item.name, this.store.secretOutcomes()) : null;
-    }
-
-    /**
-     * The Secrets tab of the recycle bin, searched to a secret the import leaves unbound because it sits there; null for
-     * any other row or when the user may not see that tab. Reads the permissions signal, so it follows them as they load.
-     */
-    public secretRecycleBinUrl(item: ImportResultItem): string | null {
-        if (!this.isSecretGroup() || !isSecretInRecycleBin(item.name, this.store.secretOutcomes())) return null;
-        const can: CanFunction = (resource, action) => this.permissionsService.can(resource, action);
-        return recycleBinSearchUrl('secret', item.name, can, this.configService.isRealtimeEnabled);
     }
 
     public toolTransport(item: ImportResultItem): string | null {

@@ -107,6 +107,18 @@ class OrgContextService:
         if memberships.values_list("pk", flat=True).first() is None:
             raise membership_refusal(user=user, org_id=org_id)
 
+    def may_act_in(self, user, org_id: int) -> bool:
+        """Whether `user` may act in `org_id`, by the rule of `assert_membership`.
+
+        For a caller that answers every refusal alike, so it does not reveal which orgs
+        exist or their state. Does not check that the user is active.
+        """
+        try:
+            self.assert_membership(user=user, org_id=org_id)
+        except (OrgMembershipRequiredError, OrganizationNotFoundError):
+            return False
+        return True
+
 
 def membership_refusal(user, org_id: int) -> OrgMembershipRequiredError:
     """Return the error refusing a non-superadmin `user` with no active membership in `org_id`.

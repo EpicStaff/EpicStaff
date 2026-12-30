@@ -20,14 +20,17 @@ import {
     ButtonComponent,
     ConfirmationDialogData,
     ConfirmationDialogService,
-    CustomInputComponent,
     HintMessageComponent,
+    SelectComponent,
+    TooltipComponent,
 } from '@shared/components';
-import { ApiErrorDetail } from '@shared/models';
+import { ActionCode, ApiErrorDetail, ResourceCode } from '@shared/models';
 import { UserDatePipe } from '@shared/pipes';
+import { SecretsStorageService } from '@shared/services';
 import { escapeHtml, extractApiErrors, extractHttpErrorMessage, isFocusWithinOrLost } from '@shared/utils';
-import { catchError, defer, map, Observable, of, startWith, switchMap, tap } from 'rxjs';
+import { catchError, defer, EMPTY, filter, finalize, map, Observable, of, startWith, switchMap, tap } from 'rxjs';
 
+import { PermissionsService } from '../../../../services/auth/permissions.service';
 import { ToastService } from '../../../../services/notifications';
 import { ChatBinding, ChatTelegramWebhookStatus } from '../../models/chat.model';
 import { ChatApiService } from '../../services/chat-api.service';
@@ -38,7 +41,18 @@ const TOKEN_REJECTED_DELIVERY_ERROR = 'telegram_token_rejected';
 // The API error code of a request Telegram refused the token for: the same string, but not the desk's delivery error.
 const TOKEN_REJECTED_CODE = 'telegram_token_rejected';
 const TOKEN_REJECTED_MESSAGE = 'Telegram did not accept this bot token.';
-const TOKEN_MALFORMED_MESSAGE = 'This is not a bot token from @BotFather.';
+
+// The selected secret was deleted since the list was loaded.
+const UNKNOWN_SECRET_CODE = 'unknown_secret';
+
+/** What the tab says under the field when the selected secret is refused, by the server's code. */
+const SECRET_REFUSALS: Readonly<Partial<Record<string, string>>> = {
+    [TOKEN_REJECTED_CODE]: TOKEN_REJECTED_MESSAGE,
+    [UNKNOWN_SECRET_CODE]: 'This secret no longer exists. Choose another one.',
+    secret_use_forbidden: 'You need the "Use" permission on Secrets to connect Telegram.',
+};
+const SECRET_WITHOUT_TOKEN_MESSAGE = 'This secret does not hold a bot token from @BotFather.';
+
 // The dialog's mode switch removes a bot key before Telegram shows, so only the server's refusal still says this.
 const BOT_API_ENABLED_MESSAGE = 'Turn off the bot API to connect Telegram: a desk uses one of them.';
 
@@ -164,23 +178,26 @@ function conflictAnnouncement(currentUrl: string): string {
 
 let nextConnectionId = 0;
 
-/** The ids of the registration title and the token field's hint and refusal, unique to one tab. */
+/** The ids of the registration title and the token field's label, hint and refusal, unique to one tab. */
 function connectionElementIds(connectionId: number): {
     registrationTitle: string;
+    tokenLabel: string;
     tokenHint: string;
     tokenError: string;
 } {
     return {
         registrationTitle: `telegram-connection-${connectionId}-registration-title`,
+        tokenLabel: `telegram-connection-${connectionId}-token-label`,
         tokenHint: `telegram-connection-${connectionId}-token-hint`,
         tokenError: `telegram-connection-${connectionId}-token-error`,
     };
 }
 
 /**
- * A desk's built-in Telegram bot: connects one with a @BotFather token, or shows the connected bot, takes a new token for
- * it (Change token: the connect again, in place, so a revoked token is replaced without a Disconnect) and disconnects
- * it. A bot whose updates already go to another address is taken over only when the user asks (Replace). Read-only
+ * A desk's built-in Telegram bot: connects one with the @BotFather token a secret holds, or shows the connected bot,
+ * takes a new token for it (Change token: the connect again, in place, so a revoked token is replaced without a
+ * Disconnect) and disconnects it. The desk keeps its own copy of the token, so nothing here shows which secret it came
+ * from. A bot whose updates already go to another address is taken over only when the user asks (Replace). Read-only
  * without chats:update. Emits the desk as it is after each change.
  *
  * While connected it reads from Telegram where the bot sends its updates: a flow's Telegram trigger or another service
@@ -193,8 +210,9 @@ function connectionElementIds(connectionId: number): {
         ReactiveFormsModule,
         AppSvgIconComponent,
         ButtonComponent,
-        CustomInputComponent,
         HintMessageComponent,
+        SelectComponent,
+        TooltipComponent,
         UserDatePipe,
     ],
     templateUrl: './chat-telegram-connection.component.html',
@@ -207,11 +225,13 @@ export class ChatTelegramConnectionComponent {
     readonly disabled = input(false);
     readonly bindingChange = output<ChatBinding>();
 
-    private readonly tokenInput = viewChild<CustomInputComponent>('tokenInput');
+    private readonly secretSelect = viewChild<SelectComponent>('secretSelect');
+    private readonly tokenHint = viewChild<ElementRef<HTMLElement>>('tokenHint');
     private readonly connectButton = viewChild<ButtonComponent>('connectButton');
     private readonly replaceButton = viewChild<ButtonComponent>('replaceButton');
     private readonly disconnectButton = viewChild<ButtonComponent>('disconnectButton');
     private readonly changeTokenButton = viewChild<ButtonComponent>('changeTokenButton');
+    private readonly cancelTokenChangeButton = viewChild<ButtonComponent>('cancelTokenChangeButton');
     private readonly checkWebhookButton = viewChild<ButtonComponent>('checkWebhookButton');
     private readonly reconnectWebhookButton = viewChild<ButtonComponent>('reconnectWebhookButton');
 
@@ -223,9 +243,9 @@ export class ChatTelegramConnectionComponent {
     readonly isBusy = this.busy.asReadonly();
     /** The tab's own request, or the dialog's save, is under way: the actions that change the desk wait. */
     protected readonly isLocked = computed(() => this.isBusy() || this.disabled());
-    /** The server's refusal of the typed token, said under the field until it is edited. */
+    /** The server's refusal of the selected secret or its token, said under the field until one is selected again. */
     protected readonly tokenError = signal<string | null>(null);
-    /** Any other refusal of a connect, said above the field until the token is edited. */
+    /** Any other refusal of a connect, said above the field until a secret is selected again. */
     protected readonly connectError = signal<string | null>(null);
     /** A refusal of the disconnect the tab has its own words for, said above the button until the next one. */
     protected readonly disconnectError = signal<string | null>(null);
@@ -234,7 +254,7 @@ export class ChatTelegramConnectionComponent {
     /** What a screen reader says of the last refusal or conflict, from a live region that is always there. */
     protected readonly announcement = signal('');
     /**
-     * While the user types a new token for the connected bot. Sent as a connect: the server keeps the replies waiting to
+     * While the user selects a new token for the connected bot. Sent as a connect: the server keeps the replies waiting to
      * be sent when the token is the same bot's, and drops them for another bot.
      */
     protected readonly isChangingToken = signal(false);
@@ -319,8 +339,23 @@ export class ChatTelegramConnectionComponent {
     protected readonly isTokenRejected = computed(
         () => this.binding().delivery_last_error === TOKEN_REJECTED_DELIVERY_ERROR
     );
+    /** The list of secrets needs Read, and the server takes a secret's value only from a user with Use. */
+    protected readonly canSelectSecret = computed(
+        () =>
+            this.permissionsService.can(ResourceCode.Secrets, ActionCode.Read) &&
+            this.permissionsService.can(ResourceCode.Secrets, ActionCode.Use)
+    );
+    /** Live secrets only: the desk keeps no link to a secret, so one deleted while selected is not offered again. */
+    protected readonly secretItems = computed(() => this.secretsStorageService.selectItems(null));
+    /** While the secrets are first loaded: an empty list does not mean the organization has none. */
+    protected readonly isLoadingSecrets = signal(false);
+    /** The selected secret still exists: one deleted meanwhile is gone from the live secrets, or in the recycle bin. */
+    private readonly isLiveSecretSelected = computed(() => {
+        const secretId = this.selectedSecretId();
+        return this.secretsStorageService.secrets().some((secret) => secret.id === secretId);
+    });
     protected readonly canConnect = computed(
-        () => !this.isLocked() && !this.hasBotKey() && this.typedToken().trim() !== ''
+        () => !this.isLocked() && !this.hasBotKey() && this.canSelectSecret() && this.isLiveSecretSelected()
     );
     protected readonly connectLabel = computed(() => {
         if (this.isChangingToken()) return this.isBusy() ? 'Saving...' : 'Save token';
@@ -333,14 +368,16 @@ export class ChatTelegramConnectionComponent {
             : `${this.elementIds.tokenHint} ${this.elementIds.tokenError}`
     );
 
-    // The token stays in memory only, for a Replace after a conflict; it is cleared once connected.
-    protected readonly tokenControl = new FormControl('', { nonNullable: true });
+    // Stays selected for a Replace after a conflict; emptied once connected, as the desk has no link to the secret.
+    protected readonly secretControl = new FormControl<number | null>(null);
     protected readonly elementIds = connectionElementIds(nextConnectionId++);
     protected readonly noMessagesTitle = NO_MESSAGES_TITLE;
 
     // Declared after the control on purpose: it follows its value.
-    private readonly typedToken = toSignal(this.tokenControl.valueChanges, { initialValue: '' });
+    private readonly selectedSecretId = toSignal(this.secretControl.valueChanges, { initialValue: null });
     private readonly chatApi = inject(ChatApiService);
+    private readonly secretsStorageService = inject(SecretsStorageService);
+    private readonly permissionsService = inject(PermissionsService);
     private readonly confirmationDialogService = inject(ConfirmationDialogService);
     private readonly toastService = inject(ToastService);
     private readonly destroyRef = inject(DestroyRef);
@@ -349,13 +386,23 @@ export class ChatTelegramConnectionComponent {
     private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
 
     constructor() {
-        // A refusal or a conflict is about the token that was sent: editing it takes them away.
-        this.tokenControl.valueChanges.pipe(takeUntilDestroyed(this.destroyRef)).subscribe(() => {
+        // A refusal or a conflict is about the secret that was sent: selecting one again takes them away.
+        this.secretControl.valueChanges.pipe(takeUntilDestroyed(this.destroyRef)).subscribe(() => {
             this.tokenError.set(null);
             this.connectError.set(null);
             this.conflictUrl.set(null);
             this.announcement.set('');
         });
+
+        // The secrets are loaded only for a user who gets to select one. After a failed load the list stays empty; the
+        // next time the field shows, it is loaded again.
+        toObservable(computed(() => this.showsTokenForm() && this.canSelectSecret()))
+            .pipe(
+                filter((offersSecrets) => offersSecrets),
+                switchMap(() => this.loadSecrets()),
+                takeUntilDestroyed(this.destroyRef)
+            )
+            .subscribe();
 
         // A newer check replaces one still running; none runs while no bot is connected. Only the check the user just
         // asked for is announced: a later re-read for a new connection keeps the same request, so it stays silent.
@@ -378,7 +425,7 @@ export class ChatTelegramConnectionComponent {
         this.send(false);
     }
 
-    /** Takes the bot over from the address it sends its updates to now, with the token already typed. */
+    /** Takes the bot over from the address it sends its updates to now, with the secret already selected. */
     replaceWebhook(): void {
         if (this.isLocked() || this.conflictUrl() === null) return;
         this.send(true);
@@ -397,11 +444,11 @@ export class ChatTelegramConnectionComponent {
         this.moveFocusAfterChange(() => this.focusTokenField());
     }
 
-    /** Leaves the connected bot's token as it is: the typed one and any refusal of it go. */
+    /** Leaves the connected bot's token as it is: the selected secret and any refusal of it go. */
     cancelTokenChange(): void {
         if (this.isBusy()) return;
         this.isChangingToken.set(false);
-        this.tokenControl.reset('');
+        this.secretControl.reset();
         this.moveFocusAfterChange(() => this.changeTokenButton()?.focus());
     }
 
@@ -447,10 +494,30 @@ export class ChatTelegramConnectionComponent {
 
     /**
      * Puts the focus on the token field, e.g. once the dialog switches to Telegram; nothing while connected, unless the
-     * token is being changed.
+     * token is being changed. A user who may not select a secret has the field disabled: the focus goes to Cancel, or
+     * without one to the hint, which says why.
      */
     focusTokenField(): void {
-        this.tokenInput()?.inputEl?.nativeElement.focus();
+        if (this.canSelectSecret()) {
+            this.secretSelect()?.focus();
+            return;
+        }
+        const cancelButton = this.cancelTokenChangeButton();
+        if (cancelButton) cancelButton.focus();
+        else this.tokenHint()?.nativeElement.focus();
+    }
+
+    private loadSecrets(): Observable<unknown> {
+        return defer(() => {
+            this.isLoadingSecrets.set(true);
+            return this.secretsStorageService.getSecrets();
+        }).pipe(
+            catchError(() => {
+                this.toastService.error('Failed to load secrets.');
+                return EMPTY;
+            }),
+            finalize(() => this.isLoadingSecrets.set(false))
+        );
     }
 
     private sendReconnect(): Observable<boolean> {
@@ -562,7 +629,7 @@ export class ChatTelegramConnectionComponent {
             tap(() => {
                 this.busy.set(false);
                 this.isChangingToken.set(false);
-                this.tokenControl.reset('');
+                this.secretControl.reset();
                 // The server clears the desk's delivery status with the connection; the answer carries no desk.
                 this.bindingChange.emit({
                     ...this.binding(),
@@ -589,6 +656,8 @@ export class ChatTelegramConnectionComponent {
     }
 
     private send(replaceWebhook: boolean): void {
+        const secretId = this.secretControl.value;
+        if (secretId === null) return;
         const previousConnection = this.connection();
         this.busy.set(true);
         this.connectError.set(null);
@@ -597,7 +666,7 @@ export class ChatTelegramConnectionComponent {
         this.announcement.set('');
         this.chatApi
             .connectTelegram(this.binding().id, {
-                bot_token: this.tokenControl.value.trim(),
+                secret_id: secretId,
                 replace_webhook: replaceWebhook,
             })
             .pipe(takeUntilDestroyed(this.destroyRef))
@@ -606,7 +675,7 @@ export class ChatTelegramConnectionComponent {
                     this.busy.set(false);
                     this.conflictUrl.set(null);
                     this.isChangingToken.set(false);
-                    this.tokenControl.reset('');
+                    this.secretControl.reset();
                     this.bindingChange.emit(updated);
                     if (previousConnection !== null) {
                         // A token of another bot switches the desk to it (its waiting replies are dropped): the toast
@@ -630,9 +699,9 @@ export class ChatTelegramConnectionComponent {
     }
 
     /**
-     * A conflict asks for Replace; a refusal of the token shows under the field; any other above it. Each is said once
-     * for screen readers, and the focus goes where the user acts next. A token refusal is read with the field it focuses
-     * (its description), so it is announced only when the user had moved the focus elsewhere.
+     * A conflict asks for Replace; a refusal of the secret or its token shows under the field; any other above it. Each
+     * is said once for screen readers, and the focus goes where the user acts next. A refusal under the field is read
+     * with the field it focuses (its description), so it is announced only when the user had moved the focus elsewhere.
      */
     private showRefusal(error: HttpErrorResponse): void {
         const refusal: ApiErrorDetail | undefined = extractApiErrors(error)[0];
@@ -647,6 +716,8 @@ export class ChatTelegramConnectionComponent {
         const tokenRefusal = this.tokenRefusalMessage(refusal);
         if (tokenRefusal !== null) {
             this.tokenError.set(tokenRefusal);
+            // Takes the deleted secret off the list. The selection stays as it is, so the refusal stays shown too.
+            if (refusal?.code === UNKNOWN_SECRET_CODE) this.secretsStorageService.reloadIfLoaded();
             this.moveFocusAfterChange(
                 () => this.focusTokenField(),
                 () => this.announcement.set(`Bot token: ${tokenRefusal}`)
@@ -660,9 +731,9 @@ export class ChatTelegramConnectionComponent {
     }
 
     private tokenRefusalMessage(refusal: ApiErrorDetail | undefined): string | null {
-        if (refusal?.code === 'telegram_token_rejected') return TOKEN_REJECTED_MESSAGE;
-        if (refusal?.code === 'validation_error' && refusal.attr === 'bot_token') return TOKEN_MALFORMED_MESSAGE;
-        return null;
+        if (!refusal) return null;
+        if (refusal.code === 'validation_error' && refusal.attr === 'secret_id') return SECRET_WITHOUT_TOKEN_MESSAGE;
+        return SECRET_REFUSALS[refusal.code] ?? null;
     }
 
     /** The tab's own words for a known refusal; the desk holding the bot is named when the server says (same org). */

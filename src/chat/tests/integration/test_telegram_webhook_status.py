@@ -52,8 +52,12 @@ async def tg_client(settings, session_factory, django, redis_client, telegram):
 
 @pytest.fixture
 async def desk(tg_client, uow_factory, django, telegram):
-    """A desk of org 1 connected to the bot: (binding, webhook secret)."""
+    """A desk of org 1 connected to the bot: (binding, webhook secret).
+
+    The EpicStaff secret it was connected with is gone: the desk works from its own copy of the token.
+    """
     binding, secret = await add_telegram_desk(tg_client, uow_factory, django, telegram)
+    django.secrets.clear()
     telegram.requests.clear()
     django.user_actions.clear()
     return binding, secret

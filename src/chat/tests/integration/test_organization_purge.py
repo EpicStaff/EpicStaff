@@ -101,7 +101,7 @@ async def test_purge_deletes_the_conversations_of_every_batch_and_every_desk(set
                 await uow.conversations.add(make_closed(desk, closed_at=utcnow() - timedelta(days=1)))
         await uow.commit()
 
-    async with telegram_connector(settings, uow_factory, django, FakeTelegram()) as telegram:
+    async with telegram_connector(settings, django, FakeTelegram()) as telegram:
         deleted = await RetentionOrchestrator(uow_factory, telegram=telegram, batch_size=2).purge_organization(DELETED_ORG)
 
     assert deleted == 6

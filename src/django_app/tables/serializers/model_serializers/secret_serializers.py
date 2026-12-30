@@ -44,6 +44,7 @@ class SecretSerializer(AuthorSummarySerializerMixin, serializers.ModelSerializer
             "name",
             "value",
             "tail",
+            "is_placeholder",
             "metadata",
             "org",
             "created_by",
@@ -54,6 +55,7 @@ class SecretSerializer(AuthorSummarySerializerMixin, serializers.ModelSerializer
         read_only_fields = [
             "id",
             "tail",
+            "is_placeholder",
             "org",
             "created_by",
             "created_at",

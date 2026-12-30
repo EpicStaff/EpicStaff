@@ -13,6 +13,7 @@ from application.orchestrators.reconcile import Reconciler
 from application.orchestrators.telegram_inbound import TelegramGate
 from common.logging import error_summary
 from common.utils import utcnow
+from foundation.cryptographer import FernetRotatedCryptographer
 from foundation.utils.monitoring.server import start_monitoring_server
 from infrastructure.crypto.cipher import FernetCipher
 from infrastructure.database.config import make_engine, make_session_factory
@@ -65,6 +66,12 @@ async def init_clients(app: Litestar) -> None:
     app.state.tickets = RedisTickets(app.state.redis, settings.CHAT_TICKET_TTL)
     app.state.identity = OperatorIdentity(app.state.django, settings.CHAT_IDENTITY_CACHE_TTL)
     app.state.cipher = FernetCipher(settings.CHAT_ENCRYPTION_KEY)
+    # Opens the secret values Django seals; what the chat stores is under `cipher` instead.
+    app.state.transport_cryptographer = FernetRotatedCryptographer(
+        settings.SECRETS_TRANSPORT_KEY,
+        settings.SECRETS_TRANSPORT_PREVIOUS_KEYS,
+        hkdf_info=settings.SECRETS_TRANSPORT_HKDF_INFO.encode(),
+    )
     if app.state.get("host_resolver") is None:
         app.state.host_resolver = AsyncioHostResolver()
     # One call's limit is a push's: a push of one part fits its lease.
