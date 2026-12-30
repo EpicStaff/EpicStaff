@@ -34,6 +34,7 @@ export * from './realtime-channel.service';
 export * from './realtime-llms/elevenlabs-realtime-config.service';
 export * from './realtime-llms/gemini-realtime-config.service';
 export * from './realtime-llms/openai-realtime-config.service';
+export * from './realtime-models.service';
 export * from './realtime-voices.service';
 export * from './role-permission-extension.token';
 export * from './secrets/secrets-api.service';
