@@ -2028,8 +2028,11 @@ networks:
     external: true
   # The sandbox worker, which runs user code, and the only services it may reach:
   # the sandbox manager and storage. Anything added here is visible to the worker.
+  # With SANDBOX_BLOCK_NETWORK on the network is internal: Docker's DNS then stops
+  # forwarding internet names for the worker, so user code cannot leak data in DNS queries.
   sandbox-worker-network:
     driver: bridge
+    internal: ${SANDBOX_BLOCK_NETWORK:?}
   # The sandbox manager and the code-execution producers that submit to it
   # (django_app, crew, agent, realtime), plus the manager's database (crewdb) and Redis.
   sandbox-producer-network:
