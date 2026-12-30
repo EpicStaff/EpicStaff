@@ -89,6 +89,16 @@ class DocumentConfigSerializer(serializers.ModelSerializer):
         read_only_fields = fields
 
 
+class DocumentConfigListSerializer(DocumentConfigSerializer):
+    """
+    The same fields for a list, whose queryset annotates the counts instead of each row
+    running two COUNT queries.
+    """
+
+    total_chunks = serializers.IntegerField(source="chunks_count", read_only=True)
+    total_embeddings = serializers.IntegerField(source="embeddings_count", read_only=True)
+
+
 class DocumentConfigWithErrorsSerializer(serializers.ModelSerializer):
     """
     Serializer for displaying document configuration with validation errors.

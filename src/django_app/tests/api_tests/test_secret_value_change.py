@@ -23,6 +23,7 @@ from tables.models.webhook_models import (
 from realtime.models import RealtimeChannel, TwilioChannel
 from tables.services.redis_service import RedisService
 from tables.services.secrets import secret_encryption, secret_resolver, secret_service
+from tables.services.secrets.declaration_binder import SecretDeclarationBinder
 from tables.services.telegram_trigger_service import (
     TelegramTriggerService,
     build_telegram_callback_url,
@@ -81,6 +82,20 @@ def test_changes_the_value_and_keeps_the_secret(admin_client, secret):
     assert NEW_VALUE not in response.content.decode()
     assert _plaintext(secret) == NEW_VALUE
     assert Secret.objects.filter(org=secret.org).count() == 1
+
+
+def test_changing_the_value_of_a_placeholder_secret_clears_its_mark(admin_client, admin_acme, acme):
+    # What an import runs for a name the organization lacks.
+    SecretDeclarationBinder(org_id=acme.id, user=admin_acme, may_create=True, may_read=True).resolve(["IMPORTED_KEY"])
+    placeholder = Secret.objects.get(org=acme, name="IMPORTED_KEY")
+    detail_url = f"/api/secrets/{placeholder.pk}/"
+    assert admin_client.get(detail_url).json().get("is_placeholder") is True
+
+    response = admin_client.put(_value_url(placeholder), {"value": NEW_VALUE}, format="json")
+
+    assert response.status_code == 200, response.content
+    assert response.json()["is_placeholder"] is False
+    assert admin_client.get(detail_url).json()["is_placeholder"] is False
 
 
 def test_bindings_by_id_and_by_name_resolve_the_new_value(admin_client, acme, secret):

@@ -8,6 +8,8 @@ export interface FlowReviewNode extends FlowNodeListItem {
     codes: ReviewPythonCode[];
     fieldLabels: (string | null)[];
     codeFieldCount: number;
+    /** Per code field, in the order of `fieldKeys`: the org secrets that field's code reads, by name. */
+    fieldSecretNames: string[][];
 }
 
 export interface CodeTab {
@@ -21,6 +23,8 @@ export interface CodeReviewableEntry {
     fieldKey: string;
     code: ReviewPythonCode;
     codeTabs: CodeTab[];
+    /** The org secrets this code reads, by name: a tool's code, or the one code field of its node being viewed. */
+    secretNames: string[];
 }
 
 export interface McpReviewableEntry {

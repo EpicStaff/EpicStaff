@@ -18,6 +18,8 @@ MAIN_ENTITY_KEY = "main_entity"
 # `tables.import_export.default_model_choices`, the one place that interprets it).
 SOURCE_DEFAULT_LLM_CONFIG_KEY = "source_default_llm_config"
 NODE_MAPPING_KEY = "node"
+# A code object's field in the file listing the names of the secrets the code may read.
+SECRET_NAMES_KEY = "secret_names"
 
 # Most rows a reuse lookup loads per file entry: the exact name first, then
 # renamed copies newest first. Bounds what rows seeded under one name can cost.

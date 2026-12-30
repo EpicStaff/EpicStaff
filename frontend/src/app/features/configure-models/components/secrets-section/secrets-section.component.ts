@@ -32,6 +32,7 @@ import {
     SearchComponent,
     SelectComponent,
     SelectItem,
+    StatusBadgeComponent,
     TableRow,
 } from '@shared/components';
 import { HasPermissionDirective } from '@shared/directives';
@@ -89,6 +90,7 @@ const KEPT_LINKS_NOTE =
         DeleteButtonComponent,
         EditButtonComponent,
         SelectComponent,
+        StatusBadgeComponent,
         LoadingSpinnerComponent,
         MatTooltip,
         HasPermissionDirective,
@@ -157,6 +159,7 @@ export class SecretsSectionComponent implements OnInit {
             (secret): TableRow => ({
                 id: secret.id,
                 name: secret.name,
+                isPlaceholder: secret.is_placeholder,
                 preview: this.secretsStorageService.maskTail(secret.tail),
                 usedByReadable: secret.usage_count.readable,
                 usedByReadableLabel: pluralize(secret.usage_count.readable, 'resource', 'resources'),

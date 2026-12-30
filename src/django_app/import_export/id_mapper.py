@@ -1,5 +1,33 @@
+from __future__ import annotations
+
 from collections import defaultdict
+from collections.abc import Iterable
 from dataclasses import dataclass
+from typing import Any, Protocol
+
+
+class SecretBinder(Protocol):
+    """Binds imported code to the secrets its `secret_names` name, for one import.
+
+    The framework knows no secret or code model: the app that owns them sets the binder
+    on the import's IDMapper (see `hooks.register_import_setup`).
+    """
+
+    def resolve(self, names: Iterable[str]) -> None:
+        """Decide `names` before the binding, creating the placeholders that are due.
+
+        For an import that binds inside a block it rolls back (a paste): a placeholder
+        created there would be rolled back with it.
+        """
+
+    def bind(self, python_code: Any, names: list[str], *, owner: Any) -> None:
+        """Bind the saved `python_code` to the secrets `names` resolve to."""
+
+    def missing_secrets(self) -> list[dict]:
+        """Return one entry per name left unbound."""
+
+    def summary_entry(self) -> dict:
+        """Return the import summary's `Secret` entry, or `{}` when it has none."""
 
 
 @dataclass
@@ -15,15 +43,28 @@ class EntityMapping:
 
 
 class IDMapper:
-    """How the entities of one import landed, and what the import had to drop on the way."""
+    """Where each entity of an import file landed, plus what the import reports beside it.
+
+    Attributes:
+        skipped: The file's entries the import left out, with their reason: the
+            unsupported and switched-off ones (`preparation.leave_out_skipped_entities`),
+            then those an import exclusion left out (`hooks.run_import_exclusions`), each
+            in file order.
+        secret_binder: Binds each saved code object to the secrets its `secret_names`
+            name and collects what it created and left unbound. Every caller that runs
+            strategies saving PythonCode must choose one: both import services get a
+            `SecretDeclarationBinder` from their import setup; a version restore and a
+            flow created from a version set `NoSecretBinding`, as they re-link the
+            code's recorded secrets afterwards.
+            None means nobody chose, and `create_imported_python_code` refuses it rather
+            than silently dropping the file's bindings.
+    """
 
     def __init__(self):
         self._mappings: dict[str, dict[int, EntityMapping]] = defaultdict(dict)
         self._warnings: list[str] = []
-        # The file's entries an import left out, with their reason: the unsupported and
-        # switched-off ones (`preparation.leave_out_skipped_entities`), then the ones the
-        # import exclusions of the owner apps leave out (`hooks.register_import_exclusion`).
         self.skipped: list[dict] = []
+        self.secret_binder: SecretBinder | None = None
 
     def add_warning(self, warning: str) -> None:
         """Record something the import changed or dropped; the import answer lists it."""
@@ -117,6 +158,14 @@ class IDMapper:
 
         summary["warnings"] = self.warnings
         return summary
+
+    def get_import_summary(self, registry) -> dict:
+        """Return `get_detailed_summary` plus the `secret_binder`'s `Secret` entry, when it has one.
+
+        The secrets an import created or bound are listed like every other entity type;
+        the names it left unbound (`secret_binder.missing_secrets()`) are not part of it.
+        """
+        return {**self.get_detailed_summary(registry), **self.secret_binder.summary_entry()}
 
     def _serialize_entity(self, strategy, entity_id):
         instance = strategy.get_instance(entity_id)

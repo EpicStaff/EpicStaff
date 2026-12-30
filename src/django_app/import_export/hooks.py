@@ -14,7 +14,9 @@ from typing import Literal
 
 from django.contrib.auth.base_user import AbstractBaseUser
 from rbac.access.effective import EffectivePermissions
+from user_audit.actor import Actor
 
+from import_export.id_mapper import IDMapper
 from import_export.permissions import ExportAccessPolicy
 
 ImportGuardSite = Literal["sync_import", "job_precheck", "partial"]
@@ -49,6 +51,25 @@ class ImportGuardContext:
 
 
 @dataclass(frozen=True)
+class ImportSetupContext:
+    """Who runs an import and into which organization, as an import setup is shown it.
+
+    Attributes:
+        effective_permissions: The importing caller's permissions, or None for a trusted
+            internal caller.
+        user: The importing user, or None when no user is known.
+        organization_id: The organization imported into.
+        actor: Who the import's user-action records name; None names the caller of the
+            request being served.
+    """
+
+    effective_permissions: EffectivePermissions | None
+    user: AbstractBaseUser | None
+    organization_id: int | None
+    actor: Actor | None = None
+
+
+@dataclass(frozen=True)
 class CompositeMainEntity:
     """A main entity whose file holds main entities of several entity types.
 
@@ -64,12 +85,14 @@ class CompositeMainEntity:
 ImportGuard = Callable[[ImportGuardContext], None]
 ImportPreTransform = Callable[..., dict]
 ImportExclusion = Callable[[dict], tuple[dict, list[dict]]]
+ImportSetup = Callable[[IDMapper, ImportSetupContext], None]
 ExportPostProcessor = Callable[..., dict]
 ExportExclusion = Callable[..., str | None]
 
 _IMPORT_GUARDS: list[ImportGuard] = []
 _IMPORT_PRE_TRANSFORMS: list[ImportPreTransform] = []
 _IMPORT_EXCLUSIONS: list[ImportExclusion] = []
+_IMPORT_SETUPS: list[ImportSetup] = []
 _EXPORT_POST_PROCESSORS: list[ExportPostProcessor] = []
 _EXPORT_EXCLUSIONS: list[ExportExclusion] = []
 _COMPOSITE_MAIN_ENTITIES: dict[str, CompositeMainEntity] = {}
@@ -136,6 +159,22 @@ def run_import_exclusions(export_data: dict) -> tuple[dict, list[dict]]:
         export_data, newly_skipped = exclude(export_data)
         skipped.extend(newly_skipped)
     return export_data, skipped
+
+
+def register_import_setup(setup: ImportSetup) -> None:
+    """Make both import services call `setup(id_mapper, context)` once before they write.
+
+    For what an owner app's strategies share during one import and the import reports
+    afterwards, such as `IDMapper.secret_binder`. It runs once every import guard has
+    passed and before the transaction opens, and writes nothing itself.
+    """
+    _append_once(_IMPORT_SETUPS, setup, "an import setup")
+
+
+def run_import_setups(id_mapper: IDMapper, context: ImportSetupContext) -> None:
+    """Run every import setup on the import's `id_mapper`, in registration order."""
+    for setup in _IMPORT_SETUPS:
+        setup(id_mapper, context)
 
 
 def register_export_post_processor(processor: ExportPostProcessor) -> None:

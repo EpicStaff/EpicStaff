@@ -32,7 +32,7 @@ import {
     MIN_TABLE_PAGE_SIZE,
     TABLE_PAGE_SIZE_STEP,
 } from '@shared/constants';
-import { HasPermissionDirective, ResizableSidebarDirective } from '@shared/directives';
+import { HasPermissionDirective, ResizableSidebarDirective, TooltipOnOverflowDirective } from '@shared/directives';
 import { ActionCode, ResourceCode } from '@shared/models';
 import { UserDatePipe } from '@shared/pipes';
 import { SidebarWidthOptions, SidebarWidthService } from '@shared/services';
@@ -158,6 +158,7 @@ interface ViewedValue {
         ActionDropdownButtonComponent,
         HasPermissionDirective,
         ResizableSidebarDirective,
+        TooltipOnOverflowDirective,
         MatTooltip,
         StatusBadgeComponent,
     ],
@@ -607,7 +608,8 @@ export class AuditSessionsBrowserComponent implements OnInit {
                         downloadBlob(response.body, `audit_export_${Date.now()}.${format}`);
                     }
                 },
-                error: () => this.toastService.error('Failed to export audit records'),
+                error: (error: HttpErrorResponse) =>
+                    this.toastService.error(extractServerMessage(error) ?? 'Failed to export audit records'),
             });
     }
 

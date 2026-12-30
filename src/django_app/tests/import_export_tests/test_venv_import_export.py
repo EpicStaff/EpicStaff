@@ -11,7 +11,11 @@ under. Confusing them would run code in the wrong environment, so no test lets
 them coincide.
 """
 
+import json
+from unittest.mock import patch
+
 import pytest
+from django.urls import reverse
 from proxies.sandbox.models import SandboxVenvBinding
 from rbac.models import Organization
 from rest_framework.exceptions import PermissionDenied
@@ -24,9 +28,11 @@ from import_export.registry import entity_registry
 from import_export.schemas import ImportSettings
 from import_export.services.export_service import ExportService
 from import_export.services.import_service import ImportService
-from tables.models import PythonCode
-from tests.helpers import UNRESTRICTED_EXPORT_POLICY
+from proxies.import_export.strategies.venv import VenvStrategy
+from tables.models import Graph, PythonCode, PythonNode
+from tests.helpers import UNRESTRICTED_EXPORT_POLICY, data_to_json_file
 from tests.import_export_tests.venv_fakes import upstream_library, upstream_venv, upstream_wheel
+from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 from tools.models import PythonCodeTool
 
 
@@ -171,17 +177,25 @@ class TestImport:
         imported = PythonCodeTool.objects.get(org=target_org)
         assert imported.python_code.venv_id == new_binding_id
 
-    def test_an_identical_environment_of_the_org_is_reused(
+    def test_an_identical_environment_of_the_org_is_reused_without_create_permission(
         self, default_org, target_org, sandbox, regular_user
     ):
         source = upstream_venv(sandbox, default_org, venv_id=4711)
         export_data = export_tool(tool_in(default_org, source), default_org)
-        upstream_venv(sandbox, target_org, venv_id=4712)
+        own = upstream_venv(sandbox, target_org, venv_id=4712)
 
-        id_mapper, _ = import_into(export_data, target_org, user=regular_user)
+        id_mapper, _ = import_into(
+            export_data,
+            target_org,
+            user=regular_user,
+            effective_permissions=PermissionsWithout(ResourceType.VENVS),
+        )
 
         assert id_mapper.get_created_ids(EntityType.VENV) == []
-        assert SandboxVenvBinding.objects.filter(org_id=target_org.id).count() == 1
+        assert list(SandboxVenvBinding.objects.filter(org_id=target_org.id)) == [own]
+        imported = PythonCodeTool.objects.get(org=target_org)
+        assert imported.python_code.venv_id == own.pk
+        assert sandbox.create_requests == []
 
     @pytest.mark.parametrize(
         ("name", "libs", "status"),
@@ -235,6 +249,80 @@ class TestImport:
         [new_binding_id] = id_mapper.get_created_ids(EntityType.VENV)
         new_binding = SandboxVenvBinding.objects.get(pk=new_binding_id)
         assert sandbox.venvs[int(new_binding.resource_id)]["name"] == "scraper-venv-2"
+
+
+class TestCreatePermission:
+    """A missing CREATE on venvs is refused before the sandbox starts a build.
+
+    Removing the environment when the import rolls back is too late: by then its
+    libraries may already be installing.
+    """
+
+    @pytest.mark.django_db
+    def test_a_flow_import_is_refused_before_the_sandbox_is_asked_to_create(
+        self, acme, beta, sandbox, client_as, custom_role_user
+    ):
+        graph = Graph.objects.create(name="Scraper", metadata={"nodes": [], "edges": []}, org=beta)
+        PythonNode.objects.create(
+            graph=graph,
+            node_name="scrape",
+            python_code=PythonCode.objects.create(
+                code="def main(): return 1",
+                entrypoint="main",
+                venv=upstream_venv(sandbox, beta, venv_id=4711),
+            ),
+        )
+        export_data = (
+            ExportService(entity_registry)
+            .export_entities(
+                EntityType.GRAPH, [graph.id], org_id=beta.id, policy=UNRESTRICTED_EXPORT_POLICY
+            )
+            .data
+        )
+        importer = custom_role_user(
+            acme,
+            "flows-only-venv-importer@example.com",
+            {ResourceType.FLOWS: Permission.CREATE | Permission.READ},
+        )
+        client = client_as(importer)
+        client.credentials(HTTP_X_ORGANIZATION_ID=str(acme.id))
+
+        response = client.post(
+            reverse("graphs-import-entity"),
+            {"file": data_to_json_file(data=export_data, filename="flow.json")},
+            format="multipart",
+        )
+
+        assert response.status_code == 403, response.content
+        assert "venvs" in json.dumps(response.json())
+        assert sandbox.create_requests == []
+        assert not SandboxVenvBinding.objects.filter(org_id=acme.id).exists()
+        assert not Graph.objects.filter(org=acme).exists()
+
+    def test_the_strategy_refuses_before_the_sandbox_is_asked_to_create(self):
+        """Needs no database: without an org there is nothing to look up for reuse.
+
+        The service is replaced rather than the sandbox client, because it opens a
+        transaction before it calls the client.
+        """
+        create_requests = []
+
+        def create(service, data, **kwargs):
+            create_requests.append(data)
+            return SandboxVenvBinding(pk=1, resource_id="9001"), {"id": 9001, **data}
+
+        with (
+            patch("proxies.sandbox.services.VenvService.create", create),
+            pytest.raises(PermissionDenied) as refusal,
+        ):
+            VenvStrategy().import_entity(
+                {"id": 7, "name": "scraper-venv", "libs": [{"name": "httpx"}]},
+                IDMapper(),
+                effective_permissions=PermissionsWithout(ResourceType.VENVS),
+            )
+
+        assert "venvs" in str(refusal.value.detail)
+        assert create_requests == []
 
 
 @pytest.mark.django_db

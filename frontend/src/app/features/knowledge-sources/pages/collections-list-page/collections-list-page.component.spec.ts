@@ -134,7 +134,9 @@ function renderPage(
 
     fixture = TestBed.createComponent(CollectionsListPageComponent);
     fixture.detectChanges();
-    httpMock.expectOne(COLLECTIONS_URL).flush(collections);
+    httpMock
+        .expectOne((request) => request.urlWithParams.split('?')[0] === COLLECTIONS_URL)
+        .flush({ count: collections.length, next: null, previous: null, results: collections });
 }
 
 async function settle(): Promise<void> {

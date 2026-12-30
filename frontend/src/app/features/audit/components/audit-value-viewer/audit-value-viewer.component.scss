@@ -24,6 +24,7 @@
     min-width: 0;
     margin: 0;
     overflow: hidden;
+    padding-block: var(--text-heading-clip-padding);
     color: var(--color-text-primary);
     font-size: var(--text-body-medium-size);
     font-weight: var(--text-body-medium-weight);

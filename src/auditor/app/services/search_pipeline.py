@@ -126,6 +126,11 @@ class SearchPipeline:
         *,
         scope: BaseScopeArgs,
     ) -> AsyncIterator[list[BaseAuditEvent]]:
+        """Yield every page of matching events.
+
+        A page may be empty: a computed-field condition can reject all of its events,
+        and the caller still gets to stop a long scan that matches nothing.
+        """
         compiled, computed_field, condition = self._compile(filter_node, scope=scope)
         query_builder = self._query_builder(scope)
 
@@ -171,9 +176,7 @@ class SearchPipeline:
             )
             if page:
                 values = await computed_field.resolve(repository, page, query_builder)
-                kept = [c for c in page if condition.matches(values.get(c.id))]
-                if kept:
-                    yield kept
+                yield [c for c in page if condition.matches(values.get(c.id))]
 
             if cursor is None:
                 break

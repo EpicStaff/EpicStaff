@@ -172,7 +172,14 @@
                                         />
                                     </td>
                                     <td>{{ row.event.kind === 'session' ? row.event.session_id : '' }}</td>
-                                    <td>
+                                    @let fullName =
+                                        row.event.name && row.nameLabel
+                                            ? row.event.name + ' · ' + row.nameLabel
+                                            : row.event.name || row.nameLabel;
+                                    <td
+                                        appTooltipOnOverflow
+                                        [matTooltip]="fullName"
+                                    >
                                         <app-audit-highlight
                                             [text]="row.event.name"
                                             [term]="highlightTerm()"

@@ -9,6 +9,7 @@ const ENTITY_SPRITE_ICONS: Record<string, string> = {
     EmbeddingModelTag: 'tags-filled',
     EmbeddingConfig: 'settings-filled',
     EmbeddingModel: 'database',
+    Secret: 'key',
 };
 
 export function getEntityTypeLabel(entityType: string): string {

@@ -19,7 +19,7 @@ def resolve_client_ip(peer: str | None, forwarded_for: str | None, trusted) -> s
     return peer
 
 
-def client_ip(request: Request) -> str:
+def client_ip(request: ASGIConnection) -> str:
     peer = request.client.host if request.client else None
     return resolve_client_ip(
         peer, request.headers.get("x-forwarded-for"), request.app.state.settings.trusted_networks

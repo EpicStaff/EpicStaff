@@ -95,6 +95,8 @@ TAG_MAP = [
     ("api/surface-labels", "Labels"),
     ("api/labels", "Labels"),
     ("api/secrets", "Secrets"),
+    # Internal endpoint the chat service reads a secret through
+    ("api/internal/secrets", "Secrets"),
     ("api/storage", "Storage"),
     ("api/recycle-bin", "Recycle Bin"),
     ("api/audit", "Audit"),

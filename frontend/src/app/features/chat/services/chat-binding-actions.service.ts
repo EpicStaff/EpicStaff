@@ -22,6 +22,8 @@ import { ChatBinding, ChatMyAliasResult } from '../models/chat.model';
 import { ChatApiService } from './chat-api.service';
 import { ChatDesksStorageService } from './chat-desks-storage.service';
 const CONTRACT_REFUSALS = new Set(['contract_failed', 'unknown_flow']);
+/** Wider than the shared dialog: the desk settings put five tabs side by side and pair fields in rows. */
+const BINDINGS_DIALOG_WIDTH = '640px';
 
 type PhoneSheet = Pick<DialogConfig, 'width' | 'maxWidth' | 'maxHeight' | 'positionStrategy'>;
 
@@ -129,13 +131,13 @@ export class ChatBindingActionsService {
             .open<
                 ChatBinding,
                 ChatBindingsDialogData
-            >(ChatBindingsDialogComponent, dialogShellConfig({ ...this.phoneSheet(), data }))
+            >(ChatBindingsDialogComponent, dialogShellConfig({ width: BINDINGS_DIALOG_WIDTH, ...this.phoneSheet(), data }))
             .closed.pipe(map((result) => result ?? null));
     }
 
     /**
      * On phones a dialog is a sheet: the screen's whole width, rising from its bottom edge, the dialog scrolling inside
-     * (its own styles round only its top corners). Elsewhere it keeps the shared dialog size. Decided as it opens.
+     * (its own styles round only its top corners). Elsewhere the opener's size stays. Decided as it opens.
      */
     private phoneSheet(): PhoneSheet {
         if (!this.isPhone()) return {};

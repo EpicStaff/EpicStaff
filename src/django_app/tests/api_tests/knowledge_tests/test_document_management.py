@@ -28,7 +28,7 @@ def test_list_filtered_by_collection_returns_only_its_documents(
     )
 
     assert response.status_code == status.HTTP_200_OK
-    assert sorted(item["file_name"] for item in response.json()) == [
+    assert sorted(item["file_name"] for item in response.json()["results"]) == [
         "test_doc_0.pdf",
         "test_doc_1.pdf",
         "test_doc_2.pdf",

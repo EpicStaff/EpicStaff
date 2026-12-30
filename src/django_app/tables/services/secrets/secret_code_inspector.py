@@ -1,9 +1,10 @@
 """Code that declares secrets: whether a source holds it, and who may copy or restore it.
 
-Copying a flow or a tool, restoring or creating a flow from a version, and restoring a
-recycle-bin item that brings secret-declaring code back or live all give the caller
-code that reads those secrets, which needs secrets:USE (`SecretCodeAccess`, shared as
-`secret_code_access`). `SecretCodeInspector` answers whether, and which, secrets a
+Copying a flow or a tool, restoring or creating a flow from a version, restoring a
+recycle-bin item that brings secret-declaring code back or live, and importing a file
+whose code names secrets all give the caller code that reads those secrets, which needs
+secrets:USE (`SecretCodeAccess`, shared as `secret_code_access`).
+`SecretCodeInspector` answers whether, and which, secrets a
 source's code declares. Asked before anything is written, so a refusal leaves nothing
 behind. A Telegram trigger's bot token is not a code declaration.
 """
@@ -12,6 +13,8 @@ from functools import reduce
 from operator import or_
 
 from django.db.models import Model, Q
+from rbac.access.effective import EffectivePermissions
+from rbac.models.enums import Permission, ResourceType
 from tables.exceptions import CodeWithSecretsRequiresSecretsUsePermissionError
 from tables.models import GraphVersion, Secret, WebhookTrigger
 from tables.models.base_models import without_internal_rows
@@ -140,6 +143,21 @@ class SecretCodeAccess:
             and not principal.may_reference_secrets(linked_ids(secrets))
         ):
             raise CodeWithSecretsRequiresSecretsUsePermissionError(detail=_NOT_REFERENCEABLE)
+
+    def assert_may_import(self, effective_permissions: EffectivePermissions) -> None:
+        """Assert a caller holding `effective_permissions` may import code that names secrets.
+
+        For the import services, which already hold the resolved permissions. Call it
+        only once the file is known to name a secret (`python_code.secret_names`), before
+        writing. A pinned-org principal is not limited further here: the import binds
+        only the secrets it may reference and reports the rest.
+
+        Raises:
+            CodeWithSecretsRequiresSecretsUsePermissionError (403): the role lacks USE on
+                secrets.
+        """
+        if not effective_permissions.can(ResourceType.SECRETS, Permission.USE):
+            raise CodeWithSecretsRequiresSecretsUsePermissionError()
 
     def assert_user_may_recreate(self, user, org_id: int, secrets=None) -> None:
         """Resolve `user` in `org_id`, then apply `assert_may_recreate`."""

@@ -11,8 +11,9 @@ class TablesConfig(AppConfig):
 
     def ready(self):
         # ruff: noqa: F401
-        from import_export.hooks import register_import_pre_transform
+        from import_export.hooks import register_import_pre_transform, register_import_setup
         from import_export.registry import entity_registry
+        from import_export.services.inspect_service import register_review_section
         from rbac.governance.authorship import register_snapshot_scrubber
         from rbac.governance.organization_deletion import register_participant
         from rbac.profile.preferences.sections import register_preference_section
@@ -32,6 +33,8 @@ class TablesConfig(AppConfig):
         from tables.import_export.import_guards import register_tables_import_guards
         from tables.import_export.import_job_routes import register_tables_import_job_routes
         from tables.import_export.review_projectors import register_tables_review_projectors
+        from tables.import_export.secret_binding import choose_secret_binder
+        from tables.import_export.services.secret_review import review_declared_secrets
         from tables.import_export.strategies import (
             audit_filter_preset,
             graph,
@@ -148,4 +151,6 @@ class TablesConfig(AppConfig):
         register_tables_review_projectors()
         register_tables_import_job_routes()
         register_tables_import_guards()
+        register_import_setup(choose_secret_binder)
+        register_review_section(review_declared_secrets)
         register_import_pre_transform(resolve_default_model_choices)

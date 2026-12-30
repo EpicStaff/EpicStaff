@@ -1,8 +1,10 @@
 import { HttpClient, HttpHeaders, HttpParams } from '@angular/common/http';
 import { inject, Injectable } from '@angular/core';
+import { fetchAllPagesWithin } from '@shared/utils';
 import { Observable } from 'rxjs';
 
 import { ConfigService } from '../../../services/config';
+import { KNOWLEDGE_LIST_MAX_LIMIT } from '../constants/constants';
 import { CreateNaiveRagForCollectionResponse, DeleteNaiveRagResponse } from '../models/naive-rag.model';
 import {
     ChunkSearchResponse,
@@ -49,7 +51,15 @@ export class NaiveRagService {
     }
 
     getDocumentConfigs(naiveRagId: number): Observable<GetNaiveRagDocumentConfigsResponse> {
-        return this.http.get<GetNaiveRagDocumentConfigsResponse>(`${this.apiUrl}${naiveRagId}/document-configs/`);
+        return fetchAllPagesWithin(
+            (limit, offset) =>
+                this.http.get<GetNaiveRagDocumentConfigsResponse>(`${this.apiUrl}${naiveRagId}/document-configs/`, {
+                    params: { limit, offset },
+                }),
+            ({ total_configs, configs }) => ({ count: total_configs, results: configs }),
+            (response, configs) => ({ ...response, configs }),
+            KNOWLEDGE_LIST_MAX_LIMIT
+        );
     }
 
     bulkUpdateDocumentConfigs(

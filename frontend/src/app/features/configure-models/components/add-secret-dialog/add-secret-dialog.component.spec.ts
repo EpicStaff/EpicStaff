@@ -67,6 +67,7 @@ function storedSecret(tail: string, updatedAt: string): Secret {
         updated_at: updatedAt,
         usage_count: { readable: 0, hidden: 0 },
         created_by: null,
+        is_placeholder: false,
     };
 }
 

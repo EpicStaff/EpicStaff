@@ -23,7 +23,7 @@
             font-size: 1.5rem;
             font-weight: 400;
             color: var(--white);
-            padding: 0.15em 0 !important;
+            padding: var(--text-heading-clip-padding) 0 !important;
             margin: 0 !important;
             display: flex;
             align-items: center;
@@ -75,7 +75,7 @@
         .graph-name {
             font-size: 1.5rem;
             font-weight: 400;
-            padding-block: 0.15em;
+            padding-block: var(--text-heading-clip-padding);
             color: var(--white);
             white-space: nowrap;
             overflow: hidden;

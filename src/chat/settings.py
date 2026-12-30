@@ -75,6 +75,20 @@ BindingDuration = Annotated[int, Field(ge=60, le=INTEGER_COLUMN_MAX), BeforeVali
 Networks = Annotated[
     tuple[ipaddress.IPv4Network | ipaddress.IPv6Network, ...], BeforeValidator(_networks)
 ]
+
+
+def _keys(value: Any) -> Any:
+    if value is None:  # the env reader already maps "none" to None
+        return ()
+    if isinstance(value, str):
+        return tuple(key.strip() for key in value.split(",") if key.strip())
+    return value
+
+
+# Comma-separated keys; "none" or empty means there are none.
+Keys = Annotated[tuple[str, ...], BeforeValidator(_keys)]
+# The shortest encryption key accepted, as for django_app's SECRETS_ENCRYPTION_KEY.
+MIN_ENCRYPTION_KEY_LENGTH = 12
 # Empty means: send the Host that the URL implies (the env reader already maps "none" to None).
 OptionalHeader = Annotated[
     str | None, BeforeValidator(lambda value: value if value and value.strip() else None)
@@ -232,6 +246,21 @@ class Settings(BaseModel):
     CHAT_ACTION_MAX_BYTES: ByteCount
     CHAT_EXTRA_DATA_MAX_BYTES: ByteCount
 
+    # Lets a delivery URL of a desk's bot be http and reach private addresses: local testing only.
+    CHAT_DELIVERY_ALLOW_PRIVATE_URLS: bool
+
+    # Encrypts the desks' bot keys at rest. Replacing it leaves every stored bot key unreadable:
+    # each desk then issues a new one ("Rotate bot key").
+    CHAT_ENCRYPTION_KEY: Annotated[str, Field(min_length=MIN_ENCRYPTION_KEY_LENGTH)]
+
+    # Opens the secret values Django seals for the way between services. Its length is not checked
+    # here: Django, which seals with the same key, refuses to start on a short one.
+    SECRETS_TRANSPORT_KEY: str
+    # Keys kept only to open values sealed before SECRETS_TRANSPORT_KEY was replaced.
+    SECRETS_TRANSPORT_PREVIOUS_KEYS: Keys
+    # The label the key is derived with: must be the same in Django and every service.
+    SECRETS_TRANSPORT_HKDF_INFO: str
+
     @model_validator(mode="after")
     def _release_waits_out_a_start(self) -> "Settings":
         # A shorter release would free the slot of a start Django is still answering.
@@ -275,7 +304,13 @@ class Settings(BaseModel):
         return list(self.CHAT_TRUSTED_PROXIES)
 
 
-_FIELDS_READ_AS_SECRETS = ("CHAT_DB_PASSWORD", "DJANGO_API_KEY", "CHAT_INTERNAL_API_KEY")
+_FIELDS_READ_AS_SECRETS = (
+    "CHAT_DB_PASSWORD",
+    "DJANGO_API_KEY",
+    "CHAT_INTERNAL_API_KEY",
+    "CHAT_ENCRYPTION_KEY",
+    "SECRETS_TRANSPORT_KEY",
+)
 
 
 def load_settings(environment: Env = env) -> Settings:

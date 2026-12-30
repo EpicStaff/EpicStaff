@@ -2,11 +2,16 @@
 
 A node exported from one org with a custom venv imports into another org with a new
 venv binding there holding the same libraries. Re-importing the same file reuses that
-environment instead of creating a duplicate.
+environment instead of creating a duplicate, and an importer who may not create venvs is
+refused before the sandbox is asked for one.
 """
 
+import json
+
 import pytest
+from django.urls import reverse
 from proxies.sandbox.models import SandboxVenvBinding
+from rbac.models.enums import Permission, ResourceType
 
 from import_export.enums import EntityType
 from import_export.registry import entity_registry
@@ -16,7 +21,7 @@ from tables.import_export.services.partial_export_service import (
 )
 from tables.import_export.services.partial_import_service import PartialImportService
 from tables.models import Graph, PythonCode, PythonNode
-from tests.helpers import UNRESTRICTED_EXPORT_POLICY
+from tests.helpers import UNRESTRICTED_EXPORT_POLICY, data_to_json_file
 from tests.import_export_tests.venv_fakes import upstream_venv
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 
@@ -79,3 +84,29 @@ def test_reimporting_the_same_file_reuses_the_venv(beta, sandbox, export_data, r
 
     assert second_venv_id == first_venv_id
     assert SandboxVenvBinding.objects.filter(org_id=beta.id).count() == bindings_after_first
+
+
+@pytest.mark.django_db
+def test_import_without_create_on_venvs_is_refused_before_the_sandbox_is_asked_to_create(
+    beta, sandbox, export_data, client_as, custom_role_user
+):
+    target_graph = Graph.objects.create(name="target-flow", org=beta)
+    # Enough for the endpoint itself, which asks for flows UPDATE.
+    importer = custom_role_user(
+        beta,
+        "flows-only-partial-importer@example.com",
+        {ResourceType.FLOWS: Permission.READ | Permission.UPDATE},
+    )
+    client = client_as(importer)
+    client.credentials(HTTP_X_ORGANIZATION_ID=str(beta.id))
+
+    response = client.post(
+        reverse("graphs-partial-import", args=[target_graph.id]),
+        {"file": data_to_json_file(data=export_data, filename="nodes.json")},
+        format="multipart",
+    )
+
+    assert response.status_code == 403, response.content
+    assert "venvs" in json.dumps(response.json())
+    assert sandbox.create_requests == []
+    assert not SandboxVenvBinding.objects.filter(org_id=beta.id).exists()

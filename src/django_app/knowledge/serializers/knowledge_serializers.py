@@ -1,6 +1,4 @@
-import itertools
-
-from django.db.models import Count, Exists, F, OuterRef
+from django.db.models import Count, Exists, OuterRef
 from drf_spectacular.utils import extend_schema_field
 from loguru import logger
 from rbac.authorship import AuthorSummarySerializerMixin, LastEditFieldsSerializerMixin
@@ -387,38 +385,21 @@ class SourceCollectionListSerializer(LastEditFieldsSerializerMixin, serializers.
         read_only_fields = fields
 
     def get_rag_configurations(self, obj):
-        """Compact RAG configs (rag_id/rag_type/status) for the collection list.
+        """Compact RAG configs of the collection, naive ones first.
 
-        Queries NaiveRag/GraphRag directly (one query each) and merges them; the
-        rag_type comes from the BaseRagType discriminator column. Returns ``[]``
-        on error so one bad collection never breaks the list.
+        A list must prefetch them with
+        ``CollectionManagementService.brief_rag_configurations_prefetch``.
         """
-        try:
-            naive_rags = (
-                NaiveRag.objects.filter(base_rag_type__source_collection=obj)
-                .annotate(
-                    rag_id=F("naive_rag_id"),
-                    rag_type=F("base_rag_type__rag_type"),
-                    status=F("rag_status"),
-                )
-                .values("rag_id", "rag_type", "status")
-            )
-            graph_rags = (
-                GraphRag.objects.filter(base_rag_type__source_collection=obj)
-                .annotate(
-                    rag_id=F("graph_rag_id"),
-                    rag_type=F("base_rag_type__rag_type"),
-                    status=F("rag_status"),
-                )
-                .values("rag_id", "rag_type", "status")
-            )
-            rag_configs = list(itertools.chain(naive_rags, graph_rags))
-            return RagConfigurationBriefSerializer(rag_configs, many=True).data
-        except Exception as e:
-            logger.error(
-                f"Error fetching RAG configurations for collection {obj.collection_id}: {e}"
-            )
-            return []
+        rag_types = obj.rag_types.all()
+        rags = [
+            *(rag for rag_type in rag_types for rag in rag_type.naive_rags.all()),
+            *(rag for rag_type in rag_types for rag in rag_type.graph_rags.all()),
+        ]
+        rag_configs = [
+            {"rag_id": rag.pk, "rag_type": rag.base_rag_type.rag_type, "status": rag.rag_status}
+            for rag in rags
+        ]
+        return RagConfigurationBriefSerializer(rag_configs, many=True).data
 
 
 class SourceCollectionDetailSerializer(LastEditFieldsSerializerMixin, serializers.ModelSerializer):

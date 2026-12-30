@@ -267,13 +267,14 @@ class DocumentViewSet(
     @extend_schema(**DOCUMENTS_LIST_GET)
     def list(self, request, *args, **kwargs):
         # get_queryset() is org-scoped via OrgScopedChildViewSetMixin.
-        queryset = self.get_queryset()
+        queryset = self.get_queryset().order_by("document_id")
         collection_id = request.query_params.get("collection_id")
         if collection_id:
             queryset = queryset.filter(source_collection_id=collection_id)
 
-        serializer = self.get_serializer(queryset, many=True)
-        return Response(serializer.data)
+        page = self.paginate_queryset(queryset)
+        serializer = self.get_serializer(page, many=True)
+        return self.get_paginated_response(serializer.data)
 
     @extend_schema(**DOCUMENTS_RETRIEVE_GET)
     def retrieve(self, request, *args, **kwargs):
@@ -442,14 +443,16 @@ class CollectionDocumentsViewSet(OrgScopedServiceViewSetMixin, viewsets.GenericV
         # Collection must be in the active org (404 otherwise).
         collection = self.get_in_active_org_or_404(SourceCollection, collection_id)
 
-        queryset = self.get_queryset()
-        serializer = self.get_serializer(queryset, many=True)
+        page = self.paginate_queryset(self.get_queryset().order_by("document_id"))
+        serializer = self.get_serializer(page, many=True)
 
         return Response(
             {
                 "collection_id": collection.collection_id,
                 "collection_name": collection.collection_name,
-                "document_count": queryset.count(),
+                "document_count": self.paginator.count,
+                "next": self.paginator.get_next_link(),
+                "previous": self.paginator.get_previous_link(),
                 "documents": serializer.data,
             },
             status=status.HTTP_200_OK,

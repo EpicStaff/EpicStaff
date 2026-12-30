@@ -1,6 +1,7 @@
 <div
     class="entity-group"
     [class.highlighted]="highlighted()"
+    [attr.data-test]="isSecretGroup() ? 'review-secrets-section' : null"
 >
     @if (!isSingleGroup()) {
         <h4 class="entity-type-title">
@@ -65,6 +66,7 @@
             [attr.tabindex]="isRowClickable(item, position) ? 0 : null"
             [attr.role]="isRowClickable(item, position) ? 'button' : null"
             [attr.aria-expanded]="isRowExpandable(item) ? isItemExpanded(status, item.id) : null"
+            [attr.data-test]="isSecretGroup() ? 'review-secret-row' : null"
             (click)="onRowClick(item, status, position)"
             (keydown)="onRowKeydown($event, item, status, position)"
         >
@@ -109,6 +111,13 @@
                     label="Uses secrets"
                     tone="error"
                 />
+            } @else if (secretOutcomePill(item); as pill) {
+                <app-review-status-badge
+                    data-test="review-secret-outcome"
+                    [reviewed]="pill.positive"
+                    [reviewedLabel]="pill.label"
+                    [notReviewedLabel]="pill.label"
+                ></app-review-status-badge>
             }
         </div>
         @if (hasFlowReviewNodes(item)) {

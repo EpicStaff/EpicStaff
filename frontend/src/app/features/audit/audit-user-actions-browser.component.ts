@@ -318,7 +318,8 @@ export class AuditUserActionsBrowserComponent implements OnInit {
                         downloadBlob(response.body, `audit_user_actions_export_${Date.now()}.${format}`);
                     }
                 },
-                error: () => this.toastService.error('Failed to export user actions'),
+                error: (error: HttpErrorResponse) =>
+                    this.toastService.error(extractServerMessage(error) ?? 'Failed to export user actions'),
             });
     }
 

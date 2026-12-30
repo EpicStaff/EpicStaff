@@ -21,6 +21,7 @@ from django.urls import include, path
 from monitoring.paths import HEALTH_PATH, METRICS_PATH
 from monitoring.views import health_view, metrics_view
 from tables.views.audit_token_views import AuditTokenView
+from tables.views.sealed_secret_value_view import SealedSecretValueView
 from tables.views.system_info_view import SystemInfoView
 from user_audit.views import ServiceUserActionView
 
@@ -34,6 +35,11 @@ urlpatterns = [
         "api/internal/user-actions/",
         ServiceUserActionView.as_view(),
         name="internal-user-actions",
+    ),
+    path(
+        "api/internal/secrets/sealed-value/",
+        SealedSecretValueView.as_view(),
+        name="internal-sealed-secret-value",
     ),
     path("api/", include("tables.urls")),
     path("api/", include("knowledge.urls")),

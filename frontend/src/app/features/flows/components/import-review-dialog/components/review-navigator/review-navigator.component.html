@@ -141,6 +141,16 @@
                 </div>
             </div>
 
+            @if (entry.secretNames.length > 0) {
+                <div
+                    class="code-secret-names"
+                    data-test="review-item-secret-names"
+                >
+                    <span class="mcp-field-label">Secrets:</span>
+                    <span class="mcp-field-value">{{ secretNamesText(entry) }}</span>
+                </div>
+            }
+
             <app-code-editor
                 #codeEditor
                 class="code-editor-instance"

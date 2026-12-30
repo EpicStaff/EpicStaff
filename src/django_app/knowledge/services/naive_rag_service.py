@@ -1,7 +1,9 @@
 from typing import Any
 
 from ai_models.models import EmbeddingConfig
-from django.db import transaction
+from django.db import models, transaction
+from django.db.models import Count, OuterRef, QuerySet, Subquery
+from django.db.models.functions import Coalesce
 from loguru import logger
 from rest_framework.exceptions import ValidationError
 from src.shared.models import UserAction
@@ -33,7 +35,9 @@ from knowledge.models import (
     BaseRagType,
     DocumentMetadata,
     NaiveRag,
+    NaiveRagChunk,
     NaiveRagDocumentConfig,
+    NaiveRagEmbedding,
     NaiveRagPreviewChunk,
     SourceCollection,
 )
@@ -430,23 +434,38 @@ class NaiveRagService:
     @staticmethod
     def get_document_configs_for_naive_rag(
         naive_rag_id: int,
-    ) -> list[NaiveRagDocumentConfig]:
+    ) -> QuerySet[NaiveRagDocumentConfig]:
         """
-        Get all document configs for a NaiveRag.
+        Get the document configs of a NaiveRag as an unevaluated queryset, to be paged.
 
         Args:
             naive_rag_id: ID of NaiveRag
 
         Returns:
-            List of document configs
+            Configs by file name, with ``chunks_count`` and ``embeddings_count`` annotated
         """
         # Verify NaiveRag exists
         NaiveRagService.get_naive_rag(naive_rag_id)
 
-        return list(
+        # Subqueries, because joining both relations would multiply their rows.
+        def count_per_config(model: type[models.Model]) -> Coalesce:
+            per_config = (
+                model.objects.filter(naive_rag_document_config=OuterRef("pk"))
+                .order_by()
+                .values("naive_rag_document_config")
+                .annotate(count=Count("pk"))
+                .values("count")
+            )
+            return Coalesce(Subquery(per_config), 0)
+
+        return (
             NaiveRagDocumentConfig.objects.filter(naive_rag_id=naive_rag_id)
             .select_related("document")
-            .order_by("document__file_name")
+            .annotate(
+                chunks_count=count_per_config(NaiveRagChunk),
+                embeddings_count=count_per_config(NaiveRagEmbedding),
+            )
+            .order_by("document__file_name", "naive_rag_document_id")
         )
 
     @staticmethod

@@ -103,6 +103,18 @@ needs `secrets:USE` for the importing user, and a plugin credential may not set 
 of `connection`; a denial is a `400` that rolls the import back. Configs the import reuses are
 never written and are not checked.
 
+**Secrets declared by code.** Python code entries carry `secret_names`, the names of the secrets
+the code may read. A file with any name needs `secrets:USE` for the importing user
+(`403 code_with_secrets_requires_secrets_use_permission`, nothing written). Each name is bound to
+the importing organization's live secret of that name; a name with none creates a placeholder
+secret when the user has `secrets:CREATE`, and is otherwise reported in `missing_secrets`. The
+result's `Secret` entry, shaped like the other entity types, lists the placeholders created and
+the existing secrets bound; it is absent when there are none, while `missing_secrets` is always
+present. The import review answers, per name the import would bind, what it would do with it
+(`secret_outcomes`; a custom tool the import would reuse binds nothing, so its names are left
+out) and whether it would create placeholders (`creates_missing_secrets`). The
+rules are in [docs/secrets/secret_usage.md](../secrets/secret_usage.md), "Import and export".
+
 **Model catalog.** An LLM or embedding config's `parameters` and `connection` are fitted to its
 model before they are compared or stored (`BaseCatalogConfigStrategy`): settings the model does
 not take and connection fields its provider does not declare are dropped, values are kept as they
@@ -182,7 +194,7 @@ An entity lives in the app that owns its model. Adding one takes these steps, in
      | `shape_errors(export_data, stage=...)` | The import must refuse a malformed entry with a 400 before anything is created |
      | `prepare(export_data, organization_id=...)` | Entries must be repaired before the import; return a new dict, never modify the input |
      | `discard_created(created)` | The import creates something outside the database transaction that a failed import must undo |
-   - A check or step that is not about one entity type registers through `import_export/hooks.py` instead: `register_import_guard`, `register_import_pre_transform`, `register_export_post_processor`, `register_export_exclusion`, `register_composite_main_entity`. An inspect preview item registers with `register_review_projector` (`import_export/services/inspect_service.py`).
+   - A check or step that is not about one entity type registers through `import_export/hooks.py` instead: `register_import_guard`, `register_import_pre_transform`, `register_import_exclusion`, `register_import_setup`, `register_export_post_processor`, `register_export_exclusion`, `register_composite_main_entity`. An inspect preview item registers with `register_review_projector`, and what the review tells about the caller (such as the outcome of the file's secret names) with `register_review_section` (both in `import_export/services/inspect_service.py`).
 
 4. **Register it** from the owner app's `AppConfig.ready()`: `entity_registry.register(MyEntityStrategy())`, plus every hook from step 3. Import inside `ready()`, as the existing apps do.
 
