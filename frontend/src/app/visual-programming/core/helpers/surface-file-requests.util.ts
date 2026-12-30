@@ -37,9 +37,10 @@ interface PlacedSurfaceRow {
  * - an entry inside another entry's folder that asks no more than the folder is dropped: the folder speaks for it;
  * - it gets an asked action when, on its path or somewhere inside it, the surfaces ask it and the flow's rows, decided
  *   the same way, give it;
- * - a path of a row inside an asked entry (not asked itself) is an entry too when the flow closes there an asked action
- *   the folder it lies in gives, and gives less there than is asked: it asks what the surfaces ask on it (List only
- *   on a folder) and gets what the flow gives on that path alone (`narrowedInside`).
+ * - a path of a row inside an asked entry (not asked itself) is an entry too when, by the access the node's run gets
+ *   (surfaces and flow both allow, a folder closed inside an open one stays closed), it closes an asked action the
+ *   folder it lies in gets, and gets less than is asked: it asks what the surfaces ask on it (List only on a folder)
+ *   and gets what the node gets on that path alone (`narrowedInside`).
  *
  * A row of a file the reader can't see, or whose path `pathOf` does not know, is skipped. An entry names every surface
  * that allows something on its path, in surface order. Entries are sorted by path, as the server sorts them.
@@ -110,10 +111,11 @@ export function surfaceFileRequestNoteEntries(
 }
 
 /**
- * The paths among `rowPaths` inside an asked one (`askedPaths`, not asked themselves) where the flow gives less than
- * is asked: the flow closes there an asked action the folder the path lies in gives, and does not give all that is
- * asked there. Each asks what the surfaces ask on it (List only on a folder) and is given what the flow gives on it
- * alone. The server's rule for the rows the reader can view.
+ * The paths among `rowPaths` inside an asked one (`askedPaths`, not asked themselves) where the node gets less than is
+ * asked: what it gets on the path closes an asked action it gets on the folder the path lies in, and it does not get
+ * all that is asked there. What the node gets is the enforced access (`enforcedAllows`). Each asks what the surfaces
+ * ask on it (List only on a folder) and is given what the node gets on it alone. The server's rule (`_narrowed_inside`)
+ * for the rows the reader can view.
  */
 function narrowedInside(
     rowPaths: readonly string[],
@@ -121,33 +123,59 @@ function narrowedInside(
     flowFiles: readonly FlowFilePathActions[],
     asks: (action: FlowFileAction, path: string) => boolean
 ): { path: string; requestedActions: FlowFileAction[]; givenActions: FlowFileAction[] }[] {
-    return [...new Set(rowPaths)].flatMap((path) => {
+    const machinePaths = [...new Set(rowPaths)];
+    const gets = (action: FlowFileAction, path: string): boolean =>
+        enforcedAllows(action, path, machinePaths, flowFiles, asks);
+    return machinePaths.flatMap((path) => {
         if (askedPaths.includes(path) || !askedPaths.some((askedPath) => coversPath(askedPath, path))) return [];
         const requestedActions = FLOW_FILE_ACTIONS.filter(
             (action) => (action !== 'list' || isFolder(path)) && asks(action, path)
         );
-        const givenHere = flowFileActionsOn(path, flowFiles);
-        const folder = folderAbove(path);
-        const givenAbove = folder === null ? [] : flowFileActionsOn(folder, flowFiles);
+        const folder = foldersAbove(path)[0];
         const closesGivenAbove = requestedActions.some(
-            (action) => givenAbove.includes(action) && !givenHere.includes(action)
+            (action) => folder !== undefined && gets(action, folder) && !gets(action, path)
         );
-        const givenActions = requestedActions.filter((action) => givenHere.includes(action));
+        const givenActions = requestedActions.filter((action) => gets(action, path));
         return closesGivenAbove && givenActions.length < requestedActions.length
             ? [{ path, requestedActions, givenActions }]
             : [];
     });
 }
 
+/**
+ * Whether the node gets `action` on `path` as its run's credential gives it (the server's `enforced` over `intersect`):
+ * the surfaces ask it there (`asks`), the flow's rows give it there, and no folder above closes it while a folder above
+ * that one opens it (the Deny above beats the Allow below). The folders judged are those of `machinePaths`, the row
+ * paths of the surfaces and the flow. List on a file gives nothing.
+ */
+function enforcedAllows(
+    action: FlowFileAction,
+    path: string,
+    machinePaths: readonly string[],
+    flowFiles: readonly FlowFilePathActions[],
+    asks: (action: FlowFileAction, path: string) => boolean
+): boolean {
+    const intersectedAllows = (at: string): boolean =>
+        (action !== 'list' || isFolder(at)) && asks(action, at) && flowFileActionsOn(at, flowFiles).includes(action);
+    if (!intersectedAllows(path)) return false;
+    let opened = false;
+    for (const folder of foldersAbove(path).reverse()) {
+        if (!machinePaths.includes(folder)) continue;
+        const allowed = intersectedAllows(folder);
+        if (opened && !allowed) return false;
+        opened ||= allowed;
+    }
+    return true;
+}
+
 function isFolder(path: string): boolean {
     return path.endsWith('/');
 }
 
-/** The folder `path` lies in (`a/b/` for `a/b/c.txt` and `a/b/c/`); null at the top. */
-function folderAbove(path: string): string | null {
-    const trimmed = isFolder(path) ? path.slice(0, -1) : path;
-    const slash = trimmed.lastIndexOf('/');
-    return slash === -1 ? null : trimmed.slice(0, slash + 1);
+/** The folders `path` lies in, nearest first (`a/b/`, `a/` for `a/b/c.txt` and `a/b/c/`); none at the top. */
+function foldersAbove(path: string): string[] {
+    const segments = (isFolder(path) ? path.slice(0, -1) : path).split('/').slice(0, -1);
+    return segments.map((_, index) => segments.slice(0, segments.length - index).join('/') + '/');
 }
 
 /**

@@ -116,18 +116,31 @@ describe('surfaceFileRequestNoteEntries', () => {
         ]);
     });
 
-    // The surface asks List, View, Edit and Delete on "storage/"; the flow gives "storage/" List + View and has a row of
-    // its own on a file inside. A row the reader cannot see is not among the flow's rows the note gets.
-    const STORAGE_ID = 20;
+    // Unless a case says otherwise, the surface asks List, View, Edit and Delete on "storage/" and the flow gives
+    // "storage/" List + View and has a row of its own on a file inside. A row the reader cannot see is not among the
+    // flow's rows the note gets.
+    const INSIDE_PATH_BY_ID: Readonly<Record<number, string>> = {
+        20: 'storage/',
+        21: 'storage/sub/',
+        22: 'storage/sub/x.txt',
+        30: 'a/',
+    };
     const PLAN_PATH = 'storage/teams/developer/story2_plan.md';
+    const ASKS_EVERYTHING = [row(20, { can_list: 'allow', can_view: 'allow', can_edit: 'allow', can_delete: 'allow' })];
+    const withPlanRow = (planActions: FlowFilePathActions['actions']): FlowFilePathActions[] => [
+        { path: 'storage/', actions: ['list', 'read'] },
+        { path: PLAN_PATH, actions: planActions },
+    ];
     const INSIDE_CASES: {
         case: string;
-        planActions: FlowFilePathActions['actions'] | null;
+        surfaceRows: MachineFileAccessRow[];
+        flowFiles: FlowFilePathActions[];
         expected: Record<string, { requested: string[]; given?: string[] }>;
     }[] = [
         {
             case: 'a file the flow closes inside the asked folder is its own entry; a file has no List',
-            planActions: [],
+            surfaceRows: ASKS_EVERYTHING,
+            flowFiles: withPlanRow([]),
             expected: {
                 'storage/': { requested: ['list', 'read', 'update', 'delete'], given: ['list', 'read'] },
                 [PLAN_PATH]: { requested: ['read', 'update', 'delete'], given: [] },
@@ -135,42 +148,50 @@ describe('surfaceFileRequestNoteEntries', () => {
         },
         {
             case: 'a file the flow gives in full inside the asked folder adds no entry',
-            planActions: ['read', 'update', 'delete'],
+            surfaceRows: ASKS_EVERYTHING,
+            flowFiles: withPlanRow(['read', 'update', 'delete']),
             expected: { 'storage/': { requested: ['list', 'read', 'update', 'delete'] } },
         },
         {
             case: 'a file closed by a row the reader cannot see is not named',
-            planActions: null,
+            surfaceRows: ASKS_EVERYTHING,
+            flowFiles: [{ path: 'storage/', actions: ['list', 'read'] }],
             expected: {
                 'storage/': { requested: ['list', 'read', 'update', 'delete'], given: ['list', 'read'] },
             },
+        },
+        {
+            // The node gets nothing on "storage/sub/", so the flow's row on x.txt closes nothing it would get.
+            case: 'a file the flow closes inside a folder the surfaces close is not named, though they reopen the file',
+            surfaceRows: [row(20, { can_view: 'allow' }), row(21, {}), row(22, { can_view: 'allow' })],
+            flowFiles: [
+                { path: 'storage/', actions: ['read'] },
+                { path: 'storage/sub/x.txt', actions: [] },
+            ],
+            expected: { 'storage/': { requested: ['read'], given: ['read'] } },
+        },
+        {
+            // A folder the flow reopens inside one it closes gives nothing when enforced, so the row on d.txt closes
+            // nothing the node would get.
+            case: 'a file the flow closes inside a folder it reopens inside a closed one is not named',
+            surfaceRows: [row(30, { can_view: 'allow' })],
+            flowFiles: [
+                { path: 'a/', actions: ['read'] },
+                { path: 'a/b/', actions: [] },
+                { path: 'a/b/c/', actions: ['read'] },
+                { path: 'a/b/c/d.txt', actions: [] },
+            ],
+            expected: { 'a/': { requested: ['read'], given: ['read'] }, 'a/b/': { requested: ['read'], given: [] } },
         },
     ];
 
     it.each(INSIDE_CASES)(
         'names a path inside an asked folder the flow gives less on: $case',
-        ({ planActions, expected }) => {
-            const flowFiles: FlowFilePathActions[] = [
-                { path: 'storage/', actions: ['list', 'read'] },
-                ...(planActions === null ? [] : [{ path: PLAN_PATH, actions: planActions }]),
-            ];
-
+        ({ surfaceRows, flowFiles, expected }) => {
             const entries = surfaceFileRequestNoteEntries(
-                [
-                    {
-                        name: 'Everything',
-                        storage_items: [
-                            row(STORAGE_ID, {
-                                can_list: 'allow',
-                                can_view: 'allow',
-                                can_edit: 'allow',
-                                can_delete: 'allow',
-                            }),
-                        ],
-                    },
-                ],
+                [{ name: 'Everything', storage_items: surfaceRows }],
                 flowFiles,
-                (storageFileId) => (storageFileId === STORAGE_ID ? 'storage/' : null)
+                (storageFileId) => INSIDE_PATH_BY_ID[storageFileId] ?? null
             );
 
             expect(entries.map((entry) => entry.path)).toEqual(Object.keys(expected));

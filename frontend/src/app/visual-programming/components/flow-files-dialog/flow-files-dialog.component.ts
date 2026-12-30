@@ -12,6 +12,7 @@ import {
     MachineFileAccessRow,
     MachineFileTreeNode,
     readerActionsToAllow,
+    WarningNoteComponent,
 } from '@shared/components';
 import { ActionCode, FileAccessAction, NodeType } from '@shared/models';
 import { decidingRow, escapeHtml, joinLabels } from '@shared/utils';
@@ -119,6 +120,7 @@ const AGENT_AND_TASK_TYPES: ReadonlySet<NodeType> = new Set([NodeType.AGENT, Nod
         MachineFileAccessListComponent,
         MissingFileAccessWarningComponent,
         RouterLink,
+        WarningNoteComponent,
     ],
     templateUrl: './flow-files-dialog.component.html',
     styleUrl: './flow-files-dialog.component.scss',
@@ -539,6 +541,10 @@ function readerActionCodes(held: readonly FlowFileAction[], type: ItemType): Act
 /**
  * What `flowFiles` give of each of a node's `requests`, by the rule of the panels' note (`givenRequestedActions`): the
  * node asks an action on an item when the request deciding it (its own, else the nearest folder's above it) asks it.
+ *
+ * After an unsaved edit an inner folder request (one the server tells because the flow closes it inside an asked
+ * folder) is judged here on what is given at or inside its path, while the server judges it on its path alone; saving
+ * the flow brings back the server's numbers.
  */
 function givenByVisibleRows(
     requests: readonly SurfaceFileRequest[],

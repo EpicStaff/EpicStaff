@@ -14,6 +14,7 @@ import {
 } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { MatTooltip } from '@angular/material/tooltip';
+import { AFFECTED_BY_HIDDEN_ACCESS_TEXT } from '@shared/constants';
 import { ActionCode, FileAccessAction, HIDDEN_FILE_NAME } from '@shared/models';
 import { coversPath, decidingRow, escapeHtml, fileAccessActionApplies, joinLabels, pluralize } from '@shared/utils';
 import { catchError, EMPTY, map } from 'rxjs';
@@ -159,7 +160,6 @@ const COLUMNS: readonly FileAccessColumn[] = [
 ];
 
 const HIDDEN_DECIDER_NOTE = "Inherited from a folder you can't see";
-const AFFECTED_BY_HIDDEN_NOTE = "Affected by access you can't see";
 const FOLDER_RULE_HELP =
     'Ticks on a folder apply to everything inside it, also to files added later. A row inside a folder decides for ' +
     'its own file or folder and what lies inside it.';
@@ -269,7 +269,7 @@ export class MachineFileAccessListComponent {
                 const decider = deciderOf(`${displayRow.path}/`, entries, hiddenDecided);
                 return { ...displayRow, decider, notes: decider ? [deciderNote(decider)] : [] };
             }
-            const notes = entry?.row.affected_by_hidden ? [AFFECTED_BY_HIDDEN_NOTE] : [];
+            const notes = entry?.row.affected_by_hidden ? [AFFECTED_BY_HIDDEN_ACCESS_TEXT] : [];
             if (displayRow.kind === 'file') return { ...displayRow, notes };
             return { ...displayRow, notes, itemsInsideDiffer: differingFolders.has(asFolderPath(displayRow.path)) };
         });

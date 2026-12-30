@@ -1,10 +1,10 @@
 import { NgTemplateOutlet } from '@angular/common';
 import { Component, computed, inject, input, linkedSignal } from '@angular/core';
+import { AFFECTED_BY_HIDDEN_ACCESS_TEXT } from '@shared/constants';
 
 import { SurfaceFileRequestNoteEntry } from '../../../../core/helpers/surface-file-requests.util';
 import { FlowFilesDialogService } from '../../../../services/flow-files-dialog.service';
 import {
-    AFFECTED_BY_HIDDEN_TEXT,
     MissingFileAccessRow,
     MissingFileAccessWarningComponent,
 } from '../missing-file-access-warning/missing-file-access-warning.component';
@@ -98,7 +98,7 @@ export class SurfaceFileRequestsNoteComponent {
         const affectedPaths = new Set(this.pathsAffectedByHidden());
         return this.surfaceFileRequests()
             .filter((entry) => affectedPaths.has(entry.path) && !isGivenLess(entry))
-            .map((entry) => `"${entry.path}": ${AFFECTED_BY_HIDDEN_TEXT}`);
+            .map((entry) => `"${entry.path}": ${AFFECTED_BY_HIDDEN_ACCESS_TEXT}`);
     });
 
     private readonly flowFilesDialog = inject(FlowFilesDialogService);

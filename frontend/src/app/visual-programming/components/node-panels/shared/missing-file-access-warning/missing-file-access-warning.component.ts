@@ -1,6 +1,8 @@
-import { Component, computed, input, model } from '@angular/core';
+import { _IdGenerator } from '@angular/cdk/a11y';
+import { Component, computed, inject, input, model } from '@angular/core';
 import { MatTooltip } from '@angular/material/tooltip';
 import { AppSvgIconComponent, WarningNoteComponent } from '@shared/components';
+import { AFFECTED_BY_HIDDEN_ACCESS_TEXT } from '@shared/constants';
 
 import {
     FLOW_FILE_ACTION_ICON,
@@ -8,9 +10,6 @@ import {
     FLOW_FILE_ACTIONS,
     FlowFileAction,
 } from '../../../../core/models/flow-files.model';
-
-/** Told of a path whose given permissions access the reader can't see changes; that access is never named. */
-export const AFFECTED_BY_HIDDEN_TEXT = "Affected by access you can't see";
 
 /** A file or folder where the flow gives less than is asked: a row of the warning's table. */
 export interface MissingFileAccessRow {
@@ -61,7 +60,9 @@ export class MissingFileAccessWarningComponent {
         }))
     );
 
-    protected readonly affectedByHiddenText = AFFECTED_BY_HIDDEN_TEXT;
+    protected readonly affectedByHiddenText = AFFECTED_BY_HIDDEN_ACCESS_TEXT;
+    /** The table the header's toggle shows and hides. */
+    protected readonly tableId = inject(_IdGenerator).getId('missing-file-access-table-');
 
     protected toggle(): void {
         this.open.update((isOpen) => !isOpen);

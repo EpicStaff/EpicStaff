@@ -4,6 +4,7 @@
             type="button"
             class="warning__toggle text-body-small-large"
             [attr.aria-expanded]="open()"
+            [attr.aria-controls]="tableId"
             (click)="toggle()"
         >
             <app-svg-icon
@@ -17,7 +18,10 @@
         <ng-content select="[missingFileAccessHeaderAction]" />
     </div>
     @if (open()) {
-        <table class="warning__table text-body-small">
+        <table
+            class="warning__table text-body-small"
+            [id]="tableId"
+        >
             <thead>
                 <tr>
                     <th scope="col">Resource</th>

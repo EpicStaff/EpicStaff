@@ -579,11 +579,11 @@ describe('FlowFilesDialogComponent', { timeout: DIALOG_TEST_TIMEOUT_MS }, () => 
         );
         if (!section) throw new Error('no warning of what nodes ask for');
         expect(text(section)).toContain('Asked by nodes, not fully given by this flow (4)');
+        // The table starts collapsed.
         const closedToggle = section.querySelector<HTMLElement>('[aria-expanded="false"]');
-        if (closedToggle) {
-            closedToggle.click();
-            fixture.detectChanges();
-        }
+        if (!closedToggle) throw new Error('the table does not start collapsed');
+        closedToggle.click();
+        fixture.detectChanges();
         const headers = Array.from(section.querySelectorAll('table thead th')).map(text);
         expect(headers).toEqual(['Resource', 'Asked by', 'Asks for']);
         // Each row's four permission slots, List, View, Edit and Delete: null when not asked.

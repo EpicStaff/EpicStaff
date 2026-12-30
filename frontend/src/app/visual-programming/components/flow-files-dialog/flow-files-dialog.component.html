@@ -5,40 +5,37 @@
 >
     <div class="flow-files-dialog__body">
         @if (accessNotes().length > 0) {
-            <details class="access-notes">
-                <summary class="access-notes__summary text-body-small">
-                    <app-svg-icon
-                        class="access-notes__icon"
-                        icon="alert-triangle"
-                        size="14px"
-                    />
-                    {{ accessNotesLabel() }}
-                    <app-svg-icon
-                        class="access-notes__chevron"
-                        icon="chevron-down"
-                        size="14px"
-                    />
-                </summary>
-                <ul class="access-notes__list">
-                    @for (note of accessNotes(); track $index) {
-                        <li class="access-notes__item text-body-small">
-                            <span class="access-notes__node">{{ note.nodeName }}</span>
-                            <span class="access-notes__path">{{ note.path }}</span>
-                            <span class="access-notes__text">{{ note.text }}</span>
-                            @if (note.agentDefinitionId !== null) {
-                                <a
-                                    class="access-notes__link"
-                                    routerLink="/agents"
-                                    target="_blank"
-                                    rel="noopener"
-                                    [queryParams]="{ agentId: note.agentDefinitionId }"
-                                    >Open agent</a
-                                >
-                            }
-                        </li>
-                    }
-                </ul>
-            </details>
+            <app-warning-note class="access-notes">
+                <details class="access-notes__details">
+                    <summary class="access-notes__summary text-body-small-large">
+                        <app-svg-icon
+                            class="access-notes__chevron"
+                            icon="chevron-down-filled"
+                            size="8px"
+                        />
+                        <span>{{ accessNotesLabel() }}</span>
+                    </summary>
+                    <ul class="access-notes__list">
+                        @for (note of accessNotes(); track $index) {
+                            <li class="access-notes__item text-body-small">
+                                <span class="access-notes__node">{{ note.nodeName }}</span>
+                                <span class="access-notes__path">{{ note.path }}</span>
+                                <span class="access-notes__text">{{ note.text }}</span>
+                                @if (note.agentDefinitionId !== null) {
+                                    <a
+                                        class="access-notes__link"
+                                        routerLink="/agents"
+                                        target="_blank"
+                                        rel="noopener"
+                                        [queryParams]="{ agentId: note.agentDefinitionId }"
+                                        >Open agent</a
+                                    >
+                                }
+                            </li>
+                        }
+                    </ul>
+                </details>
+            </app-warning-note>
         }
 
         <app-machine-file-access-list
