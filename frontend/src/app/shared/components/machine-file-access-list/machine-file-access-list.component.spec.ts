@@ -259,6 +259,17 @@ describe('MachineFileAccessListComponent', { timeout: TEST_TIMEOUT_MS }, () => {
         expect(confirmationDialog()).toBeNull();
     });
 
+    // The folders a picked file sits in count as picked folders.
+    it.each([
+        { case: 'one file', rows: [row(12)], label: '1 file selected' },
+        { case: 'one file in one folder', rows: [row(22)], label: '1 folder selected (1 file total)' },
+        { case: 'two files in four folders', rows: [row(26), row(25)], label: '4 folders selected (2 files total)' },
+    ])('sums up the picked items in the picker with singular or plural words: $case', ({ rows, label }) => {
+        const { host } = render(rows);
+
+        expect(text(host.querySelector('[aria-haspopup="listbox"]'))).toBe(label);
+    });
+
     it.each([
         { case: 'Edit on a file without Edit', name: 'notes.txt', column: 'Edit', missing: 'Edit on this file' },
         {
@@ -481,7 +492,7 @@ describe('MachineFileAccessListComponent', { timeout: TEST_TIMEOUT_MS }, () => {
                 pathsDecidedByHiddenRows: ['finance/q1/'],
             });
 
-            expect(text(rowOf(host, 'q1'))).toContain("from a folder you can't see");
+            expect(text(rowOf(host, 'q1'))).toContain("Inherited from a folder you can't see");
             expect(text(rowOf(host, 'q1'))).not.toContain('Inherited from finance');
         });
 

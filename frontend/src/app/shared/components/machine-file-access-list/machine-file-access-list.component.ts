@@ -15,7 +15,7 @@ import {
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { MatTooltip } from '@angular/material/tooltip';
 import { ActionCode, FileAccessAction, HIDDEN_FILE_NAME } from '@shared/models';
-import { coversPath, decidingRow, escapeHtml, fileAccessActionApplies, joinLabels } from '@shared/utils';
+import { coversPath, decidingRow, escapeHtml, fileAccessActionApplies, joinLabels, pluralize } from '@shared/utils';
 import { catchError, EMPTY, map } from 'rxjs';
 
 import { PermissionsService } from '../../../services/auth/permissions.service';
@@ -158,7 +158,7 @@ const COLUMNS: readonly FileAccessColumn[] = [
     { action: 'delete', field: 'can_delete', label: 'Delete', icon: 'trash' },
 ];
 
-const HIDDEN_DECIDER_NOTE = "from a folder you can't see";
+const HIDDEN_DECIDER_NOTE = "Inherited from a folder you can't see";
 const AFFECTED_BY_HIDDEN_NOTE = "Affected by access you can't see";
 const FOLDER_RULE_HELP =
     'Ticks on a folder apply to everything inside it, also to files added later. A row inside a folder decides for ' +
@@ -233,7 +233,7 @@ export class MachineFileAccessListComponent {
     readonly rowsChange = output<MachineFileAccessRow[]>();
     /** The picker's "Add files to storage" button. */
     readonly addFiles = output<void>();
-    /** The "Remove all files" button, with the rows the reader may not remove; the host confirms, then keeps only those. */
+    /** The "Remove all files and folders" button, with the rows the reader may not remove; the host confirms, then keeps only those. */
     readonly removeAll = output<MachineFileAccessRow[]>();
 
     private readonly picker = viewChild<SelectDropdownComponent>('picker');
@@ -289,9 +289,10 @@ export class MachineFileAccessListComponent {
 
     protected readonly pickerLabel = computed(() => {
         const { folders, files } = countPicked(this.listedRows().filter((entry) => !entry.hidden));
-        if (files === 0) return 'Select files';
-        if (folders > 0) return `${folders} folder(s) selected (${files} files total)`;
-        return `${files} file(s) selected`;
+        if (files === 0) return 'Select files and folders';
+        const fileCount = pluralize(files, 'file', 'files');
+        if (folders > 0) return `${pluralize(folders, 'folder', 'folders')} selected (${fileCount} total)`;
+        return `${fileCount} selected`;
     });
 
     /** Some cell says which of the reader's actions it misses: only then are the catalog's labels needed. */
@@ -479,7 +480,7 @@ export class MachineFileAccessListComponent {
     }
 
     protected columnLabel(column: FileAccessColumn): string {
-        return `${column.label} for all files: ${this.columnState(column)}`;
+        return `${column.label} for all files and folders: ${this.columnState(column)}`;
     }
 
     /** The reader lacks the action and the cell has nothing narrower to take: clicking it does nothing. */

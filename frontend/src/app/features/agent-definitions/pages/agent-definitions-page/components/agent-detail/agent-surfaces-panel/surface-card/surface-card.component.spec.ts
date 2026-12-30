@@ -392,7 +392,7 @@ describe('SurfaceCardComponent "Remove all files"', () => {
         fixture.componentInstance.surfaceChange.subscribe((patch) => sent.push(patch));
 
         (fixture.nativeElement as HTMLElement)
-            .querySelector<HTMLButtonElement>('[aria-label="Remove all files"]')
+            .querySelector<HTMLButtonElement>('[aria-label^="Remove all files"]')
             ?.click();
 
         expect(sent).toEqual([{ storage_items: [hidden] }]);
@@ -500,6 +500,12 @@ describe('SurfaceCardComponent file access rows', { timeout: DIALOG_TEST_TIMEOUT
         return button;
     }
 
+    it('tells that the surface gives the agent no files when it has no file rows', () => {
+        const { host } = renderFiles([]);
+
+        expect(text(host)).toContain('No files yet. This surface gives the agent no files.');
+    });
+
     it('resets a row inside a folder only after the user confirms what the surface itself takes from the folder', async () => {
         // theory.txt is closed by its own row; without it, general_folder/ decides it again.
         const { fixture, host, sent } = renderFiles([FOLDER_ROW, storageItem(31)]);
@@ -568,7 +574,7 @@ describe('SurfaceCardComponent file access rows', { timeout: DIALOG_TEST_TIMEOUT
         const deniedRow = storageItem(31, { can_view: 'allow', can_edit: 'deny' });
         const { fixture, host, sent } = renderFiles([FOLDER_ROW, deniedRow]);
 
-        host.querySelector<HTMLButtonElement>('[aria-label="Remove all files"]')?.click();
+        host.querySelector<HTMLButtonElement>('[aria-label^="Remove all files"]')?.click();
         await settle(fixture);
         confirmationDialog()?.querySelector<HTMLElement>('[data-test="confirm-dialog-confirm-button"]')?.click();
         await settle(fixture);

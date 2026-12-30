@@ -567,6 +567,7 @@
                     [readonly]="readOnly()"
                     [refusal]="fileAccessRefusal()"
                     [resetQuestion]="fileResetQuestion"
+                    emptyText="No files yet. This surface gives the agent no files."
                     (rowsChange)="onStorageItemsChange($event)"
                     (addFiles)="openAddFiles()"
                     (removeAll)="clearAllFiles($event)"

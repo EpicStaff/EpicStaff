@@ -13,7 +13,7 @@
         (headerActionClick)="addFiles.emit()"
         (selectionChangeDetailed)="onPickerSelection($event)"
         (openedChange)="pickerOpen.set($event)"
-        searchPlaceholder="Search files..."
+        searchPlaceholder="Search files and folders..."
     >
         <button
             appSelectDropdownTrigger
@@ -99,8 +99,8 @@
                 <button
                     type="button"
                     class="file-table__clear"
-                    aria-label="Remove all files"
-                    matTooltip="Remove all files"
+                    aria-label="Remove all files and folders"
+                    matTooltip="Remove all files and folders"
                     (click)="onRemoveAll($event)"
                 >
                     <app-svg-icon
