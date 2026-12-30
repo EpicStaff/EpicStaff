@@ -36,6 +36,7 @@ const RECYCLE_BIN_SOURCE_BY_TYPE = new Map<string, RecycleBinSourceKey>([
     ['surface', 'surface'],
     ['custom tool', 'python_tool'],
     ['MCP tool', 'mcp_tool'],
+    ['venv', 'venv'],
     ['storage file', 'storage'],
     ['storage folder', 'storage'],
     ['knowledge collection', 'collection'],

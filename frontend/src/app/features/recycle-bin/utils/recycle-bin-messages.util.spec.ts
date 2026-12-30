@@ -5,6 +5,7 @@ import { RecycleBinItem } from '../models/recycle-bin.model';
 import {
     bulkActionErrorMessage,
     emptyRecycleBinConfirmationDialog,
+    missingLibrariesRestoreDialog,
     newFlowRestoreDialog,
     purgeConfirmationMessage,
     purgeSelectedConfirmationDialog,
@@ -26,6 +27,7 @@ function binItem(name: string): RecycleBinItem {
         contentsTotal: 0,
         ownerInBin: false,
         ownerId: null,
+        missingCustomLibraries: [],
         hiddenContentsCount: 0,
         contentsCounts: [],
     };
@@ -47,6 +49,11 @@ function versionItem(
         ownerInBin: flowInBin,
         ownerId: flow.id,
     };
+}
+
+/** A virtual environment in the bin that installs custom libraries deleted since. */
+function venvItem(id: number, name: string, missingCustomLibraries: string[]): RecycleBinItem {
+    return { ...binItem(name), key: `venv-${id}`, id, source: 'venv', missingCustomLibraries };
 }
 
 const LEAD_ROUTER = { id: 11, name: 'Lead Router' };
@@ -122,6 +129,42 @@ describe('recycle bin messages', () => {
             });
 
             expect(message).toMatch(/\b2 new flows\b/);
+        });
+    });
+
+    describe('restoring virtual environments whose custom libraries were deleted', () => {
+        it('names the venv and its lost libraries, escaped', () => {
+            const message = missingLibrariesRestoreDialog([venvItem(1, '<data>', ['lib-a', '<lib-b>'])])!.message;
+
+            expect(message).toContain('lib-a');
+            expect(message).toContain('&lt;lib-b&gt;');
+            expect(message).toContain('&lt;data&gt;');
+            expect(message).not.toContain('<lib-b>');
+        });
+
+        it('names the one venv that lost libraries when several are restored', () => {
+            const message = missingLibrariesRestoreDialog([
+                venvItem(1, 'kept', []),
+                venvItem(2, 'scraper', ['lib-a']),
+            ])!.message;
+
+            expect(message).toContain('scraper');
+            expect(message).toContain('lib-a');
+            expect(message).not.toContain('kept');
+        });
+
+        it('counts the venvs when several lost libraries', () => {
+            const dialog = missingLibrariesRestoreDialog([
+                venvItem(1, 'a', ['lib-a']),
+                venvItem(2, 'b', ['lib-b']),
+                venvItem(3, 'c', []),
+            ]);
+
+            expect(dialog?.message).toContain('2 ');
+        });
+
+        it('asks nothing when no venv lost a library', () => {
+            expect(missingLibrariesRestoreDialog([venvItem(1, 'a', [])])).toBeNull();
         });
     });
 });

@@ -26,7 +26,13 @@ import {
 } from '@shared/components';
 import { HasPermissionDirective, HideInlineSubtitleOnOverflowDirective } from '@shared/directives';
 import { ActionCode, ResourceCode } from '@shared/models';
-import { escapeHtml, extractHttpErrorMessage, pluralize, takeQueryParams } from '@shared/utils';
+import {
+    escapeHtml,
+    extractHttpErrorMessage,
+    movedToRecycleBinMessage,
+    pluralize,
+    takeQueryParams,
+} from '@shared/utils';
 import {
     catchError,
     debounceTime,
@@ -50,6 +56,7 @@ import { TransferJobsService } from '../../../../core/services/transfer-jobs.ser
 import { PermissionsService } from '../../../../services/auth/permissions.service';
 import { ListSortMemoryService } from '../../../../services/list-sort-memory.service';
 import { ToastService } from '../../../../services/notifications';
+import { RecycleBinSettingsService } from '../../../../services/recycle-bin';
 import { ImportWithReviewService } from '../../../flows/components/import-review-dialog/import-with-review.service';
 import { ActionsMenuComponent, ActionsMenuItem } from '../../components/actions-menu/actions-menu.component';
 import { VenvCardComponent } from '../../components/venv-card/venv-card.component';
@@ -227,6 +234,7 @@ export class VenvsListPageComponent implements OnInit {
     private readonly permissions = inject(PermissionsService);
     private readonly dialog = inject(Dialog);
     private readonly confirmationDialogService = inject(ConfirmationDialogService);
+    private readonly recycleBinSettings = inject(RecycleBinSettingsService);
     private readonly toastService = inject(ToastService);
     private readonly importWithReview = inject(ImportWithReviewService);
     private readonly transferJobs = inject(TransferJobsService);
@@ -578,10 +586,10 @@ export class VenvsListPageComponent implements OnInit {
     onDelete(venv: Venv): void {
         if (this.deletePending()) return;
         this.deletePending.set(true);
-        // `confirmDelete` emits `false`/completes when cancelled, so `finalize` is what clears the
+        // The dialog emits `false`/completes when cancelled, so `finalize` is what clears the
         // pending flag on both the delete and the dismissed-dialog paths.
         this.confirmationDialogService
-            .confirmDelete(escapeHtml(venv.name))
+            .confirmMoveToRecycleBin(venv.name, this.recycleBinSettings.retentionDays())
             .pipe(
                 filter((confirmed) => confirmed === true),
                 switchMap(() => this.venvsApi.deleteVenv(venv.id)),
@@ -590,7 +598,9 @@ export class VenvsListPageComponent implements OnInit {
             )
             .subscribe({
                 next: () => {
-                    this.toastService.success(`Virtual environment "${venv.name}" deleted`);
+                    this.toastService.success(
+                        movedToRecycleBinMessage(1, 'virtual environment', 'virtual environments')
+                    );
                     const index = this.venvs().findIndex((item) => item.id === venv.id);
                     this.venvs.update((venvs) => venvs.filter((item) => item.id !== venv.id));
                     this.keepFocusAfterRemoval(index);

@@ -31,12 +31,12 @@ import {
     bulkActionErrorMessage,
     createdFlows,
     failedItemsMessage,
-    newFlowRestoreDialog,
     purgeConfirmationDialog,
     purgeResultMessage,
     purgeSelectedConfirmationDialog,
     RecycleBinAction,
     recycleBinActionErrorMessage,
+    restoreDialog,
     restoreResultMessage,
 } from '../../utils/recycle-bin-messages.util';
 import {
@@ -267,9 +267,10 @@ export class RecycleBinTabComponent implements OnInit {
     }
 
     protected onRestore(item: RecycleBinItem): void {
-        // Asks only when the restore creates a flow (a version whose flow is in the bin); any other restore is
-        // undone by deleting the item again.
-        this.confirmThen(newFlowRestoreDialog([item]), () => this.runRowAction(item, this.bulk.restoreItems([item])))
+        // Asks only when the restore creates a flow (a version whose flow is in the bin) or brings a virtual
+        // environment back without custom libraries deleted meanwhile, which a later delete cannot undo; any
+        // other restore is undone by deleting the item again.
+        this.confirmThen(restoreDialog([item]), () => this.runRowAction(item, this.bulk.restoreItems([item])))
             .pipe(takeUntilDestroyed(this.destroyRef))
             .subscribe({
                 next: (result) => this.onRestored(result),
@@ -288,7 +289,7 @@ export class RecycleBinTabComponent implements OnInit {
 
     protected onRestoreSelected(): void {
         const items = this.selectedItems();
-        this.runBulk(newFlowRestoreDialog(items), () => this.bulk.restoreItems(items), 'restore');
+        this.runBulk(restoreDialog(items), () => this.bulk.restoreItems(items), 'restore');
     }
 
     protected onDeleteSelected(): void {
