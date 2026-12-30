@@ -340,6 +340,66 @@ def test_a_path_inside_an_asked_folder_the_flow_gives_less_on_is_its_own_request
         assert response.content.decode().count(f'"{plan.name}"') == 1
 
 
+def _a_file_the_flow_closes_inside_a_folder_the_surfaces_close(acme, flow):
+    # The surface asks View on "storage/", closes "storage/sub/" and reopens View on
+    # "storage/sub/x.txt"; the flow gives View on "storage/" and closes x.txt. The node gets
+    # nothing on "storage/sub/", so the flow's row on x.txt closes nothing it would get.
+    folder, sub, x = store(acme, "storage/", "storage/sub/", "storage/sub/x.txt")
+    surface = Surface.objects.create(org=acme, name="Everything")
+    SurfaceStorageItem.objects.create(surface=surface, storage_file=folder, can_view=ALLOW)
+    SurfaceStorageItem.objects.create(surface=surface, storage_file=sub)
+    SurfaceStorageItem.objects.create(surface=surface, storage_file=x, can_view=ALLOW)
+    _flow_files_row(flow, folder, READ)
+    _flow_files_row(flow, x, 0)
+    return surface
+
+
+def _a_file_the_flow_closes_inside_a_folder_reopened_inside_a_closed_one(acme, flow):
+    # The flow gives View on "a/", closes "a/b/", reopens View on "a/b/c/" and closes
+    # "a/b/c/d.txt"; the surface asks View on "a/". A folder reopened inside a closed one
+    # gives nothing when enforced, so the row on d.txt closes nothing the node would get.
+    a, b, c, d = store(acme, "a/", "a/b/", "a/b/c/", "a/b/c/d.txt")
+    surface = Surface.objects.create(org=acme, name="Everything")
+    SurfaceStorageItem.objects.create(surface=surface, storage_file=a, can_view=ALLOW)
+    _flow_files_row(flow, a, READ)
+    _flow_files_row(flow, b, 0)
+    _flow_files_row(flow, c, READ)
+    _flow_files_row(flow, d, 0)
+    return surface
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("build", "expected"),
+    [
+        pytest.param(
+            _a_file_the_flow_closes_inside_a_folder_the_surfaces_close,
+            {"storage/": ({"read"}, {"read"})},
+            id="surfaces-close-the-folder-around-the-closed-file",
+        ),
+        pytest.param(
+            _a_file_the_flow_closes_inside_a_folder_reopened_inside_a_closed_one,
+            {"a/": ({"read"}, {"read"}), "a/b/": ({"read"}, set())},
+            id="closed-inside-open-drops-the-folder-around-the-closed-file",
+        ),
+    ],
+)
+def test_a_path_inside_is_its_own_request_only_where_it_closes_what_the_node_would_get(
+    viewer_client, acme, flow, build, expected
+):
+    node = _agent_node_listing(flow, build(acme, flow))
+
+    requests = _node_of(_summary(viewer_client, flow).json(), "agent_node", node)["surface_file_requests"]
+
+    assert {
+        request["reference_names"]["storage_file"]: (
+            set(request["requested_actions"]),
+            set(request["given_actions"]),
+        )
+        for request in requests
+    } == expected
+
+
 # ---- nodes: the lock, and what agents ask and get -------------------------------------
 
 

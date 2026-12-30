@@ -65,7 +65,8 @@ GRAPH_STORAGE_ACCESS_SUMMARY_SWAGGER = {
         "`affected_by_hidden`. What the node gets is judged as "
         "its run's credential gives it: all its surfaces and every row of the flow. "
         "`affected_by_hidden` is true when rows or surfaces the caller cannot see change "
-        "what is given on the path or inside it. Only files the caller may view, and "
+        "what is given where `given_actions` are read: on a requested path or inside it; "
+        "on a path inside a requested folder, on that path alone. Only files the caller may view, and "
         "only surfaces the caller may see: none without Surfaces View, nor one whose "
         "owner agent the caller cannot view.\n"
         "- `access_notes`: per node, what storage cannot give as the rows resolve, on "
@@ -131,7 +132,7 @@ GRAPH_STORAGE_ACCESS_SUMMARY_SWAGGER = {
                                         "on a path inside a requested folder, on that path alone."
                                     ),
                                     "affected_by_hidden": drf_serializers.BooleanField(
-                                        help_text="Rows or surfaces the caller cannot see change what is given here."
+                                        help_text="Rows or surfaces the caller cannot see change what is given where `given_actions` are read."
                                     ),
                                 },
                             ),

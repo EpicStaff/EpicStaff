@@ -256,7 +256,8 @@ def _surface_file_requests(
     path alone. What the node gets is read as its run's credential gives it (`enforced`),
     computed on every surface and every row of the flow. A request is `affected_by_hidden`
     when the same computed on the shown surfaces and the rows the reader can view differs
-    on its path or inside it.
+    where its `given_actions` are read: on an asked path, on it or inside it; on a path
+    inside, on that path alone.
     """
     shown_surfaces = access.surfaces(node, shown=True)
     asked = _asked(shown_surfaces)
@@ -267,14 +268,22 @@ def _surface_file_requests(
     (shown_machine,) = access.machines(node, shown_flow, shown=True)
     shown = enforced(shown_machine)
     requests = [
-        (path, requested, requested & allowed_at_or_inside(given, path))
+        (
+            path,
+            requested,
+            requested & allowed_at_or_inside(given, path),
+            differs_at_or_inside(given, shown, path, requested, allowed_only=True),
+        )
         for path, requested in asked
     ]
     requests.extend(
-        (path, requested, requested & allowed_at(given, path))
-        for path, requested in _narrowed_inside(
-            shown_surfaces, given, shown, [*shown_flow, *shown_surfaces], asked
+        (
+            path,
+            requested,
+            requested & allowed_at(given, path),
+            bool((allowed_at(given, path) ^ allowed_at(shown, path)) & requested),
         )
+        for path, requested in _narrowed_inside(shown_surfaces, shown, shown_flow, asked)
     )
     return [
         {
@@ -282,11 +291,11 @@ def _surface_file_requests(
             "reference_names": {"storage_file": path},
             "requested_actions": action_codes(requested),
             "given_actions": action_codes(given_actions),
-            "affected_by_hidden": differs_at_or_inside(
-                given, shown, path, requested, allowed_only=True
-            ),
+            "affected_by_hidden": affected_by_hidden,
         }
-        for path, requested, given_actions in sorted(requests, key=lambda request: request[0])
+        for path, requested, given_actions, affected_by_hidden in sorted(
+            requests, key=lambda request: request[0]
+        )
     ]
 
 
@@ -311,7 +320,6 @@ def _asked(surfaces: ResolvedAccess) -> list[tuple[str, frozenset[StorageAction]
 
 def _narrowed_inside(
     surfaces: ResolvedAccess,
-    given: ResolvedAccess,
     shown: ResolvedAccess,
     paths: Iterable[str],
     asked: list[tuple[str, frozenset[StorageAction]]],
@@ -319,14 +327,15 @@ def _narrowed_inside(
     """Per path among `paths` inside an asked one where the node gets less than the surfaces ask, what they ask there.
 
     A path is told when, as the reader is shown it (`shown`), it closes a requested action
-    the folder it lies in gives, and the node (`given`) indeed lacks a requested action
-    there. Deciding on `shown` keeps rows the reader cannot see from adding a path. A path
-    that only opens more than the folder around it, or is asked itself, adds nothing.
+    the folder it lies in gives. It is decided on `shown` alone, so rows the reader cannot
+    see never add or remove a path. A path that only opens more than the folder around
+    it, or is asked itself, adds nothing.
 
     Args:
         surfaces: The shown surfaces, resolved and merged; what they ask on a path is read
             from its nearest row (List only on a folder).
-        paths: Entry paths of the rows the reader can view: the flow's and the surfaces'.
+        paths: Entry paths of the Flow files rows the reader can view: only a path with its
+            own row can close what the folder around it gives.
     """
     asked_paths = [path for path, _ in asked]
     narrowed = []
@@ -334,8 +343,8 @@ def _narrowed_inside(
         if not any(covers(asked_path, path) for asked_path in asked_paths):
             continue
         requested = allowed_at(surfaces, path)
-        closes_given_above = requested & allowed_above(shown, path) - allowed_at(shown, path)
-        if closes_given_above and not requested <= allowed_at(given, path):
+        closes_given_above = requested & (allowed_above(shown, path) - allowed_at(shown, path))
+        if closes_given_above:
             narrowed.append((path, requested))
     return narrowed
 
