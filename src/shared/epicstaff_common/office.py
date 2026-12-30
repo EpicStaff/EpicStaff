@@ -88,7 +88,8 @@ def office_tool(main: Callable[..., str]) -> Callable[..., str]:
     parameters = inspect.signature(main).parameters
     required = [name for name in parameters if parameters[name].default is inspect.Parameter.empty]
     # An annotation is a text in a tool with `from __future__ import annotations`.
-    booleans = [name for name in parameters if parameters[name].annotation in (bool, "bool")]
+    boolean_types = (bool, bool | None, "bool", "bool | None")
+    booleans = [name for name in parameters if parameters[name].annotation in boolean_types]
 
     @functools.wraps(main)
     def run(**arguments) -> str:

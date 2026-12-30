@@ -25,7 +25,9 @@ from epicstaff_common.office import (
 from epicstaff_common.spreadsheet import (
     CellArea,
     ReplacedCells,
+    check_formulas,
     check_rows,
+    check_target_sheet,
     column_letters,
     parse_cell,
     write_answer,
@@ -236,18 +238,21 @@ def main(
     file_path: str,
     rows: list,
     sheet: str | None = None,
+    add_sheet: bool = False,
     start_cell: str | None = None,
-    allow_formulas: bool = False,
+    allow_formulas: bool | None = None,
     overwrite: bool = False,
 ) -> str:
     check_extension(file_path, ".xlsx")
     check_rows(rows)
+    kept_as_text = check_formulas(rows, allow_formulas)
     start = parse_cell(start_cell) if start_cell else None
 
     storage = OfficeStorage()
     existing = EditableWorkbook(storage, file_path) if storage.exists(file_path) else None
     if existing:
         workbook = existing.workbook
+        check_target_sheet(file_path, sheet, workbook.sheetnames, add_sheet=add_sheet)
         target = select_sheet(workbook, sheet)
     else:
         workbook = openpyxl.Workbook()
@@ -269,7 +274,9 @@ def main(
     )
     first_row, first_column = start or (last_filled_row + 1, 1)
     written = written_area(rows, first_row, first_column, "Excel")
-    replaced = _write_rows(target, rows, written, formula_ranges, allow_formulas=allow_formulas)
+    replaced = _write_rows(
+        target, rows, written, formula_ranges, allow_formulas=bool(allow_formulas)
+    )
     if not overwrite:
         replaced.refuse()
     if is_new_sheet:
@@ -287,9 +294,8 @@ def main(
         written,
         rows,
         replaced,
-        formula_notice(workbook),
+        formula_notice(workbook) + kept_as_text,
         is_new_sheet=is_new_sheet,
-        allow_formulas=allow_formulas,
     )
     storage.write(file_path, content)
     return answer

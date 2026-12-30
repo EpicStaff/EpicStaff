@@ -35,7 +35,9 @@ from epicstaff_common.opendocument_cells import (
 from epicstaff_common.spreadsheet import (
     CellArea,
     ReplacedCells,
+    check_formulas,
     check_rows,
+    check_target_sheet,
     column_letters,
     parse_cell,
     write_answer,
@@ -243,18 +245,23 @@ def main(
     file_path: str,
     rows: list,
     sheet: str | None = None,
+    add_sheet: bool = False,
     start_cell: str | None = None,
-    allow_formulas: bool = False,
+    allow_formulas: bool | None = None,
     overwrite: bool = False,
 ) -> str:
     check_extension(file_path, ".ods")
     check_rows(rows)
+    kept_as_text = check_formulas(rows, allow_formulas)
     start = parse_cell(start_cell) if start_cell else None
 
     storage = OfficeStorage()
     is_new_file = not storage.exists(file_path)
     package = Package(file_path) if is_new_file else open_package(storage, file_path)
     spreadsheet = Spreadsheet(package)
+    if not is_new_file:
+        sheet_names = [existing.name for existing in spreadsheet.sheets]
+        check_target_sheet(file_path, sheet, sheet_names, add_sheet=add_sheet)
     target = spreadsheet.find(sheet)
     is_new_sheet = target is None
     last_filled_row, array_areas = (0, []) if is_new_sheet else _used_cells(target)
@@ -263,7 +270,7 @@ def main(
     if is_new_sheet:
         target = _add_sheet(spreadsheet, package, sheet or "Sheet1", first_row)
 
-    replaced = _write_rows(target, rows, written, array_areas, allow_formulas=allow_formulas)
+    replaced = _write_rows(target, rows, written, array_areas, allow_formulas=bool(allow_formulas))
     if not overwrite:
         replaced.refuse()
     if is_new_sheet:
@@ -274,9 +281,8 @@ def main(
         written,
         rows,
         replaced,
-        spreadsheet.finish(),
+        spreadsheet.finish() + kept_as_text,
         is_new_sheet=is_new_sheet,
-        allow_formulas=allow_formulas,
     )
     save_package(storage, file_path, package)
     return answer

@@ -73,5 +73,6 @@ functions.
 For Calc, `opendocument_cells` finds and changes cells without expanding repeated rows, and
 `calc_formulas` turns a typed formula such as `=SUM(A1,B1)` into the stored
 `of:=SUM([.A1];[.B1])` and back. `spreadsheet` holds what the Excel and Calc tools share:
-cell ranges, the table in the answer and the check of replaced cells.
+cell ranges, the table in the answer and the checks that refuse a write (formulas without
+the flag, an unknown sheet, replaced cells).
 

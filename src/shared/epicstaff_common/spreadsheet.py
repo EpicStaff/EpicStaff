@@ -14,6 +14,7 @@ from epicstaff_common.office import (
     OfficeToolError,
     clean_text,
     is_cell_value,
+    value_text,
 )
 
 _CELL = re.compile(r"\$?([A-Z]{1,3})\$?([1-9][0-9]{0,6})")
@@ -254,6 +255,47 @@ def check_rows(rows: list) -> None:
         raise OfficeToolError("rows is empty, so there is nothing to write.")
 
 
+def check_formulas(rows: list[list], allow_formulas: bool | None) -> str:
+    """Refuse text that starts with `=` when the call doesn't say what to do with it.
+
+    Returns:
+        The notice for the answer when such text is kept as text, else an empty text.
+    """
+    # Cleaned first: a control character before the = would hide it here, but not in the file.
+    texts = [clean_text(value) for row in rows for value in row if isinstance(value, str)]
+    formulas = [text for text in texts if text.startswith("=") and len(text) > 1]
+    if not formulas or allow_formulas:
+        return ""
+    if allow_formulas is None:
+        raise OfficeToolError(
+            f"Nothing was written: {len(formulas)} cell(s) start with =, the first is "
+            f"{value_text(formulas[0])[:_MAX_LISTED_CHARACTERS]}. Send the same rows again, "
+            "unchanged, with allow_formulas=false to keep them as text, or with allow_formulas=true "
+            "to write formulas, only if you wrote them yourself."
+        )
+    return (
+        f"\n{len(formulas)} cell(s) that start with = were kept as text, because allow_formulas is "
+        "false."
+    )
+
+
+def check_target_sheet(
+    file_path: str, sheet: str | None, sheet_names: list[str], *, add_sheet: bool
+) -> None:
+    """Refuse a write to an existing file that names no sheet to add, or an unknown one."""
+    if add_sheet and not sheet:
+        raise OfficeToolError(
+            "Nothing was written: add_sheet=true needs the name of the new sheet in sheet."
+        )
+    if not sheet or add_sheet or sheet.lower() in map(str.lower, sheet_names):
+        return
+    raise OfficeToolError(
+        f"Nothing was written: '{file_path}' has no sheet named '{sheet}'. Its sheets: "
+        f"{join_sheet_names(sheet_names)}. Pass one of these names, or add_sheet=true to add a new "
+        "sheet."
+    )
+
+
 def written_area(rows: list[list], first_row: int, first_column: int, program: str) -> CellArea:
     """Return the area the rows fill, refusing rows that run over the edge of the sheet."""
     last_row = first_row + len(rows) - 1
@@ -294,11 +336,6 @@ class ReplacedCells:
         )
 
 
-def _is_formula(value: object) -> bool:
-    # Cleaned first: a control character before the = would hide it here, but not in the file.
-    return isinstance(value, str) and re.match("=.", clean_text(value), re.DOTALL) is not None
-
-
 def write_answer(
     file_path: str,
     title: str,
@@ -308,9 +345,8 @@ def write_answer(
     formula_notice: str,
     *,
     is_new_sheet: bool,
-    allow_formulas: bool,
 ) -> str:
-    """Return the answer of a write tool: what it wrote, replaced and kept as text."""
+    """Return the answer of a write tool: what it wrote and replaced."""
     kind = "new sheet" if is_new_sheet else "sheet"
     first_cell = f"{column_letters(area.first_column)}{area.first_row}"
     answer = (
@@ -319,11 +355,4 @@ def write_answer(
     )
     if replaced.count:
         answer += f" {replaced.count} filled cell(s) were replaced."
-    answer += formula_notice
-    kept_as_text = 0 if allow_formulas else sum(_is_formula(value) for row in rows for value in row)
-    if kept_as_text:
-        answer += (
-            f"\n{kept_as_text} cell(s) that start with = were kept as text. Pass "
-            "allow_formulas=true to write them as formulas."
-        )
-    return answer
+    return answer + formula_notice
