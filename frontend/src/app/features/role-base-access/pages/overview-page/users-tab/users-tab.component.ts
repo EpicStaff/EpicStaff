@@ -37,6 +37,7 @@ import {
     OverflowBadgeDirective,
     OverflowItemDirective,
     OverflowItemsDirective,
+    TooltipOnOverflowDirective,
 } from '@shared/directives';
 import { ActionCode, FullMembership, ListMembershipsParams, ResourceCode } from '@shared/models';
 import { escapeHtml, getRelativeTime, knownZone, roleDisplayName } from '@shared/utils';
@@ -98,6 +99,7 @@ const STATUS_ITEMS: SelectItem[] = [
         OverflowBadgeDirective,
         MatTooltipModule,
         HasPermissionInAnyOrgDirective,
+        TooltipOnOverflowDirective,
     ],
     changeDetection: ChangeDetectionStrategy.OnPush,
 })

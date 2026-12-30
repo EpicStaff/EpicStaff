@@ -35,13 +35,23 @@
         appTableCell="name"
         let-row
     >
-        <span class="role-name">{{ row['name'] }}</span>
+        <span
+            class="role-name"
+            appTooltipOnOverflow
+            [matTooltip]="row['name']"
+            >{{ row['name'] }}</span
+        >
     </ng-template>
     <ng-template
         appTableCell="description"
         let-row
     >
-        <span class="description-text">{{ row['description'] }}</span>
+        <span
+            class="description-text"
+            appTooltipOnOverflow
+            [matTooltip]="row['description']"
+            >{{ row['description'] }}</span
+        >
     </ng-template>
     <ng-template
         appTableCell="organization"
@@ -50,6 +60,8 @@
         <span
             class="cell-text"
             [class.cell-text--muted]="row['isBuiltIn']"
+            appTooltipOnOverflow
+            [matTooltip]="row['organization']"
             >{{ row['organization'] }}</span
         >
     </ng-template>

@@ -12,6 +12,7 @@ import {
     viewChild,
 } from '@angular/core';
 import { takeUntilDestroyed, toObservable } from '@angular/core/rxjs-interop';
+import { MatTooltip } from '@angular/material/tooltip';
 import {
     ActivateButtonComponent,
     AppTableCellDirective,
@@ -32,6 +33,7 @@ import {
     TableRow,
     ViewButtonComponent,
 } from '@shared/components';
+import { TooltipOnOverflowDirective } from '@shared/directives';
 import { ActionCode, GetOrganizationResponse, ResourceCode } from '@shared/models';
 import { UserDatePipe } from '@shared/pipes';
 import { escapeHtml } from '@shared/utils';
@@ -86,6 +88,8 @@ const STATUS_ITEMS: SelectItem[] = [
         DeleteButtonComponent,
         ViewButtonComponent,
         UserDatePipe,
+        MatTooltip,
+        TooltipOnOverflowDirective,
     ],
     changeDetection: ChangeDetectionStrategy.OnPush,
 })

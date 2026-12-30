@@ -49,8 +49,18 @@
                 [avatarUrl]="row['avatar']"
             />
             <div class="user-info">
-                <span class="user-name">{{ row['name'] }}</span>
-                <span class="user-email">{{ row['email'] }}</span>
+                <span
+                    class="user-name"
+                    appTooltipOnOverflow
+                    [matTooltip]="row['name']"
+                    >{{ row['name'] }}</span
+                >
+                <span
+                    class="user-email"
+                    appTooltipOnOverflow
+                    [matTooltip]="row['email']"
+                    >{{ row['email'] }}</span
+                >
             </div>
         </div>
     </ng-template>

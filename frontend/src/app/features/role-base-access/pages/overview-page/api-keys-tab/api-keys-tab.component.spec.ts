@@ -230,6 +230,9 @@ beforeEach(() => vi.useFakeTimers());
 afterEach(() => vi.useRealTimers());
 
 describe('ApiKeysTabComponent bulk actions', () => {
+    beforeEach(() => vi.stubGlobal('ResizeObserver', ResizeObserverStub));
+    afterEach(() => vi.unstubAllGlobals());
+
     it('offers deleting revoked keys right after a bulk revoke, without a page reload', () => {
         const { fixture, http, confirmed } = render();
         const active = [apiKey(1, 'CI key', ApiKeyStatus.ACTIVE), apiKey(2, 'Deploy key', ApiKeyStatus.ACTIVE)];
