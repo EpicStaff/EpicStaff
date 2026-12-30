@@ -498,18 +498,40 @@ def _call_with_little_memory(tool: str, folder: str, megabytes: int) -> None:
     print(json.dumps({"small": small_text, "big": text, "is_unchanged": is_unchanged}))
 
 
+def _with_a_big_stylesheet(extension: str) -> bytes:
+    """18 MB in one part that openpyxl unpacks in one go.
+
+    Many small cells would use up the last byte, and then CPython 3.12 can hang: a generator
+    that gets a MemoryError tries forever to make room for one small object.
+    """
+    comments = f"<!--{' ' * 1017}-->" * (18 * 1024)
+    return edit_zip(_sample(extension), {"xl/styles.xml": lambda xml: xml + comments})
+
+
 @pytest.mark.skipif(sys.platform != "linux", reason="only Linux enforces this memory limit")
-@pytest.mark.parametrize("tool", ["word_edit_tool", "excel_write_tool"])
-def test_a_file_that_needs_too_much_memory_is_refused_and_nothing_is_written(tmp_path, tool):
+@pytest.mark.parametrize(
+    ("tool", "build"),
+    [
+        ("word_edit_tool", _with_half_a_million_elements),
+        ("excel_write_tool", _with_a_big_stylesheet),
+    ],
+)
+def test_a_file_that_needs_too_much_memory_is_refused_and_nothing_is_written(
+    tmp_path, tool, build
+):
     """The process has a lower limit than the tools set, so this also shows that it stays."""
-    (tmp_path / "big").write_bytes(_with_half_a_million_elements(_path_of(tool)[-5:]))
+    (tmp_path / "big").write_bytes(build(_path_of(tool)[-5:]))
     code = (
         "import conftest, test_office_files as tests;"
-        f"tests._call_with_little_memory({tool!r}, {str(tmp_path)!r}, megabytes=32)"
+        f"tests._call_with_little_memory({tool!r}, {str(tmp_path)!r}, megabytes=8)"
     )
 
     child = subprocess.run(
-        [sys.executable, "-c", code], cwd=Path(__file__).parent, capture_output=True, text=True
+        [sys.executable, "-c", code],
+        cwd=Path(__file__).parent,
+        capture_output=True,
+        text=True,
+        timeout=60,
     )
 
     assert (child.returncode, child.stderr) == (0, "")
@@ -598,7 +620,11 @@ def test_a_file_that_takes_too_much_cpu_time_is_refused_and_nothing_is_written(t
     )
 
     child = subprocess.run(
-        [sys.executable, "-c", code], cwd=Path(__file__).parent, capture_output=True, text=True
+        [sys.executable, "-c", code],
+        cwd=Path(__file__).parent,
+        capture_output=True,
+        text=True,
+        timeout=60,
     )
 
     assert (child.returncode, child.stderr) == (0, "")
