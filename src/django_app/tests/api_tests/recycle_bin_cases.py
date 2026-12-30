@@ -21,6 +21,7 @@ from realtime.models import RealtimeChannel
 from tables.graph_versioning.services import GraphVersioningService
 from tables.services.recycle_bin.registry import bin_resources
 from tables.services.secrets.secret_service import secret_service
+from tests import sandbox_fake
 from tests.knowledge_content import stored_document_content
 from tools.models import McpTool, PythonCodeTool
 
@@ -40,6 +41,11 @@ def make_flow(org: Organization, name: str) -> Model:
 def make_flow_version(org: Organization, name: str) -> Model:
     flow = Graph.objects.create(org=org, name=f"{name} flow")
     return GraphVersioningService().save_version(flow, name=name)
+
+
+def make_venv(org: Organization, name: str) -> Model:
+    # The venv itself is in the sandbox: the case's stand-in (`needs_sandbox`) holds it.
+    return sandbox_fake.active.add_venv(org, name)
 
 
 def make_python_tool(org: Organization, name: str) -> Model:
@@ -123,6 +129,9 @@ class BinCase:
     # Gives a row something its restore brings back (its contents_total); None for a
     # resource with nothing inside.
     add_contents: Callable[[Model], None] | None = None
+    # The item lives in the sandbox: tests of this case answer its calls from a stand-in
+    # (the `sandbox_for_bin_case` fixture).
+    needs_sandbox: bool = False
 
     @property
     def rows_url(self) -> str:
@@ -143,6 +152,7 @@ CASES = [
     BinCase("flow_version", FLOW_VERSIONS_BIN_URL, 204, make_flow_version, separate_rows_url=FLOW_VERSIONS_URL),
     BinCase("python_tool", PYTHON_TOOLS_URL, 204, make_python_tool),
     BinCase("mcp_tool", "/api/mcp-tools/", 204, make_mcp_tool),
+    BinCase("venv", "/api/venvs/", 204, make_venv, links_restored=True, needs_sandbox=True),
     BinCase("agent", AGENTS_URL, 204, make_agent, add_contents=add_agent_contents),
     BinCase("surface", SURFACES_URL, 204, make_surface, add_contents=add_surface_contents),
     BinCase("collection", "/api/source-collections/", 200, make_collection, add_contents=add_collection_contents),
