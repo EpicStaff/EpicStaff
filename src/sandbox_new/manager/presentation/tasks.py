@@ -12,14 +12,17 @@ from manager.application.orchestrators import (
     WheelBuildOrchestrator,
 )
 from manager.application.ports import AbstractFileStorage
+from manager.application.venv_builds import RunningVenvBuilds
 from manager.domain.enums import VenvStatus, WheelStatus
 from manager.infrastructure.database.unit_of_work import PiccoloUnitOfWork
 from manager.infrastructure.providers import UVProvider
 
 
-async def build_declared_venv(file_storage: AbstractFileStorage):
+async def build_declared_venv(file_storage: AbstractFileStorage, running_builds: RunningVenvBuilds):
     uow = PiccoloUnitOfWork()
-    orchestrator = VenvBuildOrchestrator(uow, UVProvider(), file_storage)
+    orchestrator = VenvBuildOrchestrator(
+        uow, UVProvider(), file_storage, running_builds=running_builds
+    )
 
     async with uow:
         venvs = await uow.venv_repo.list_by_status(VenvStatus.DECLARED, VenvStatus.WAITING)

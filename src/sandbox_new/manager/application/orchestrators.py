@@ -32,6 +32,7 @@ from manager.application.ports import (
 )
 from manager.application.ports.errors import EnvironmentBuildError
 from manager.application.registry import ExecutionRegistry
+from manager.application.venv_builds import RunningVenvBuilds
 from manager.domain.enums import (
     ExecutionStatus,
     VenvOrder,
@@ -94,8 +95,10 @@ type List[T] = list[T]
 
 
 class VenvCRUDOrchestrator:
-    def __init__(self, uow: AbstractUnitOfWork):
+    def __init__(self, uow: AbstractUnitOfWork, running_builds: RunningVenvBuilds | None = None):
         self.uow = uow
+        # Where a stop or a removal finds a build in progress to call off.
+        self.running_builds = running_builds
 
     async def list(
         self,
@@ -192,22 +195,31 @@ class VenvCRUDOrchestrator:
         return venv
 
     async def stop_build(self, id: int) -> Venv:
-        """Call off the build of a venv that has not started building yet.
+        """Call off the build of a venv: before it starts, or while it runs.
 
         A venv waiting to be built, or waiting for a custom library, is marked stopped,
-        and the builder no longer picks it up. Setting its libraries again declares it
-        anew. A built, failed, stopped or building venv is left as it is.
+        and the builder no longer picks it up. A build in progress is cancelled, uv is
+        killed, and the venv is marked stopped once the build has ended. Setting its
+        libraries again declares it anew. A built, failed or already stopped venv is
+        left as it is.
 
         Raises:
             VenvNotFoundError: No venv with this id.
             SystemVenvProtectedError: The venv is built by the sandbox itself.
         """
-        await self._retrieve_tenant_venv(id)
+        venv = await self._retrieve_tenant_venv(id)
+        if (
+            venv.status is VenvStatus.PROCESSING
+            and self.running_builds is not None
+            and await self.running_builds.stop(id)
+        ):
+            return await self._retrieve_tenant_venv(id)
         async with self.uow:
             venv = await self.uow.venv_repo.retrieve(id=id)
             if venv is None:
                 raise VenvNotFoundError(venv_id=id)
-            if venv.status in (VenvStatus.DECLARED, VenvStatus.WAITING):
+            # Processing with no build running here: a restart left it so.
+            if venv.status in (VenvStatus.DECLARED, VenvStatus.WAITING, VenvStatus.PROCESSING):
                 venv.mark_as_stopped()
                 venv = await self.uow.venv_repo.update(venv)
                 await self.uow.commit()
@@ -224,12 +236,15 @@ class VenvCRUDOrchestrator:
         return venv
 
     async def remove(self, id: int):
-        """Delete the venv.
+        """Delete the venv, calling off its build first if one is running.
 
         Raises:
             VenvNotFoundError: No venv with this id.
             SystemVenvProtectedError: The venv is built by the sandbox itself.
         """
+        await self._retrieve_tenant_venv(id)
+        if self.running_builds is not None:
+            await self.running_builds.stop(id)
         async with self.uow:
             venv = await self.uow.venv_repo.retrieve(id=id)
             if venv is None:
@@ -320,23 +335,37 @@ class VenvBuildOrchestrator:
         uow: AbstractUnitOfWork,
         uv_provider: AbstractUVProvider,
         file_storage: AbstractFileStorage,
+        running_builds: RunningVenvBuilds | None = None,
     ):
         self.uow = uow
         self.uv_provider = uv_provider
         self.file_storage = file_storage
+        # Where a stop finds this builder's build in progress; None where nothing may
+        # stop it (the system venvs built at startup).
+        self.running_builds = running_builds
 
     async def build(self, target: int | Venv):
         """Build a venv, unless it was stopped or removed since it was read.
 
         The first write of a build, whatever it records, is a claim
         (`claim_for_build`): a venv stopped or removed between the read and that write
-        is left alone, and nothing is overwritten.
+        is left alone, and nothing is overwritten. A build in progress can be called
+        off through `running_builds`: uv is killed and the venv is marked stopped.
         """
         if isinstance(target, int):
             venv = await self._retrieve(id=target)
         else:
             venv = target
+        if self.running_builds is None:
+            await self._build_and_record(venv)
+            return
+        self.running_builds.begin(venv.id)
+        try:
+            await self._build_and_record(venv)
+        finally:
+            self.running_builds.end(venv.id)
 
+    async def _build_and_record(self, venv: Venv):
         # Before anything is started: a venv refused here has had nothing done to it,
         # and one that is only waiting must not look like one that is being built.
         try:
@@ -360,8 +389,20 @@ class VenvBuildOrchestrator:
         venv = claimed
         logger.info("Building venv {} with {} libraries", venv.id, len(venv.libs))
 
+        # A task of its own, so a stop can cancel the build without cancelling the
+        # builder's tick.
+        build = asyncio.create_task(self._build(venv, custom_wheels))
+        if self.running_builds is not None:
+            self.running_builds.attach(venv.id, build)
         try:
-            await self._build(venv, custom_wheels)
+            await build
+        except asyncio.CancelledError:
+            current = asyncio.current_task()
+            if not build.cancelled() or (current is not None and current.cancelling()):
+                # The builder itself is being cancelled (shutdown), not this build.
+                raise
+            await self._record_stopped(venv)
+            return
         except Exception as e:
             venv.mark_as_failed(e)
             logger.exception("Venv {} failed to build", venv.id)
@@ -370,6 +411,24 @@ class VenvBuildOrchestrator:
             logger.info("Venv {} built, hash {}", venv.id, venv.hash)
 
         await self._update(venv)
+
+    async def _record_stopped(self, venv: Venv):
+        """Mark a venv whose build was called off as stopped, and drop its half-built copy.
+
+        The row is read again rather than saved from the build's copy: whatever called
+        the build off may have changed the venv meanwhile (moved it to another scope),
+        and the build's copy would put that back.
+        """
+        staging_path = settings.VENV_STAGING_DIR / f"venv-{venv.id}"
+        if staging_path.exists():
+            await self._rmtree(staging_path)
+        async with self.uow:
+            current = await self.uow.venv_repo.retrieve(id=venv.id)
+            if current is not None:
+                current.mark_as_stopped()
+                await self.uow.venv_repo.update(current)
+                await self.uow.commit()
+        logger.info("Stopped the build of venv {}", venv.id)
 
     async def prepare(self, venv: Venv) -> Venv:
         """Build the venv unless it is built, and return it as it now stands.

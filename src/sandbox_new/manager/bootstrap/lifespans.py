@@ -11,6 +11,7 @@ from piccolo.engine import Engine, engine_finder
 
 from manager import settings
 from manager.application.orchestrators import VenvBuildOrchestrator, VenvCRUDOrchestrator
+from manager.application.venv_builds import RunningVenvBuilds
 from manager.domain.enums import VenvStatus
 from manager.domain.models import SYSTEM_VENV_LIBS
 from manager.infrastructure.database.unit_of_work import PiccoloUnitOfWork
@@ -94,6 +95,9 @@ async def start_scheduled_tasks(app: Litestar):
     from manager.presentation import tasks
 
     file_storage = app.state.custom_library_storage
+    # One record for the builder and the stop endpoint, which meet in this process.
+    running_builds = RunningVenvBuilds()
+    app.state.running_venv_builds = running_builds
 
     # Closures rather than `partial`: the scheduler names the work by `__name__` when it
     # reports a failure, and a partial has none -- it would raise inside the handler that
@@ -105,7 +109,7 @@ async def start_scheduled_tasks(app: Litestar):
         await tasks.reap_deleted_custom_libraries(file_storage)
 
     async def build_declared_venv():
-        await tasks.build_declared_venv(file_storage)
+        await tasks.build_declared_venv(file_storage, running_builds)
 
     task_scheduler.schedule(build_declared_wheel, interval=5)
     task_scheduler.schedule(reap_deleted_custom_libraries, interval=60)

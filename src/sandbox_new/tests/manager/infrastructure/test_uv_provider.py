@@ -985,3 +985,35 @@ async def test_a_failed_build_leaves_no_workspace_behind(
     workspace = Path(processes.uv_build.kwargs["env"]["UV_CACHE_DIR"]).parent
     assert not workspace.exists()
     assert list(output_dir.iterdir()) == []
+
+
+async def test_cancelling_a_uv_run_kills_the_process(monkeypatch):
+    class HangingProcess:
+        returncode = None
+
+        def __init__(self):
+            self.killed = False
+
+        async def communicate(self, input=None):
+            await asyncio.Event().wait()
+
+        def kill(self):
+            self.killed = True
+
+        async def wait(self):
+            return -9
+
+    process = HangingProcess()
+
+    async def spawn(*args, **kwargs):
+        return process
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", spawn)
+    running = asyncio.create_task(UVProvider.run("pip", "install", "pandas"))
+    await asyncio.sleep(0)
+
+    running.cancel()
+    with contextlib.suppress(asyncio.CancelledError):
+        await running
+
+    assert process.killed

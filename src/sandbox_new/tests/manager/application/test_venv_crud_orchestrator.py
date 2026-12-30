@@ -7,6 +7,7 @@ must leave the unit of work uncommitted.
 import pytest
 
 from manager.application.orchestrators import VenvCRUDOrchestrator
+from manager.application.venv_builds import RunningVenvBuilds
 from manager.domain.enums import VenvStatus
 from manager.domain.errors import SystemVenvProtectedError, VenvNotFoundError
 from manager.domain.models import SYSTEM_VENV_LIBS
@@ -301,3 +302,54 @@ async def test_a_stopped_venv_is_declared_again_when_its_libraries_are_set(uow):
     await VenvCRUDOrchestrator(uow).update(stored.id, name=None, libs=[make_library(name="numpy")])
 
     assert uow.venv_repo.rows[stored.id].status is VenvStatus.DECLARED
+
+
+class StopRecorder(RunningVenvBuilds):
+    """A record of running builds that remembers which venvs a stop was asked for."""
+
+    def __init__(self, running: set[int]):
+        super().__init__()
+        self.running = running
+        self.stopped: list[int] = []
+
+    async def stop(self, venv_id: int) -> bool:
+        self.stopped.append(venv_id)
+        return venv_id in self.running
+
+
+async def test_stop_build_calls_off_a_build_in_progress(uow):
+    stored = uow.venv_repo.seed(make_venv(status=VenvStatus.PROCESSING))[0]
+    builds = StopRecorder(running={stored.id})
+
+    await VenvCRUDOrchestrator(uow, builds).stop_build(stored.id)
+
+    assert builds.stopped == [stored.id]
+
+
+async def test_stop_build_marks_a_processing_venv_with_no_build_running_as_stopped(uow):
+    # A restart left it processing: no build of it runs any more.
+    stored = uow.venv_repo.seed(make_venv(status=VenvStatus.PROCESSING))[0]
+
+    result = await VenvCRUDOrchestrator(uow, StopRecorder(running=set())).stop_build(stored.id)
+
+    assert result.status is VenvStatus.STOPPED
+
+
+async def test_remove_calls_off_the_build_before_it_deletes(uow):
+    stored = uow.venv_repo.seed(make_venv(status=VenvStatus.PROCESSING))[0]
+    builds = StopRecorder(running={stored.id})
+
+    await VenvCRUDOrchestrator(uow, builds).remove(stored.id)
+
+    assert builds.stopped == [stored.id]
+    assert stored.id not in uow.venv_repo.rows
+
+
+@pytest.mark.parametrize("system_key", list(SYSTEM_VENV_LIBS))
+async def test_remove_of_a_system_venv_stops_no_build(uow, system_key):
+    stored = uow.venv_repo.seed(make_venv(name=system_key, system_key=system_key))[0]
+    builds = StopRecorder(running={stored.id})
+
+    with pytest.raises(SystemVenvProtectedError):
+        await VenvCRUDOrchestrator(uow, builds).remove(stored.id)
+    assert builds.stopped == []
