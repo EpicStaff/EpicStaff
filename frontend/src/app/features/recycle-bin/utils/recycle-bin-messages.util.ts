@@ -129,6 +129,47 @@ export function newFlowRestoreDialog(items: readonly RecycleBinItem[]): Confirma
     );
 }
 
+/**
+ * The warning before a restore that brings virtual environments back without custom libraries deleted since they
+ * were binned; null when none of `items` lost one.
+ */
+export function missingLibrariesRestoreDialog(items: readonly RecycleBinItem[]): ConfirmationDialogData | null {
+    const affected = items.filter((item) => item.missingCustomLibraries.length > 0);
+    if (affected.length === 0) return null;
+    return {
+        title: 'Restore without custom libraries?',
+        message: affected.length === 1 ? oneVenvWithoutLibraries(affected[0]) : severalVenvsWithoutLibraries(affected),
+        type: 'warning',
+        confirmText: 'Restore without them',
+        cancelText: 'Cancel',
+    };
+}
+
+/** How many library names the warning lists before it counts the rest. */
+const MAX_NAMED_LIBRARIES = 5;
+
+function oneVenvWithoutLibraries(item: RecycleBinItem): string {
+    const names = item.missingCustomLibraries;
+    const shown = names.slice(0, MAX_NAMED_LIBRARIES).join(', ');
+    const more = names.length > MAX_NAMED_LIBRARIES ? ` and ${names.length - MAX_NAMED_LIBRARIES} more` : '';
+    return (
+        `The custom libraries ${escapeHtml(shown)}${more} no longer exist. ` +
+        `Restore <strong>${escapeHtml(item.name)}</strong> without them?`
+    );
+}
+
+function severalVenvsWithoutLibraries(items: readonly RecycleBinItem[]): string {
+    return (
+        `${items.length} virtual environments install custom libraries that no longer exist. ` +
+        'Restore them without these libraries?'
+    );
+}
+
+/** The warning a restore of `items` needs first, if any: a new flow, or venvs without some libraries. */
+export function restoreDialog(items: readonly RecycleBinItem[]): ConfirmationDialogData | null {
+    return newFlowRestoreDialog(items) ?? missingLibrariesRestoreDialog(items);
+}
+
 function newFlowDialog(title: string, message: string, confirmText: string): ConfirmationDialogData {
     return { title, message, type: 'warning', confirmText, cancelText: 'Cancel' };
 }

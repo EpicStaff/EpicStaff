@@ -6,7 +6,7 @@ import re
 import tempfile
 from collections import defaultdict
 from collections.abc import AsyncIterator, Sequence
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 
 from loguru import logger
@@ -199,7 +199,11 @@ class UVProvider(AbstractUVProvider):
         extra_groups=None,
         launcher: Sequence[str] = (),
     ):
-        """Run uv with `args`; under `launcher`, a command that execs what follows it."""
+        """Run uv with `args`; under `launcher`, a command that execs what follows it.
+
+        Cancelling the call kills uv: asyncio would otherwise leave the child running
+        after the awaiting task is gone (a stopped venv build would keep downloading).
+        """
         process = await asyncio.create_subprocess_exec(
             *launcher,
             "uv",
@@ -215,7 +219,13 @@ class UVProvider(AbstractUVProvider):
         )
         if input is not None:
             input = input.encode()
-        _, error = await process.communicate(input)
+        try:
+            _, error = await process.communicate(input)
+        except asyncio.CancelledError:
+            with suppress(ProcessLookupError):
+                process.kill()
+            await process.wait()
+            raise
         if process.returncode != 0:
             if stderr == asyncio.subprocess.PIPE:
                 error = error.decode()

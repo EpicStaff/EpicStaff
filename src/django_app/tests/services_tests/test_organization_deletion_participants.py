@@ -2,6 +2,8 @@ from unittest.mock import call
 
 import pytest
 
+from proxies.sandbox.models import SandboxVenvBinding
+from proxies.sandbox.organization_deletion import SandboxOrganizationDeletion
 from rbac.exceptions import OrganizationNotFoundError
 from rbac.governance import organization_deletion
 from rbac.governance.organization_deletion import OrganizationDeletionCounts, participants
@@ -311,3 +313,17 @@ def test_an_index_the_knowledge_service_rejects_does_not_stop_the_rest(
 
     attempted = {call.kwargs["rag_id"] for call in knowledge_delete.call_args_list}
     assert attempted == {first_graph_rag.pk, second_graph_rag.pk}
+
+
+@pytest.mark.django_db
+def test_the_sandbox_sweep_removes_venvs_in_the_recycle_bin_too(acme, mocker):
+    SandboxVenvBinding.objects.create(org=acme, resource_id="801")
+    binned = SandboxVenvBinding.objects.create(org=acme, resource_id="802")
+    binned.delete()
+    client_class = mocker.patch("proxies.sandbox.organization_deletion.SandboxVenvClient")
+
+    remove_from_sandbox = SandboxOrganizationDeletion().sweep(acme)
+    remove_from_sandbox()
+
+    client = client_class.return_value.__enter__.return_value
+    assert sorted(called.args[0] for called in client.remove.call_args_list) == ["801", "802"]

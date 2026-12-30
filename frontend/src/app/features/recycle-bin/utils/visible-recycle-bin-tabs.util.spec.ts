@@ -19,6 +19,7 @@ describe('visibleRecycleBinTabs', () => {
         [ResourceCode.Agents, ['agents']],
         [ResourceCode.Surfaces, ['surfaces']],
         [ResourceCode.Tools, ['tools']],
+        [ResourceCode.Venvs, ['virtual-environments']],
         [ResourceCode.Files, ['files']],
         [ResourceCode.KnowledgeSources, ['knowledge-sources']],
         [ResourceCode.KeyValueTables, ['key-value-tables']],
@@ -35,6 +36,16 @@ describe('visibleRecycleBinTabs', () => {
                 ])
             )
         ).toEqual([]);
+    });
+
+    it('places Virtual environments right after Tools', () => {
+        const can = canFrom([
+            [ResourceCode.Tools, ActionCode.Read],
+            [ResourceCode.Venvs, ActionCode.Read],
+            [ResourceCode.Files, ActionCode.Read],
+        ]);
+
+        expect(visibleKeys(can)).toEqual(['tools', 'virtual-environments', 'files']);
     });
 
     it('hides Voice channels while voice is off, whatever the access to voice', () => {

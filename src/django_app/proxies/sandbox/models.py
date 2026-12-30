@@ -1,10 +1,32 @@
+from typing import ClassVar
+
 from django.conf import settings
 from django.db import models
+from rbac.models import LastEditTrackedModel
+from tables.models.base_models import (
+    ActiveManager,
+    DeletedManager,
+    SoftDeleteMixin,
+    soft_delete_consistency_constraint,
+)
 
 from proxies.models import AbstractBinding
 
 
-class SandboxVenvBinding(AbstractBinding):
+class SandboxVenvBinding(AbstractBinding, LastEditTrackedModel, SoftDeleteMixin):
+    """Which organization may reach one of the sandbox's venvs. A recycle-bin root.
+
+    The venv stays in the sandbox while its binding is in the bin, so Python code of
+    binned tools and nodes keeps its link (soft_delete_keeps_references) and a restore
+    reconnects nothing.
+    """
+
+    soft_delete_keeps_references: ClassVar[bool] = True
+
+    objects = ActiveManager()
+    deleted_objects = DeletedManager()
+    all_objects = models.Manager()
+
     # Favoriting is personal, so the mark belongs to a user and a venv together, not to
     # the binding alone: one organization's members each have their own.
     favorited_by = models.ManyToManyField(
@@ -12,6 +34,12 @@ class SandboxVenvBinding(AbstractBinding):
         related_name="favorited_venvs",
         blank=True,
     )
+
+    class Meta(AbstractBinding.Meta):
+        abstract = False
+        default_manager_name = "objects"
+        base_manager_name = "all_objects"
+        constraints = [soft_delete_consistency_constraint()]
 
 
 class SandboxCustomLibraryBinding(AbstractBinding):

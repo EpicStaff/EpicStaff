@@ -74,6 +74,11 @@ class SandboxVenvClient(SandboxClient):
     def remove(self, venv_id: str) -> None:
         self.delete(url=f"/venvs/{venv_id}")
 
+    def stop_build(self, venv_id: str) -> dict:
+        """Call off the build of a venv."""
+        response = self.post(url=f"/venvs/{venv_id}/stop-build")
+        return response.json()
+
 
 class SandboxCustomLibraryClient(SandboxClient):
     """The sandbox's custom libraries and the wheels stored under them."""

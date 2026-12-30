@@ -229,11 +229,17 @@ def test_the_order_names_every_ownable_model_exactly_once():
     assert set(order) == {model._meta.label for model in ownable_models()}
 
 
-def test_every_ownable_binding_is_deleted_in_the_service_that_holds_its_resource():
-    # A binding hard-deleted on its own would leave its venv or library in the sandbox.
+def test_every_ownable_binding_is_removed_from_the_sandbox_with_its_resource():
+    # A binding hard-deleted on its own would leave its venv or library in the sandbox: a
+    # custom library goes through its service, a venv through its recycle bin's purge.
     bindings = {model._meta.label for model in ownable_models() if issubclass(model, AbstractBinding)}
+    binned_bindings = {
+        resource.model._meta.label
+        for resource in bin_resources().values()
+        if issubclass(resource.model, AbstractBinding) and resource.before_purge is not None
+    }
 
-    assert bindings == set(PROXIED_ROOT_SERVICES)
+    assert bindings == set(PROXIED_ROOT_SERVICES) | binned_bindings
 
 
 def test_every_ownable_model_has_a_builder_here():
@@ -359,6 +365,18 @@ def test_a_venv_and_a_custom_library_are_deleted_in_the_sandbox_venv_first(grant
     assert not _exists(venv)
     assert not _exists(library)
     assert not PluginOwnedResource.objects.exists()
+
+
+def test_a_venv_a_person_moved_to_the_bin_is_removed_from_the_sandbox(grant, acme, sandbox):
+    venv = _venv(acme)
+    own(venv, grant)
+    move_to_recycle_bin(venv, None)
+
+    result = _purge(grant)
+
+    assert (result.purged, result.failed, result.remaining) == (1, 0, 0)
+    assert sandbox.removed == [("venv", venv.resource_id)]
+    assert not _exists(venv)
 
 
 def _run_in(venv, python_code_id):
@@ -746,11 +764,15 @@ def test_a_library_added_after_the_pass_read_the_sandbox_waits_for_the_next_pass
     own(library, grant)
     late = _custom_library(acme)
     list_venvs = sandbox.venvs.list
+    added = []
 
     def list_venvs_then_add_a_library(*args, **kwargs):
-        # The pass reads the venvs last: the plugin adds a library right after.
+        # The pass reads the venvs last: the plugin adds a library right after, once. A
+        # library delete lists the venvs again for its own in-use check.
         page = list_venvs(*args, **kwargs)
-        own(late, grant)
+        if not added:
+            own(late, grant)
+            added.append(late)
         return page
 
     sandbox.venvs.list = list_venvs_then_add_a_library

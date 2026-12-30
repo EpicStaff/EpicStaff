@@ -370,3 +370,23 @@ def test_an_assigned_execution_tells_how_long_its_worker_has_had_it(registry, cl
 
     assert registry.assignment_age("exec-1") == 2.5
     assert registry.assignment_age("exec-unknown") is None
+
+
+def test_a_queued_or_running_execution_keeps_its_venv_in_use(registry):
+    registry.reserve("exec-1")
+    registry.mark_queued("exec-1", venv_hash="1abc")
+    assert registry.venv_hashes_in_use() == {"1abc"}
+
+    registry.mark_assigned("exec-1", boot_id="boot-1")
+    assert registry.venv_hashes_in_use() == {"1abc"}
+
+
+def test_a_finished_or_forgotten_execution_frees_its_venv(registry):
+    for execution_id in ("exec-1", "exec-2"):
+        registry.reserve(execution_id)
+        registry.mark_queued(execution_id, venv_hash=f"hash-{execution_id}")
+
+    registry.finish("exec-1", ran=True)
+    registry.forget("exec-2")
+
+    assert registry.venv_hashes_in_use() == set()

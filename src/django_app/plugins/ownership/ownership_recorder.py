@@ -42,8 +42,8 @@ EXTRA_OWNABLE_MODELS = (
     "ai_models.LLMModel",
     "ai_models.EmbeddingModel",
     "tables.StorageFile",
-    # A venv or custom library lives in the sandbox; its binding is the root owned here.
-    "proxies.SandboxVenvBinding",
+    # A custom library lives in the sandbox; its binding is the root owned here. A venv's
+    # binding is a recycle-bin root, ownable through the bin registry.
     "proxies.SandboxCustomLibraryBinding",
 )
 # Recycle-bin models that are not ownable roots, and why.

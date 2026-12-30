@@ -15,6 +15,7 @@ from manager.application.orchestrators import (
 )
 from manager.application.ports import AbstractFileStorage, AbstractUnitOfWork
 from manager.application.registry import ExecutionRegistry
+from manager.application.venv_builds import RunningVenvBuilds
 from manager.domain.enums import VenvOrder
 from manager.presentation.rest import schemas
 from manager.presentation.rest.guards import reject_when_full
@@ -212,13 +213,44 @@ class VenvController(Controller):
         obj = await orchestrator.update(id, data.name, libs, data.scope)
         return schemas.VenvRetrieveSchema.from_domain(obj)
 
+    @post(
+        path="/{id:int}/stop-build",
+        summary="Stop building a virtual environment",
+        description=(
+            "Calls off the build of a venv: one that waits to be built or waits for a "
+            "custom library is marked `stopped` and the background builder no longer picks "
+            "it up; one being built has its build cancelled and is marked `stopped` once "
+            "the build has ended. Setting its `libs` again declares it anew. A built, "
+            "failed or already stopped venv is returned unchanged."
+        ),
+        response_description="The venv as stored after the call.",
+        status_code=200,
+        responses=error_responses(
+            not_found="No venv with this id.",
+            conflict="The venv is built by the sandbox itself.",
+        ),
+    )
+    async def stop_build(
+        self, id: int, uow: AbstractUnitOfWork, running_venv_builds: RunningVenvBuilds
+    ) -> schemas.VenvRetrieveSchema:
+        """Stop the build of a venv, before it starts or while it runs.
+
+        Raises:
+            VenvNotFoundError: No venv with this id, rendered as 404.
+            SystemVenvProtectedError: The venv is built by the sandbox itself, rendered
+                as 409.
+        """
+        obj = await VenvCRUDOrchestrator(uow, running_venv_builds).stop_build(id)
+        return schemas.VenvRetrieveSchema.from_domain(obj)
+
     @delete(
         path="/{id:int}",
         summary="Delete a virtual environment",
         description=(
-            "Removes the venv. The built environment on disk outlives the call: a "
-            "housekeeping task deletes directories no venv refers to any more, so the "
-            "space comes back a little later."
+            "Removes the venv, calling off its build first if one is running. The built "
+            "environment on disk outlives the call: a housekeeping task deletes "
+            "directories no venv refers to any more, so the space comes back a little "
+            "later."
         ),
         response_description="The venv was deleted.",
         responses=error_responses(
@@ -226,7 +258,9 @@ class VenvController(Controller):
             conflict="The venv is built by the sandbox itself.",
         ),
     )
-    async def remove(self, id: int, uow: AbstractUnitOfWork) -> None:
+    async def remove(
+        self, id: int, uow: AbstractUnitOfWork, running_venv_builds: RunningVenvBuilds
+    ) -> None:
         """Delete a venv, leaving its directory for the housekeeping task.
 
         Raises:
@@ -234,7 +268,7 @@ class VenvController(Controller):
             SystemVenvProtectedError: The venv is built by the sandbox itself, rendered
                 as 409.
         """
-        orchestrator = VenvCRUDOrchestrator(uow)
+        orchestrator = VenvCRUDOrchestrator(uow, running_venv_builds)
         await orchestrator.remove(id)
 
 

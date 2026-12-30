@@ -438,6 +438,11 @@ class Venv(Entity):
         self.error_code, self.error = _failure(error)
         self.status = VenvStatus.FAILED
 
+    def mark_as_stopped(self):
+        self.error_code = None
+        self.error = None
+        self.status = VenvStatus.STOPPED
+
 
 class StorageCredentials(ValueObject):
     """Object-store credentials issued for one job by the service that submitted it.

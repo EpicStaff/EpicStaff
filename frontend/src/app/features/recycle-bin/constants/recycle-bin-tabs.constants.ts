@@ -46,6 +46,13 @@ export const RECYCLE_BIN_TAB_BY_KEY: Record<RecycleBinTabKey, RecycleBinTabDefin
         sources: ['python_tool', 'mcp_tool'],
         pluralNoun: 'tools',
     },
+    'virtual-environments': {
+        key: 'virtual-environments',
+        label: 'Virtual environments',
+        resource: ResourceCode.Venvs,
+        sources: ['venv'],
+        pluralNoun: 'virtual environments',
+    },
     files: {
         key: 'files',
         label: 'Files',

@@ -1,25 +1,25 @@
-"""Deleting a virtual environment through the gateway.
+"""Deleting a virtual environment through the gateway moves it to the recycle bin.
 
 A venv is addressed by its binding, never by the id the sandbox knows it under, so
 every test here uses a binding whose upstream id is deliberately a different number:
 swapping the two would pass otherwise.
 
-`PythonCode.venv` is PROTECTed, so the database would refuse the delete anyway. The
-endpoint refuses first, naming what holds the environment, and before anything is
-released upstream. The sandbox service is the external boundary and the only thing
-replaced here.
+Only live tools and nodes keep a venv: the endpoint refuses while one runs in it, and
+before anything is changed upstream. Binned owners and code no tool or node owns never
+block. The sandbox service is the external boundary and the only thing replaced here.
 """
 
 from unittest.mock import patch
 
 import pytest
+from foundation.transport.http.errors import ClientConnectionError
 from proxies.sandbox.models import SandboxVenvBinding
 from rbac.models import Organization
 from rest_framework import status
 
 from tables.models import PythonCode
 from tables.models.graph_models import Graph, PythonNode
-from tests.error_envelope import error_text
+from tests.error_envelope import error_codes, error_text
 from tools.models import PythonCodeTool
 
 UPSTREAM_ID = "4711"
@@ -68,40 +68,48 @@ def _held_by_node(org, venv):
 
 
 def _held_by_orphaned_code(org, venv):
-    # Deleting a tool leaves its PythonCode behind, so a row can outlive every owner.
+    # Code left behind by a delete from before the owners' cleanup existed.
     _python_code(venv)
 
 
 def _held_by_binned_node(org, venv):
-    # A binned node can be restored, so it keeps its environment. The flow is binned
-    # through its own delete, which is how a user gets here.
+    # The flow is binned through its own delete, which is how a user gets here.
     graph = Graph.objects.create(name="Flow", org=org)
     PythonNode.objects.create(graph=graph, python_code=_python_code(venv), node_name="Python-Node #1")
     graph.delete()
 
 
+def _held_by_binned_tool(org, venv):
+    tool = PythonCodeTool.objects.create(
+        python_code=_python_code(venv), org_id=org.id, name="Old tool", description=""
+    )
+    tool.delete()
+
+
 @pytest.mark.django_db
-def test_an_unused_venv_is_deleted(auth_client, binding, sandbox_client):
+def test_an_unused_venv_moves_to_the_recycle_bin(auth_client, binding, sandbox_client):
     response = delete_venv(auth_client, binding)
 
     assert response.status_code == status.HTTP_204_NO_CONTENT
-    # The sandbox is told the id it knows, not the one this API hands out.
-    sandbox_client.remove.assert_called_once_with(UPSTREAM_ID)
     assert not SandboxVenvBinding.objects.filter(pk=binding.pk).exists()
+    assert SandboxVenvBinding.deleted_objects.filter(pk=binding.pk).exists()
+    # Kept upstream for a restore, in a scope no organization uses; addressed by the
+    # id the sandbox knows, not the one this API hands out.
+    sandbox_client.remove.assert_not_called()
+    sandbox_client.update.assert_called_once_with(
+        UPSTREAM_ID, {"scope": f"recycle-bin:{binding.pk}"}
+    )
+    # A deleted venv is not built.
+    sandbox_client.stop_build.assert_called_once_with(UPSTREAM_ID)
 
 
 @pytest.mark.django_db
 @pytest.mark.parametrize(
     ("hold", "named_owner"),
-    [
-        (_held_by_tool, "Extract PDF"),
-        (_held_by_node, "Transform"),
-        (_held_by_orphaned_code, None),
-        (_held_by_binned_node, "Python-Node #1"),
-    ],
-    ids=["tool", "node", "orphaned-code", "binned-node"],
+    [(_held_by_tool, "Extract PDF"), (_held_by_node, "Transform")],
+    ids=["tool", "node"],
 )
-def test_a_venv_still_in_use_is_refused_before_anything_is_released(
+def test_a_venv_a_live_owner_runs_in_is_refused_before_anything_changes(
     auth_client, default_org, binding, sandbox_client, hold, named_owner
 ):
     hold(default_org, binding)
@@ -109,11 +117,35 @@ def test_a_venv_still_in_use_is_refused_before_anything_is_released(
     response = delete_venv(auth_client, binding)
 
     assert response.status_code == status.HTTP_409_CONFLICT
-    if named_owner:
-        assert named_owner in error_text(response.data)
-    # Refusing after the upstream delete would leave the binding pointing at a
-    # venv that no longer exists.
-    sandbox_client.remove.assert_not_called()
+    assert error_codes(response.data) == ["venv_in_use"]
+    assert named_owner in error_text(response.data)
+    sandbox_client.update.assert_not_called()
+    sandbox_client.stop_build.assert_not_called()
+    assert SandboxVenvBinding.objects.filter(pk=binding.pk).exists()
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "hold",
+    [_held_by_binned_node, _held_by_binned_tool, _held_by_orphaned_code],
+    ids=["binned-node", "binned-tool", "orphaned-code"],
+)
+def test_binned_owners_and_ownerless_code_do_not_block(
+    auth_client, default_org, binding, sandbox_client, hold
+):
+    hold(default_org, binding)
+
+    assert delete_venv(auth_client, binding).status_code == status.HTTP_204_NO_CONTENT
+    assert SandboxVenvBinding.deleted_objects.filter(pk=binding.pk).exists()
+
+
+@pytest.mark.django_db
+def test_a_sandbox_failure_keeps_the_venv_live(auth_client, binding, sandbox_client):
+    sandbox_client.update.side_effect = ClientConnectionError("sandbox down")
+
+    response = delete_venv(auth_client, binding)
+
+    assert response.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
     assert SandboxVenvBinding.objects.filter(pk=binding.pk).exists()
 
 
@@ -132,5 +164,5 @@ def test_a_venv_of_another_org_is_not_found(auth_client, other_org, sandbox_clie
     foreign = SandboxVenvBinding.objects.create(org_id=other_org.id, resource_id="4713")
 
     assert delete_venv(auth_client, foreign).status_code == status.HTTP_404_NOT_FOUND
-    sandbox_client.remove.assert_not_called()
+    sandbox_client.update.assert_not_called()
     assert SandboxVenvBinding.objects.filter(pk=foreign.pk).exists()

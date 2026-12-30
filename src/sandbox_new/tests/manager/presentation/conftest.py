@@ -33,6 +33,7 @@ from manager.application.intake import IntakeGate
 from manager.application.orchestrators import JobOrchestrator
 from manager.application.ports import AbstractUnitOfWork
 from manager.application.registry import ExecutionRegistry
+from manager.application.venv_builds import RunningVenvBuilds
 from manager.application.worker_contact import WorkerContact
 from manager.bootstrap import di as manager_di
 from manager.presentation.rest.controllers import (
@@ -117,6 +118,7 @@ def runtime_state(
             "job_queue": job_queue,
             "result_queue": result_queue,
             "job_failure_sink": failure_sink,
+            "running_venv_builds": RunningVenvBuilds(),
         }
     )
 
