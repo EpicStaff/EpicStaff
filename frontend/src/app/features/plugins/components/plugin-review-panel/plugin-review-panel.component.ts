@@ -1,6 +1,11 @@
 import { Component, computed, DestroyRef, inject, input, linkedSignal, output, signal } from '@angular/core';
 import { takeUntilDestroyed, toObservable } from '@angular/core/rxjs-interop';
-import { ButtonComponent, CheckboxComponent, ConfirmationDialogService } from '@shared/components';
+import {
+    ButtonComponent,
+    CheckboxComponent,
+    ConfirmationDialogService,
+    StatusBadgeComponent,
+} from '@shared/components';
 import { UserDatePipe } from '@shared/pipes';
 import { escapeHtml, formatFileSize } from '@shared/utils';
 import { switchMap } from 'rxjs';
@@ -20,7 +25,6 @@ import {
 } from '../../utils/plugin-display.util';
 import { createNeededSettingsForm, neededSettingValues } from '../../utils/plugin-setting-value.util';
 import { PluginAccessTableComponent } from '../plugin-access-table/plugin-access-table.component';
-import { PluginBadgeComponent } from '../plugin-badge/plugin-badge.component';
 import { PluginBuildOriginComponent } from '../plugin-build-origin/plugin-build-origin.component';
 import { PluginIconComponent } from '../plugin-icon/plugin-icon.component';
 import { PluginMenuIconComponent } from '../plugin-menu-icon/plugin-menu-icon.component';
@@ -73,7 +77,7 @@ const ICON_DATA_URL_PREFIXES = ['data:image/svg+xml;base64,', 'data:image/png;ba
         CheckboxComponent,
         UserDatePipe,
         PluginAccessTableComponent,
-        PluginBadgeComponent,
+        StatusBadgeComponent,
         PluginBuildOriginComponent,
         PluginIconComponent,
         PluginMenuIconComponent,

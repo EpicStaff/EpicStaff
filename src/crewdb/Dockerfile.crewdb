@@ -12,6 +12,7 @@ RUN rm -f /etc/apt/sources.list.d/pgdg.list || true && \
     rm -rf /var/lib/apt/lists/*
 
 COPY custom-docker-entrypoint.sh /usr/local/bin/custom-docker-entrypoint.sh
+COPY monitoring_role.sql /usr/local/share/epicstaff/monitoring_role.sql
 
 RUN chmod +x /usr/local/bin/custom-docker-entrypoint.sh
 

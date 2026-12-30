@@ -596,6 +596,11 @@ dependencies = [
 cryptographer = [
     { name = "cryptography" },
 ]
+monitoring = [
+    { name = "litestar" },
+    { name = "prometheus-client" },
+    { name = "uvicorn" },
+]
 s3-storage = [
     { name = "boto3" },
     { name = "boto3-stubs" },
@@ -610,11 +615,14 @@ requires-dist = [
     { name = "httpx", specifier = "==0.28.1" },
     { name = "idna", marker = "extra == 'transitive-pins'", specifier = "==3.18" },
     { name = "litestar", marker = "extra == 'litestar'", specifier = "==2.24.0" },
+    { name = "litestar", marker = "extra == 'monitoring'", specifier = "==2.24.0" },
     { name = "loguru", specifier = "==0.7.3" },
+    { name = "prometheus-client", marker = "extra == 'monitoring'", specifier = "==0.27.0" },
     { name = "pydantic", specifier = "==2.13.4" },
     { name = "urllib3", marker = "extra == 'transitive-pins'", specifier = "==2.7.0" },
+    { name = "uvicorn", marker = "extra == 'monitoring'", specifier = "==0.52.3" },
 ]
-provides-extras = ["litestar", "s3-storage", "cryptographer", "transitive-pins"]
+provides-extras = ["litestar", "s3-storage", "cryptographer", "monitoring", "transitive-pins"]
 
 [package.metadata.requires-dev]
 dev = [
@@ -1114,7 +1122,7 @@ version = "1.0.0"
 source = { virtual = "." }
 dependencies = [
     { name = "beautifulsoup4" },
-    { name = "foundation", extra = ["cryptographer", "s3-storage"] },
+    { name = "foundation", extra = ["cryptographer", "monitoring", "s3-storage"] },
     { name = "graphrag" },
     { name = "lancedb-compat", marker = "platform_machine == 'x86_64' and sys_platform == 'linux'" },
     { name = "langchain-text-splitters" },
@@ -1125,6 +1133,7 @@ dependencies = [
     { name = "pdfplumber" },
     { name = "pebble" },
     { name = "pgvector" },
+    { name = "prometheus-client" },
     { name = "psycopg" },
     { name = "pydantic" },
     { name = "python-docx" },
@@ -1211,7 +1220,7 @@ transitive-pins = [
 [package.metadata]
 requires-dist = [
     { name = "beautifulsoup4", specifier = "==4.15.0" },
-    { name = "foundation", extras = ["cryptographer", "s3-storage"], editable = "../foundation" },
+    { name = "foundation", extras = ["cryptographer", "monitoring", "s3-storage"], editable = "../foundation" },
     { name = "graphrag", specifier = "==3.1.1" },
     { name = "lancedb-compat", marker = "platform_machine == 'x86_64' and sys_platform == 'linux'", specifier = "==0.41.0" },
     { name = "langchain-text-splitters", specifier = "==1.1.2" },
@@ -1222,6 +1231,7 @@ requires-dist = [
     { name = "pdfplumber", specifier = "==0.11.10" },
     { name = "pebble", specifier = "==5.2.3" },
     { name = "pgvector", specifier = "==0.4.2" },
+    { name = "prometheus-client", specifier = "==0.27.0" },
     { name = "psycopg", specifier = "==3.3.4" },
     { name = "pydantic", specifier = "==2.13.4" },
     { name = "python-docx", specifier = "==1.2.0" },
@@ -1998,6 +2008,15 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/e6/88/bdb244e40284ded3632a9f88c23bc80230bd7b2ae4a8b7f2cc91adead7a8/preshed-3.0.13-cp312-cp312-musllinux_1_2_x86_64.whl", hash = "sha256:2e77bed56aded7cbe5d28d6bd2178bc5b13eda0e0e464dab205fb578fa915000", size = 1919236, upload-time = "2026-03-23T08:56:42.616Z" },
     { url = "https://files.pythonhosted.org/packages/a0/c9/c91ea56342e6c364fc69b444a1ac5432327857199c44032c9cc9dc4c3a23/preshed-3.0.13-cp312-cp312-win_amd64.whl", hash = "sha256:04d8f13f2986e5d11af5ac51f55ce3106c70c41b483d20ea392e6180bdd0f870", size = 122938, upload-time = "2026-03-23T08:56:44.271Z" },
     { url = "https://files.pythonhosted.org/packages/b2/0b/6a99d99619fd83b14c696e2489caed7070647488d4d3ac0b723d35db2de0/preshed-3.0.13-cp312-cp312-win_arm64.whl", hash = "sha256:19318dc1cd8cac6663c6c830bf7e0002d2de853769fb03e056774e97c21bedfd", size = 109194, upload-time = "2026-03-23T08:56:45.346Z" },
+]
+
+[[package]]
+name = "prometheus-client"
+version = "0.27.0"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/1d/30/09679b96a81c4a2e908013d5a55fbbcfa053879bc7d921a79242a1fcefa0/prometheus_client-0.27.0.tar.gz", hash = "sha256:31d444c2b0ede36066a749b48b81cd7ef7f9243a0b3a8a13834f1dd51ffb78d0", size = 103828, upload-time = "2026-12-15T21:17:30.356Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/05/34/796475cef46aab6d8090366a4a1518d3c4c4c468eeb1623c080198499603/prometheus_client-0.27.0-py3-none-any.whl", hash = "sha256:1698cdc725dec6256cc9e7080217907ac8dd6cc7fa580eefd11af72c9db10b78", size = 68529, upload-time = "2026-12-15T21:17:29.414Z" },
 ]
 
 [[package]]

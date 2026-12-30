@@ -21,16 +21,15 @@ from agents.models import (
     SurfaceKnowledge,
 )
 from rest_framework.exceptions import ValidationError
-from tables.import_export.enums import EntityType, NodeType
-from tables.import_export.registry import entity_registry
-from tables.import_export.services.export_service import ExportService
-from tables.import_export.services.import_service import ImportService
+from import_export.enums import EntityType
+from tables.node_types import NodeType
+from import_export.registry import entity_registry
+from import_export.services.export_service import ExportService
+from import_export.services.import_service import ImportService
 from tables.models import Graph, KnowledgeNode, TaskNode
-from tables.models.knowledge_models import (
-    KNOWLEDGE_NODE_SEARCH_CONFIG_MODELS,
-    SourceCollection,
-)
-from tables.import_export.utils import flatten_error_detail
+from tables.models import KNOWLEDGE_NODE_SEARCH_CONFIG_MODELS
+from knowledge.models import SourceCollection
+from import_export.utils import flatten_error_detail
 
 from tests.error_envelope import error_text
 from tests.helpers import UNRESTRICTED_EXPORT_POLICY

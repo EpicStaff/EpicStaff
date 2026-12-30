@@ -20,7 +20,7 @@ from rest_framework.test import APIClient
 
 from agents.models.surface_models import AgentInlineSurface, InlineSurface, Surface
 from tables.models.graph_models import AgentNode, Graph, StorageFile, TaskNode
-from tables.models.knowledge_models.collection_models import SourceCollection
+from knowledge.models.collection_models import SourceCollection
 from tables.models.python_models import PythonCode
 from rbac.models import Organization, OrganizationUser, Role
 from rbac.models.enums import BuiltInRole

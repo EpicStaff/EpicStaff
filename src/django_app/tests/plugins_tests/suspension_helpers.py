@@ -10,16 +10,8 @@ from django.contrib.contenttypes.models import ContentType
 from django.db.models import Model
 from django.utils import timezone
 from plugins.models import GrantState, PluginGrant, PluginOwnedResource
-from tables.models import (
-    BaseRagType,
-    Graph,
-    KeyValueTable,
-    PythonCode,
-    Secret,
-    SourceCollection,
-    StorageFile,
-    WebhookTrigger,
-)
+from knowledge.models import BaseRagType, SourceCollection
+from tables.models import Graph, KeyValueTable, PythonCode, Secret, StorageFile, WebhookTrigger
 from ai_models.models import DefaultModels, EmbeddingConfig, LLMConfig
 from ai_models.default_model_config import DefaultModelRole
 from tables.models.graph_models import (
@@ -36,7 +28,7 @@ from tables.models.graph_models import (
     TelegramTriggerNode,
     WebhookTriggerNode,
 )
-from tables.models.knowledge_models.naive_rag_models import NaiveRag
+from knowledge.models.naive_rag_models import NaiveRag
 from tables.services.secrets import secret_service
 from tools.models import McpTool, PythonCodeTool
 

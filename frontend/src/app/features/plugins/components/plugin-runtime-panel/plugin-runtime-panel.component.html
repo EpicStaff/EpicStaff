@@ -16,9 +16,9 @@
                     <dt>Name</dt>
                     <dd class="runtime__inline">
                         <code>{{ runtimeNode.name }}</code>
-                        <app-plugin-badge
+                        <app-status-badge
                             [label]="runtimeNode.online ? 'Online' : 'Offline'"
-                            [tone]="runtimeNode.online ? 'success' : 'danger'"
+                            [tone]="runtimeNode.online ? 'success' : 'error'"
                         />
                     </dd>
                     <dt>Last seen</dt>
@@ -75,14 +75,14 @@
                     <dd>{{ desiredLabel() }}</dd>
                     <dt>Observed state</dt>
                     <dd>
-                        <app-plugin-badge
+                        <app-status-badge
                             [label]="observedLabel()"
                             [tone]="observedTone()"
                         />
                     </dd>
                     <dt>Health</dt>
                     <dd>
-                        <app-plugin-badge
+                        <app-status-badge
                             [label]="healthLabel()"
                             [tone]="healthTone()"
                         />
@@ -129,7 +129,7 @@
             <section class="runtime__section">
                 <div class="runtime__heading runtime__heading--start">
                     <h3 class="runtime__title text-h4">Database</h3>
-                    <app-plugin-badge
+                    <app-status-badge
                         [label]="pluginDatabase.stateLabel"
                         [tone]="pluginDatabase.stateTone"
                     />

@@ -6,15 +6,20 @@ belongs to. Cross-org access is covered in test_org_scoping_naive_rag.py.
 """
 
 import pytest
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
+from django.utils import timezone
 from rest_framework import status
 
 from ai_models.models import EmbeddingConfig, EmbeddingModel
-from tables.models.knowledge_models import (
+from knowledge.models import (
     BaseRagType,
     DocumentMetadata,
     NaiveRag,
+    NaiveRagChunk,
     NaiveRagDocumentConfig,
+    NaiveRagEmbedding,
     SourceCollection,
 )
 from tests.error_envelope import error_codes
@@ -156,6 +161,62 @@ def test_a_get_never_creates_configs(auth_client, naive_rag, multiple_documents)
 
     assert listed.status_code == status.HTTP_200_OK
     assert listed.json()["total_configs"] == 0
+
+
+def test_the_list_counts_each_configs_live_chunks_and_embeddings(
+    auth_client, naive_rag, naive_rag_document_config, naive_rag_chunks, multiple_documents
+):
+    not_indexed = NaiveRagDocumentConfig.objects.create(naive_rag=naive_rag, document=multiple_documents[0])
+    for chunk in naive_rag_chunks[:2]:
+        NaiveRagEmbedding.objects.create(naive_rag_document_config=naive_rag_document_config, chunk=chunk)
+    binned = {"active": False, "soft_deleted_at": timezone.now()}
+    binned_chunk = NaiveRagChunk.objects.create(
+        naive_rag_document_config=naive_rag_document_config, text="Binned", chunk_index=3, **binned
+    )
+    NaiveRagEmbedding.objects.create(
+        naive_rag_document_config=naive_rag_document_config, chunk=binned_chunk, **binned
+    )
+
+    response = auth_client.get(reverse("document-config-list", args=[naive_rag.naive_rag_id]))
+
+    assert response.status_code == status.HTTP_200_OK
+    assert {
+        config["naive_rag_document_id"]: (config["total_chunks"], config["total_embeddings"])
+        for config in response.json()["configs"]
+    } == {naive_rag_document_config.pk: (3, 2), not_indexed.pk: (0, 0)}
+
+
+def test_the_list_reads_any_number_of_configs_in_the_same_number_of_queries(
+    auth_client, naive_rag, naive_rag_document_config, multiple_documents
+):
+    def list_configs() -> tuple[int, int]:
+        with CaptureQueriesContext(connection) as queries:
+            response = auth_client.get(reverse("document-config-list", args=[naive_rag.naive_rag_id]))
+        assert response.status_code == status.HTTP_200_OK
+        return len(response.json()["configs"]), len(queries)
+
+    list_configs()  # Fills what the first request caches.
+
+    config_count, query_count_for_one = list_configs()
+    assert config_count == 1
+    for document in multiple_documents:
+        NaiveRagDocumentConfig.objects.create(naive_rag=naive_rag, document=document)
+
+    assert list_configs() == (4, query_count_for_one)
+
+
+def test_the_list_is_in_file_name_order(auth_client, naive_rag, initialized_configs):
+    # The oldest document gets the last name, so neither id gives this order.
+    DocumentMetadata.objects.filter(pk=initialized_configs[0].document_id).update(file_name="test_doc_9.pdf")
+
+    response = auth_client.get(reverse("document-config-list", args=[naive_rag.naive_rag_id]))
+
+    assert response.status_code == status.HTTP_200_OK
+    assert [config["file_name"] for config in response.json()["configs"]] == [
+        "test_doc_1.pdf",
+        "test_doc_2.pdf",
+        "test_doc_9.pdf",
+    ]
 
 
 @pytest.mark.parametrize(
@@ -350,7 +411,7 @@ def test_updating_a_config_with_valid_chunker_params_stores_them(auth_client, na
 def test_chunk_preview_breaking_a_chunking_rule_is_400_before_knowledge_is_called(
     auth_client, naive_rag_document_config, settings, field_prefix, mocker
 ):
-    knowledge_client = mocker.patch("tables.views.knowledge_views.naive_rag_views.KnowledgeClient")
+    knowledge_client = mocker.patch("knowledge.views.naive_rag_views.KnowledgeClient")
     response = auth_client.post(
         reverse("process-document-chunking", args=[naive_rag_document_config.naive_rag_id, naive_rag_document_config.pk]),
         settings,

@@ -30,6 +30,9 @@ from utils.singleton_meta import SingletonMeta
 
 QUICKSTART_UNEXPECTED_ERROR_MESSAGE = "Quickstart failed. Please try again or contact support."
 
+# Each try is lost only to a rename or delete of the model that commits between two queries.
+_MODEL_LOOKUP_TRIES = 3
+
 
 class QuickstartError(Exception):
     """A quickstart refusal whose message is written for the user and is safe to return."""
@@ -41,6 +44,10 @@ class QuickstartUnsupportedProviderError(QuickstartError):
 
 class QuickstartModelNotAllowedError(QuickstartError):
     """Raised when the organization's model policy blocks one of the provider's preset models."""
+
+
+class QuickstartModelChangedError(QuickstartError):
+    """Raised when other requests kept changing the preset model's row while it was looked up."""
 
 
 class QuickstartBundleExtension(Protocol):
@@ -129,8 +136,9 @@ class QuickstartService(metaclass=SingletonMeta):
         Records a `created` user action for every row the run created, in the request's
         context; a reused Secret is not one of them. Outside a request nothing is recorded.
 
-        A failure returns `{"success": False, "error": <message>, "unexpected": <bool>}`.
-        A `QuickstartError` carries its own user-facing message (`unexpected` is False);
+        A failure returns `{"success": False, "error": <message>, "unexpected": <bool>,
+        "conflict": <bool>}`. A `QuickstartError` carries its own user-facing message
+        (`unexpected` is False), and `conflict` is True when trying again may succeed;
         any other exception is logged with its traceback and reported only as
         `QUICKSTART_UNEXPECTED_ERROR_MESSAGE`, so internal details never reach the client.
         """
@@ -226,6 +234,7 @@ class QuickstartService(metaclass=SingletonMeta):
                 "success": False,
                 "error": str(error),
                 "unexpected": False,
+                "conflict": isinstance(error, QuickstartModelChangedError),
             }
         except Exception:
             logger.exception("Quickstart failed for provider {} in org {}", provider, org_id)
@@ -233,6 +242,7 @@ class QuickstartService(metaclass=SingletonMeta):
                 "success": False,
                 "error": QUICKSTART_UNEXPECTED_ERROR_MESSAGE,
                 "unexpected": True,
+                "conflict": False,
             }
 
     def get_supported_providers(self):
@@ -442,28 +452,37 @@ class QuickstartService(metaclass=SingletonMeta):
         matches and is resolved again. Must run inside the quickstart's transaction.
 
         Raises:
+            QuickstartModelChangedError: The row was renamed or deleted on every try.
             UnknownCatalogModelError: The provider or model has no row and takes no custom models.
         """
         model_key = "llm_model" if kind == ModelKind.LLM else "embedding_model"
         provider_field = "llm_provider" if kind == ModelKind.LLM else "embedding_provider"
+        model_name = self.PROVIDER_CONFIGS[provider][model_key]
         resolver = CatalogModelResolver()
-        model = resolver.resolve(
-            kind, provider, self.PROVIDER_CONFIGS[provider][model_key], org_id=org_id, author=author
+        for _attempt in range(_MODEL_LOOKUP_TRIES):
+            model = resolver.resolve(kind, provider, model_name, org_id=org_id, author=author)
+            # A built-in row is immutable, so it stays unlocked. An unsaved row comes back
+            # from `save_if_new` either created by this transaction or locked and still matching.
+            if model.pk is None or model.org_id is None:
+                try:
+                    return resolver.save_if_new(model)
+                except type(model).DoesNotExist:
+                    continue
+            locked = (
+                type(model)
+                .objects.select_for_update(no_key=True, of=("self",))
+                .filter(pk=model.pk)
+                .first()
+            )
+            resolved_key = (model.name, getattr(model, f"{provider_field}_id"))
+            if (
+                locked is not None
+                and (locked.name, getattr(locked, f"{provider_field}_id")) == resolved_key
+            ):
+                return locked
+        raise QuickstartModelChangedError(
+            f"The model '{model_name}' was changed while quickstart was running. Try again."
         )
-        # A built-in row is immutable, so it stays unlocked. An unsaved row comes back
-        # from `save_if_new` either created by this transaction or locked and still matching.
-        if model.pk is None or model.org_id is None:
-            return resolver.save_if_new(model)
-        locked = (
-            type(model)
-            .objects.select_for_update(no_key=True, of=("self",))
-            .filter(pk=model.pk)
-            .first()
-        )
-        resolved_key = (model.name, getattr(model, f"{provider_field}_id"))
-        if locked is None or (locked.name, getattr(locked, f"{provider_field}_id")) != resolved_key:
-            return self._model(kind, provider=provider, org_id=org_id, author=author)
-        return locked
 
     def _parameters(
         self, kind: ModelKind, *, provider: str, model_name: str, org_id: int, overrides: dict

@@ -25,7 +25,7 @@
     align-items: center;
     gap: 4px;
     margin-left: auto;
-    color: var(--color-ks-transparent-text-60);
+    color: var(--color-text-secondary);
     font-size: 0.625rem;
 }
 
@@ -97,7 +97,7 @@
 
 .presets__state {
     margin: 4px 0;
-    color: var(--color-ks-transparent-text-60);
+    color: var(--color-text-secondary);
     font-size: 0.75rem;
 }
 
@@ -254,5 +254,5 @@
 }
 
 .preset-chip--more {
-    color: var(--color-ks-transparent-text-60);
+    color: var(--color-text-secondary);
 }

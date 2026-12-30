@@ -11,7 +11,7 @@ readme = "README.md"
 requires-python = "==3.12.10"
 dependencies = [
     "fastapi==0.141.1",
-    "foundation[cryptographer]",
+    "foundation[cryptographer,monitoring]",
     "loguru==0.7.3",
     "pydantic==2.13.4",
     "redis==5.3.1",

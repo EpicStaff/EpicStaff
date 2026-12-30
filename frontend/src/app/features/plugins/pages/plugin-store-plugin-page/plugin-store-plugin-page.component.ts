@@ -4,14 +4,13 @@ import { Component, computed, DestroyRef, inject, input, numberAttribute, signal
 import { takeUntilDestroyed, toObservable } from '@angular/core/rxjs-interop';
 import { MatTooltip } from '@angular/material/tooltip';
 import { RouterLink } from '@angular/router';
-import { ButtonComponent, LoadingSpinnerComponent } from '@shared/components';
+import { ButtonComponent, LoadingSpinnerComponent, StatusBadgeComponent } from '@shared/components';
 import { TooltipOnOverflowDirective } from '@shared/directives';
 import { catchError, of, switchMap, tap } from 'rxjs';
 
 import { ActiveOrgService } from '../../../../services/auth/active-org.service';
 import { PermissionsService } from '../../../../services/auth/permissions.service';
 import { MarketScreenshotsComponent } from '../../components/market-screenshots/market-screenshots.component';
-import { PluginBadgeComponent } from '../../components/plugin-badge/plugin-badge.component';
 import { PluginBuildOriginComponent } from '../../components/plugin-build-origin/plugin-build-origin.component';
 import { PluginIconComponent } from '../../components/plugin-icon/plugin-icon.component';
 import { PluginSourceNotPublicComponent } from '../../components/plugin-source-not-public/plugin-source-not-public.component';
@@ -78,7 +77,7 @@ interface ShownVersion {
         LoadingSpinnerComponent,
         MarketScreenshotsComponent,
         MatTooltip,
-        PluginBadgeComponent,
+        StatusBadgeComponent,
         PluginBuildOriginComponent,
         PluginIconComponent,
         PluginSourceNotPublicComponent,

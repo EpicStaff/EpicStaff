@@ -6,7 +6,7 @@ All tests exercise InspectService.inspect() directly (no DB required).
 
 import pytest
 
-from tables.import_export.services.inspect_service import InspectService
+from import_export.services.inspect_service import InspectService
 
 
 # ---------------------------------------------------------------------------
@@ -454,7 +454,7 @@ class TestInspectServiceMalformedEntries:
         ],
     )
     def test_a_malformed_entry_gives_no_item_and_does_not_raise(self, data):
-        assert InspectService().inspect(data) == {"review_items": []}
+        assert InspectService().inspect(data)["review_items"] == []
 
     def test_a_malformed_entry_does_not_hide_a_valid_one(self):
         code = {"code": "def main(): ...", "entrypoint": "main"}

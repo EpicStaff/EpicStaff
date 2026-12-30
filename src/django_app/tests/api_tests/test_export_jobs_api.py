@@ -20,21 +20,15 @@ from django.utils import timezone
 
 from rbac.models.enums import Permission, ResourceType
 from rest_framework_simplejwt.tokens import AccessToken
-from tables.models import (
-    ClassificationDecisionTableNode,
-    Graph,
-    PythonCode,
-    PythonNode,
-    Session,
-    TransferJob,
-)
+from tables.models import ClassificationDecisionTableNode, Graph, PythonCode, PythonNode, Session
+from import_export.models import TransferJob
 from tables.models.audit_filter_preset_models import AuditFilterPreset
 from tables.models.user import User
-from tables.services.transfer_jobs import job_service
-from tables.services.transfer_jobs.archive_store import TransferArchiveStore
-from tables.services.transfer_jobs.runner import TransferJobRunner
+from import_export.transfer_jobs import job_service
+from import_export.transfer_jobs.archive_store import TransferArchiveStore
+from import_export.transfer_jobs.runner import TransferJobRunner
 from tables.serializers.transfer_job_serializers import SESSION_EXPORT_MAX_IDS
-from tables.views import transfer_job_views
+from import_export.views import transfer_job_views
 from tests.helpers import streamed_body
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 from tests.storage_backend_fake import FakeStorageBackend

@@ -10,7 +10,7 @@ from application.tokens import visitor_token_hash
 from common.humanize import Rate
 from common.utils import new_id, utc_today, utcnow
 from domain.enums import BindingStyle, CloseReason, ConversationStatus, Mode, OnResponseTimeout, Role, RunState, Stream, SubmitState
-from domain.models import CallbackReceipt, ConversationEvent
+from domain.models import CallbackReceipt, ConversationEvent, Message
 from infrastructure.database.models import VisitorTokenRow
 from infrastructure.django.client import DjangoClient
 from infrastructure.redis.counters import RedisRateLimiter
@@ -109,7 +109,9 @@ async def test_run_past_timeout_is_stopped(uow_factory, parts, django):
     async with uow_factory() as uow:
         stored = await uow.conversations.get(conversation.id)
         messages = await uow.messages.page(conversation.id, None, 10)
-    assert stored.run_state == RunState.IDLE and messages[-1].role == Role.SYSTEM and "stop" in messages[-1].content
+    # The binding hands off, so the notice promises a person rather than naming the stop.
+    assert (stored.run_state, stored.mode) == (RunState.IDLE, Mode.AWAITING_HUMAN)
+    assert (messages[-1].role, messages[-1].content) == (Role.SYSTEM, "Something went wrong. A person will reply to you soon.")
 
 
 async def test_run_and_reconcile_calls_use_the_system_key(uow_factory, parts, django, settings):
@@ -305,7 +307,7 @@ async def test_slot_claimed_without_a_receipt_is_released(uow_factory, parts, se
         messages = await uow.messages.page(conversation.id, None, 10)
     if released:
         assert stored.run_state == RunState.IDLE and stored.active_since is None
-        assert [(m.role, m.content) for m in messages] == [(Role.SYSTEM, "The flow could not be started.")]
+        assert [(m.role, m.content) for m in messages] == [(Role.SYSTEM, "Something went wrong. Please try again later.")]
     else:
         assert stored.run_state == RunState.STARTING and messages == []
 
@@ -353,7 +355,9 @@ async def test_unconfirmed_start_is_released_after_the_setting_and_not_before(uo
         messages = await uow.messages.page(conversation.id, None, 10)
         receipt = await uow.receipts.get(run_id)
     assert (stored.run_state, stored.active_run_id) == (RunState.IDLE, None)
-    assert [(m.role, m.content) for m in messages] == [(Role.USER, "hi"), (Role.SYSTEM, "The flow could not be started.")]
+    # Released without a hand-off: the visitor is told to retry.
+    assert [(m.role, m.content) for m in messages] == [(Role.USER, "hi"), (Role.SYSTEM, "Something went wrong. Please try again later.")]
+    assert stored.mode == Mode.BOT
     assert await _run_events(uow_factory, conversation.id) == [{"type": "run.finished", "status": "error"}]
     assert receipt.received_at is None and receipt.secret  # a late callback can still be verified
     assert not [r for r in django.requests if r.url.path.startswith("/api/sessions/")]  # no session to ask about
@@ -364,7 +368,7 @@ async def test_late_reply_after_release_is_stored_and_counted(uow_factory, parts
     conversation, _, run_id = await _unconfirmed(uow_factory, conversations, django)
     await _age(uow_factory, conversation.id, 90)
     await reconciler.run_once(utcnow())
-    outcome = await conversations.apply_run_result(run_id, 100, "end", {"reply": "sorry I'm late"}, {"total_tokens": 13})
+    outcome = (await conversations.apply_run_result(run_id, 100, "end", {"reply": "sorry I'm late"}, {"total_tokens": 13})).outcome
     assert outcome == ApplyOutcome.APPLIED
     async with uow_factory() as uow:
         stored = await uow.conversations.get(conversation.id)
@@ -374,7 +378,7 @@ async def test_late_reply_after_release_is_stored_and_counted(uow_factory, parts
     assert (messages[-1].role, messages[-1].content, messages[-1].session_id) == (Role.ASSISTANT, "sorry I'm late", 100)
     assert await _run_events(uow_factory, conversation.id) == [{"type": "run.finished", "status": "error"}]  # no second finish
     assert stored.late_reply_run_id is None  # used up: nothing else may post as this run
-    assert await conversations.apply_run_result(run_id, 100, "end", {"reply": "again"}, {"total_tokens": 13}) == ApplyOutcome.DUPLICATE
+    assert (await conversations.apply_run_result(run_id, 100, "end", {"reply": "again"}, {"total_tokens": 13})).outcome == ApplyOutcome.DUPLICATE
 
 
 @pytest.mark.parametrize("newer_finished", [False, True])
@@ -390,7 +394,7 @@ async def test_late_reply_after_a_newer_run_counts_tokens_only(uow_factory, part
         await conversations.apply_run_result(newer_run_id, 101, "end", {"reply": "yes"}, {"total_tokens": 2})
     before = await _snapshot(uow_factory, conversation.id)
 
-    outcome = await conversations.apply_run_result(run_id, 100, "end", {"reply": "stale answer"}, {"total_tokens": 13})
+    outcome = (await conversations.apply_run_result(run_id, 100, "end", {"reply": "stale answer"}, {"total_tokens": 13})).outcome
 
     assert outcome == ApplyOutcome.IGNORED
     after = await _snapshot(uow_factory, conversation.id)
@@ -643,6 +647,29 @@ async def test_closed_conversations_are_never_touched_by_the_timers(uow_factory,
     assert (stored, messages) == (closed, [])
 
 
+# ---- a bot conversation's queue ------------------------------------------------------------------
+
+async def test_a_stuck_bot_queue_is_started_once_for_its_latest_message(uow_factory, parts, django):
+    # The callback that would have started it was lost: the slot is idle, the queue still set.
+    _, reconciler = parts
+    binding = make_binding(org_id=1, graph_id=5)
+    queued_since = utcnow() - timedelta(minutes=2)
+    conversation = make_conversation(binding, subject="tg-42", is_signed=True, channel="bot", queued_since=queued_since, last_message_at=queued_since, last_message_role=Role.USER)
+    await _seed(uow_factory, binding, conversation)
+    async with uow_factory() as uow:
+        for content in ("first", "second"):
+            await uow.messages.add(Message(id=new_id(), conversation_id=conversation.id, role=Role.USER, content=content, actions=None, session_id=None, created_at=utcnow(), author_user_id=None))
+        await uow.commit()
+    await reconciler.run_once(utcnow())
+    await reconciler.run_once(utcnow())
+    [run] = django.started_runs
+    assert (run["variables"]["user_message"], run["variables"]["chat_user_id"]) == ("second", "tg-42")
+    assert ("user", "first") in [(item["role"], item["content"]) for item in run["variables"]["chat_history"]]
+    async with uow_factory() as uow:
+        stored = await uow.conversations.get(conversation.id)
+    assert stored.queued_since is None and stored.run_state != RunState.IDLE
+
+
 # ---- what a failing pass logs -------------------------------------------------------------------
 
 SECRET = "desk-identity-secret-0123456789"
@@ -719,7 +746,7 @@ async def test_a_failing_pass_logs_the_error_type_and_sqlstate_but_none_of_its_t
         raise _failed_write()
 
     monkeypatch.setattr(Reconciler, "run_once", failing_pass)
-    app = create_app(settings.model_copy(update={"CHAT_RECONCILE_INTERVAL": 1}), django_transport=django.transport, redis_client=redis_client)
+    app = create_app(settings.model_copy(update={"CHAT_RECONCILE_INTERVAL": 1}), django_transport=django.transport, redis_client=redis_client, run_delivery_loop=False)
     expected = f"Reconcile pass failed: {LOGGED_ERROR}"
     records: list[str] = []
     async with AsyncTestClient(app=app):

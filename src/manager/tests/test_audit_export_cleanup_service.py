@@ -7,7 +7,12 @@ import pytest_asyncio
 from fakeredis import FakeAsyncRedis
 
 from services.audit_export_cleanup_service import ExportCleanupService
-from src.shared.audit.export_jobs import EXPIRY_ZSET_KEY, JOB_KEY_PREFIX, user_jobs_key
+from src.shared.audit.export_jobs import (
+    EXPIRY_ZSET_KEY,
+    JOB_KEY_PREFIX,
+    org_jobs_key,
+    user_jobs_key,
+)
 
 
 @pytest_asyncio.fixture
@@ -55,16 +60,18 @@ async def test_sweep_once_deletes_expired_job_and_its_file(
     await _seed_job(
         redis_client, "job-1", expires_at=time.time() - 10, file_path=str(export_file)
     )
-    # _seed_job writes org_id=1, user_id=1, so the per-user index lives under that pair.
-    index_key = user_jobs_key("sessions", 1, 1)
-    await redis_client.sadd(index_key, "job-1")
+    # _seed_job writes org_id=1, user_id=1, so the job's indexes live under those ids.
+    index_keys = (user_jobs_key("sessions", 1, 1), org_jobs_key(1))
+    for index_key in index_keys:
+        await redis_client.sadd(index_key, "job-1")
 
     await cleanup_service.sweep_once()
 
     assert not export_file.exists()
     assert await redis_client.hgetall(f"{JOB_KEY_PREFIX}job-1") == {}
     assert await redis_client.zscore(EXPIRY_ZSET_KEY, "job-1") is None
-    assert not await redis_client.sismember(index_key, "job-1")
+    for index_key in index_keys:
+        assert not await redis_client.sismember(index_key, "job-1")
 
 
 @pytest.mark.asyncio

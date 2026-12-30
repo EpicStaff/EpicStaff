@@ -1,0 +1,63 @@
+@if (readonly()) {
+    <div class="allowed-senders">
+        <app-tooltip label="Allowed senders" />
+        <ul
+            class="allowed-senders__readonly"
+            aria-label="Allowed senders"
+        >
+            @for (entry of readonlyEntries(); track $index) {
+                <li class="allowed-senders__readonly-entry">{{ entry }}</li>
+            }
+        </ul>
+    </div>
+} @else {
+    <div
+        class="allowed-senders"
+        role="group"
+        aria-label="Allowed senders"
+        [attr.aria-describedby]="describedBy()"
+    >
+        <app-radio-button
+            label="Allowed senders"
+            mod="segmented"
+            [tooltipText]="tooltipText()"
+            [formControl]="modeControl()"
+            [options]="modeOptions()"
+        />
+        <p
+            class="allowed-senders__hint"
+            [id]="textIds.hint"
+        >
+            {{ hint() }}
+        </p>
+        @if (mode() === 'list') {
+            <app-string-list
+                placeholder="e.g. 203.0.113.7 or 10.0.0.0/8"
+                addButtonText="+ Add address"
+                rowLabel="Allowed address"
+                [formControl]="listControl()"
+                [itemError]="entryError()"
+                [itemNote]="entryNote"
+                [itemKey]="entryKey"
+                [maxItems]="maxEntries()"
+                [maxItemsText]="maxEntriesText()"
+            >
+                <!-- The parent's own rows and buttons, passed on into the list's frame. -->
+                <ng-container ngProjectAs="[stringListExtraRows]">
+                    <ng-content select="[stringListExtraRows]" />
+                </ng-container>
+                <ng-container ngProjectAs="[stringListExtraActions]">
+                    <ng-content select="[stringListExtraActions]" />
+                </ng-container>
+            </app-string-list>
+        }
+        @if (error(); as message) {
+            <p
+                class="allowed-senders__error"
+                [id]="textIds.error"
+            >
+                {{ message }}
+            </p>
+        }
+    </div>
+}

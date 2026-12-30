@@ -1,4 +1,5 @@
 import asyncio
+import contextlib
 import hashlib
 import json
 from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
@@ -19,10 +20,11 @@ from fastapi import (
     Request,
     Response,
     WebSocket,
-    WebSocketDisconnect,
 )
 from fastapi.middleware.cors import CORSMiddleware
 from foundation.cryptographer import FernetRotatedCryptographer
+from foundation.utils.monitoring.http_metrics import RequestMetricsMiddleware
+from foundation.utils.monitoring.server import start_monitoring_server
 from infrastructure.messaging.python_code_executor_service import (
     PythonCodeExecutorService,
 )
@@ -53,6 +55,7 @@ from utils.transport_secrets import SecretDecryptionError, decrypt_transport_sec
 from utils.twilio_signature import validate_twilio_signature
 
 from api.client_error_events import client_error_event
+from api.monitoring.metrics import OPEN_STREAMS
 
 # Uvicorn worker and reload subprocesses import this module directly and never run
 # run_server.main(), so logging must also be configured here.
@@ -104,6 +107,8 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+app.add_middleware(RequestMetricsMiddleware)
 
 
 connection_repository = ConnectionRepository(ttl_seconds=config.CONNECTION_KEY_TTL_SECONDS)
@@ -272,6 +277,10 @@ async def startup_event():
     app.state.pending_connection_sweeper_task = asyncio.create_task(
         _run_forever(pending_connection_sweeper.run, "pending_connection_sweeper")
     )
+    # Every uvicorn worker runs this: each serves /metrics and /health on a port of its own.
+    app.state.monitoring_task = start_monitoring_server(
+        config.REALTIME_MONITORING_PORT, port_count=config.REALTIME_WORKERS
+    )
 
 
 @app.on_event("shutdown")
@@ -284,6 +293,10 @@ async def shutdown_event():
     for background_task in background_tasks:
         background_task.cancel()
     await asyncio.gather(*background_tasks, return_exceptions=True)
+    if app.state.monitoring_task:
+        app.state.monitoring_task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await app.state.monitoring_task
     await knowledge_client.stop()
     await django_auth_client.stop()
     await sandbox_client.aclose()
@@ -401,18 +414,8 @@ async def root(
     )
 
     websocket.state.user = user_info
-    await service.execute()
-
-
-@app.websocket("/ht")
-async def healthcheck_endpoint(websocket: WebSocket):
-    await websocket.accept()
-    try:
-        while True:
-            data = await websocket.receive_text()
-            await websocket.send_text(f"Message received: {data}")
-    except WebSocketDisconnect:
-        logger.info("Client disconnected")
+    with OPEN_STREAMS.labels(kind="websocket").track_inprogress():
+        await service.execute()
 
 
 # ---------------------------------------------------------------------------
@@ -754,10 +757,11 @@ async def voice_stream_channel(
         logger.error(f"No agent for channel: {_MISSING_AGENT_REASON}")
         await twilio_ws.close(code=1008)
         return
-    await _voice_stream_handler(
-        twilio_ws,
-        agent_definition_id,
-        auth_token=None,
-        stream_token=stream_token,
-        stream_bound_key=channel_token,
-    )
+    with OPEN_STREAMS.labels(kind="websocket").track_inprogress():
+        await _voice_stream_handler(
+            twilio_ws,
+            agent_definition_id,
+            auth_token=None,
+            stream_token=stream_token,
+            stream_bound_key=channel_token,
+        )

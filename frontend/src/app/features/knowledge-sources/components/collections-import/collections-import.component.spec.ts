@@ -1,5 +1,5 @@
 import { Dialog } from '@angular/cdk/dialog';
-import { provideHttpClient } from '@angular/common/http';
+import { HttpRequest, provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting, TestRequest } from '@angular/common/http/testing';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { ActionCode, ResourceCode } from '@shared/models';
@@ -54,6 +54,15 @@ const IMPORT_SUMMARY: ImportResult = {
     },
 };
 
+/** What the server reports for a config on a provider it does not have. */
+const LEFT_OUT = {
+    entity_type: 'LLMConfig',
+    entity_id: 4,
+    name: 'My Claude',
+    reason: 'provider_unavailable',
+    provider_name: 'xyz',
+};
+
 function transferJob(overrides: Partial<TransferJob>): TransferJob {
     return {
         id: 'job-1',
@@ -74,6 +83,7 @@ let httpMock: HttpTestingController;
 let fixture: ComponentFixture<CollectionsImportComponent>;
 let dialogOpen: ReturnType<typeof vi.fn>;
 let toastError: ReturnType<typeof vi.fn>;
+let toastWarning: ReturnType<typeof vi.fn>;
 
 // jsdom has no ResizeObserver; the button's collapse-on-overflow only needs it to exist.
 class ResizeObserverStub {
@@ -90,6 +100,7 @@ function renderImport(
     vi.stubGlobal('ResizeObserver', ResizeObserverStub);
     dialogOpen = vi.fn(() => ({ closed: EMPTY }));
     toastError = vi.fn();
+    toastWarning = vi.fn();
     const can = (resource: ResourceCode, action: ActionCode): boolean =>
         resource === ResourceCode.KnowledgeSources && granted.includes(action);
 
@@ -107,7 +118,7 @@ function renderImport(
                 },
             },
             { provide: Dialog, useValue: { open: dialogOpen } },
-            { provide: ToastService, useValue: { error: toastError, warning: vi.fn(), success: vi.fn() } },
+            { provide: ToastService, useValue: { error: toastError, warning: toastWarning, success: vi.fn() } },
         ],
     });
     httpMock = TestBed.inject(HttpTestingController);
@@ -130,6 +141,17 @@ function click(label: string): void {
     expect(button, `a "${label}" button`).toBeDefined();
     button!.click();
     fixture.detectChanges();
+}
+
+function isCollectionsRequest(request: HttpRequest<unknown>): boolean {
+    return request.urlWithParams.split('?')[0] === COLLECTIONS_URL;
+}
+
+/** Answers the list's one request with these collections as its only page. */
+function flushCollections(collections: GetCollectionRequest[]): void {
+    httpMock
+        .expectOne(isCollectionsRequest)
+        .flush({ count: collections.length, next: null, previous: null, results: collections });
 }
 
 function storedCollectionNames(): string[] {
@@ -211,9 +233,28 @@ describe('CollectionsImportComponent', () => {
             ImportResultDialogComponent,
             expect.objectContaining({ data: { importResult: IMPORT_SUMMARY } })
         );
-        httpMock.expectOne(COLLECTIONS_URL).flush([IMPORTED, MANUALS]);
+        flushCollections([IMPORTED, MANUALS]);
         expect(storedCollectionNames()).toEqual(['Imported handbook', 'Manuals']);
         expect(toastError).not.toHaveBeenCalled();
+    });
+
+    it('warns once about what the import left out, next to its result', async () => {
+        renderImport([MANUALS]);
+
+        await startArchiveImport();
+        await finishImportJob({
+            ...transferJob({ kind: 'import', status: 'completed' }),
+            result: { ...IMPORT_SUMMARY, skipped: [LEFT_OUT] },
+        } as unknown as TransferJob);
+
+        expect(dialogOpen).toHaveBeenCalledWith(ImportResultDialogComponent, expect.anything());
+        flushCollections([IMPORTED, MANUALS]);
+        expect(toastWarning).toHaveBeenCalledExactlyOnceWith(
+            expect.stringContaining('"My Claude"'),
+            15000,
+            'bottom-right',
+            { fullText: true }
+        );
     });
 
     it('imports nothing when the code review is cancelled', async () => {
@@ -227,7 +268,7 @@ describe('CollectionsImportComponent', () => {
 
         expect(dialogOpen).toHaveBeenCalledOnce();
         httpMock.expectNone((request) => request.url === IMPORT_JOBS_URL);
-        httpMock.expectNone(COLLECTIONS_URL);
+        httpMock.expectNone(isCollectionsRequest);
     });
 
     it("imports the archive when the review dialog's Import is pressed and shows the result", async () => {
@@ -252,7 +293,7 @@ describe('CollectionsImportComponent', () => {
             ImportResultDialogComponent,
             expect.objectContaining({ data: { importResult: IMPORT_SUMMARY } })
         );
-        httpMock.expectOne(COLLECTIONS_URL).flush([IMPORTED, MANUALS]);
+        flushCollections([IMPORTED, MANUALS]);
     });
 
     it("reports a failed import job with the server's reason and leaves the list as it was", async () => {
@@ -269,7 +310,7 @@ describe('CollectionsImportComponent', () => {
 
         expect(toastError).toHaveBeenCalledExactlyOnceWith('handbook.pdf is missing.');
         expect(dialogOpen).not.toHaveBeenCalled();
-        httpMock.expectNone(COLLECTIONS_URL);
+        httpMock.expectNone(isCollectionsRequest);
     });
 
     it('refuses a plain JSON export without uploading it, as only an archive carries the files', async () => {
@@ -317,7 +358,7 @@ describe('CollectionsImportComponent', () => {
             expect(isBusy()).toBe(false);
 
             await finishImportJob(transferJob({ kind: 'import', status: 'completed', result: IMPORT_SUMMARY }));
-            httpMock.expectOne(COLLECTIONS_URL).flush([IMPORTED, MANUALS]);
+            flushCollections([IMPORTED, MANUALS]);
         });
 
         it.each([
@@ -356,7 +397,7 @@ describe('CollectionsImportComponent', () => {
 
             const secondInspect = await chooseArchiveAndInspect(archiveToImport());
             await finishImportJob(transferJob({ kind: 'import', status: 'completed', result: IMPORT_SUMMARY }));
-            httpMock.expectOne(COLLECTIONS_URL).flush([IMPORTED, MANUALS]);
+            flushCollections([IMPORTED, MANUALS]);
             expect(isBusy()).toBe(true);
 
             secondInspect.flush({ review_items: [] });
@@ -365,7 +406,7 @@ describe('CollectionsImportComponent', () => {
             (await vi.waitFor(() => httpMock.expectOne('/api/transfer-jobs/job-2/'))).flush(
                 transferJob({ id: 'job-2', kind: 'import', status: 'completed', result: IMPORT_SUMMARY })
             );
-            httpMock.expectOne(COLLECTIONS_URL).flush([IMPORTED, MANUALS]);
+            flushCollections([IMPORTED, MANUALS]);
         });
     });
 });

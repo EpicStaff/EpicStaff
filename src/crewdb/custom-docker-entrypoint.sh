@@ -2,7 +2,7 @@
 set -e
 
 # Wraps the pgvector entrypoint to create the services' database roles (django, manager,
-# knowledge, realtime, sandbox) as soon as the database accepts connections. The django role
+# knowledge, realtime, sandbox, monitoring) as soon as the database accepts connections. The django role
 # owns the public schema's objects. The other roles start with no table privileges: django_app
 # grants them, from src/django_app/tables/service_db_grants.py, right after its migrations
 # have run (`manage.py apply_service_grants`), when no migration can race the grants.
@@ -290,6 +290,19 @@ EOF
     echo "[sandbox] Role and schema ready: ${sandbox_user} owns schema ${sandbox_schema}"
 }
 
+# The role and the function of the metrics exporter (crewdb_exporter): monitoring_role.sql says
+# what the role may do. Its name is fixed there.
+create_monitoring_user() {
+    if [[ -z "${MONITORING_DB_PASSWORD}" ]]; then
+        echo "[monitoring] WARNING: MONITORING_DB_PASSWORD not set, skipping"
+        return 0
+    fi
+
+    echo "[monitoring] Creating role and monitoring.container_usage() if not exists..."
+    setup_psql -f /usr/local/share/epicstaff/monitoring_role.sql
+    echo "[monitoring] Role ready: epicstaff_monitoring"
+}
+
 # LEGACY CLEANUP
 # Removes the auto_grant_on_create_table and auto_grant_on_create_sequence event triggers
 # and their functions, auto_grant_table_permissions() and auto_grant_sequence_permissions().
@@ -344,6 +357,7 @@ background_setup() {
         create_knowledge_user
         create_realtime_user
         create_sandbox_user
+        create_monitoring_user
         # Before the flag, so the triggers are gone before django_app starts migrating.
         drop_legacy_auto_grant_triggers
 

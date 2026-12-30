@@ -1,7 +1,7 @@
 import { Component, computed, input, output, signal } from '@angular/core';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { RouterLink } from '@angular/router';
-import { AppSvgIconComponent, SearchComponent } from '@shared/components';
+import { AppSvgIconComponent, SearchComponent, StatusBadgeComponent } from '@shared/components';
 import { TooltipOnOverflowDirective } from '@shared/directives';
 import { isPlainPrimaryClick } from '@shared/utils';
 
@@ -31,6 +31,7 @@ const NO_NEW_APPS: ReadonlySet<string> = new Set();
         PluginIconComponent,
         MatTooltipModule,
         TooltipOnOverflowDirective,
+        StatusBadgeComponent,
     ],
     templateUrl: './apps-list.component.html',
     styleUrl: './apps-list.component.scss',

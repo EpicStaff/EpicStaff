@@ -16,14 +16,14 @@ from tables.clients.errors import (
     ClientTimeoutError,
     ClientValidationError,
 )
-from tables.services.knowledge_services.collection_management_service import (
+from knowledge.services.collection_management_service import (
     CollectionManagementService,
 )
-from tables.services.knowledge_services.document_management_service import (
+from knowledge.services.document_management_service import (
     DocumentManagementService,
 )
-from tables.services.knowledge_services.graph_rag_service import GraphRagService
-from tables.services.knowledge_services.naive_rag_service import NaiveRagService
+from knowledge.services.graph_rag_service import GraphRagService
+from knowledge.services.naive_rag_service import NaiveRagService
 
 # A knowledge service error page naming an internal host and file path.
 UPSTREAM_BODY = (

@@ -6,7 +6,14 @@ from collections.abc import Callable
 from uuid import UUID
 
 from common.utils import new_id, utcnow
-from domain.enums import BindingStyle, IdentityMode, OnBudgetExhausted, OnResponseTimeout
+from domain.allowed_senders import allowed_senders_to_store
+from domain.enums import (
+    BindingStyle,
+    BotSourceMode,
+    IdentityMode,
+    OnBudgetExhausted,
+    OnResponseTimeout,
+)
 from domain.errors import (
     AliasReservedError,
     BotNameTakenError,
@@ -15,6 +22,7 @@ from domain.errors import (
     FlowNotFoundError,
     NotFoundError,
     NullFieldsError,
+    TelegramConnectedError,
     UnknownFlowError,
     UpstreamUnavailableError,
 )
@@ -28,9 +36,13 @@ from domain.public_name import (
 from loguru import logger
 from src.shared.models import UserAction
 
+from application.delivery_url import check_delivery_url
 from application.orchestrators.budgets import BindingLimits
+from application.orchestrators.telegram import TelegramConnector
 from application.ports import (
+    AbstractCipher,
     AbstractFlowRunner,
+    AbstractHostResolver,
     AbstractUnitOfWork,
     AbstractUserActionRecorder,
     CallerCredentials,
@@ -45,7 +57,11 @@ _ENUM_FIELDS = {
     "on_budget_exhausted": OnBudgetExhausted,
     "style": BindingStyle,
     "on_response_timeout": OnResponseTimeout,
+    "bot_source_mode": BotSourceMode,
 }
+# What a bot key starts with, so a leaked one is recognizable in a secret scan.
+BOT_KEY_PREFIX = "cbk_"
+MESSAGES_ENDPOINT = "{base}/chat/server/v1/bindings/{binding_id}/messages"
 
 # The widget (EpicChat) is served from its CDN, not by EpicStaff: `widget_url` is CHAT_WIDGET_URL.
 SNIPPET = '<script src="{widget_url}"{integrity} data-public-key="{public_key}" data-chat-url="{base}/chat/" async></script>'
@@ -114,6 +130,10 @@ def new_identity_secret() -> str:
     return secrets.token_urlsafe(32)
 
 
+def new_bot_key() -> str:
+    return BOT_KEY_PREFIX + secrets.token_urlsafe(32)
+
+
 class BindingOrchestrator:
     def __init__(
         self,
@@ -125,11 +145,19 @@ class BindingOrchestrator:
         widget_url: str,
         widget_integrity: str | None,
         limits: BindingLimits,
+        cipher: AbstractCipher,
+        host_resolver: AbstractHostResolver,
+        allow_private_delivery_urls: bool,
+        telegram: TelegramConnector,
     ):
         self._uow = uow_factory
+        self._telegram = telegram
         self._flows = flows
         self._user_actions = user_actions
         self._limits = limits
+        self._cipher = cipher
+        self._host_resolver = host_resolver
+        self._allow_private_delivery_urls = allow_private_delivery_urls
         self._base_url = public_base_url.rstrip("/")
         self._widget_url = widget_url
         self._integrity_attributes = (
@@ -139,6 +167,23 @@ class BindingOrchestrator:
     def limits(self) -> BindingLimits:
         """The deployment's budget and duration defaults and caps; the same for every organization."""
         return self._limits
+
+    def messages_endpoint(self, binding_id: UUID) -> str:
+        """Where the desk's bot posts its users' messages."""
+        return MESSAGES_ENDPOINT.format(base=self._base_url, binding_id=binding_id)
+
+    def telegram_webhook_url(self, binding_id: UUID) -> str:
+        """Where Telegram posts the updates of the desk's bot, once one is connected."""
+        return self._telegram.webhook_url(binding_id)
+
+    async def _check_delivery_url(self, url: str) -> None:
+        """Refuse a delivery URL the service must not push to; empty (no pushes) passes."""
+        if url:
+            await check_delivery_url(
+                url,
+                resolver=self._host_resolver,
+                allow_private=self._allow_private_delivery_urls,
+            )
 
     async def list(self, org_id: int) -> list[Binding]:
         async with self._uow() as uow:
@@ -226,9 +271,12 @@ class BindingOrchestrator:
         notice takes its default from `BindingLimits`. The binding is created active when the
         flow passes the contract, and paused with its errors stored when it does not.
 
+        The desk starts without a bot key (`create_bot_key` makes one).
+
         Raises:
             BudgetAboveCapError: A budget is above the configured cap.
             DurationAboveCapError: An inactivity duration is above the configured cap.
+            InvalidFieldError: The delivery URL or the allowed senders are refused.
             UnknownFlowError: The graph is not in this org (or does not exist).
             FlowForbiddenError: The caller lacks flows:read.
             DeskNameUnusableAsBotNameError: No bot name is given and the desk name can't be shown
@@ -236,6 +284,11 @@ class BindingOrchestrator:
         """
         values = self._limits.with_defaults(values)
         self._limits.check(values)
+        source_mode = BotSourceMode(values["bot_source_mode"])
+        allowed_sources = allowed_senders_to_store(
+            source_mode, values["bot_allowed_source_cidrs"], []
+        )
+        await self._check_delivery_url(values["delivery_url"])
         org_id = caller.org_id
         errors = contract_errors(await self._check(caller, values["graph_id"]))
         now = utcnow()
@@ -271,6 +324,20 @@ class BindingOrchestrator:
             on_response_timeout=OnResponseTimeout(values["on_response_timeout"]),
             handback_message=values["handback_message"],
             close_after_seconds=values["close_after_seconds"],
+            bot_key_encrypted=None,
+            delivery_url=values["delivery_url"],
+            bot_source_mode=source_mode,
+            bot_allowed_source_cidrs=allowed_sources,
+            delivery_failing_since=None,
+            delivery_last_error="",
+            # A desk starts without Telegram; its owner connects a bot later.
+            telegram_token_encrypted=None,
+            telegram_secret_hash=None,
+            telegram_bot_id=None,
+            telegram_bot_username="",
+            telegram_connected_at=None,
+            telegram_pending_secret_hash=None,
+            telegram_pending_secret_encrypted=None,
         )
         binding.record_contract(errors, None)
         async with self._uow() as uow:
@@ -287,14 +354,19 @@ class BindingOrchestrator:
         Every save re-checks the binding's flow (the new one when `graph_id` changes), read as
         `caller`. A failing contract is saved and pauses the binding; a passing one clears the
         stored errors but never resumes. A stored flow that was deleted is marked broken and
-        paused. Changing `identity_mode` revokes every visitor token of the binding. Recorded as
-        `renamed` when the name changed, as `updated` when another field did, and not at all when
-        no value differs.
+        paused. Changing `identity_mode` revokes every visitor token of the binding. A changed
+        delivery URL is checked (`check_delivery_url`); clearing it drops the desk's pending
+        pushes and clears its push status, unless the desk pushes to Telegram, which does not
+        use the URL. The allowed senders are stored normalized (`allowed_senders_to_store`). Recorded
+        as `renamed` when the name changed, as `updated` when another field did, and not at all
+        when no value differs.
 
         Raises:
             NullFieldsError: A field is set to null; nothing is stored.
             BudgetAboveCapError: A budget is above the configured cap.
             DurationAboveCapError: An inactivity duration is above the configured cap.
+            InvalidFieldError: The delivery URL or the allowed senders are refused; nothing is
+                stored.
             UnknownFlowError: `graph_id` changes to a graph not in this org; nothing is stored.
             FlowForbiddenError: The caller lacks flows:read; nothing is stored.
             BotNameTakenError: `bot_display_name` is an operator's alias on this desk, in any
@@ -306,6 +378,9 @@ class BindingOrchestrator:
             raise NullFieldsError(nulled)
         self._limits.check(changes)
         current = await self.get(binding_id, org_id)
+        # Only a new URL is looked up: the stored one passed when it was saved.
+        if changes.get("delivery_url", current.delivery_url) != current.delivery_url:
+            await self._check_delivery_url(changes["delivery_url"])
         checked_graph_id = changes.get("graph_id", current.graph_id)
         # Checked before the row lock: no Django call inside the transaction.
         if checked_graph_id != current.graph_id:
@@ -337,6 +412,22 @@ class BindingOrchestrator:
                 name: _ENUM_FIELDS[name](value) if name in _ENUM_FIELDS else value
                 for name, value in changes.items()
             }
+            if {"bot_source_mode", "bot_allowed_source_cidrs"} & changes.keys():
+                # Under the row lock: the mode and the list must describe one desk state.
+                values["bot_allowed_source_cidrs"] = allowed_senders_to_store(
+                    values.get("bot_source_mode", binding.bot_source_mode),
+                    changes.get("bot_allowed_source_cidrs"),
+                    binding.bot_allowed_source_cidrs,
+                )
+            if (
+                binding.delivery_url
+                and values.get("delivery_url") == ""
+                and not binding.telegram_connected
+            ):
+                # No URL, no pushes: what was owed to the old one is dropped, and its failure
+                # would read as the next URL's.
+                await uow.deliveries.delete_for_binding(binding.id)
+                binding.clear_delivery_status()
             changed = any(getattr(binding, name) != value for name, value in values.items())
             for name, value in values.items():
                 setattr(binding, name, value)
@@ -416,12 +507,31 @@ class BindingOrchestrator:
         return binding
 
     async def delete(self, binding_id: UUID, org_id: int, user_id: int) -> None:
+        """Delete the desk with its conversations.
+
+        A desk connected to Telegram has its bot's webhook removed before the delete commits,
+        when it still points at the desk (best effort, `TelegramConnector.release_webhook`).
+        Runs under the desk's Telegram lock, so the token read is the one whose webhook is set.
+        The bot's lock is not taken: until the delete commits the desk still holds the bot in
+        the database, so no other desk's connect gets past its bot check and sets a webhook
+        the removal would take away.
+
+        Raises:
+            NotFoundError: No such desk in `org_id`.
+            TelegramChangeInProgressError: A Telegram connect or disconnect of the desk, or
+                another delete of it, is running; nothing is deleted.
+        """
         async with self._uow() as uow:
-            deleted_name = await uow.bindings.delete(binding_id, org_id)
+            binding = await self._telegram.lock_desk(uow, binding_id, org_id)
+            if binding.telegram_connected:
+                await self._telegram.release_webhook(binding.telegram_token_encrypted, binding.id)
+            # Read again under the row lock: a rename since is what the record names.
+            binding = await uow.bindings.get(binding_id, org_id=org_id, for_update=True)
+            if binding is None:
+                raise NotFoundError()
+            await uow.bindings.delete(binding_id, org_id)
             await uow.commit()
-        if deleted_name is None:
-            raise NotFoundError()
-        await self._record(UserAction.DELETED, org_id, user_id, binding_id, deleted_name)
+        await self._record(UserAction.DELETED, org_id, user_id, binding_id, binding.name)
 
     async def rotate_key(self, binding_id: UUID, org_id: int, user_id: int) -> Binding:
         """New public key; every visitor token of the binding is revoked with the old key.
@@ -441,6 +551,56 @@ class BindingOrchestrator:
             await uow.commit()
         await self._record(UserAction.KEY_ROTATED, org_id, user_id, binding.id, binding.name)
         return binding
+
+    async def create_bot_key(self, binding_id: UUID, org_id: int, user_id: int) -> str:
+        """Give the desk a new bot key, replacing any it had, and return it.
+
+        The only time the key is seen: only its encryption is stored. The old key stops working
+        at once; pushes still pending are signed with the new one when they go. Recorded as
+        `updated`, never with the key.
+
+        Raises:
+            NotFoundError: No such desk in `org_id`.
+            TelegramConnectedError: The desk is connected to Telegram: a desk uses the bot API
+                or Telegram, not both.
+        """
+        bot_key = new_bot_key()
+        async with self._uow() as uow:
+            binding = await uow.bindings.get(binding_id, org_id=org_id, for_update=True)
+            if binding is None:
+                raise NotFoundError()
+            if binding.telegram_connected:
+                raise TelegramConnectedError()
+            binding.bot_key_encrypted = self._cipher.encrypt(bot_key)
+            binding.updated_at = utcnow()
+            await uow.bindings.update(binding)
+            await uow.commit()
+        await self._record(UserAction.UPDATED, org_id, user_id, binding.id, binding.name)
+        return bot_key
+
+    async def remove_bot_key(self, binding_id: UUID, org_id: int, user_id: int) -> None:
+        """Turn the desk's bot API off: its bot's calls are refused, its pending pushes dropped
+        and its push status cleared.
+
+        Removing a key the desk does not have changes nothing and records nothing; otherwise
+        recorded as `updated`.
+
+        Raises:
+            NotFoundError: No such desk in `org_id`.
+        """
+        async with self._uow() as uow:
+            binding = await uow.bindings.get(binding_id, org_id=org_id, for_update=True)
+            if binding is None:
+                raise NotFoundError()
+            if not binding.bot_api_enabled:
+                return
+            binding.bot_key_encrypted = None
+            await uow.deliveries.delete_for_binding(binding.id)
+            binding.clear_delivery_status()
+            binding.updated_at = utcnow()
+            await uow.bindings.update(binding)
+            await uow.commit()
+        await self._record(UserAction.UPDATED, org_id, user_id, binding.id, binding.name)
 
     async def my_aliases(self, org_id: int, user_id: int) -> list[tuple[UUID, str]]:
         """The caller's names on the org's desks, as `(desk id, alias)`."""

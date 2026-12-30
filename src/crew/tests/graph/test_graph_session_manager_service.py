@@ -26,6 +26,7 @@ from clients import KnowledgeClient
 from dotdict import DotDict
 from fakeredis import FakeAsyncRedis
 from loguru import logger
+from prometheus_client import REGISTRY
 from pydantic import ValidationError
 
 from models.graph_models import ErrorMessageData, FinishMessageData, GraphMessage
@@ -1258,3 +1259,83 @@ async def test_a_resume_whose_interrupt_is_not_in_the_flow_ends_as_error_without
     assert "The paused session can no longer be resumed." in json.dumps(statuses[0].kwargs)
     assert restored == []
     assert streamed == []
+
+
+def _session_metric(name: str, labels: dict[str, str] | None = None) -> float:
+    return REGISTRY.get_sample_value(name, labels or {}) or 0
+
+
+class HeldGraph(FakeCompiledGraph):
+    """A graph whose run waits, after it has started, until `release` is set."""
+
+    def __init__(self):
+        super().__init__([])
+        self.started = asyncio.Event()
+        self.release = asyncio.Event()
+
+    async def astream(self, input, config, stream_mode):
+        self.started.set()
+        await self.release.wait()
+        yield ("values", self._final_state)
+
+
+@pytest.mark.asyncio
+async def test_session_metrics_count_a_run_only_while_it_runs(service, monkeypatch):
+    graph = HeldGraph()
+    _patch_builder(monkeypatch, graph)
+    in_progress_before = _session_metric("epicstaff_sessions_in_progress")
+
+    run = asyncio.create_task(service.run_session(_session_data(901), StopEvent()))
+    await graph.started.wait()
+    in_progress_while_running = _session_metric("epicstaff_sessions_in_progress")
+    graph.release.set()
+    await run
+
+    assert in_progress_while_running == in_progress_before + 1
+    assert _session_metric("epicstaff_sessions_in_progress") == in_progress_before
+
+
+def _expired_stop_event() -> StopEvent:
+    stop_event = StopEvent()
+    stop_event.status = "expired"
+    stop_event.set()
+    return stop_event
+
+
+def _set_stop_event() -> StopEvent:
+    stop_event = StopEvent()
+    stop_event.set()
+    return stop_event
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("graph", "make_stop_event", "status"),
+    [
+        (FakeCompiledGraph([]), StopEvent, "end"),
+        (RaisingCompiledGraph(RuntimeError("node crashed")), StopEvent, "error"),
+        (FakeCompiledGraph([]), _set_stop_event, "stop"),
+        (FakeCompiledGraph([]), _expired_stop_event, "expired"),
+    ],
+)
+async def test_session_metrics_count_a_finished_run_once_under_its_final_status(
+    service, monkeypatch, graph, make_stop_event, status
+):
+    _patch_builder(monkeypatch, graph)
+    finished_before = {
+        known: _session_metric("epicstaff_sessions_finished_total", {"status": known})
+        for known in ("end", "error", "stop", "expired")
+    }
+    timed_before = _session_metric("epicstaff_session_duration_seconds_count")
+    in_progress_before = _session_metric("epicstaff_sessions_in_progress")
+
+    await service.run_session(_session_data(902), make_stop_event())
+
+    finished = {
+        known: _session_metric("epicstaff_sessions_finished_total", {"status": known})
+        - finished_before[known]
+        for known in finished_before
+    }
+    assert finished == {known: 1 if known == status else 0 for known in finished_before}
+    assert _session_metric("epicstaff_session_duration_seconds_count") == timed_before + 1
+    assert _session_metric("epicstaff_sessions_in_progress") == in_progress_before

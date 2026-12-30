@@ -22,6 +22,7 @@
         min-width: 0;
         font-size: var(--text-h3-size);
         font-weight: var(--text-h3-weight);
+        padding-block: var(--text-heading-clip-padding);
         overflow: hidden;
         text-overflow: ellipsis;
         white-space: nowrap;
@@ -125,7 +126,7 @@
         overflow: hidden;
         text-overflow: ellipsis;
         white-space: nowrap;
-        color: var(--color-ks-transparent-text-60);
+        color: var(--color-text-secondary);
     }
 
     // The CDT grid's delete cross.

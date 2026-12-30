@@ -1,18 +1,23 @@
 from django.db.models import Case, Q, When
+from import_export.enums import EntityType
+from import_export.id_mapper import IDMapper
+from import_export.strategies.base import EntityImportExportStrategy
 from rest_framework.exceptions import ValidationError
 
-from tables.import_export.enums import EntityType
-from tables.import_export.id_mapper import IDMapper
 from tables.import_export.serializers.audit_filter_preset import (
     AuditFilterPresetEntitySerializer,
 )
-from tables.import_export.strategies.base import EntityImportExportStrategy
 from tables.models.audit_filter_preset_models import AuditFilterPreset, AuditPresetDomain
 from tables.services.copy_services.audit_filter_preset_copy_service import next_free_preset_name
 
 
 class AuditFilterPresetStrategy(EntityImportExportStrategy):
     entity_type = EntityType.AUDIT_FILTER_PRESET
+    # No `resource_type`: a preset is a personal saved search over audit data. An entry
+    # with the same search as the importer's own preset or any shared preset in their org
+    # is reused, otherwise a private preset is created for the importer with copy
+    # numbering. No role holds CREATE on AUDIT or USER_AUDIT, and the preset's own import
+    # endpoint is gated on the read right of its audit domain.
     serializer_class = AuditFilterPresetEntitySerializer
 
     def get_instance(self, entity_id: int):

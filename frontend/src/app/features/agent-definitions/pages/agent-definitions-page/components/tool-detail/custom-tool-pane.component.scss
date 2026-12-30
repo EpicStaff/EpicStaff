@@ -27,10 +27,14 @@
     @include detail-section.fields;
 }
 
+// The title sized to its text, not the row: at 100% it took the issues note's room, cutting it at any width.
+.tool-pane .parameters-header-row .section__header {
+    width: auto;
+}
+
 .tool-pane__description {
     display: block;
     min-height: 72px;
-    line-height: 1.4;
     resize: vertical;
 }
 

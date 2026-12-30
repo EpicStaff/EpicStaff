@@ -43,7 +43,8 @@ async def test_startup_keeps_listener_task_alive_across_garbage_collection(stubb
         await asyncio.wait_for(started.wait(), timeout=1.0)
         gc.collect()
 
-        assert len(task_refs) == 2
+        # The Redis listener, the pending-connection sweeper and the monitoring server.
+        assert len(task_refs) == 3
         for task_ref in task_refs:
             assert task_ref() is not None
             assert not task_ref().done()

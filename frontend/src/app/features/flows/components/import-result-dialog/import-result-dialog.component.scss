@@ -1,24 +1,17 @@
 .viewing-status {
     display: flex;
     align-items: center;
-    gap: 0.4rem;
-    font-size: 0.8rem;
-    font-weight: 500;
 
-    &.viewing-all-created {
-        color: var(--accent-color);
-    }
-
-    &.viewing-all-reused {
-        color: var(--orange-500);
-    }
-
-    &.viewing-mixed {
-        color: var(--color-text-secondary);
-        font-weight: 400;
-        font-size: 0.78rem;
-        padding-left: 0.5rem;
+    // Some items created and some reused: a neutral line, not a status.
+    .viewing-mixed {
+        display: flex;
+        align-items: center;
         gap: 0.5rem;
+        padding-left: 0.5rem;
+        font-size: var(--text-body-small-size);
+        font-weight: var(--text-body-small-weight);
+        line-height: var(--text-body-small-line-height);
+        color: var(--color-text-secondary);
     }
 
     .viewing-dot {
@@ -100,7 +93,7 @@
                 order: 1;
                 flex-basis: 100%;
                 margin: 0;
-                color: var(--color-ks-transparent-text-60);
+                color: var(--color-text-secondary);
             }
 
             .summary-title {
@@ -140,7 +133,7 @@
                     }
 
                     .reused-count {
-                        color: var(--orange-500);
+                        color: var(--color-status-waiting);
                     }
 
                     .total-count {
@@ -150,6 +143,10 @@
 
                 .created {
                     fill: var(--accent-color);
+                }
+
+                .reused {
+                    color: var(--color-status-waiting);
                 }
             }
         }
@@ -431,33 +428,16 @@
                 word-break: break-word;
             }
 
-            .status-badge {
-                display: inline-flex;
-                gap: 4px;
-                align-items: center;
-                padding: 0.25rem 0.35rem;
-                border-radius: 4px;
-                font-size: var(--text-body-small-size);
-                font-weight: var(--text-body-small-weight);
-                white-space: nowrap;
+            .item-status {
+                flex-shrink: 0;
                 margin-right: calc(2rem + 1rem);
-
-                &.status-created {
-                    background-color: var(--purple-alpha-8);
-                    color: var(--accent-color);
-                }
-
-                &.status-reused {
-                    background-color: var(--orange-alpha-6);
-                    color: var(--orange-500);
-                }
             }
 
             .created {
                 fill: var(--accent-color);
             }
 
-            &:has(.navigate-button) .status-badge {
+            &:has(.navigate-button) .item-status {
                 margin-right: 0;
             }
 

@@ -20,33 +20,23 @@ from rest_framework import status
 
 from rbac.models import OrganizationUser
 from tables.clients.errors import ClientResourceNotFoundError
-from tables.models import (
-    DocumentMetadata,
-    Graph,
-    Session,
-    SourceCollection,
-    StorageFile,
-    TransferJob,
-)
+from knowledge.models import DocumentMetadata, SourceCollection
+from tables.models import Graph, Session, StorageFile
+from import_export.models import TransferJob
 from ai_models.models import DefaultModels, EmbeddingConfig, EmbeddingModel, LLMConfig, LLMModel, Provider
 from tables.models.label_models import Label
 from tables.models.python_models import PythonCode
-from tables.models.knowledge_models import (
-    BaseRagType,
-    GraphRag,
-    NaiveRag,
-    NaiveRagDocumentConfig,
-)
+from knowledge.models import BaseRagType, GraphRag, NaiveRag, NaiveRagDocumentConfig
 from realtime.models import RealtimeChannel, TwilioChannel
-from tables.services.knowledge_services.graph_rag_service import GraphRagService
+from knowledge.services.graph_rag_service import GraphRagService
 from tables.services.secrets import secret_service
 from tables.services.storage_service.manager import StorageManager
-from tables.services.transfer_jobs.archive_store import TransferArchiveStore
-from tables.services.transfer_jobs.runner import IMPORT_ARCHIVE_NAME, TransferJobRunner
+from import_export.transfer_jobs.archive_store import TransferArchiveStore
+from import_export.transfer_jobs.runner import IMPORT_ARCHIVE_NAME, TransferJobRunner
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 from tests.storage_backend_fake import FakeStorageBackend
 from tests.transfer_job_helpers import FinishedExport, export_via_job
-from tables.views.knowledge_views.naive_rag_views import NaiveRagViewSet
+from knowledge.views.naive_rag_views import NaiveRagViewSet
 from tests.storage_tests.in_memory_backend import InMemoryStorageBackend, seed_file
 from tools.models import McpTool, PythonCodeTool
 from user_audit.middleware import UserActionMiddleware
@@ -55,7 +45,7 @@ from tests.knowledge_content import stored_document_content
 pytestmark = pytest.mark.django_db
 
 DOCUMENT_STORAGE_MANAGER = (
-    "tables.views.knowledge_views.document_management_views.get_storage_manager"
+    "knowledge.views.document_management_views.get_storage_manager"
 )
 
 
@@ -603,9 +593,9 @@ def knowledge_client(monkeypatch):
     """Replace the HTTP client of the knowledge service in both views that call it."""
     client = MagicMock()
     client.__enter__.return_value = client
-    monkeypatch.setattr("tables.views.views.KnowledgeClient", lambda **_: client)
+    monkeypatch.setattr("knowledge.views.rag_indexing_views.KnowledgeClient", lambda **_: client)
     monkeypatch.setattr(
-        "tables.views.knowledge_views.naive_rag_views.KnowledgeClient", lambda **_: client
+        "knowledge.views.naive_rag_views.KnowledgeClient", lambda **_: client
     )
     return client
 
@@ -1035,7 +1025,7 @@ def test_a_deleted_rag_is_named_under_its_collection_though_its_base_type_went_w
     rag = make_rag(collection)
 
     with patch(
-        "tables.services.knowledge_services.graph_rag_service.KnowledgeClient", MagicMock()
+        "knowledge.services.graph_rag_service.KnowledgeClient", MagicMock()
     ):
         response = _send(
             token_client, "delete", f"/api/{route}/{rag.pk}/", django_capture_on_commit_callbacks

@@ -15,6 +15,7 @@ from loguru import logger
 # values (or an exported src/.env) in charge.
 for _variable, _value in {
     "WEBHOOK_PORT": "8009",
+    "WEBHOOK_MONITORING_PORT": "29107",
     "WEBHOOK_LOG_LEVEL": "DEBUG",
     "REDIS_HOST": "redis",
     "REDIS_PORT": "6379",

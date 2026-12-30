@@ -7,7 +7,7 @@ of an affected graph goes outdated and the next run rebuilds the graph whole.
 
 import pytest
 
-from tables.models.knowledge_models import (
+from knowledge.models import (
     BaseRagType,
     DocumentMetadata,
     GraphRag,
@@ -16,8 +16,8 @@ from tables.models.knowledge_models import (
     NaiveRagDocumentConfig,
     NaiveRagPreviewChunk,
 )
-from tables.services.knowledge_services.graph_rag_service import GraphRagService
-from tables.services.knowledge_services.naive_rag_service import NaiveRagService
+from knowledge.services.graph_rag_service import GraphRagService
+from knowledge.services.naive_rag_service import NaiveRagService
 from tests.knowledge_content import stored_document_content
 from tests.services_tests.knowledge_services.conftest import (
     make_graph_rag_document,

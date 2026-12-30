@@ -57,10 +57,10 @@
         height: 8px;
         margin-right: 8px;
         border-radius: 50%;
-        background: var(--color-ks-status-new);
+        background: var(--color-green);
 
         &--offline {
-            background: var(--color-ks-status-failed);
+            background: var(--color-red);
         }
     }
 
@@ -75,7 +75,6 @@
         border-top: 1px solid var(--color-input-border);
         font-size: var(--text-body-small-size);
         font-weight: var(--text-body-small-weight);
-        line-height: var(--text-body-small-line-height);
     }
 
     // One line that scrolls sideways, never cut; its scrollbar sits in the slot's room under it, the row's bottom space.
@@ -122,7 +121,6 @@
         margin: 4px 0 0;
         font-size: var(--text-body-small-size);
         font-weight: var(--text-body-small-weight);
-        line-height: var(--text-body-small-line-height);
         color: var(--color-error);
         word-break: break-word;
     }

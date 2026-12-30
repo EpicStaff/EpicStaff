@@ -1,10 +1,10 @@
 from django.conf import settings
 from drf_spectacular.utils import extend_schema
+from import_export.constants import IMPORT_VERSION
 from rbac.identity.authentication import ApiKeyAuthentication, JwtAuthentication
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
-from tables.import_export.constants import IMPORT_VERSION
 from tables.serializers.system_info_serializers import SystemInfoSerializer
 from tables.swagger_schemas.system_info_schemas import SYSTEM_INFO_GET
 

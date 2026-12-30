@@ -16,7 +16,7 @@
 }
 
 :host(.dialog-shell--large) {
-    height: calc(100vh - 80px);
+    height: calc(100vh - 40px);
     max-height: none;
 
     // One 40px edge for title, body and actions; a fill body's own panes take the same 40px.
@@ -92,9 +92,9 @@
     flex: 0 1 auto;
     min-width: 0;
     margin: 0;
+    padding-block: var(--text-heading-clip-padding);
     font-size: var(--text-h3-size);
     font-weight: var(--text-h3-weight);
-    line-height: 28px;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -105,7 +105,6 @@
     color: var(--color-text-secondary);
     font-size: var(--text-body-size);
     font-weight: var(--text-body-weight);
-    line-height: var(--text-body-line-height);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;

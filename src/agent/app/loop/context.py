@@ -32,7 +32,7 @@ class AgentContext:
     to ``Emitter.on_llm_request`` (or skipped as replies and tool results), so each
     prompt message reaches the audit once.  ``llm_call_count`` numbers the LLM
     calls made in this context (1 for the first); ``Emitter.on_llm_request`` and
-    ``Emitter.on_llm_reply`` carry it to pair a prompt with its reply.  It lives
+    ``Emitter.on_llm_reply`` carry it to pair a request with its reply.  It lives
     here, not in the loop's per-run state, because ``StructuredOutputEnforcer``
     runs the loop again on the same context for each attempt.
     """

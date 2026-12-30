@@ -1,9 +1,10 @@
 import { HttpClient, HttpErrorResponse, HttpHeaders, HttpParams } from '@angular/common/http';
 import { inject, Injectable } from '@angular/core';
+import { fetchAllPagesWithin } from '@shared/utils';
 import { forkJoin, map, Observable, retry, throwError, timer } from 'rxjs';
 
 import { ConfigService } from '../../../services/config';
-import { GRAPH_VISUALIZATION_MAX_ENTITIES_PER_REQUEST } from '../constants/constants';
+import { GRAPH_VISUALIZATION_MAX_ENTITIES_PER_REQUEST, KNOWLEDGE_LIST_MAX_LIMIT } from '../constants/constants';
 import {
     CollectionGraphRag,
     CreateGraphRagForCollectionResponse,
@@ -66,7 +67,15 @@ export class GraphRagService {
     }
 
     getRagDocuments(ragId: number): Observable<GraphRagDocumentListResponse> {
-        return this.http.get<GraphRagDocumentListResponse>(`${this.apiUrl}${ragId}/documents/list/`);
+        return fetchAllPagesWithin(
+            (limit, offset) =>
+                this.http.get<GraphRagDocumentListResponse>(`${this.apiUrl}${ragId}/documents/list/`, {
+                    params: { limit, offset },
+                }),
+            ({ total_documents, documents }) => ({ count: total_documents, results: documents }),
+            (response, documents) => ({ ...response, documents }),
+            KNOWLEDGE_LIST_MAX_LIMIT
+        );
     }
 
     updateRagIndexConfigs(

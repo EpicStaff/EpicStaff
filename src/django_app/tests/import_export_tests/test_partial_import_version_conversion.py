@@ -17,10 +17,10 @@ from django.urls import reverse
 from rest_framework import status
 from rest_framework.exceptions import ValidationError
 
-from tables.import_export.constants import IMPORT_VERSION
-from tables.import_export.enums import EntityType
-from tables.import_export.preparation import convert_to_current_version
-from tables.import_export.registry import entity_registry
+from import_export.constants import IMPORT_VERSION
+from import_export.enums import EntityType
+from import_export.preparation import convert_to_current_version
+from import_export.registry import entity_registry
 from tables.import_export.services.partial_export_service import (
     GraphPartialExportService,
     NodeRef,

@@ -2,7 +2,7 @@ import pytest
 from django.test import override_settings
 from django.urls import reverse
 
-from tables.import_export.constants import IMPORT_VERSION
+from import_export.constants import IMPORT_VERSION
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 
 URL_NAME = "system_info"

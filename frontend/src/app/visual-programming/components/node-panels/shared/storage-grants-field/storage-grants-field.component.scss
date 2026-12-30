@@ -13,7 +13,6 @@
     margin-bottom: 8px;
     font-weight: var(--text-body-weight);
     font-size: var(--text-body-size);
-    line-height: var(--text-body-line-height);
     color: var(--color-text-secondary);
 }
 
@@ -29,12 +28,11 @@
     gap: 8px;
     font-weight: var(--text-body-weight);
     font-size: var(--text-body-size);
-    line-height: var(--text-body-line-height);
     color: var(--color-text-primary);
     cursor: pointer;
 
     &--disabled {
-        color: var(--color-ks-transparent-text-60);
+        color: var(--color-text-secondary);
         cursor: not-allowed;
     }
 }

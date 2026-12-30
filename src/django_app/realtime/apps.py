@@ -44,10 +44,10 @@ class RealtimeAppConfig(AppConfig):
         quickstart creates none; organization deletion, secret usage, retention and
         plugin purges still see the voice rows.
         """
+        from import_export.enums import EntityType
+        from import_export.registry import entity_registry
+        from import_export.services.inspect_service import register_review_projector
         from rbac.governance.organization_deletion import register_participant
-        from tables.import_export.enums import EntityType
-        from tables.import_export.registry import entity_registry
-        from tables.import_export.services.inspect_service import register_review_projector
         from tables.services.converter_service import ConverterService
         from tables.services.quickstart_service import register_quickstart_bundle_extension
         from tables.services.recycle_bin.registry import register_bin

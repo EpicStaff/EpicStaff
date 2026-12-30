@@ -67,6 +67,11 @@ _PRICING_FIELDS = (
     "cache_write_cost_per_token",
 )
 
+# extra_headers are left out whole: any header can carry a credential, under any name.
+_MODEL_CONFIG_KEYS_NOT_IN_LLM_REQUEST = frozenset(
+    {"model", CONNECTION_KEY, "extra_headers", *_PRICING_FIELDS}
+)
+
 
 async def _raise_if_cancelled(context: AgentContext) -> None:
     if await context.is_cancelled():
@@ -606,7 +611,7 @@ class DefaultAgentLoop(AgentLoop):
         The switch happens once and sticks for the rest of ``context``.  Any other
         error, or a trigger error with no fallback configured, escapes unchanged.
         Counts the call in ``context.llm_call_count`` once, a fallback retry
-        included, and reports its new prompt messages under that number.
+        included, and reports each request sent, the retry's too, under that number.
 
         Raises:
             TokenBudgetReached: The session's token budget refuses the call.
@@ -617,7 +622,7 @@ class DefaultAgentLoop(AgentLoop):
         # switches to the fallback LLM.
         await self._check_spend(context)
         context.llm_call_count += 1
-        await self._report_new_prompt_messages(context, emitter)
+        await self._report_llm_request(context, emitter, model_config)
         yielded = False
 
         try:
@@ -648,6 +653,8 @@ class DefaultAgentLoop(AgentLoop):
         if "tool_choice" not in model_config:
             fallback_config.pop("tool_choice", None)
 
+        await self._report_llm_request(context, emitter, fallback_config)
+
         try:
             async for chunk in self._call_llm(context, tools, fallback_config):
                 yield chunk
@@ -659,9 +666,11 @@ class DefaultAgentLoop(AgentLoop):
                 f"{type(fallback_error).__name__}."
             ) from fallback_error
 
-    async def _report_new_prompt_messages(self, context: AgentContext, emitter: Emitter) -> None:
-        # After the spend check, so a refused call reports no prompt that never reached
-        # the model; once per call, so a fallback retry does not report it twice.
+    async def _report_llm_request(
+        self, context: AgentContext, emitter: Emitter, model_config: dict
+    ) -> None:
+        # After the spend check, so a refused call reports no request that never reached
+        # the model. A fallback retry finds no new messages, so no prompt is reported twice.
         new_messages = context.messages[context.reported_message_count :]
         context.reported_message_count = len(context.messages)
         prompt_messages = [
@@ -669,8 +678,14 @@ class DefaultAgentLoop(AgentLoop):
             for message in new_messages
             if message.get("role") not in _ROLES_NOT_IN_LLM_REQUEST
         ]
-        if prompt_messages:
-            await emitter.on_llm_request(prompt_messages, context.llm_call_count)
+        settings = {
+            name: value
+            for name, value in model_config.items()
+            if name not in _MODEL_CONFIG_KEYS_NOT_IN_LLM_REQUEST
+        }
+        await emitter.on_llm_request(
+            prompt_messages, context.llm_call_count, context.active_llm, settings
+        )
 
     async def _check_spend(self, context: AgentContext) -> None:
         if self._redis is None:

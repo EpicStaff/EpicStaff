@@ -219,7 +219,7 @@ import { StopReasonBadgeComponent } from '../stop-reason-badge/stop-reason-badge
                     color: var(--gray-100);
                     font-size: var(--text-body-medium-size);
                     font-weight: var(--text-body-medium-weight);
-                    line-height: var(--text-body-medium-line-height);
+                    line-height: var(--text-h3-line-height);
                     margin: 0;
                     white-space: nowrap;
                     overflow: hidden;
@@ -230,6 +230,7 @@ import { StopReasonBadgeComponent } from '../stop-reason-badge/stop-reason-badge
                         color: #5672cd;
                         font-weight: 400;
                         margin-right: 5px;
+                        line-height: var(--text-body-line-height);
                     }
                 }
 
@@ -261,7 +262,6 @@ import { StopReasonBadgeComponent } from '../stop-reason-badge/stop-reason-badge
                 text-align: left;
                 font-size: var(--text-body-medium-size);
                 font-weight: var(--text-body-medium-weight);
-                line-height: var(--text-body-medium-line-height);
                 color: var(--gray-300);
                 margin-bottom: 1rem;
                 cursor: pointer;

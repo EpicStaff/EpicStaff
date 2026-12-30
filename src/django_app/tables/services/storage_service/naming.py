@@ -2,7 +2,7 @@
 
 from collections.abc import Iterable
 
-from tables.import_export.utils import clean_base_name
+from utils.naming import clean_base_name
 
 # Kept whole when renaming, so "a.tar.gz" becomes "a #2.tar.gz", not "a.tar #2.gz".
 _COMPOUND_EXTENSIONS = (".tar.gz", ".tar.bz2", ".tar.xz", ".tar.zst")

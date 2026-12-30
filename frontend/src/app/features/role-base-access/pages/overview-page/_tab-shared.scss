@@ -111,7 +111,6 @@
     .user-info {
         display: flex;
         flex-direction: column;
-        line-height: 100%;
         min-width: 0;
     }
 
@@ -150,7 +149,6 @@
     .date-cell {
         display: flex;
         flex-direction: column;
-        line-height: 100%;
 
         .date {
             font-size: 0.875rem;

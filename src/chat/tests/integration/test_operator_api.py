@@ -187,7 +187,7 @@ WIDGET_SHA384 = "sha384-zJxl4o8r/3cYp2rLJAbAh/qSKfhfKx5+7fMzyqwLwky1qbdFmzmzA5wD
     (WIDGET_SHA384, f' integrity="{WIDGET_SHA384}" crossorigin="anonymous"'),
 ])
 async def test_snippet_carries_the_widget_integrity_only_when_one_is_set(settings, session_factory, django, redis_client, people, integrity, attributes):
-    app = create_app(settings.model_copy(update={"CHAT_WIDGET_INTEGRITY": integrity}), django_transport=django.transport, redis_client=redis_client)
+    app = create_app(settings.model_copy(update={"CHAT_WIDGET_INTEGRITY": integrity}), django_transport=django.transport, redis_client=redis_client, run_delivery_loop=False)
     async with AsyncTestClient(app=app) as client:
         binding = (await client.post(f"{BASE}/bindings", json=NEW_BINDING, headers=h("admin"))).json()
         snippet = await client.get(f"{BASE}/bindings/{binding['id']}/snippet", headers=h("admin"))
@@ -2044,3 +2044,164 @@ async def test_a_refused_write_is_the_fixed_500_and_logs_its_constraint_but_not_
     assert "sqlalchemy.exc.IntegrityError: sqlstate 23514, constraint ck_test_refused_name\n" in record
     # Postgres's DETAIL line quotes the whole row, the desk's identity secret included.
     assert not [record for _, record in records if created["identity_secret"] in record or "Failing row" in record]
+
+
+# ---- the desk's bot API: delivery URL and allowed senders ----------------------------------------
+
+@pytest.fixture
+async def resolving_client(settings, session_factory, django, redis_client):
+    """The app with a fake DNS: bot.example.com resolves to a public address."""
+    from tests.bot_api import DELIVERY_HOST, PUBLIC_ADDRESS, FakeHostResolver
+
+    resolver = FakeHostResolver({DELIVERY_HOST: [PUBLIC_ADDRESS]})
+    app = create_app(settings, django_transport=django.transport, redis_client=redis_client, host_resolver=resolver, run_delivery_loop=False)
+    async with AsyncTestClient(app=app) as test_client:
+        yield test_client
+
+
+async def test_a_desk_answers_its_bot_api_fields_and_takes_them_back_from_a_patch(resolving_client, people, settings):
+    from tests.bot_api import DELIVERY_URL
+
+    client = resolving_client
+    desk = (await client.post(f"{BASE}/bindings", json=NEW_BINDING, headers=h("admin"))).json()
+    url = f"{BASE}/bindings/{desk['id']}"
+    fetched = (await client.get(url, headers=h("admin"))).json()
+    assert {name: fetched.get(name) for name in ("delivery_url", "messages_endpoint", "bot_api_enabled", "bot_source_mode", "bot_allowed_source_cidrs", "delivery_failing_since", "delivery_last_error")} == {
+        "delivery_url": "",
+        "messages_endpoint": f"{settings.CHAT_PUBLIC_BASE_URL}/chat/server/v1/bindings/{desk['id']}/messages",
+        "bot_api_enabled": False,
+        "bot_source_mode": "any",
+        "bot_allowed_source_cidrs": [],
+        "delivery_failing_since": None,
+        "delivery_last_error": "",
+    }
+    changes = {"delivery_url": DELIVERY_URL, "bot_source_mode": "list", "bot_allowed_source_cidrs": ["203.0.113.0/24"]}
+    patched = await client.patch(url, json=changes, headers=h("admin"))
+    assert patched.status_code == 200, patched.text
+    for body in (patched.json(), (await client.get(url, headers=h("admin"))).json()):
+        assert {name: body.get(name) for name in changes} == changes
+
+
+@pytest.mark.parametrize(("changes", "attr"), [
+    ({"bot_source_mode": "list", "bot_allowed_source_cidrs": []}, "bot_allowed_source_cidrs"),
+    ({"bot_source_mode": "list", "bot_allowed_source_cidrs": [f"10.{index}.0.0/16" for index in range(51)]}, "bot_allowed_source_cidrs"),
+    ({"bot_source_mode": "list", "bot_allowed_source_cidrs": ["nope"]}, "bot_allowed_source_cidrs"),
+    ({"bot_source_mode": "list", "bot_allowed_source_cidrs": ["preset:telegram"]}, "bot_allowed_source_cidrs"),
+    ({"bot_source_mode": "everyone"}, "bot_source_mode"),
+    # Not dropped silently: the operator would believe a list is in force.
+    ({"bot_source_mode": "any", "bot_allowed_source_cidrs": ["10.0.0.1"]}, "bot_allowed_source_cidrs"),
+], ids=["list with no entries", "51 entries", "not a network", "a preset", "unknown mode", "entries with any"])
+async def test_an_unusable_sender_list_is_400_on_its_field_and_stores_nothing(client, people, changes, attr):
+    desk = (await client.post(f"{BASE}/bindings", json=NEW_BINDING, headers=h("admin"))).json()
+    refused = await client.patch(f"{BASE}/bindings/{desk['id']}", json=changes, headers=h("admin"))
+    assert (refused.status_code, first_error(refused)["code"]) == (400, "validation_error"), refused.text
+    assert attr in [item["attr"] for item in error_items(refused)]
+    stored = (await client.get(f"{BASE}/bindings/{desk['id']}", headers=h("admin"))).json()
+    assert (stored.get("bot_source_mode"), stored.get("bot_allowed_source_cidrs")) == ("any", [])
+
+
+async def test_a_sender_list_is_stored_normalized_and_any_stores_no_list(client, people):
+    desk = (await client.post(f"{BASE}/bindings", json=NEW_BINDING, headers=h("admin"))).json()
+    url = f"{BASE}/bindings/{desk['id']}"
+    listed = await client.patch(url, json={"bot_source_mode": "list", "bot_allowed_source_cidrs": ["10.0.0.1", "10.0.0.1/32", "2001:db8::1", "198.51.100.7/24"]}, headers=h("admin"))
+    assert listed.status_code == 200, listed.text
+    # A bare address is its own /32 or /128, a network keeps its prefix, repeats merge.
+    assert sorted(listed.json()["bot_allowed_source_cidrs"]) == ["10.0.0.1/32", "198.51.100.0/24", "2001:db8::1/128"]
+    opened = await client.patch(url, json={"bot_source_mode": "any"}, headers=h("admin"))
+    assert (opened.status_code, opened.json()["bot_source_mode"], opened.json()["bot_allowed_source_cidrs"]) == (200, "any", [])
+
+
+@pytest.mark.parametrize("value", ["http://x", None], ids=["not https", "null"])
+async def test_patch_refuses_an_unusable_or_null_delivery_url_and_stores_nothing(client, people, value):
+    desk = (await client.post(f"{BASE}/bindings", json=NEW_BINDING, headers=h("admin"))).json()
+    refused = await client.patch(f"{BASE}/bindings/{desk['id']}", json={"delivery_url": value}, headers=h("admin"))
+    assert (refused.status_code, first_error(refused)["code"]) == (400, "validation_error"), refused.text
+    assert "delivery_url" in [item["attr"] for item in error_items(refused)]
+    assert (await client.get(f"{BASE}/bindings/{desk['id']}", headers=h("admin"))).json().get("delivery_url") == ""
+
+
+
+# ---- the desk's bot key ----------------------------------------------------------------------------
+
+def _bot_message(key, content="hi"):
+    return {"json": {"chat_user_id": "tg-42", "content": content}, "headers": {"Authorization": f"Bearer {key}"}}
+
+
+async def test_a_bot_key_is_created_replaced_and_removed_and_only_the_current_one_works(client, people):
+    desk = await _active_binding(client)
+    url, server = f"{BASE}/bindings/{desk['id']}", f"/chat/server/v1/bindings/{desk['id']}/messages"
+    created = await client.post(f"{url}/bot-key", headers=h("admin"))
+    assert created.status_code == 200, created.text
+    assert set(created.json()) == {"bot_key"} and created.json()["bot_key"].startswith("cbk_") and len(created.json()["bot_key"]) >= 40
+    first = created.json()["bot_key"]
+    assert (await client.get(url, headers=h("admin"))).json()["bot_api_enabled"] is True
+    rotated = await client.post(f"{url}/bot-key", headers=h("admin"))
+    second = rotated.json()["bot_key"]
+    assert rotated.status_code == 200 and second != first
+    old = await client.post(server, **_bot_message(first))
+    assert (old.status_code, first_error(old)["code"]) == (401, "invalid_bot_key")
+    assert (await client.post(server, **_bot_message(second))).status_code == 202
+    removed = await client.delete(f"{url}/bot-key", headers=h("admin"))
+    assert removed.status_code == 204
+    assert (await client.get(url, headers=h("admin"))).json()["bot_api_enabled"] is False
+    refused = await client.post(server, **_bot_message(second, "again"))
+    assert (refused.status_code, first_error(refused)["code"]) == (401, "invalid_bot_key")
+
+
+async def test_the_bot_key_routes_need_chats_update_and_stay_in_the_org(client, people):
+    desk = await _active_binding(client)
+    url = f"{BASE}/bindings/{desk['id']}/bot-key"
+    for method in ("POST", "DELETE"):
+        for user in ("watcher", "agent"):
+            refused = await client.request(method, url, headers=h(user))
+            assert (refused.status_code, first_error(refused)["code"]) == (403, "forbidden"), (method, user)
+        for refused in (
+            await client.request(method, url, headers=h("admin", org=2)),
+            await client.request(method, f"{BASE}/bindings/{new_id()}/bot-key", headers=h("admin")),
+        ):
+            assert (refused.status_code, first_error(refused)["code"]) == (404, "not_found"), method
+    assert (await client.get(f"{BASE}/bindings/{desk['id']}", headers=h("admin"))).json()["bot_api_enabled"] is False
+
+
+async def test_bot_key_and_delivery_url_changes_are_recorded_as_updates_without_the_key(resolving_client, people, django):
+    from tests.bot_api import DELIVERY_URL
+
+    client = resolving_client
+    desk = await _active_binding(client)
+    url = f"{BASE}/bindings/{desk['id']}"
+    django.user_actions.clear()
+    records: list[str] = []
+    sink_id = logger.add(records.append, level="DEBUG", format="{message}")
+    try:
+        first = (await client.post(f"{url}/bot-key", headers=h("admin"))).json()["bot_key"]
+        assert (await client.patch(url, json={"delivery_url": DELIVERY_URL}, headers=h("admin"))).status_code == 200
+        second = (await client.post(f"{url}/bot-key", headers=h("admin"))).json()["bot_key"]
+        await client.post(f"/chat/server/v1/bindings/{desk['id']}/messages", **_bot_message(second))
+        assert (await client.delete(f"{url}/bot-key", headers=h("admin"))).status_code == 204
+    finally:
+        logger.remove(sink_id)
+    assert django.user_actions == [_desk_record("updated", desk, "Support")] * 4
+    for key in (first, second):
+        assert key not in json.dumps(django.user_actions)
+        assert not [record for record in records if key in record]
+    django.user_actions.clear()
+    assert (await client.patch(url, json={"delivery_url": DELIVERY_URL}, headers=h("admin"))).status_code == 200
+    assert django.user_actions == []
+
+
+async def test_the_bot_key_is_stored_encrypted_and_a_key_issued_after_the_encryption_key_changes_works(client, people, settings, session_factory, django, redis_client):
+    desk = await _active_binding(client)
+    url, server = f"{BASE}/bindings/{desk['id']}", f"/chat/server/v1/bindings/{desk['id']}/messages"
+    old = (await client.post(f"{url}/bot-key", headers=h("admin"))).json()["bot_key"]
+    async with session_factory() as session:
+        row = await session.scalar(text("SELECT row_to_json(binding)::text FROM binding WHERE id = :id"), {"id": UUID(desk["id"])})
+    assert row and old not in row
+    # Restarted under a new encryption key: the stored bot key no longer decrypts, so the desk
+    # issues a new one, which is stored under the new key.
+    replaced = settings.model_copy(update={"CHAT_ENCRYPTION_KEY": "a-newer-chat-encryption-key-0123456"})
+    async with AsyncTestClient(app=create_app(replaced, django_transport=django.transport, redis_client=redis_client, run_delivery_loop=False)) as restarted:
+        refused = await restarted.post(server, **_bot_message(old))
+        new = (await restarted.post(f"{url}/bot-key", headers=h("admin"))).json()["bot_key"]
+        accepted = await restarted.post(server, **_bot_message(new))
+    assert (refused.status_code, first_error(refused)["code"]) == (401, "invalid_bot_key")
+    assert accepted.status_code == 202, accepted.text

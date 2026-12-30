@@ -5,25 +5,46 @@ Cross-org access is covered in test_org_scoping_knowledge.py.
 
 import pytest
 from django.contrib.auth import get_user_model
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
+from django.utils import timezone
 from rest_framework import status
 
-from tables.models import DocumentMetadata
-from tables.models.knowledge_models import SourceCollection
+from knowledge.models import BaseRagType, DocumentMetadata, GraphRag, NaiveRag, SourceCollection
 from tests.knowledge_content import stored_document_content
 
 MISSING = 99999
 
 
 @pytest.mark.django_db
-def test_list_shows_each_collection_with_its_summary(auth_client, source_collection, empty_collection):
+def test_list_shows_each_collection_with_its_summary(
+    auth_client, source_collection, multiple_documents, empty_collection
+):
+    with CaptureQueriesContext(connection) as queries:
+        response = auth_client.get(reverse("sourcecollection-list"))
+
+    assert response.status_code == status.HTTP_200_OK
+    items = response.json()["results"]
+    assert {item["collection_id"]: item["document_count"] for item in items} == {
+        source_collection.collection_id: 3, empty_collection.collection_id: 0
+    }
+    assert all({"collection_name", "description"} <= item.keys() for item in items)
+    # The documents are only counted: a collection can hold thousands of them.
+    assert not [query["sql"] for query in queries if "file_name" in query["sql"]]
+
+
+@pytest.mark.django_db
+def test_list_leaves_out_binned_rags(auth_client, source_collection):
+    for model, rag_type in [(NaiveRag, BaseRagType.RagType.NAIVE), (GraphRag, BaseRagType.RagType.GRAPH)]:
+        base_rag_type = BaseRagType.objects.create(source_collection=source_collection, rag_type=rag_type)
+        model.objects.create(base_rag_type=base_rag_type, active=False, soft_deleted_at=timezone.now())
+
     response = auth_client.get(reverse("sourcecollection-list"))
 
     assert response.status_code == status.HTTP_200_OK
-    assert {item["collection_id"] for item in response.json()} == {
-        source_collection.collection_id, empty_collection.collection_id
-    }
-    assert all({"collection_name", "description", "document_count"} <= item.keys() for item in response.json())
+    (item,) = response.json()["results"]
+    assert item["rag_configurations"] == []
 
 
 @pytest.mark.django_db
@@ -170,8 +191,8 @@ class TestCollectionSoftDelete:
         documents and the content no other document uses. Content that another
         collection uses survives, even while that collection is in the bin
         too, because a restore of it would need the content."""
-        from tables.models import DocumentContent, DocumentMetadata
-        from tables.services.knowledge_services.collection_management_service import (
+        from knowledge.models import DocumentContent, DocumentMetadata
+        from knowledge.services.collection_management_service import (
             CollectionManagementService,
         )
 
@@ -291,3 +312,85 @@ class TestCollectionAuthorship:
             pk=response.json()["collection"]["collection_id"]
         )
         assert copied.created_by == regular_user
+
+
+# The longest name the collection_name column holds.
+FULL_LENGTH_NAME = "N" * 255
+
+
+@pytest.mark.django_db
+def test_a_taken_full_length_name_is_numbered_within_the_column_limit(auth_client, default_org):
+    SourceCollection.objects.create(collection_name=FULL_LENGTH_NAME, org=default_org)
+
+    responses = [
+        auth_client.post(reverse("sourcecollection-list"), {"collection_name": FULL_LENGTH_NAME}, format="json")
+        for _ in range(2)
+    ]
+
+    assert [response.status_code for response in responses] == [status.HTTP_201_CREATED] * 2
+    assert [response.json()["collection_name"] for response in responses] == [
+        "N" * 251 + " (1)",
+        "N" * 251 + " (2)",
+    ]
+
+
+@pytest.mark.django_db
+def test_a_name_with_a_run_of_spaces_at_the_cut_point_is_still_numbered(auth_client):
+    # Cut for " (9999)" and for " (1)", the name ends inside the run of spaces.
+    name = "N" * 245 + " " * 6 + "M" * 4
+
+    responses = [
+        auth_client.post(reverse("sourcecollection-list"), {"collection_name": name}, format="json")
+        for _ in range(3)
+    ]
+
+    assert [response.status_code for response in responses] == [status.HTTP_201_CREATED] * 3
+    assert [response.json()["collection_name"] for response in responses] == [
+        name,
+        "N" * 245 + " (1)",
+        "N" * 245 + " (2)",
+    ]
+
+
+@pytest.mark.django_db
+def test_copies_of_a_full_length_name_cut_it_before_the_copy_suffix(auth_client, default_org):
+    source = SourceCollection.objects.create(collection_name=FULL_LENGTH_NAME, org=default_org)
+
+    responses = [
+        auth_client.post(reverse("sourcecollection-copy", args=[source.collection_id]), {}, format="json")
+        for _ in range(2)
+    ]
+
+    assert [response.status_code for response in responses] == [status.HTTP_201_CREATED] * 2
+    assert [response.json()["collection"]["collection_name"] for response in responses] == [
+        "N" * 241 + " (Copy)",
+        "N" * 241 + " (Copy) (1)",
+    ]
+
+
+@pytest.mark.django_db
+def test_restore_renames_a_full_length_name_within_the_column_limit(auth_client, default_org):
+    binned = SourceCollection.objects.create(collection_name=FULL_LENGTH_NAME, org=default_org)
+    binned.delete()
+    SourceCollection.objects.create(collection_name=FULL_LENGTH_NAME, org=default_org)
+
+    response = auth_client.post(f"/api/source-collections/{binned.collection_id}/restore/")
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    restored_name = SourceCollection.objects.get(collection_id=binned.collection_id).collection_name
+    assert response.json()["name"] == restored_name
+    assert response.json()["renamed_from"] == FULL_LENGTH_NAME
+    assert restored_name == "N" * 249 + " #2"
+
+
+@pytest.mark.django_db
+def test_copy_with_an_explicit_name_longer_than_the_column_is_refused(auth_client, source_collection):
+    response = auth_client.post(
+        reverse("sourcecollection-copy", args=[source_collection.collection_id]),
+        {"new_collection_name": "N" * 256},
+        format="json",
+    )
+
+    assert response.status_code == status.HTTP_400_BAD_REQUEST
+    assert [error["attr"] for error in response.json()["errors"]] == ["new_collection_name"]
+    assert SourceCollection.objects.count() == 1

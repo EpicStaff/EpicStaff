@@ -33,6 +33,7 @@ its reason and Retry-After.
 
 import math
 from collections import Counter
+from collections.abc import Callable
 from typing import ClassVar, Literal
 
 from loguru import logger
@@ -96,7 +97,14 @@ class IntakeGate:
         max_held: int,
         max_accepted_per_scope: int,
         queue_timeout: float,
+        on_refusal: Callable[[RefusalReason], None] | None = None,
     ) -> None:
+        """Build the gate.
+
+        Args:
+            on_refusal: Called with the reason of every refusal, for the caller's metrics.
+        """
+        self._on_refusal = on_refusal
         self._registry = registry
         self._worker_slots = worker_slots
         self._max_accepted = max_accepted
@@ -200,4 +208,6 @@ class IntakeGate:
             reason=reason,
             retry_after=retry_after,
         )
+        if self._on_refusal is not None:
+            self._on_refusal(reason)
         return SandboxOverloadedError(retry_after=retry_after)

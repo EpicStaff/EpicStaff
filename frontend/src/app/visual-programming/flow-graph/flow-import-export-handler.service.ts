@@ -2,13 +2,28 @@ import { HttpErrorResponse } from '@angular/common/http';
 import { DestroyRef, inject, Injectable } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { NodeType } from '@shared/models';
+import {
+    DecisionConfigStorageService,
+    ImportedEntityStoragesService,
+    LlmConfigStorageService,
+    SkippedImportToastService,
+    StorageService,
+} from '@shared/services';
 import { httpFailureReason } from '@shared/utils';
+import { map, Observable, switchMap } from 'rxjs';
 
+import {
+    importSecretsEntry,
+    importSecretsReport,
+    importSecretsWarning,
+    SECRETS_WARNING_DURATION_MS,
+} from '../../core/models/import-secrets-report.util';
 import { PartialExportRequest } from '../../core/services/import-export.service';
 import { TransferExportService } from '../../core/services/transfer-export.service';
 import { TransferJobsService } from '../../core/services/transfer-jobs.service';
-import { GraphContentDto } from '../../features/flows/models/graph.model';
+import { GraphContentDto, PartialImportResponse } from '../../features/flows/models/graph.model';
 import { FlowCopyImportFacadeService } from '../../features/flows/services/flow-copy-import-facade.service';
+import { PermissionsService } from '../../services/auth/permissions.service';
 import { ToastService } from '../../services/notifications';
 import { FlowService } from '../services/flow.service';
 import { FlowSelectionManagerService } from './flow-selection-manager.service';
@@ -30,7 +45,13 @@ export class FlowImportExportService {
     private readonly transferJobs = inject(TransferJobsService);
     private readonly transferExport = inject(TransferExportService);
     private readonly flowCopyImportFacade = inject(FlowCopyImportFacadeService);
+    private readonly importedEntityStorages = inject(ImportedEntityStoragesService);
+    /** The config lists the editor checks nodes against. */
+    private readonly validatedConfigStorages: ReadonlyArray<StorageService & { getAllConfigs(): Observable<unknown> }> =
+        [inject(LlmConfigStorageService), inject(DecisionConfigStorageService)];
     private readonly toastService = inject(ToastService);
+    private readonly permissionsService = inject(PermissionsService);
+    private readonly skippedImportToast = inject(SkippedImportToastService);
     private readonly destroyRef = inject(DestroyRef);
 
     // ── Export: selected as JSON ────────────────────────────────────
@@ -109,6 +130,16 @@ export class FlowImportExportService {
     }
 
     // ── Private helpers ────────────────────────────────────────────
+
+    private warnAboutSecrets(response: PartialImportResponse): void {
+        const warning = importSecretsWarning(
+            importSecretsReport(response),
+            this.permissionsService.canEnterSecretValues()
+        );
+        if (warning) {
+            this.toastService.warning(warning, SECRETS_WARNING_DURATION_MS, 'bottom-right', { fullText: true });
+        }
+    }
 
     private triggerPartialExport(nodeIds: string[], currentFlowId: number): void {
         const body = this.buildPartialExportBody(nodeIds);
@@ -224,14 +255,19 @@ export class FlowImportExportService {
 
     private doPartialImport(file: File, currentFlowId: number, onImported: ImportedContentHandler): void {
         // Through the facade: the backend refuses a file with trigger nodes to a user without Flows:Use, and the
-        // facade explains that refusal (nothing is emitted then, so nothing below runs).
+        // facade explains that refusal (nothing is emitted then, so nothing below runs). The nodes reach the canvas
+        // only once the cached secrets list holds the secrets the paste created, so their secrets fields show them.
         this.flowCopyImportFacade
             .partialImport(currentFlowId, file)
-            .pipe(takeUntilDestroyed(this.destroyRef))
+            .pipe(
+                switchMap((response) => this.refreshImportedDependencies(response).pipe(map(() => response))),
+                takeUntilDestroyed(this.destroyRef)
+            )
             .subscribe({
                 next: (response) => {
                     if (onImported(response.content)) {
                         this.toastService.success('Import successful', 3000, 'bottom-right');
+                        this.skippedImportToast.warnAboutSkipped(response);
                     } else {
                         this.toastService.warning(
                             'Import discarded: the editor was busy. Try again.',
@@ -239,6 +275,8 @@ export class FlowImportExportService {
                             'bottom-right'
                         );
                     }
+                    // The server created and left out these secrets even when the editor discarded the nodes.
+                    this.warnAboutSecrets(response);
                 },
                 error: (err: HttpErrorResponse) =>
                     this.toastService.error(
@@ -247,5 +285,22 @@ export class FlowImportExportService {
                         'bottom-right'
                     ),
             });
+    }
+
+    /**
+     * The import can create dependency rows (LLM configs, decision configs, models...) the imported nodes point at:
+     * drops the cached lists that are now stale, and loads the cleared LLM and decision config lists again at once,
+     * because the editor checks its nodes (agent nodes, decision tables) against them and skips the check while a
+     * list is not loaded. Emits once the cached secrets list holds the secrets the import created.
+     */
+    private refreshImportedDependencies(response: PartialImportResponse): Observable<void> {
+        const { clearedStorages, secretsReloaded } = this.importedEntityStorages.invalidateImported({
+            ...response.summary,
+            Secret: importSecretsEntry(response),
+        });
+        for (const storage of this.validatedConfigStorages.filter((storage) => clearedStorages.has(storage))) {
+            storage.getAllConfigs().pipe(takeUntilDestroyed(this.destroyRef)).subscribe();
+        }
+        return secretsReloaded;
     }
 }

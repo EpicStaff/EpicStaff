@@ -141,6 +141,9 @@ services:
     # django_jobs runs the same code and takes this environment as it is.
     environment: &django-app-environment
       <<: [*docker-env, *database-env, *redis-env, *storage-env, *communication-env, *retention-env, *secrets-encryption-env, *secrets-transport-env]
+      # Where django_jobs answers /metrics and /health. The web servers answer both on their
+      # own ports.
+      DJANGO_JOBS_MONITORING_PORT: ${DJANGO_JOBS_MONITORING_PORT:?}
       DJANGO_HOST: ${DJANGO_HOST:?}
       DJANGO_PORT: ${DJANGO_PORT:?}
       DJANGO_DB_USER: ${DJANGO_DB_USER:?}
@@ -291,6 +294,12 @@ services:
           - djangoapp
           - django
       sandbox-producer-network: {}
+      # Prometheus scrapes each web server at DJANGO_HOST: the same aliases as above, because
+      # Django refuses the underscore of the service name in a Host header.
+      monitoring-network:
+        aliases:
+          - djangoapp
+          - django
     depends_on:
       volume-permissions:
         condition: service_completed_successfully
@@ -306,7 +315,7 @@ services:
       sandbox_new:
         condition: service_healthy
     healthcheck:
-      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:${DJANGO_PORT:?}/ht/')\""]
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:${DJANGO_PORT:?}/health')\""]
       interval: 30s
       timeout: 10s
       retries: 100
@@ -344,6 +353,7 @@ services:
       - backend-network
       # Imports and exports of venvs and custom libraries call sandbox_new.
       - sandbox-producer-network
+      - monitoring-network
     depends_on:
       # django_app applies the migrations at its start.
       django_app:
@@ -352,6 +362,13 @@ services:
   # Voice service. Gated behind profiles: ["realtime"]: it starts only when COMPOSE_PROFILES
   # includes "realtime"; REALTIME_ENABLED=true then exposes voice in Django, nginx and the UI.
   # Nothing outside the profile may depend_on it, or a stack without voice would not start.
+    healthcheck:
+      test: ["CMD-SHELL", "python3 -c \"import urllib.request; urllib.request.urlopen('http://localhost:${DJANGO_JOBS_MONITORING_PORT:?}/health')\""]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 120s
+
   realtime:
     mem_limit: 256m
     pids_limit: 256
@@ -368,6 +385,8 @@ services:
       dockerfile: ./realtime/Dockerfile.realtime
     environment:
       <<: [*docker-env, *database-env, *redis-env, *communication-env, *secrets-transport-env]
+      # Answers /metrics and /health; never published.
+      REALTIME_MONITORING_PORT: ${REALTIME_MONITORING_PORT:?}
       REALTIME_HOST: ${REALTIME_HOST:?}
       REALTIME_PORT: ${REALTIME_PORT:?}
       REALTIME_SGI_WORKERS: ${REALTIME_SGI_WORKERS:?}
@@ -392,6 +411,7 @@ services:
     networks:
       - backend-network
       - sandbox-producer-network
+      - monitoring-network
     depends_on:
       crewdb:
         condition: service_healthy
@@ -403,6 +423,12 @@ services:
         condition: service_healthy
       sandbox_new:
         condition: service_started
+    healthcheck:
+      test: ["CMD-SHELL", "python3 -c \"import urllib.request; urllib.request.urlopen('http://localhost:${REALTIME_MONITORING_PORT:?}/health')\""]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
 
   manager:
     mem_limit: 128m
@@ -419,6 +445,8 @@ services:
     container_name: ${INSTANCE_PREFIX?}manager_container
     environment:
       <<: [*docker-env, *database-env, *redis-env, *communication-env, *retention-env]
+      # Answers /metrics and /health; never published.
+      MANAGER_MONITORING_PORT: ${MANAGER_MONITORING_PORT:?}
       MANAGER_DB_USER: ${MANAGER_DB_USER:?}
       MANAGER_DB_PASSWORD: ${MANAGER_DB_PASSWORD:?}
       MANAGER_LOG_LEVEL: ${MANAGER_LOG_LEVEL:?}
@@ -432,6 +460,7 @@ services:
       CHAT_INTERNAL_API_KEY: ${CHAT_INTERNAL_API_KEY:?}
     networks:
       - backend-network
+      - monitoring-network
     volumes:
       - auditor_data:/app/export_data
     tty: true
@@ -446,11 +475,17 @@ services:
       # ScheduleService polls tables_scheduletriggernode as soon as it starts. On a
       # fresh volume django_app is still migrating then, and the column it selects
       # (active) only arrives at migration 0258 — so the query fails until
-      # migrations pass that point. django_app's healthcheck hits /ht/, which is only
+      # migrations pass that point. django_app's healthcheck hits /health, which is only
       # served once entrypoint.sh reaches `exec gunicorn` after `migrate`, so waiting
       # for it guarantees the schema is complete.
       django_app:
         condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "python3 -c \"import urllib.request; urllib.request.urlopen('http://localhost:${MANAGER_MONITORING_PORT:?}/health')\""]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
 
   crewdb:
     mem_limit: ${CREWDB_MEMORY:?}
@@ -487,6 +522,8 @@ services:
       SANDBOX_DB_USER: ${SANDBOX_DB_USER:?}
       SANDBOX_DB_PASSWORD: ${SANDBOX_DB_PASSWORD:?}
       SANDBOX_DB_SCHEMA: ${SANDBOX_DB_SCHEMA:?}
+      # The role crewdb_exporter signs in with (crewdb/monitoring_role.sql).
+      MONITORING_DB_PASSWORD: ${MONITORING_DB_PASSWORD:?}
       DJANGO_HOST: ${DJANGO_HOST:?}
       DJANGO_PORT: ${DJANGO_PORT:?}
     volumes:
@@ -525,10 +562,18 @@ services:
       REDIS_PORT: ${REDIS_PORT:?}
       REDIS_USER: ${REDIS_USER:?}
       REDIS_PASSWORD: ${REDIS_PASSWORD:?}
+      REDIS_MONITORING_PASSWORD: ${REDIS_MONITORING_PASSWORD:?}
     # The config file must stay the first argument: it carries the pub/sub output buffer
-    # limit. The password reaches redis-server as config on stdin (the trailing "-"), never as
+    # limit. The passwords reach redis-server as config on stdin (the trailing "-"), never as
     # an argument: every user on the host can read process arguments, and redis-server only
     # hides its own once it has started. sed escapes \ and " for the quoted config values.
+    # epicstaff_monitoring is the user of redis_exporter: it may ask for the server's state
+    # (INFO, LATENCY), name its connection, and ask how long a stream is and how far its
+    # consumer groups are behind (XLEN, XINFO GROUPS, from the read-only script
+    # monitoring/redis_exporter/streams.lua). Its key pattern is read-only, and none of its
+    # commands returns the content of a key, so it reads no entry and writes nothing. It gets
+    # no XINFO STREAM, which returns a stream's first and last entry, and no SLOWLOG or
+    # CONFIG, which show other users' data.
     # maxmemory is 75% of this container's own memory limit (REDIS_MEMORY, read from the cgroup:
     # v2, then v1), with noeviction: once full, Redis refuses writes with an error instead of
     # growing until the kernel kills it and every organization's sessions and pub/sub drop. With
@@ -538,6 +583,7 @@ services:
       - -c
       - |
         password=$$(printf '%s' "$$REDIS_PASSWORD" | sed 's/[\\"]/\\&/g')
+        monitoring_password=$$(printf '%s' "$$REDIS_MONITORING_PASSWORD" | sed 's/[\\"]/\\&/g')
         limit=$$(cat /sys/fs/cgroup/memory.max 2>/dev/null || cat /sys/fs/cgroup/memory/memory.limit_in_bytes 2>/dev/null)
         maxmemory=
         case "$$limit" in
@@ -546,6 +592,7 @@ services:
         esac
         {
           printf 'requirepass "%s"\nuser "%s" on ">%s" ~* &* +@all\n' "$$password" "$$REDIS_USER" "$$password"
+          printf 'user "epicstaff_monitoring" on ">%s" %%R~* -@all +info +ping +client|setname +latency|latest +latency|histogram +eval_ro +xlen +xinfo|groups\n' "$$monitoring_password"
           if [ -n "$$maxmemory" ]; then printf 'maxmemory %s\n' "$$maxmemory"; fi
           printf 'maxmemory-policy noeviction\n'
         } | redis-server /usr/local/etc/redis/redis.conf --port "$$REDIS_PORT" -
@@ -574,6 +621,8 @@ services:
     container_name: ${INSTANCE_PREFIX?}crew
     environment:
       <<: [*docker-env, *redis-env, *communication-env, *secrets-transport-env]
+      # Answers /metrics and /health; never published.
+      CREW_MONITORING_PORT: ${CREW_MONITORING_PORT:?}
       CREW_LOG_LEVEL: ${CREW_LOG_LEVEL:?}
       CREW_MAX_CONCURRENT_SESSIONS: ${CREW_MAX_CONCURRENT_SESSIONS:?}
       DEFAULT_RAG_SEARCH_TIMEOUT: ${DEFAULT_RAG_SEARCH_TIMEOUT:?}
@@ -604,6 +653,7 @@ services:
     networks:
       - backend-network
       - sandbox-producer-network
+      - monitoring-network
     tty: true
     stdin_open: true
     depends_on:
@@ -613,22 +663,41 @@ services:
         condition: service_started
     extra_hosts:
       - "host.docker.internal:host-gateway"
+    healthcheck:
+      test: ["CMD-SHELL", "python3 -c \"import urllib.request; urllib.request.urlopen('http://localhost:${CREW_MONITORING_PORT:?}/health')\""]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
 
   storage:
-    mem_limit: 256m
+    # RustFS holds about 230 MiB while it sends metrics to Prometheus, 90 MiB without.
+    mem_limit: 512m
     pids_limit: 512
     image: ${THIRD_PARTY_IMAGE_REGISTRY:?}/rustfs/rustfs:1.0.4@sha256:ed9210d6411d77ffceb70d94b964a3cb7d225983368bc25bebe01e995293dcc2
     container_name: ${INSTANCE_PREFIX?}storage
+    # Points RustFS at Prometheus while the monitoring profile is on, then runs the image's
+    # entrypoint.
+    entrypoint: ["/bin/sh", "/storage-entrypoint.sh"]
     environment:
       RUSTFS_ACCESS_KEY: ${STORAGE_USER:?}
       RUSTFS_SECRET_KEY: ${STORAGE_PASSWORD:?}
       RUSTFS_ADDRESS: ":${STORAGE_PORT:?}"
       RUSTFS_CONSOLE_ENABLE: "false"
+      COMPOSE_PROFILES: ${COMPOSE_PROFILES:?}
     volumes:
       - storage_data:/data
+      - type: bind
+        source: ./monitoring/rustfs/storage-entrypoint.sh
+        target: /storage-entrypoint.sh
+        read_only: true
+        bind:
+          create_host_path: false
     networks:
       - backend-network
       - sandbox-worker-network
+      # RustFS has nothing to scrape: it sends its metrics to Prometheus, which is here.
+      - monitoring-network
     healthcheck:
       test: ["CMD-SHELL", "curl -f http://localhost:${STORAGE_PORT:?}/minio/health/live || exit 1"]
       interval: 10s
@@ -708,8 +777,26 @@ services:
       USER_AUDIT_TRAIL_ENABLED: ${USER_AUDIT_TRAIL_ENABLED:?}
       PLUGINS_ENABLED: ${PLUGINS_ENABLED:?}
       DASHBOARD_ENABLED: ${DASHBOARD_ENABLED:?}
+    # The image's command plus the njs module, which monitoring/nginx/metrics.js needs and the
+    # image's own configuration does not load.
+    command: ["nginx", "-g", "load_module modules/ngx_http_js_module.so; daemon off;"]
+    volumes:
+      # /metrics on port 9113 for Prometheus: the container's CPU, memory and connections.
+      - type: bind
+        source: ./monitoring/nginx/metrics.js
+        target: /etc/nginx/njs/metrics.js
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ./monitoring/nginx/frontend-metrics.conf
+        target: /etc/nginx/conf.d/metrics.conf
+        read_only: true
+        bind:
+          create_host_path: false
     networks:
       - frontend-network
+      - monitoring-network
 
   webhook:
     mem_limit: 128m
@@ -726,6 +813,8 @@ services:
       dockerfile: ./webhook/Dockerfile
     environment:
       <<: [*docker-env, *database-env, *redis-env, *communication-env, *secrets-transport-env]
+      # Answers /metrics and /health; never published.
+      WEBHOOK_MONITORING_PORT: ${WEBHOOK_MONITORING_PORT:?}
       WEBHOOK_HOST: ${WEBHOOK_HOST:?}
       WEBHOOK_PORT: ${WEBHOOK_PORT:?}
 
@@ -743,13 +832,14 @@ services:
         condition: service_healthy
     networks:
       backend-network: {}
+      monitoring-network: {}
       # nginx proxies /webhooks/ to the service here, as webhook-upstream, from its own address
       # here, webhook-proxy (WEBHOOK_TRUSTED_PROXY_HOST above).
       webhook-network:
         aliases:
           - webhook-upstream
     healthcheck:
-      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:${WEBHOOK_PORT:?}/')\""]
+      test: ["CMD-SHELL", "python3 -c \"import urllib.request; urllib.request.urlopen('http://localhost:${WEBHOOK_MONITORING_PORT:?}/health')\""]
       interval: 30s
       timeout: 10s
       retries: 30
@@ -815,8 +905,25 @@ services:
       PLUGINS_DEV_MODE: ${PLUGINS_DEV_MODE:?}
       # The body cap of the import-job upload routes, as Django applies it.
       DJANGO_MAX_KNOWLEDGE_ARCHIVE_SIZE: ${DJANGO_MAX_KNOWLEDGE_ARCHIVE_SIZE:?}
+    # The image's command plus the njs module, which monitoring/nginx/metrics.js needs and the
+    # image's own configuration does not load.
+    command: ["nginx", "-g", "load_module modules/ngx_http_js_module.so; daemon off;"]
     volumes:
       - ./nginx/templates/:/etc/nginx/templates:ro
+      # /metrics on port 9113 for Prometheus: the container's CPU, memory and connections. Not
+      # a template: the server listens on nginx's address on monitoring-network alone.
+      - type: bind
+        source: ./monitoring/nginx/metrics.js
+        target: /etc/nginx/njs/metrics.js
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ./monitoring/nginx/gateway-metrics.conf
+        target: /etc/nginx/conf.d/metrics.conf
+        read_only: true
+        bind:
+          create_host_path: false
       # Entrypoint hooks use the long syntax so a missing file stops `up` with an
       # error naming it: the short syntax creates an empty folder in its place, and
       # nginx silently skips anything that is not a file. Only the Linux engine
@@ -882,6 +989,10 @@ services:
     # it fails with a 502.
     sysctls:
       net.ipv4.tcp_tw_reuse: "1"
+    # TODO: pin the gateway published-port traffic arrives through (gw_priority on one network,
+    # which needs Compose 2.33+ and Engine 28+), so NGINX_TRUSTED_PROXIES needs one address.
+    # Which network Docker picks is not fixed: it can change on a recreate, and that changes the
+    # sender address that Telegram desks and webhook triggers check.
     networks:
       backend-network:
       frontend-network:
@@ -896,6 +1007,11 @@ services:
       webhook-network:
         aliases:
           - webhook-proxy
+      # nginx's name on this network alone: the metrics server listens on the address it
+      # resolves to (monitoring/nginx/gateway-metrics.conf), so no other network reaches it.
+      monitoring-network:
+        aliases:
+          - nginx-metrics
     depends_on:
       django_app:
         condition: service_healthy
@@ -949,6 +1065,8 @@ services:
     stop_grace_period: 5m
     environment:
       <<: [*docker-env, *database-env, *redis-env, *communication-env, *secrets-transport-env]
+      # Answers /metrics and /health; never published.
+      AGENT_MONITORING_PORT: ${AGENT_MONITORING_PORT:?}
       KNOWLEDGE_HOST: ${KNOWLEDGE_HOST:?}
       KNOWLEDGE_PORT: ${KNOWLEDGE_PORT:?}
       AGENT_LOG_LEVEL: ${AGENT_LOG_LEVEL:?}
@@ -979,10 +1097,18 @@ services:
     networks:
       - backend-network
       - sandbox-producer-network
+      - monitoring-network
 
   # Audit trail stack (opensearch, auditor). Gated behind profiles: ["auditor"]: they start only when
   # COMPOSE_PROFILES includes "auditor"; either audit switch set to true then makes them do work.
   # Nothing outside the profile may depend_on them, or a stack without the audit trail would not start.
+    healthcheck:
+      test: ["CMD-SHELL", "python3 -c \"import urllib.request; urllib.request.urlopen('http://localhost:${AGENT_MONITORING_PORT:?}/health')\""]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
+
   opensearch:
     mem_limit: ${OPENSEARCH_MEMORY:?}
     pids_limit: 4096
@@ -1002,6 +1128,8 @@ services:
       bootstrap.memory_lock: "true"
       OPENSEARCH_JAVA_OPTS: ${OPENSEARCH_JAVA_OPTS:?}
       OPENSEARCH_INITIAL_ADMIN_PASSWORD: ${OPENSEARCH_PASSWORD:?}
+      # The user opensearch_exporter signs in with (auditor/opensearch-entrypoint.sh).
+      OPENSEARCH_MONITORING_PASSWORD: ${OPENSEARCH_MONITORING_PASSWORD:?}
     ulimits:
       memlock:
         soft: -1
@@ -1048,6 +1176,8 @@ services:
     command: ./entrypoint.sh
     environment:
       <<: [*docker-env, *redis-env]
+      # Answers /metrics and /health; never published.
+      AUDITOR_MONITORING_PORT: ${AUDITOR_MONITORING_PORT:?}
       AUDITOR_DEBUG: ${AUDITOR_DEBUG:?}
       SESSION_AUDIT_TRAIL_ENABLED: ${SESSION_AUDIT_TRAIL_ENABLED:?}
       USER_AUDIT_TRAIL_ENABLED: ${USER_AUDIT_TRAIL_ENABLED:?}
@@ -1068,6 +1198,7 @@ services:
     # No host port: the browser reaches the auditor through nginx at /auditor/.
     networks:
       - backend-network
+      - monitoring-network
     volumes:
       - auditor_data:/app/export_data
     depends_on:
@@ -1078,7 +1209,7 @@ services:
       redis:
         condition: service_healthy
     healthcheck:
-      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:${AUDITOR_PORT:?}/health')\""]
+      test: ["CMD-SHELL", "python3 -c \"import urllib.request; urllib.request.urlopen('http://localhost:${AUDITOR_MONITORING_PORT:?}/health')\""]
       interval: 30s
       timeout: 10s
       retries: 30
@@ -1102,6 +1233,7 @@ services:
       - knowledge_new_tmp:/tmp
     networks:
       - backend-network
+      - monitoring-network
     depends_on:
       crewdb:
         condition: service_healthy
@@ -1113,6 +1245,8 @@ services:
         condition: service_healthy
     environment:
       <<: [*docker-env, *database-env, *redis-env, *storage-env, *communication-env, *secrets-transport-env]
+      # Answers /metrics and /health; never published.
+      KNOWLEDGE_MONITORING_PORT: ${KNOWLEDGE_MONITORING_PORT:?}
       KNOWLEDGE_HOST: ${KNOWLEDGE_HOST:?}
       KNOWLEDGE_PORT: ${KNOWLEDGE_PORT:?}
       KNOWLEDGE_DEBUG: ${KNOWLEDGE_DEBUG:?}
@@ -1127,6 +1261,13 @@ services:
   # Chat service and its database. Gated behind profiles: ["chat"]: they start only when
   # COMPOSE_PROFILES includes "chat"; CHAT_ENABLED=true then exposes the feature in nginx and the UI.
   # Nothing outside the profile may depend_on them, or a stack without chat would not start.
+    healthcheck:
+      test: ["CMD-SHELL", "python3 -c \"import urllib.request; urllib.request.urlopen('http://localhost:${KNOWLEDGE_MONITORING_PORT:?}/health')\""]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 180s
+
   chat:
     mem_limit: ${CHAT_MEMORY:?}
     pids_limit: 1024
@@ -1143,6 +1284,8 @@ services:
     profiles: ["chat"]
     environment:
       <<: [*docker-env, *redis-env]
+      # Answers /metrics and /health; never published.
+      CHAT_MONITORING_PORT: ${CHAT_MONITORING_PORT:?}
       CHAT_PORT: ${CHAT_PORT:?}
       CHAT_LOG_LEVEL: ${CHAT_LOG_LEVEL:?}
       CHAT_WORKERS: ${CHAT_WORKERS:?}
@@ -1185,8 +1328,11 @@ services:
       CHAT_CLOSE_AFTER_MAX: ${CHAT_CLOSE_AFTER_MAX:?}
       CHAT_ACTION_MAX_BYTES: ${CHAT_ACTION_MAX_BYTES:?}
       CHAT_EXTRA_DATA_MAX_BYTES: ${CHAT_EXTRA_DATA_MAX_BYTES:?}
+      CHAT_DELIVERY_ALLOW_PRIVATE_URLS: ${CHAT_DELIVERY_ALLOW_PRIVATE_URLS:?}
+      CHAT_ENCRYPTION_KEY: ${CHAT_ENCRYPTION_KEY:?}
     networks:
       - backend-network
+      - monitoring-network
     depends_on:
       chatdb:
         condition: service_healthy
@@ -1195,7 +1341,7 @@ services:
       django_app:
         condition: service_healthy
     healthcheck:
-      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:$${CHAT_PORT}/chat/health')\""]
+      test: ["CMD-SHELL", "python3 -c \"import urllib.request; urllib.request.urlopen('http://localhost:${CHAT_MONITORING_PORT:?}/health')\""]
       interval: 30s
       timeout: 10s
       retries: 20
@@ -1214,8 +1360,18 @@ services:
       POSTGRES_USER: ${CHAT_DB_USER:?}
       POSTGRES_PASSWORD: ${CHAT_DB_PASSWORD:?}
       POSTGRES_DB: ${CHAT_DB_NAME:?}
+      MONITORING_DB_PASSWORD: ${MONITORING_DB_PASSWORD:?}
     volumes:
       - chat_pgdata:/var/lib/postgresql/data
+      # The role chatdb_exporter signs in with, the same as in crewdb. The image runs init
+      # scripts on a new data volume only: for a volume that already exists, see
+      # docs/setup/monitoring.md.
+      - type: bind
+        source: ./crewdb/monitoring_role.sql
+        target: /docker-entrypoint-initdb.d/010_monitoring_role.sql
+        read_only: true
+        bind:
+          create_host_path: false
     networks:
       - backend-network
     healthcheck:
@@ -1434,6 +1590,9 @@ services:
       # can submit code.
       - sandbox-producer-network
       - sandbox-worker-network
+      # Prometheus alone reaches it here. Not monitoring-network: the intake takes code from
+      # whoever reaches the port, so every container on that network could submit code.
+      - sandbox-monitoring-network
     # Not django_app: it is the other way round now. A django_app data migration
     # moves the libraries Python code used to carry into venvs through this API,
     # so this service and its own migrations have to be up before django_app runs.
@@ -1451,13 +1610,15 @@ services:
     # answers. The first start downloads about 470 MB of their libraries (55s on
     # a fast link), hence the long start period.
     healthcheck:
-      test: ["CMD", "python3", "-I", "-c", "import socket; socket.create_connection(('127.0.0.1', ${SANDBOX_PORT:?}), 5).close()"]
-      interval: 15s
+      test: ["CMD-SHELL", "python3 -c \"import urllib.request; urllib.request.urlopen('http://localhost:${SANDBOX_MONITORING_PORT:?}/health')\""]
+      interval: 30s
       timeout: 5s
       retries: 20
       start_period: 600s
     environment:
       <<: [*docker-env, *database-env, *redis-env, *storage-env, *communication-env, *secrets-transport-env]
+      # Answers /metrics and /health; never published.
+      SANDBOX_MONITORING_PORT: ${SANDBOX_MONITORING_PORT:?}
       SANDBOX_CUSTOM_LIBRARY_BUCKET: ${SANDBOX_CUSTOM_LIBRARY_BUCKET:?}
       SANDBOX_HOST: ${SANDBOX_HOST:?}
       SANDBOX_PORT: ${SANDBOX_PORT:?}
@@ -1566,6 +1727,261 @@ services:
       - KILL  # signal the dropped-privilege child's process group on timeout.
       - NET_ADMIN  # install the per-uid egress firewall at startup. User code drops to sandboxuser and never holds it.
 
+  # The metrics store. Gated behind profiles: ["monitoring"]: it starts only when COMPOSE_PROFILES
+  # includes "monitoring", the one switch of monitoring. It scrapes /metrics of every target
+  # render-targets.sh lists at start, over monitoring-network, and publishes no port: Grafana is
+  # its only reader.
+  prometheus:
+    <<: *hardened
+    mem_limit: 512m
+    pids_limit: 128
+    image: ${THIRD_PARTY_IMAGE_REGISTRY:?}/prom/prometheus:v3.16.0@sha256:e04987641b57704f408e31f6373ba4138ecf27cb4a165d24aabb6c38fddd0f06
+    container_name: ${INSTANCE_PREFIX?}prometheus
+    profiles: ["monitoring"]
+    entrypoint: ["/bin/sh", "/etc/prometheus/render-targets.sh"]
+    command:
+      # render-targets.sh runs what follows: render-static-rules.sh, which then runs Prometheus.
+      - /bin/sh
+      - /etc/prometheus/render-static-rules.sh
+      - /bin/prometheus
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=${PROMETHEUS_RETENTION:?}
+      # RustFS (storage) has no /metrics: it sends its metrics here.
+      - --web.enable-otlp-receiver
+    environment:
+      # render-targets.sh builds the target list from these: one target for each worker
+      # process, and none for a service whose feature is off.
+      DJANGO_HOST: ${DJANGO_HOST:?}
+      DJANGO_PORT: ${DJANGO_PORT:?}
+      DJANGO_SGI_WORKERS: ${DJANGO_SGI_WORKERS:?}
+      DJANGO_JOBS_MONITORING_PORT: ${DJANGO_JOBS_MONITORING_PORT:?}
+      CREW_MONITORING_PORT: ${CREW_MONITORING_PORT:?}
+      AGENT_MONITORING_PORT: ${AGENT_MONITORING_PORT:?}
+      MANAGER_MONITORING_PORT: ${MANAGER_MONITORING_PORT:?}
+      KNOWLEDGE_MONITORING_PORT: ${KNOWLEDGE_MONITORING_PORT:?}
+      SANDBOX_MONITORING_PORT: ${SANDBOX_MONITORING_PORT:?}
+      WEBHOOK_MONITORING_PORT: ${WEBHOOK_MONITORING_PORT:?}
+      AUDITOR_MONITORING_PORT: ${AUDITOR_MONITORING_PORT:?}
+      CHAT_ENABLED: ${CHAT_ENABLED:?}
+      CHAT_WORKERS: ${CHAT_WORKERS:?}
+      CHAT_MONITORING_PORT: ${CHAT_MONITORING_PORT:?}
+      REALTIME_ENABLED: ${REALTIME_ENABLED:?}
+      REALTIME_SGI_WORKERS: ${REALTIME_SGI_WORKERS:?}
+      REALTIME_MONITORING_PORT: ${REALTIME_MONITORING_PORT:?}
+      SESSION_AUDIT_TRAIL_ENABLED: ${SESSION_AUDIT_TRAIL_ENABLED:?}
+      USER_AUDIT_TRAIL_ENABLED: ${USER_AUDIT_TRAIL_ENABLED:?}
+      # render-static-rules.sh writes it as the memory limit of redis: Redis does not report the
+      # limit of its container.
+      REDIS_MEMORY: ${REDIS_MEMORY:?}
+      # And these as the CPU limits of the containers: their exporters report the server.
+      CREWDB_CPUS: ${CREWDB_CPUS:?}
+      REDIS_CPUS: ${REDIS_CPUS:?}
+      OPENSEARCH_CPUS: ${OPENSEARCH_CPUS:?}
+    volumes:
+      - ./monitoring/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./monitoring/prometheus/render-targets.sh:/etc/prometheus/render-targets.sh:ro
+      - ./monitoring/prometheus/render-static-rules.sh:/etc/prometheus/render-static-rules.sh:ro
+      - ./monitoring/prometheus/rules:/etc/prometheus/rules:ro
+      - prometheus_data:/prometheus
+    # render-targets.sh writes the target lists here and render-static-rules.sh its rules; the
+    # root filesystem is read-only.
+    tmpfs:
+      - /tmp
+    networks:
+      - monitoring-network
+      # For sandbox_new alone, which stays off monitoring-network (see its networks).
+      - sandbox-monitoring-network
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://localhost:9090/-/healthy"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+    logging: *bounded-logs
+    restart: unless-stopped
+
+  # The dashboards. Gated behind profiles: ["monitoring"], like prometheus, its only data source.
+  # The data source and the dashboards are files of the repository (monitoring/grafana), loaded
+  # at start: a change made in the Grafana UI is not kept.
+  # It publishes a port of its own and is not behind epicstaff-nginx: Grafana signs users in
+  # with a cookie, and on EpicStaff's host only Django may read or set one
+  # (nginx/templates/cookie-free-upstream.snippet.template). The port has no TLS.
+  # The limits: idle, with its bundled data source plugins each a process of its own, it holds
+  # about 400 MiB and 180 threads.
+  grafana:
+    <<: *hardened
+    mem_limit: 768m
+    pids_limit: 512
+    image: ${THIRD_PARTY_IMAGE_REGISTRY:?}/grafana/grafana:13.3.3@sha256:0446304a3080a17bd1a795e37471547791d04ca3a72f40279013202e04a61e64
+    container_name: ${INSTANCE_PREFIX?}grafana
+    profiles: ["monitoring"]
+    ports:
+      - target: 3000
+        published: ${GRAFANA_PORT:?}
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:?}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      # monitoring-network has no way out: these calls would only fail and fill the log.
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
+      GF_PLUGINS_PREINSTALL_DISABLED: "true"
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /etc/grafana/dashboards/overview.json
+    volumes:
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./monitoring/grafana/dashboards:/etc/grafana/dashboards:ro
+      - grafana_data:/var/lib/grafana
+    tmpfs:
+      - /tmp
+    networks:
+      - monitoring-network
+      # Docker publishes no port of a container that is only on internal networks.
+      - grafana-access-network
+    depends_on:
+      prometheus:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://localhost:3000/api/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+    logging: *bounded-logs
+    restart: unless-stopped
+
+  # The metrics exporters: one for each container that cannot report by itself, so each holds
+  # one account of one store. Every account reads the state of its server and none of its data
+  # (crewdb/monitoring_role.sql, the redis command, auditor/opensearch-entrypoint.sh).
+  # Prometheus scrapes them on monitoring-network; their ports are not published.
+  crewdb_exporter:
+    <<: *hardened
+    mem_limit: 128m
+    pids_limit: 64
+    image: ${THIRD_PARTY_IMAGE_REGISTRY:?}/burningalchemist/sql_exporter:0.25.0@sha256:1f97b7fb15e139eeb4e0d2d32b015dce0957e9d4a70868e1646b92051c1054ff
+    container_name: ${INSTANCE_PREFIX?}crewdb_exporter
+    profiles: ["monitoring"]
+    command: ["-config.file=/etc/sql_exporter/sql_exporter.yml"]
+    environment:
+      SQLEXPORTER_TARGET_DSN: postgres://epicstaff_monitoring:${MONITORING_DB_PASSWORD:?}@${DB_HOST:?}:${DB_PORT:?}/${DB_NAME:?}?sslmode=disable
+    volumes:
+      - ./monitoring/sql_exporter:/etc/sql_exporter:ro
+    networks:
+      - backend-network
+      - monitoring-network
+    depends_on:
+      crewdb:
+        condition: service_healthy
+    logging: *bounded-logs
+    restart: unless-stopped
+
+  # Gated behind profiles: ["monitoring"] alone, so the one profile turns all monitoring on. With
+  # chat off there is no chatdb: the exporter then idles, and Prometheus does not scrape it
+  # (render-targets.sh lists it only while chat is on).
+  chatdb_exporter:
+    <<: *hardened
+    mem_limit: 128m
+    pids_limit: 64
+    image: ${THIRD_PARTY_IMAGE_REGISTRY:?}/burningalchemist/sql_exporter:0.25.0@sha256:1f97b7fb15e139eeb4e0d2d32b015dce0957e9d4a70868e1646b92051c1054ff
+    container_name: ${INSTANCE_PREFIX?}chatdb_exporter
+    profiles: ["monitoring"]
+    command: ["-config.file=/etc/sql_exporter/sql_exporter.yml"]
+    environment:
+      SQLEXPORTER_TARGET_DSN: postgres://epicstaff_monitoring:${MONITORING_DB_PASSWORD:?}@${CHAT_DB_HOST:?}:${CHAT_DB_PORT:?}/${CHAT_DB_NAME:?}?sslmode=disable
+    volumes:
+      - ./monitoring/sql_exporter:/etc/sql_exporter:ro
+    networks:
+      - backend-network
+      - monitoring-network
+    depends_on:
+      chatdb:
+        condition: service_healthy
+        # chatdb runs only with the chat profile.
+        required: false
+    logging: *bounded-logs
+    restart: unless-stopped
+
+  redis_exporter:
+    <<: *hardened
+    mem_limit: 64m
+    pids_limit: 64
+    image: ${THIRD_PARTY_IMAGE_REGISTRY:?}/oliver006/redis_exporter:v1.99.0@sha256:2c0cdc2452096b5af460d870e72fa6ee2ebb971780f443a616885685d2c0ebad
+    container_name: ${INSTANCE_PREFIX?}redis_exporter
+    profiles: ["monitoring"]
+    # The commands its Redis user may not run (CONFIG, SLOWLOG, COMMANDLOG) are switched off
+    # here, so the exporter does not ask and Redis logs no refusal. The script reports the
+    # length and the consumer group lag of the streams, with EVAL_RO.
+    command:
+      - -config-command=-
+      - -exclude-slowlog-metrics
+      - -exclude-commandlog-metrics
+      - -script=/etc/redis_exporter/streams.lua
+      - -lua-script-read-only
+    environment:
+      REDIS_ADDR: redis://${REDIS_HOST:?}:${REDIS_PORT:?}
+      REDIS_USER: epicstaff_monitoring
+      REDIS_PASSWORD: ${REDIS_MONITORING_PASSWORD:?}
+    volumes:
+      - ./monitoring/redis_exporter:/etc/redis_exporter:ro
+    networks:
+      - backend-network
+      - monitoring-network
+    depends_on:
+      redis:
+        condition: service_healthy
+    logging: *bounded-logs
+    restart: unless-stopped
+
+  # Gated behind profiles: ["monitoring"] alone, like chatdb_exporter. With both audit trails off
+  # there is no OpenSearch: the exporter then idles, and Prometheus does not scrape it.
+  opensearch_exporter:
+    <<: *hardened
+    mem_limit: 64m
+    pids_limit: 64
+    image: ${THIRD_PARTY_IMAGE_REGISTRY:?}/prometheuscommunity/elasticsearch-exporter:v1.11.0@sha256:a056739b095df4baaa076f0b31321394233da9a240eeada2623d1b028b7ee7a6
+    container_name: ${INSTANCE_PREFIX?}opensearch_exporter
+    profiles: ["monitoring"]
+    command:
+      - --es.uri=https://${OPENSEARCH_HOST:?}:${OPENSEARCH_PORT:?}
+      # OpenSearch makes a new certificate authority on every start and keeps it in its own
+      # container (auditor/opensearch-entrypoint.sh), so no client can check its certificate;
+      # the auditor does not either.
+      - --es.ssl-skip-verify
+    environment:
+      ES_USERNAME: epicstaff_monitoring
+      ES_PASSWORD: ${OPENSEARCH_MONITORING_PASSWORD:?}
+    networks:
+      - backend-network
+      - monitoring-network
+    depends_on:
+      opensearch:
+        condition: service_healthy
+        # opensearch runs only with the auditor profile.
+        required: false
+    logging: *bounded-logs
+    restart: unless-stopped
+
+  # The machine, for the EpicStaff overview: the memory available on it and the free space of the
+  # disk Docker keeps its data on. It reads no directory of the host: /proc/meminfo shows the
+  # machine also inside a container, and the empty volume docker_disk lies on Docker's own disk,
+  # so its file system is that disk, wherever Docker keeps it.
+  node_exporter:
+    <<: *hardened
+    mem_limit: 48m
+    pids_limit: 32
+    image: ${THIRD_PARTY_IMAGE_REGISTRY:?}/prom/node-exporter:v1.10.2@sha256:3ac34ce007accad95afed72149e0d2b927b7e42fd1c866149b945b84737c62c3
+    container_name: ${INSTANCE_PREFIX?}node_exporter
+    profiles: ["monitoring"]
+    command:
+      - --collector.disable-defaults
+      - --collector.meminfo
+      - --collector.filesystem
+    volumes:
+      - docker_disk:/docker-disk:ro
+    networks:
+      - monitoring-network
+    logging: *bounded-logs
+    restart: unless-stopped
+
 volumes:
   # External, so a `docker compose down -v` never deletes them; INSTANCE_PREFIX keeps each
   # instance on its own copy when several run on one Docker host.
@@ -1597,6 +2013,10 @@ volumes:
   es_plugins_data: {}
   plugins_pgdata: {}
   plugin_egress_policy: {}
+  prometheus_data: {}
+  # Stays empty: node_exporter reads the free space of the disk it lies on.
+  docker_disk: {}
+  grafana_data: {}
 
 networks:
   backend-network:
@@ -1634,4 +2054,21 @@ networks:
     internal: true
   # The egress proxy's way out, and nothing else on it.
   plugins-egress-network:
+    driver: bridge
+  # Prometheus and what it scrapes; no outside access. Docker limits no port inside a network:
+  # every container here reaches every port of the others. The databases, Redis, OpenSearch and
+  # the sandbox worker stay off it: an exporter stands between each of them and this network.
+  # The file storage is on it, to send its metrics to Prometheus.
+  monitoring-network:
+    driver: bridge
+    internal: true
+  # Prometheus and the sandbox manager only: how Prometheus scrapes the manager. The manager's
+  # intake takes code from whoever reaches its port, so it joins no network that other
+  # services are on. No outside access.
+  sandbox-monitoring-network:
+    driver: bridge
+    internal: true
+  # Grafana alone: the network its published port comes in through. monitoring-network is
+  # internal, and Docker publishes no port of a container that is only on internal networks.
+  grafana-access-network:
     driver: bridge

@@ -1,3 +1,5 @@
+import { StatusBadgeTone } from '@shared/components';
+
 import { WHEEL_FILE_SUFFIXES, WHEEL_SUFFIX } from '../models/custom-library.model';
 import { VENV_LIBRARY_VERSION_PATTERN } from '../models/venv.model';
 
@@ -37,26 +39,43 @@ export interface StagedWheelsContext {
     readonly storedVersions?: readonly string[];
 }
 
-/** How a refused file is labelled, and what the label says when it is asked. */
-export const STAGED_WHEEL_ISSUE_TEXT: Record<StagedWheelIssue, { label: string; reason: string }> = {
+/** How a refused file is labelled: the words, the reason its tooltip gives, the colour and the icon. */
+export interface StagedWheelIssueView {
+    label: string;
+    reason: string;
+    tone: StatusBadgeTone;
+    icon: string;
+}
+
+export const STAGED_WHEEL_ISSUE_TEXT: Record<StagedWheelIssue, StagedWheelIssueView> = {
     'unsupported-file': {
         label: 'Failed',
+        tone: 'error',
+        icon: 'alert-triangle',
         reason: 'Not a wheel (.whl) or a source archive (.tar.gz, .tgz, .zip).',
     },
     'too-large': {
         label: 'Failed',
+        tone: 'error',
+        icon: 'alert-triangle',
         reason: 'Larger than 100 MB.',
     },
     'unreadable-name': {
         label: 'Failed',
+        tone: 'error',
+        icon: 'alert-triangle',
         reason: "A wheel's filename has to say which distribution and version it holds.",
     },
     'other-library': {
         label: 'Other library',
+        tone: 'orange',
+        icon: 'route-alt-left',
         reason: 'This wheel belongs to another distribution, which would be a library of its own.',
     },
     'duplicate-version': {
-        label: 'Failed',
+        label: 'Duplicate',
+        tone: 'warning',
+        icon: 'copy',
         reason: 'This version is already in the library.',
     },
 };

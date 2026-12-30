@@ -45,11 +45,12 @@ export interface EntityTypeResult<T extends ImportResultItem = ImportResultItem>
 }
 
 /** Why the import left a file entry out. */
-export type SkippedImportReason = 'disabled' | 'unsupported';
+export type SkippedImportReason = 'disabled' | 'unsupported' | 'provider_unavailable';
 
 /**
  * A file entry the import left out: `disabled` when its feature is off on this server (voice configs without voice),
- * `unsupported` when the server no longer imports that kind of entry (legacy CrewAI-era entities).
+ * `unsupported` when the server no longer imports that kind of entry (legacy CrewAI-era entities),
+ * `provider_unavailable` when the server does not have the provider of the model, or of the config's model.
  */
 export interface SkippedImportEntry {
     entity_type: string;
@@ -57,6 +58,21 @@ export interface SkippedImportEntry {
     entity_id: number | string | null;
     name: string | null;
     reason: SkippedImportReason;
+    /** Only with `provider_unavailable`; null when the file names no provider. */
+    provider_name?: string | null;
+}
+
+/** Why the import could not bind a secret name the imported code reads. */
+export type MissingImportSecretReason = 'not_found' | 'in_recycle_bin' | 'invalid_name' | 'not_referenceable';
+
+/** A secret name the imported code reads that the import left unbound. */
+export interface MissingImportSecret {
+    entity_type: string;
+    /** The name of the node or tool whose code reads the secret; the file is untrusted, so it may be missing. */
+    name: string | null;
+    field: string;
+    secret_name: string;
+    reason: MissingImportSecretReason;
 }
 
 export interface ImportResult {
@@ -65,18 +81,28 @@ export interface ImportResult {
     LLMConfig?: EntityTypeResult<LLMConfigImportResultItem>;
     PythonCodeTool?: EntityTypeResult<PythonCodeToolImportResultItem>;
     MCPTool?: EntityTypeResult<MCPToolImportResultItem>;
+    /**
+     * The secrets the imported code reads: `created` the ones the import created with a placeholder value, `reused`
+     * the live ones it bound. Absent when the import neither created nor bound a secret.
+     */
+    Secret?: EntityTypeResult;
     /** Not an entity type: read the entity types through {@link importEntityResults} / {@link importEntityResult}. */
     skipped?: SkippedImportEntry[];
+    /** Not an entity type, as `skipped`. */
+    missing_secrets?: MissingImportSecret[];
     /** Not an entity type: what the import changed or dropped on the way (e.g. an approver who is not a member here), in words. */
     warnings?: string[];
-    [entityType: string]: EntityTypeResult | SkippedImportEntry[] | string[] | undefined;
+    [entityType: string]: EntityTypeResult | SkippedImportEntry[] | MissingImportSecret[] | string[] | undefined;
 }
 
 function isEntityTypeResult(value: ImportResult[string]): value is EntityTypeResult {
     return value !== undefined && !Array.isArray(value);
 }
 
-/** The per-entity-type summaries of an import result, without the keys that are not entity types (`skipped`, `warnings`). */
+/**
+ * The per-entity-type summaries of an import result, without the keys that are not entity types (`skipped`,
+ * `missing_secrets`, `warnings`).
+ */
 export function importEntityResults(result: ImportResult): [string, EntityTypeResult][] {
     return Object.entries(result).filter((entry): entry is [string, EntityTypeResult] => isEntityTypeResult(entry[1]));
 }

@@ -206,6 +206,7 @@ async def test_run_whose_request_key_stays_present_completes(monkeypatch):
         "agent.llm_reply",
         "agent.tool_call",
         "agent.tool_result",
+        "agent.llm_request",
         "agent.llm_reply",
         "agent.result",
     ]

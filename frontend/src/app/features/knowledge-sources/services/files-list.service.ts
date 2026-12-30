@@ -14,7 +14,9 @@ export class FileListService {
             const type = file.name.split('.').pop();
             const isAllowedType = !!type && this.allowedTypes.includes(type);
             const isAcceptableSize = maxFileBytes === null || file.size < maxFileBytes;
-            return isAllowedType && isAcceptableSize;
+            // The server rejects the whole upload batch when any file in it is empty.
+            const isNonEmpty = file.size > 0;
+            return isAllowedType && isAcceptableSize && isNonEmpty;
         });
     }
 
@@ -27,6 +29,7 @@ export class FileListService {
             const type = file.name.split('.').pop();
             const isValidType = !!type && this.allowedTypes.includes(type);
             const isValidSize = maxFileBytes === null || file.size < maxFileBytes;
+            const isNonEmpty = file.size > 0;
 
             return {
                 file_name: file.name,
@@ -34,6 +37,7 @@ export class FileListService {
                 source_collection: collectionId,
                 isValidType,
                 isValidSize,
+                isNonEmpty,
             };
         });
     }

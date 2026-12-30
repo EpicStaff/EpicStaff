@@ -13,18 +13,18 @@ from unittest.mock import patch
 import pytest
 from proxies.sandbox.models import SandboxCustomLibraryBinding
 
-from tables.import_export.archive import ENVELOPE_MEMBER
-from tables.import_export.constants import IMPORT_VERSION, MAIN_ENTITY_KEY
-from tables.import_export.enums import EntityType
-from tables.import_export.export_format_strategies import ArchiveExportFormatStrategy
-from tables.import_export.registry import entity_registry
-from tables.import_export.services.export_service import ExportService
+from import_export.archive import ENVELOPE_MEMBER
+from import_export.constants import IMPORT_VERSION, MAIN_ENTITY_KEY
+from import_export.enums import EntityType
+from import_export.export_format_strategies import ArchiveExportFormatStrategy
+from import_export.registry import entity_registry
+from import_export.services.export_service import ExportService
 from tables.import_export.services.partial_export_service import (
     GraphPartialExportService,
     NodeRef,
 )
 from tables.models import ClassificationDecisionTableNode, Graph, PythonCode, PythonNode
-from tables.services.transfer_jobs import job_service
+from import_export.transfer_jobs import job_service
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 from tests.transfer_job_helpers import export_via_job
 from tests.error_envelope import error_codes

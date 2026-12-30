@@ -16,7 +16,7 @@ OWNED_RESOURCE_LABELS = {
     "agents.Surface": "Surfaces",
     "tools.PythonCodeTool": "Python tools",
     "tools.McpTool": "MCP tools",
-    "tables.SourceCollection": "Knowledge collections",
+    "knowledge.SourceCollection": "Knowledge collections",
     "tables.KeyValueTable": "Key-value tables",
     "tables.Secret": "Secrets",
     "tables.StorageFile": "Files",

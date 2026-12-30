@@ -14,6 +14,9 @@ from src.shared.redis_keys import crew_code_result_channel
 
 DEBUG = env.bool("SANDBOX_DEBUG", False)
 
+# Answers /metrics and /health; never published, and nginx does not proxy it.
+MONITORING_PORT = env.int("SANDBOX_MONITORING_PORT")
+
 VENV_STAGING_DIR = VENVS_DIR / "builds"
 
 

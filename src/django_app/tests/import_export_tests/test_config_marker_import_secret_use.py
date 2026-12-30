@@ -7,9 +7,10 @@ from django.urls import reverse
 from rest_framework.test import APIClient
 
 from rbac.models.enums import Permission, ResourceType
-from tables.import_export.enums import EntityType, NodeType
-from tables.import_export.registry import entity_registry
-from tables.import_export.services.export_service import ExportService
+from import_export.enums import EntityType
+from tables.node_types import NodeType
+from import_export.registry import entity_registry
+from import_export.services.export_service import ExportService
 from tables.import_export.services.partial_export_service import (
     GraphPartialExportService,
     NodeRef,
@@ -59,8 +60,7 @@ def _with_new_model_and_marked_config(export_data: dict, marked_field: str = "ex
     if marked_field == "extra_headers":
         config["extra_headers"] = MARKER_HEADERS
     else:
-        # A connection marker sits in a secret field, which Bedrock has; the secret
-        # exists, so only the missing secrets:USE refuses the import.
+        # A connection marker sits in a secret field, which Bedrock has.
         Provider.objects.get_or_create(name="bedrock")
         model["provider_name"] = "bedrock"
         config["connection"] = MARKER_CONNECTION
@@ -75,9 +75,12 @@ def gateway_token(default_org):
 @pytest.mark.django_db
 class TestGraphImportEndpoint:
     @MARKED_FIELDS
+    @pytest.mark.parametrize("secret_exists", [True, False], ids=["secret-exists", "secret-missing"])
     def test_new_marker_without_use_is_rejected_and_rolled_back(
-        self, importer_without_use, exportable_graph_with_agent_node, gateway_token, marked_field
+        self, request, importer_without_use, exportable_graph_with_agent_node, marked_field, secret_exists
     ):
+        if secret_exists:
+            request.getfixturevalue("gateway_token")
         export_data = _with_new_model_and_marked_config(
             ExportService(entity_registry)
             .export_entities(

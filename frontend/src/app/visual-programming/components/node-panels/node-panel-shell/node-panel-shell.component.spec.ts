@@ -108,7 +108,7 @@ describe('NodePanelShellComponent', () => {
     function fieldInsidePanel(fixture: ComponentFixture<NodePanelShellComponent>): HTMLInputElement {
         document.body.appendChild(fixture.nativeElement);
         const field = document.createElement('input');
-        (fixture.nativeElement as HTMLElement).querySelector('main')!.appendChild(field);
+        (fixture.nativeElement as HTMLElement).querySelector('.panel-body')!.appendChild(field);
         return field;
     }
 

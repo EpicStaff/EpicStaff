@@ -11,22 +11,19 @@ from rest_framework import status
 
 from rbac.authorship import record_last_edit
 from rbac.models import OrganizationUser, ResourceLastEdit
-from tables.models import DocumentContent, DocumentMetadata, SourceCollection, StorageFile
+from knowledge.models import DocumentContent, DocumentMetadata, SourceCollection
+from tables.models import StorageFile
 from ai_models.models import EmbeddingConfig, EmbeddingModel, LLMConfig, LLMModel, Provider
-from tables.models.knowledge_models import (
-    BaseRagType,
-    NaiveRag,
-    NaiveRagDocumentConfig,
-)
-from tables.services.knowledge_services.graph_rag_service import GraphRagService
-from tables.services.knowledge_services.naive_rag_service import NaiveRagService
+from knowledge.models import BaseRagType, NaiveRag, NaiveRagDocumentConfig
+from knowledge.services.graph_rag_service import GraphRagService
+from knowledge.services.naive_rag_service import NaiveRagService
 from tables.services.storage_service.manager import StorageManager
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 from tests.storage_tests.in_memory_backend import InMemoryStorageBackend, seed_file
 from tests.knowledge_content import stored_document_content
 
 PREVIOUS_EDIT_AT = datetime(2024, 1, 2, 3, 4, 5, tzinfo=UTC)
-VIEW_STORAGE_MANAGER = "tables.views.knowledge_views.document_management_views.get_storage_manager"
+VIEW_STORAGE_MANAGER = "knowledge.views.document_management_views.get_storage_manager"
 
 
 def _last_edit_of(collection) -> ResourceLastEdit | None:
@@ -564,7 +561,7 @@ def test_cross_org_graph_rag_index_config_change_is_404_and_records_nothing(
 def test_graph_rag_delete_records_collection(
     acme_admin_client, admin_acme, collection, graph_rag, mocker
 ):
-    mocker.patch("tables.services.knowledge_services.graph_rag_service.KnowledgeClient")
+    mocker.patch("knowledge.services.graph_rag_service.KnowledgeClient")
 
     response = acme_admin_client.delete(reverse("graph-rag-detail", args=[graph_rag.pk]))
 

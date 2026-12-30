@@ -193,13 +193,13 @@ def bin_is_enabled(key: str) -> bool:
 def bin_resources() -> dict[str, BinResource]:
     """Every recycle-bin resource, keyed by the name the bin API uses."""
     from agents.models import AgentDefinition, Surface
+    from knowledge.models import SourceCollection
     from tables.graph_versioning.bin_restore import restore_version_into_new_flow
     from tables.models import (
         Graph,
         GraphVersion,
         KeyValueTable,
         Secret,
-        SourceCollection,
         WebhookTrigger,
     )
     from tables.services.recycle_bin.purge_hooks import delete_flow_sessions

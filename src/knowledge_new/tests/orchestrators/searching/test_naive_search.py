@@ -118,6 +118,58 @@ async def test_search_embeds_the_query_and_returns_the_closest_chunks(embedding_
     ]
 
 
+@pytest.mark.parametrize(
+    ("provider", "model", "embedding_parameters", "expected"),
+    [
+        ("cohere", "embed-english-v3.0", {}, {"input_type": "search_query"}),
+        (
+            "gemini",
+            "gemini-embedding-001",
+            {"task_type": "retrieval_document"},
+            {"task_type": "RETRIEVAL_QUERY"},
+        ),
+        ("gemini", "gemini-embedding-001", {}, {"task_type": "RETRIEVAL_QUERY"}),
+        (
+            "google_ai",
+            "gemini/gemini-embedding-001",
+            {"task_type": "retrieval_document"},
+            {"task_type": "RETRIEVAL_QUERY"},
+        ),
+        # Google's docs: task_type cannot be used with gemini-embedding-2.
+        ("gemini", "gemini/gemini-embedding-2", {}, {}),
+        (
+            "gemini",
+            "gemini/gemini-embedding-2-preview",
+            {"task_type": "semantic_similarity"},
+            {"task_type": "SEMANTIC_SIMILARITY"},
+        ),
+        ("bedrock", "cohere.embed-english-v3", {}, {}),
+    ],
+    ids=[
+        "cohere",
+        "gemini",
+        "gemini-without-a-task-type",
+        "gemini-alias",
+        "gemini-2-without-a-task-type",
+        "gemini-2-keeps-its-task-type",
+        "other-provider",
+    ],
+)
+async def test_the_query_is_embedded_as_a_query(
+    embedding_api, provider, model, embedding_parameters, expected
+):
+    embedding_config = EmbeddingConfig(provider=provider, model=model)
+    repo = FakeNaiveRagRepo(embedding_config=embedding_config, found_chunks=[])
+
+    await NaiveSearchOrchestrator(FakeUoW(repo), CRYPTOGRAPHER).execute(
+        _make_command(embedding_parameters=embedding_parameters)
+    )
+
+    request = embedding_api.await_args.kwargs
+    sent = {k: v for k, v in request.items() if k in ("input_type", "task_type")}
+    assert sent == expected
+
+
 async def test_search_without_an_embedding_key_sends_no_key_to_the_provider(embedding_api):
     # Self-hosted providers (ollama, vLLM, TEI) take no key.
     repo = FakeNaiveRagRepo(embedding_config=_EMBEDDING_CONFIG, found_chunks=[])

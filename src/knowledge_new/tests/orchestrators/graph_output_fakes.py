@@ -19,10 +19,12 @@ class FakeGraphRagRepo:
         self,
         output_directory: Path | None,
         pricing_config: GraphPricingConfig | None = None,
+        embedding_model: ModelConfig | None = None,
     ):
         # None plays a RAG id with no graph RAG row.
         self._output_directory = output_directory
         self.pricing_config = pricing_config
+        self._embedding_model = embedding_model
         self.requested_rag_ids: list[int] = []
 
     async def get_output_storage_config(self, rag_id: int) -> StorageConfig | None:
@@ -40,7 +42,9 @@ class FakeGraphRagRepo:
         config = GraphRagConfig(
             output_storage=StorageConfig(type="file", base_dir=str(self._output_directory))
         )
-        config.embedding_models["default_embedding_model"] = stub_model.model_copy()
+        config.embedding_models["default_embedding_model"] = (
+            self._embedding_model or stub_model
+        ).model_copy()
         config.completion_models["default_completion_model"] = stub_model.model_copy()
         return config
 

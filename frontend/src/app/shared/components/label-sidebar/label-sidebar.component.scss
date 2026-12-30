@@ -45,14 +45,14 @@
     gap: 0.4rem;
     padding: 0.45rem 0.75rem 0.45rem 1rem;
     cursor: pointer;
-    color: var(--color-ks-text);
+    color: var(--color-text-primary);
     font-size: 0.875rem;
     position: relative;
     min-width: 0;
 
     &:is(:hover, :focus-visible, :has(> .label-name:focus-visible)) {
         background: var(--color-ghost-btn-hover);
-        color: var(--color-ks-text);
+        color: var(--color-text-primary);
     }
 
     // The sidebar clips anything drawn outside a full-width row. A label row shows the keyboard focus of its name
@@ -143,7 +143,7 @@
     }
 
     &:is(:hover, :focus-visible) {
-        color: var(--color-ks-text);
+        color: var(--color-text-primary);
     }
 
     &:active,
@@ -164,14 +164,14 @@
         gap: 0.6rem;
 
         app-svg-icon {
-            color: var(--color-ks-text);
+            color: var(--color-text-primary);
             opacity: 0.4;
         }
     }
 
     .section-label {
         font-size: 0.875rem;
-        color: var(--color-ks-text);
+        color: var(--color-text-primary);
     }
 
     .add-btn {
@@ -188,11 +188,11 @@
         border-radius: var(--radius-sm);
 
         &:is(:hover, :focus-visible) {
-            color: var(--color-ks-text);
+            color: var(--color-text-primary);
         }
 
         &:active {
-            color: var(--color-ks-text);
+            color: var(--color-text-primary);
         }
     }
 }
@@ -292,7 +292,7 @@
 
     &:is(:hover, :focus-visible) {
         background: var(--color-ghost-btn-hover);
-        color: var(--color-ks-text);
+        color: var(--color-text-primary);
     }
 
     &:active {
@@ -344,11 +344,11 @@
     border-radius: var(--radius-sm);
 
     &:is(:hover, :focus-visible) {
-        color: var(--color-ks-text);
+        color: var(--color-text-primary);
     }
 
     &:active {
-        color: var(--color-ks-text);
+        color: var(--color-text-primary);
     }
 }
 
@@ -359,7 +359,7 @@
     &:hover,
     &:focus-visible,
     &:active {
-        color: var(--color-ks-text);
+        color: var(--color-text-primary);
     }
 }
 
@@ -371,7 +371,7 @@
     transition: color 0.15s ease;
 
     &:is(:hover, :focus-visible) {
-        color: var(--color-ks-text);
+        color: var(--color-text-primary);
     }
 
     &:active,
@@ -382,7 +382,7 @@
 
 .label-item {
     ::ng-deep .label-icon {
-        color: var(--label-color, var(--color-ks-text));
+        color: var(--label-color, var(--color-text-primary));
         transition: color 0.15s ease;
     }
 
@@ -400,7 +400,6 @@
     border-radius: 4px;
     color: var(--color-error);
     font-size: 0.8rem;
-    line-height: 1.4;
 }
 
 .label-input.has-error,

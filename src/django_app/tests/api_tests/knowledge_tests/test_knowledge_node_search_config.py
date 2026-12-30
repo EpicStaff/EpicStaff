@@ -8,13 +8,8 @@ from django.urls import reverse
 from rest_framework import status
 
 from tables.models.graph_models import Graph, KnowledgeNode
-from tables.models.knowledge_models import (
-    BaseRagType,
-    GraphRag,
-    NaiveRag,
-    SourceCollection,
-)
-from tables.models.knowledge_models import (
+from knowledge.models import BaseRagType, GraphRag, NaiveRag, SourceCollection
+from tables.models import (
     KnowledgeNodeNaiveRagSearchConfig,
     KnowledgeNodeGraphRagBasicSearchConfig,
     KnowledgeNodeGraphRagDriftSearchConfig,

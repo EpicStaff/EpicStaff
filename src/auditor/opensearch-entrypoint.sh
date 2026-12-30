@@ -45,7 +45,7 @@ INTERNAL_USERS_FILE="$SECURITY_CONFIG_DIR/internal_users.yml"
 INTERNAL_USERS_SYNCED_MARKER=/tmp/internal-users-synced
 SECURITY_CONFIG_SYNC_LOG=/tmp/security-config-sync.log
 # Written once the whole security configuration has been pushed over whatever the security index held,
-# i.e. once it is known to hold the image's defaults and no user but admin, and SSL dual mode has been
+# i.e. once it is known to hold the image's defaults and no user but EpicStaff's, and SSL dual mode has been
 # cleared from the cluster settings (see clear_ssl_dual_mode). Until then OpenSearch
 # listens on loopback only: a data volume the demo configuration set up may hold the demo users, and
 # anything that whoever held the public demo admin certificate (kirk.pem) wrote into it, such as
@@ -72,6 +72,10 @@ TLS_NODE_DN="CN=opensearch,OU=node,O=EpicStaff"
 TLS_ADMIN_DN="CN=opensearch-admin,OU=admin,O=EpicStaff"
 # Must outlast any container's uptime: nothing renews the certificates before the next start.
 TLS_VALIDITY_DAYS=3650
+
+# The user of the metrics exporter and its only role (write_internal_users, write_monitoring_role).
+MONITORING_USER=epicstaff_monitoring
+MONITORING_ROLE=epicstaff_monitoring
 
 # The security plugin's demo installer rejected a weak admin password on every new container. This
 # keeps its regex rule; it also required a zxcvbn score, which has no shell equivalent.
@@ -210,17 +214,28 @@ node.max_local_storage_nodes: 3
 EOF
 }
 
-# Writes the only internal user EpicStaff needs: admin, with the password from the environment.
+# Prints the hash internal_users.yml stores for the password in the environment variable NAME.
+# Usage: hash_password NAME
+hash_password() {
+    local password_hash
+    password_hash=$(bash "$SECURITY_TOOLS_DIR/hash.sh" -env "$1" | tail -n 1)
+    if [[ "$password_hash" != "\$2y\$"* ]]; then
+        echo "ERROR: hashing $1 failed: $password_hash" >&2
+        return 1
+    fi
+    printf '%s' "$password_hash"
+}
+
+# Writes the only internal users EpicStaff needs, with the passwords from the environment: admin,
+# and the user the metrics exporter signs in with (opensearch_exporter in docker-compose.yaml),
+# whose one role write_monitoring_role defines.
 # The demo configuration also ships anomalyadmin, kibanaserver, kibanaro, logstash, readall and
 # snapshotrestore, each with its user name as password; readall, kibanaro and anomalyadmin can
 # read every index, the audit trail included.
 write_internal_users() {
-    local admin_hash
-    admin_hash=$(bash "$SECURITY_TOOLS_DIR/hash.sh" -env OPENSEARCH_INITIAL_ADMIN_PASSWORD | tail -n 1)
-    if [[ "$admin_hash" != "\$2y\$"* ]]; then
-        echo "ERROR: hashing OPENSEARCH_INITIAL_ADMIN_PASSWORD failed: $admin_hash" >&2
-        exit 1
-    fi
+    local admin_hash monitoring_hash
+    admin_hash=$(hash_password OPENSEARCH_INITIAL_ADMIN_PASSWORD) || exit 1
+    monitoring_hash=$(hash_password OPENSEARCH_MONITORING_PASSWORD) || exit 1
     cat > "$INTERNAL_USERS_FILE" <<EOF
 _meta:
   type: "internalusers"
@@ -232,7 +247,29 @@ admin:
   backend_roles:
   - "admin"
   description: "EpicStaff admin user, used by the auditor"
+
+$MONITORING_USER:
+  hash: "$monitoring_hash"
+  reserved: true
+  opendistro_security_roles:
+  - "$MONITORING_ROLE"
+  description: "EpicStaff monitoring user, used by the metrics exporter"
 EOF
+}
+
+# The role of the monitoring user: the node's and the cluster's state, and no index, so it cannot
+# read the audit trail. Written through the security API, not roles.yml, so that it also reaches
+# a security index set up before this role existed, and no other role is touched. Idempotent.
+# Prints the response.
+write_monitoring_role() {
+    local response
+    response=$(curl -sS --max-time 30 --cacert "$TLS_CA_CERT" --cert "$TLS_ADMIN_CERT" --key "$TLS_ADMIN_KEY" \
+        -X PUT -H 'Content-Type: application/json' \
+        "https://localhost:9200/_plugins/_security/api/roles/$MONITORING_ROLE" \
+        -d '{"cluster_permissions":["cluster:monitor/main","cluster:monitor/health","cluster:monitor/nodes/stats"]}') \
+        || return 1
+    echo "Monitoring role write: $response"
+    [[ "$response" == *'"status":"OK"'* || "$response" == *'"status":"CREATED"'* ]]
 }
 
 # SSL dual mode makes the transport port (9300) accept plaintext next to TLS. It is a dynamic cluster
@@ -255,7 +292,8 @@ clear_ssl_dual_mode() {
 
 # The node reads the security configuration files only when it creates the security index, so on a
 # data volume initialised by an earlier start whatever the index holds survives. securityadmin pushes
-# the files over it, then clear_ssl_dual_mode runs: the sync has succeeded only once both have.
+# the files over it, then clear_ssl_dual_mode and write_monitoring_role run: the sync has
+# succeeded only once all three have.
 # SCOPE picks what securityadmin pushes:
 #   all             every file in SECURITY_CONFIG_DIR: resets the whole index to the image's defaults
 #                   plus our internal users. Run until the reset flag exists, i.e. once per data volume.
@@ -282,16 +320,17 @@ sync_security_config() {
             if timeout 60 bash "$SECURITY_TOOLS_DIR/securityadmin.sh" "${source_arguments[@]}" -icl \
                     -cacert "$TLS_CA_CERT" -cert "$TLS_ADMIN_CERT" -key "$TLS_ADMIN_KEY" \
                     > "$SECURITY_CONFIG_SYNC_LOG" 2>&1 \
-                    && clear_ssl_dual_mode >> "$SECURITY_CONFIG_SYNC_LOG" 2>&1; then
+                    && clear_ssl_dual_mode >> "$SECURITY_CONFIG_SYNC_LOG" 2>&1 \
+                    && write_monitoring_role >> "$SECURITY_CONFIG_SYNC_LOG" 2>&1; then
                 echo "SSL dual mode cluster setting cleared: the transport port accepts TLS only."
                 break
             fi
         fi
         if (( SECONDS >= next_report )); then
             if [[ "$scope" == all ]]; then
-                echo "ERROR: the security configuration is still not reset in the security index, or SSL dual mode not cleared; retrying. OpenSearch keeps listening on loopback only, so no other container can reach it." >&2
+                echo "ERROR: the security configuration is still not reset in the security index, or SSL dual mode not cleared, or the monitoring role not written; retrying. OpenSearch keeps listening on loopback only, so no other container can reach it." >&2
             else
-                echo "ERROR: the internal users are still not synced into the security index, or SSL dual mode not cleared; retrying. The index was reset to admin only before, so no demo user is back, but a changed OPENSEARCH_PASSWORD is not in effect and the node reports unhealthy." >&2
+                echo "ERROR: the internal users are still not synced into the security index, or SSL dual mode not cleared, or the monitoring role not written; retrying. The index was reset to EpicStaff's users before, so no demo user is back, but a changed OPENSEARCH_PASSWORD is not in effect and the node reports unhealthy." >&2
             fi
             if [[ "$security_plugin_was_up" == true ]]; then
                 cat "$SECURITY_CONFIG_SYNC_LOG" >&2
@@ -321,7 +360,7 @@ reset_security_config() {
 }
 
 # Runs OpenSearch on loopback only until the security index is reset to the image's defaults with
-# admin as the only user, then stops it, so the caller starts it again on all interfaces. The restart
+# EpicStaff's users as the only ones, then stops it, so the caller starts it again on all interfaces. The restart
 # happens inside the container, which therefore neither exits nor depends on the restart policy. If
 # the flag cannot be written, OpenSearch keeps running on loopback; if OpenSearch stops first, so does
 # the container.
@@ -351,7 +390,7 @@ run_on_loopback_until_reset() {
         exit "$status"
     fi
 
-    echo "Security configuration reset to the image's defaults: admin is the only OpenSearch user. Restarting OpenSearch to listen on all interfaces."
+    echo "Security configuration reset to the image's defaults: admin and $MONITORING_USER are the only OpenSearch users. Restarting OpenSearch to listen on all interfaces."
     kill -TERM "$opensearch_pid"
     wait "$opensearch_pid" || true
     trap - TERM INT
@@ -383,7 +422,7 @@ write_opensearch_config 0.0.0.0
 ( {
     sync_security_config internal_users
     touch "$INTERNAL_USERS_SYNCED_MARKER"
-    echo "Internal users synced: admin is the only OpenSearch user."
+    echo "Internal users synced: admin and $MONITORING_USER are the only OpenSearch users."
 } & )
 
 exec "$OPENSEARCH_HOME/opensearch-docker-entrypoint.sh" "$@"

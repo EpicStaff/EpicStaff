@@ -1,14 +1,14 @@
 from collections.abc import Iterable
 
 from django.db.models import QuerySet
+from import_export.enums import EntityType
+from import_export.id_mapper import IDMapper
+from import_export.strategies.base import EntityImportExportStrategy
 
-from tables.import_export.enums import EntityType
-from tables.import_export.id_mapper import IDMapper
 from tables.import_export.serializers.session import (
     GraphSessionMessageExportSerializer,
     SessionExportSerializer,
 )
-from tables.import_export.strategies.base import EntityImportExportStrategy
 from tables.models.graph_models import GraphSessionMessage
 from tables.models.session_models import Session
 

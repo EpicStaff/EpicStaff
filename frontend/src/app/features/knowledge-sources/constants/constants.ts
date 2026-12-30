@@ -1,4 +1,4 @@
-import { SelectItem } from '@shared/components';
+import { SelectItem, StatusBadgeTone } from '@shared/components';
 import { SidebarWidthOptions } from '@shared/services';
 
 import { RagName, RagTypeLevel } from '../enums/rag';
@@ -21,6 +21,10 @@ export const CSV_ROWS_IN_CHUNK_MAX = 10000;
 export const CSV_HEADERS_LEVEL_DEFAULT = 1;
 export const CSV_HEADERS_LEVEL_MIN = 0;
 export const CSV_HEADERS_LEVEL_MAX = 100;
+
+/** Most rows a knowledge list endpoint (collections, documents, RAG document configs) sends per request — keep in
+ * sync with `max_limit` of DefaultLimitOffsetPagination in src/django_app/utils/pagination.py. */
+export const KNOWLEDGE_LIST_MAX_LIMIT = 1000;
 
 /** Longest "Guidance for Agents" (collection description) the backend accepts — keep in sync with
  * COLLECTION_DESCRIPTION_MAX_LENGTH in src/django_app/tables/serializers/knowledge_serializers.py. */
@@ -96,14 +100,14 @@ export const RAG_TYPE_CONFIG: Record<RagType, { name: string; icon: string }> = 
     hybrid: { name: 'Hybrid RAG', icon: 'tab-group' },
 };
 
-export const RAG_STATUS_CONFIG: Record<RagStatus, { color: string; icon: string; text: string }> = {
-    new: { color: 'var(--color-ks-status-blue)', icon: 'processing', text: 'New' },
-    processing: { color: 'var(--color-ks-status-processing)', icon: 'processing', text: 'Processing' },
-    completed: { color: 'var(--color-ks-status-completed)', icon: 'check', text: 'Completed' },
-    outdated: { color: 'var(--color-ks-status-warning)', icon: 'clock', text: 'Outdated' },
-    cancelled: { color: 'var(--color-ks-status-warning)', icon: 'x', text: 'Cancelled' },
-    partial: { color: 'var(--color-ks-status-warning)', icon: 'check', text: 'Partial' },
-    failed: { color: 'var(--color-ks-status-failed)', icon: 'x', text: 'Failed' },
+export const RAG_STATUS_CONFIG: Record<RagStatus, { tone: StatusBadgeTone; icon: string; text: string }> = {
+    new: { tone: 'info', icon: 'processing', text: 'New' },
+    processing: { tone: 'info', icon: 'processing', text: 'Processing' },
+    completed: { tone: 'accent', icon: 'check', text: 'Completed' },
+    outdated: { tone: 'warning', icon: 'clock', text: 'Outdated' },
+    cancelled: { tone: 'warning', icon: 'x', text: 'Cancelled' },
+    partial: { tone: 'warning', icon: 'check', text: 'Partial' },
+    failed: { tone: 'error', icon: 'x', text: 'Failed' },
 };
 
 export const RAG_TYPES: Rag[] = [

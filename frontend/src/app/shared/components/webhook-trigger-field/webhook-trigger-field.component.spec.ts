@@ -269,6 +269,21 @@ describe('WebhookTriggerFieldComponent', () => {
         expect(control.valid).toBe(false);
         expect(field.issues().filter((issue) => issue.path === controlPath)).toHaveLength(1);
     });
+
+    describe('going to an issue', () => {
+        // jsdom has no scrollIntoView, which going to an issue calls on its control.
+        beforeEach(() => (Element.prototype.scrollIntoView = vi.fn()));
+        afterEach(() => delete (Element.prototype as Partial<Element>).scrollIntoView);
+
+        it('puts the focus in the sender list for an empty sender list', () => {
+            const { fixture, field } = render({ ...INVOICES_TRIGGER, source_mode: 'list', allowed_source_cidrs: [] });
+            const issue = field.issues().find(({ path }) => path === 'allowed_source_addresses')!;
+
+            field.scrollToIssue(issue);
+
+            expect(document.activeElement).toBe(addressInputs(fixture)[0]);
+        });
+    });
 });
 
 describe('WebhookTriggerFieldComponent allowed sender limits', () => {
@@ -376,5 +391,45 @@ describe('WebhookTriggerFieldComponent allowed sender limits', () => {
         );
 
         expect(control.valid).toBe(isValid);
+    });
+});
+
+describe('WebhookTriggerFieldComponent with an existing trigger picked', () => {
+    @Component({
+        template: `<app-webhook-trigger-field [formControl]="control" />`,
+        imports: [ReactiveFormsModule, WebhookTriggerFieldComponent],
+    })
+    class ExistingTriggerHostComponent {
+        readonly control = new FormControl<number | null>(null);
+    }
+
+    function renderPicked(trigger: WebhookTriggerModel): HTMLElement {
+        TestBed.configureTestingModule({
+            providers: [
+                {
+                    provide: WebhookTriggerService,
+                    useValue: { list: () => of([trigger]), changed$: new Subject<void>() },
+                },
+                {
+                    provide: SecretsStorageService,
+                    useValue: { getSecrets: () => of([]), selectItems: () => [], isBinned: () => false },
+                },
+            ],
+        });
+        const fixture = TestBed.createComponent(ExistingTriggerHostComponent);
+        fixture.componentInstance.control.setValue(trigger.id!);
+        fixture.detectChanges();
+        return fixture.nativeElement as HTMLElement;
+    }
+
+    it.each([
+        ['marks a switched-off trigger Offline, as an error', false, ['Offline']],
+        ['marks a trigger that is on with nothing', true, []],
+    ])('%s', (_case, isEnabled, shown) => {
+        const element = renderPicked({ ...INVOICES_TRIGGER, is_enabled: isEnabled });
+
+        const badges = Array.from(element.querySelectorAll('.wt-hint .status-badge'));
+        expect(badges.map((badge) => badge.querySelector('.status-badge__label')?.textContent?.trim())).toEqual(shown);
+        badges.forEach((badge) => expect(badge.classList).toContain('status-badge--error'));
     });
 });

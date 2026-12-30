@@ -8,7 +8,7 @@ from tables.models.python_models import PythonCode
 from rbac.models import Organization, OrganizationUser, Role
 from rbac.models.enums import Permission, ResourceType
 from rbac.models.role import RolePermission
-from tables.models import TransferJob
+from import_export.models import TransferJob
 from tables.services.secrets import secret_service
 from tests.transfer_job_helpers import FinishedExport, export_via_job
 from tests.error_envelope import error_text

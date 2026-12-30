@@ -1,6 +1,6 @@
 """ExportJobService against fake Redis.
 
-The job hash, the expiry sorted set and the per-user index are a contract with the
+The job hash, the expiry sorted set and the job indexes are a contract with the
 manager's cleanup sweep (src/shared/audit/export_jobs.py), so they are asserted directly.
 """
 
@@ -9,7 +9,8 @@ import pytest_asyncio
 from fakeredis import FakeAsyncRedis, FakeServer
 
 from app.services.export_job_service import ExportJobService, JobStatus
-from src.shared.audit.export_jobs import EXPIRY_ZSET_KEY, JOB_KEY_PREFIX
+from src.shared.audit.export_jobs import EXPIRY_ZSET_KEY, JOB_KEY_PREFIX, org_jobs_key
+from tests._auth import ORG_CREATED_AT
 
 pytestmark = pytest.mark.asyncio
 
@@ -24,7 +25,7 @@ async def job_service():
 async def _create(job_service, job_id="job-1", *, domain="sessions", org_id=1, user_id=1):
     await job_service.create_job(
         domain=domain, job_id=job_id, org_id=org_id, user_id=user_id,
-        ttl_seconds=3600, format="csv",
+        ttl_seconds=3600, format="csv", org_created_at=ORG_CREATED_AT,
     )
 
 
@@ -122,17 +123,21 @@ async def test_finishing_does_not_resurrect_a_job_deleted_mid_update(finish):
     await racing_client.aclose()
 
 
-async def test_delete_removes_the_job_and_its_expiry_entry(job_service):
+async def test_delete_removes_the_job_and_its_index_entries(job_service):
     await _create(job_service)
+    assert await job_service._redis.smembers(org_jobs_key(1)) == {"job-1"}
 
     await job_service.delete_job("job-1", 1, 1, "sessions")
 
     assert await job_service.get_job("job-1") is None
     assert await job_service._redis.zscore(EXPIRY_ZSET_KEY, "job-1") is None
+    assert await job_service._redis.smembers(org_jobs_key(1)) == set()
 
 
 async def test_user_listing_is_scoped_to_domain_org_and_user_and_skips_expired_jobs(job_service):
     await _create(job_service, "job-mine-1")
+    # Finished, so the listing is not limited to unfinished jobs and the user stays below their limit.
+    await job_service.mark_failed("job-mine-1")
     await _create(job_service, "job-mine-2")
     await _create(job_service, "job-expired")
     await _create(job_service, "job-other-user", org_id=2, user_id=2)

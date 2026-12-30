@@ -36,12 +36,12 @@ services:
     ports:
       - "127.0.0.1:18025:8025"
 
-  # The main file gives knowledge_new no health check, so "running" came up to ~8 s before it
-  # listened (a cold LanceDB start) and the first indexing request got a 503. With one,
-  # wait_for_stack.py waits until it answers.
+  # "Running" comes up to ~8 s before knowledge_new listens (a cold LanceDB start), and the
+  # first indexing request then gets a 503. wait_for_stack.py waits for the health check,
+  # which the main file runs every 30 s: here it runs every 5 s, so the wait is short.
   knowledge_new:
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:${KNOWLEDGE_PORT:?}/healthy/')"]
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:${KNOWLEDGE_MONITORING_PORT:?}/health')"]
       interval: 5s
       timeout: 3s
       retries: 30

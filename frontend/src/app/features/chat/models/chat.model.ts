@@ -4,6 +4,8 @@ export type ChatMessageRole = 'user' | 'assistant' | 'operator' | 'system';
 export type ChatIdentityMode = 'anonymous' | 'signed';
 export type ChatBudgetExhaustedBehaviour = 'reply' | 'handoff';
 export type ChatSendState = 'processing' | 'forwarded_to_operator' | 'budget_exhausted';
+// Who may call a desk's bot API: anyone with the bot key, or only callers from the listed networks.
+export type ChatBotSourceMode = 'any' | 'list';
 // Whether anyone is still on a conversation, whatever its mode. A closed one is read-only and never reopens: a message
 // to it starts a new conversation.
 export type ChatConversationStatus = 'open' | 'closed';
@@ -63,10 +65,59 @@ export interface ChatBinding {
     contract_errors: string[];
     created_at: string;
     updated_at: string;
+    // The bot API: a customer's own bot posts its users' messages to `messages_endpoint` with the desk's bot key, and
+    // gets the replies, operator messages, hand-offs and closes pushed to `delivery_url` ("" when unset).
+    delivery_url: string;
+    messages_endpoint: string;
+    // Whether the desk has a bot key; the key itself is only ever in the answer that creates it.
+    bot_api_enabled: boolean;
+    // `list`: only callers from these networks (stored normalized, a single address with its full-length prefix); `any`
+    // stores none.
+    bot_source_mode: ChatBotSourceMode;
+    bot_allowed_source_cidrs: string[];
+    // The latest push's outcome: since when pushes fail and why (`HTTP 500`, `timeout`...); null and "" while they go
+    // through.
+    delivery_failing_since: string | null;
+    delivery_last_error: string;
+    // The desk's built-in Telegram bot; null while none is connected. A desk uses the bot API or Telegram, never both.
+    telegram: ChatTelegramConnection | null;
+}
+
+// A desk's Telegram connection, as the server shows it: never the bot token or the webhook secret.
+export interface ChatTelegramConnection {
+    bot_username: string;
+    // Where Telegram sends the bot's updates: this desk's address on the chat service.
+    webhook_url: string;
+    connected_at: string;
+}
+
+// `GET /bindings/{id}/telegram/webhook`: where Telegram sends the connected bot's updates now, read from Telegram. Another
+// service or a flow's Telegram trigger may have taken the bot since it was connected, and then the desk gets nothing.
+export interface ChatTelegramWebhookStatus {
+    // The address Telegram sends the bot's updates to; "" when the bot has no webhook.
+    url: string;
+    // Whether `url` is this desk's address.
+    points_here: boolean;
+    pending_update_count: number;
+    // Telegram's last failure to deliver an update to `url`, and when; null while none.
+    last_error_message: string | null;
+    last_error_at: string | null;
+}
+
+// `POST /bindings/{id}/telegram`: `replace_webhook` takes the bot over from a webhook set elsewhere; without it the
+// server refuses with 409 `telegram_webhook_conflict` and names that address.
+export interface ChatTelegramConnectInput {
+    bot_token: string;
+    replace_webhook: boolean;
 }
 
 export interface ChatBindingWithSecret extends ChatBinding {
     identity_secret: string | null;
+}
+
+// `POST /bindings/{id}/bot-key`: the new key, shown once; the server keeps no way to show it again.
+export interface ChatBotKey {
+    bot_key: string;
 }
 
 export type ChatBindingInput = Pick<
@@ -92,7 +143,9 @@ export type ChatBindingInput = Pick<
 > &
     // Left out only on a create that knows nothing for them, while the limits failed to load (close after: on an
     // Ongoing desk, which never uses it): the server's defaults stand. An empty notice would post nothing.
-    Partial<Pick<ChatBinding, 'handback_message' | 'close_after_seconds'>>;
+    Partial<Pick<ChatBinding, 'handback_message' | 'close_after_seconds'>> &
+    // The bot API settings: set on a desk's settings only, so a create leaves them to the server's defaults.
+    Partial<Pick<ChatBinding, 'delivery_url' | 'bot_source_mode' | 'bot_allowed_source_cidrs'>>;
 
 // PATCH body: only the keys that changed; the server applies `exclude_unset`.
 export type ChatBindingPatch = Partial<ChatBindingInput>;

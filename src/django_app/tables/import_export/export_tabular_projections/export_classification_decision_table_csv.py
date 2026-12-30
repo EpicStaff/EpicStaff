@@ -3,13 +3,13 @@ import io
 
 from ai_models.models import LLMConfig
 from ai_models.services.org_default_model_resolver import OrgDefaultModelResolver
+from import_export.export_tabular_projections._csv_helpers import _neutralize_formula
 from src.shared.models.decision_models import DECISION_PROMPT_KIND
 from utils.graph_utils import node_label
 
 from tables.import_export.export_tabular_projections._csv_helpers import (
     _format_mapping,
     _llm_config_label,
-    _neutralize_formula,
     _node_label,
     _node_labels,
     _yes_no,

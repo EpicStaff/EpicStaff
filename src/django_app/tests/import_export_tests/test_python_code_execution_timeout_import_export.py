@@ -20,11 +20,10 @@ import pytest
 from rest_framework.exceptions import ValidationError
 
 from rbac.models import Organization
-from tables.import_export.enums import EntityType
-from tables.import_export.id_mapper import IDMapper
-from tables.import_export.registry import entity_registry
+from import_export.enums import EntityType
+from import_export.registry import entity_registry
 from tables.models import Graph, PythonCode
-from tests.helpers import UNRESTRICTED_EXPORT_POLICY
+from tests.helpers import UNRESTRICTED_EXPORT_POLICY, id_mapper_without_secret_binding
 from tests.python_code_slots import PYTHON_CODE_SLOT_IDS, PYTHON_CODE_SLOTS
 from tools.models import PythonCodeTool
 
@@ -169,7 +168,9 @@ def _exported_tool(export_service, tool: PythonCodeTool) -> dict:
 
 def _import_tool_as_dependency(tool_data: dict, org) -> PythonCodeTool:
     strategy = entity_registry.get_strategy(EntityType.PYTHON_CODE_TOOL)
-    return strategy.import_entity(tool_data, IDMapper(), is_main=False, org_id=org.id)
+    return strategy.import_entity(
+        tool_data, id_mapper_without_secret_binding(), is_main=False, org_id=org.id
+    )
 
 
 @pytest.mark.django_db

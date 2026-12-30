@@ -12,6 +12,7 @@ import { PermissionsService } from '../../services/auth/permissions.service';
 import { ProfileService } from '../../services/auth/profile.service';
 import { memberOf, ORGANIZATION_A } from '../../services/auth/testing/current-user-fixtures';
 import { ConfigService } from '../../services/config';
+import { ToastMessage, ToastService } from '../../services/notifications';
 import { AuditSessionsBrowserComponent } from './audit-sessions-browser.component';
 import { EMPTY_AUDIT_FILTER } from './models/audit-filter.models';
 import { AuditPreset } from './models/audit-preset.models';
@@ -227,6 +228,45 @@ describe('AuditSessionsBrowserComponent export', () => {
         const start = http.expectOne({ method: 'POST', url: EXPORT_URL });
         expect(start.request.body).toEqual(expect.objectContaining({ format: 'json', time_zone: written }));
     });
+
+    it.each([
+        {
+            failure: "the server's reason",
+            status: 429,
+            body: {
+                type: 'client_error',
+                errors: [
+                    {
+                        code: 'too_many_jobs',
+                        detail: 'Too many exports are running; wait for one to finish.',
+                        attr: null,
+                        context: null,
+                    },
+                ],
+            },
+            shown: 'Too many exports are running; wait for one to finish.',
+        },
+        {
+            failure: 'its own message',
+            status: 502,
+            body: '<html><body>Bad Gateway</body></html>',
+            shown: expect.stringMatching(/failed to export/i),
+        },
+    ])('shows $failure when an export cannot start', ({ status, body, shown }) => {
+        signInWithDisplayTimezone(null);
+        const { fixture, http } = openPage();
+        http.expectOne(SEARCH_URL).flush({ items: [SESSION_EVENT], next_cursor: null, partial: false });
+        fixture.detectChanges();
+        let toasts: ToastMessage[] = [];
+        TestBed.inject(ToastService).toasts$.subscribe((current) => (toasts = current));
+
+        (fixture.nativeElement as HTMLElement)
+            .querySelector<HTMLButtonElement>('app-action-dropdown-button .adb__main')!
+            .click();
+        http.expectOne({ method: 'POST', url: EXPORT_URL }).flush(body, { status, statusText: 'Failed' });
+
+        expect(toasts.map(({ type, message }) => ({ type, message }))).toEqual([{ type: 'error', message: shown }]);
+    });
 });
 
 describe('AuditSessionsBrowserComponent list preferences', () => {
@@ -357,5 +397,93 @@ describe('AuditSessionsBrowserComponent list preferences', () => {
         flushPresets(http, [{ ...billingPreset, id: DEFAULT_PRESET_ID + 1 }]);
 
         expect(searchRequestBody(http).filters).toBeUndefined();
+    });
+});
+
+describe('AuditSessionsBrowserComponent session status', () => {
+    const sessionEvent = (
+        id: string,
+        status: AuditSessionEvent['status'],
+        kind: AuditSessionEvent['kind'] = 'session'
+    ): AuditSessionEvent => ({
+        id,
+        parent_id: '',
+        session_id: 11,
+        session_message_id: null,
+        kind,
+        status,
+        name: 'Billing',
+        flow_name: 'Billing',
+        node_type: '',
+        input: null,
+        output: null,
+        error: null,
+        details: {},
+        event_time: '2026-10-30T10:00:00Z',
+        record_time: null,
+        ord_id: 1,
+        filter_matched: true,
+    });
+
+    beforeEach(() => {
+        vi.stubGlobal('ResizeObserver', ResizeObserverStub);
+        localStorage.clear();
+        TestBed.configureTestingModule({
+            providers: [
+                provideHttpClient(),
+                provideHttpClientTesting(),
+                provideRouter([]),
+                { provide: ConfigService, useValue: { apiUrl: '/api/', auditorUrl: '/auditor/' } },
+                { provide: AuditTokenService, useValue: { getToken: () => of('audit-token') } },
+                { provide: ActiveOrgService, useValue: { activeOrgId: () => ORG_ID } },
+                { provide: PermissionsService, useValue: { can: () => true, setSuperadmin: () => undefined } },
+            ],
+        });
+    });
+
+    afterEach(() => {
+        vi.unstubAllGlobals();
+        localStorage.clear();
+    });
+
+    it('paints each status row by kind and state', () => {
+        signIn(ALICE_ID);
+        const { fixture, http } = openPage();
+        http.expectOne(SEARCH_URL).flush({
+            items: [
+                sessionEvent('done', 'completed'),
+                sessionEvent('broken', 'failed'),
+                sessionEvent('live', null),
+                // A status from a newer auditor: the row still renders, plain.
+                sessionEvent('newer', 'cancelled' as AuditSessionEvent['status']),
+                sessionEvent('node-done', 'completed', 'node'),
+                sessionEvent('event-done', 'completed', 'event'),
+            ],
+            next_cursor: null,
+            partial: false,
+        });
+        fixture.detectChanges();
+
+        const table = (fixture.nativeElement as HTMLElement).querySelector('.audit-table')!;
+        const statusColumn = Array.from(table.querySelectorAll('thead th')).findIndex(
+            (header) => header.textContent?.trim() === 'Status'
+        );
+        const statuses = Array.from(table.querySelectorAll('tbody tr')).map((row) => {
+            const badge = row.querySelectorAll('td')[statusColumn].querySelector('.status-badge')!;
+            return [
+                badge.querySelector('.status-badge__label')?.textContent?.trim(),
+                Array.from(badge.classList).find((name) =>
+                    /^status-badge--(accent|success|error|info|neutral)$/.test(name)
+                ),
+            ];
+        });
+        expect(statuses).toEqual([
+            ['Completed', 'status-badge--success'],
+            ['Failed', 'status-badge--error'],
+            ['Running', 'status-badge--info'],
+            ['Cancelled', 'status-badge--neutral'],
+            ['Completed', 'status-badge--accent'],
+            ['Completed', 'status-badge--accent'],
+        ]);
     });
 });

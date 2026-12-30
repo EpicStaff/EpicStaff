@@ -68,7 +68,7 @@ export function getConfigReviewText(config: ModelSelectorConfig): string {
                 cursor: pointer;
                 border: 1px solid var(--color-divider-subtle);
                 border-radius: var(--radius-lg);
-                background-color: var(--color-ks-line);
+                background-color: var(--color-line);
                 transition:
                     border-color 0.15s ease,
                     background-color 0.15s ease;
@@ -80,7 +80,7 @@ export function getConfigReviewText(config: ModelSelectorConfig): string {
             }
 
             .model-item:is(:hover, :focus-visible) {
-                background-color: var(--color-ks-hover-row);
+                background-color: var(--color-hover-row);
             }
 
             .model-item.selected {
@@ -118,7 +118,7 @@ export function getConfigReviewText(config: ModelSelectorConfig): string {
             }
 
             .review-icon {
-                color: var(--color-ks-status-warning);
+                color: var(--color-status-waiting);
             }
         `,
     ],

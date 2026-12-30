@@ -31,7 +31,7 @@
     display: flex;
     width: 100%;
     min-height: 0;
-    background: var(--color-ks-transparent-black-60);
+    background: var(--color-background-tertiary);
     // A textarea takes the 40px controls' radius.
     border-radius: var(--radius-lg);
     transition: border 0.2s ease;
@@ -52,7 +52,6 @@
 
 %template-textarea-type {
     font-size: 0.875rem;
-    line-height: 130%;
     tab-size: 4;
 }
 
@@ -101,7 +100,7 @@
 .template-textarea__highlight {
     position: absolute;
     inset: 0;
-    color: var(--color-ks-text);
+    color: var(--color-text-primary);
     pointer-events: none;
     overflow: hidden; // scroll driven by textarea via onScroll()
 }
@@ -112,7 +111,7 @@
     width: 100%;
     color: transparent;
     -webkit-text-fill-color: transparent;
-    caret-color: var(--color-ks-text);
+    caret-color: var(--color-text-primary);
     outline: none;
     resize: none;
     overflow: auto;
@@ -144,7 +143,7 @@
     width: 14px;
     height: 14px;
     cursor: ns-resize;
-    color: var(--color-ks-text);
+    color: var(--color-text-primary);
     opacity: 0.4;
     touch-action: none;
     transition: opacity 0.15s ease;

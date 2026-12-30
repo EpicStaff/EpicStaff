@@ -7,11 +7,12 @@ from rest_framework.test import APIClient
 from rbac.authorship import record_last_edit
 from rbac.models.enums import Permission, ResourceType
 from rbac.models.role import RolePermission
-from tables.models import SourceCollection, DocumentMetadata, StorageFile
+from knowledge.models import SourceCollection, DocumentMetadata
+from tables.models import StorageFile
 from tables.services.storage_service.manager import StorageManager
 from tests.storage_tests.in_memory_backend import InMemoryStorageBackend, seed_file
 from ai_models.models import EmbeddingConfig, LLMConfig
-from tables.models.knowledge_models import BaseRagType, GraphRag, NaiveRag
+from knowledge.models import BaseRagType, GraphRag, NaiveRag
 from rbac.models import Organization, OrganizationUser, Role
 from rbac.models.enums import BuiltInRole
 from tests.error_envelope import attr_details, error_codes
@@ -87,9 +88,10 @@ def _naive_rag(org, name="c"):
 
 
 @pytest.mark.django_db
-def test_graph_rag_retrieve_cross_org_404(client_member, org_b):
+@pytest.mark.parametrize("subpath", ["", "documents/list/"])
+def test_graph_rag_read_cross_org_404(client_member, org_b, subpath):
     gr, _ = _graph_rag(org_b)
-    assert client_member.get(f"/api/graph-rag/{gr.graph_rag_id}/").status_code == 404
+    assert client_member.get(f"/api/graph-rag/{gr.graph_rag_id}/{subpath}").status_code == 404
 
 
 @pytest.mark.django_db
@@ -265,7 +267,7 @@ PREVIOUS_EDIT_AT = datetime(2024, 1, 2, 3, 4, 5, tzinfo=UTC)
 def storage_manager():
     manager = StorageManager(InMemoryStorageBackend(organization_prefix=""))
     with patch(
-        "tables.views.knowledge_views.document_management_views.get_storage_manager",
+        "knowledge.views.document_management_views.get_storage_manager",
         return_value=manager,
     ):
         yield manager

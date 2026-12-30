@@ -12,16 +12,9 @@ from realtime.models import RealtimeChannel, TwilioChannel
 from src.shared.enums.knowledge_new import RAGStrategy
 from tables.clients.errors import ClientNotAvailableError, ClientResourceNotFoundError
 from tables.exceptions import NotInRecycleBinError
-from tables.models import (
-    DocumentContent,
-    DocumentMetadata,
-    Graph,
-    PythonCode,
-    SourceCollection,
-    StorageFile,
-    TaskNode,
-)
-from tables.models.knowledge_models import BaseRagType, GraphRag, GraphRagIndexConfig
+from knowledge.models import DocumentContent, DocumentMetadata, SourceCollection
+from tables.models import Graph, PythonCode, StorageFile, TaskNode
+from knowledge.models import BaseRagType, GraphRag, GraphRagIndexConfig
 from tables.services.cascade_org_guard import CascadeOrgGuard
 from tables.services.recycle_bin.purge_service import PurgeService
 from tables.services.soft_delete import DeleteService
@@ -32,7 +25,7 @@ from tests.storage_tests.in_memory_backend import InMemoryStorageBackend, seed_f
 from tests.knowledge_content import stored_document_content
 from tools.models import PythonCodeTool, PythonCodeToolConfig
 
-KNOWLEDGE_DELETE = "tables.clients.KnowledgeClient.delete"
+KNOWLEDGE_DELETE = "knowledge.clients.KnowledgeClient.delete"
 
 
 def _collection_with_graph_rag(org):

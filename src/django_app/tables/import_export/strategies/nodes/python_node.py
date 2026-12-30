@@ -1,12 +1,13 @@
+from import_export.enums import EntityType
+from import_export.id_mapper import IDMapper
+from import_export.strategies.base import EntityImportExportStrategy
+from proxies.import_export.python_code_venv import python_code_venv_ids
 from rbac.authorship import resolve_author
 
-from tables.import_export.enums import EntityType
-from tables.import_export.id_mapper import IDMapper
 from tables.import_export.serializers.python_node import PythonNodeImportSerializer
-from tables.import_export.serializers.python_tools import PythonCodeImportSerializer
-from tables.import_export.strategies.base import EntityImportExportStrategy
-from tables.import_export.utils import python_code_venv_ids, remap_python_code_venv
+from tables.import_export.utils import create_imported_python_code
 from tables.models import PythonNode
+from tables.services.secrets.declaration_binder import SecretBindingOwner
 
 
 class PythonNodeStrategy(EntityImportExportStrategy):
@@ -39,11 +40,15 @@ class PythonNodeStrategy(EntityImportExportStrategy):
         graph_id = id_mapper.get_or_none(EntityType.GRAPH, data.pop("graph", None))
         python_code_data = data.pop("python_code", None)
 
-        python_code_serializer = PythonCodeImportSerializer(
-            data=remap_python_code_venv(python_code_data, id_mapper)
+        python_code = create_imported_python_code(
+            python_code_data,
+            id_mapper,
+            owner=SecretBindingOwner(
+                entity_type=self.entity_type.value,
+                name=data.get("node_name"),
+                field="python_code",
+            ),
         )
-        python_code_serializer.is_valid(raise_exception=True)
-        python_code = python_code_serializer.save()
 
         serializer = self.serializer_class(
             data={**data, "graph": graph_id, "python_code_id": python_code.id}

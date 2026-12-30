@@ -8,6 +8,7 @@ function document(overrides: Partial<DisplayedListDocument>): DisplayedListDocum
         source_collection: 1,
         isValidType: true,
         isValidSize: true,
+        isNonEmpty: true,
         ...overrides,
     };
 }

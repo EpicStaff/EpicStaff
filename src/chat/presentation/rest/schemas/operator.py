@@ -4,9 +4,12 @@ from datetime import datetime
 from typing import Annotated, Literal, Self
 from uuid import UUID
 
+from application.delivery_url import DELIVERY_URL_MAX_LENGTH
+from application.orchestrators.delivery import MAX_AGE_SECONDS
 from common.utils import INTEGER_COLUMN_MAX
+from domain.allowed_senders import MAX_ALLOWED_SENDER_ENTRIES
 from domain.errors import InvalidCursorError
-from domain.models import Message
+from domain.models import Binding, Message
 from domain.public_name import PUBLIC_NAME_MAX_LENGTH, normalize_public_name
 from pydantic import (
     AfterValidator,
@@ -46,6 +49,21 @@ ON_RESPONSE_TIMEOUT = (
 )
 HANDBACK_MESSAGE = "Posted as the bot's message on a hand-back; empty posts nothing."
 CLOSE_AFTER = "Support desks close a conversation silent this long; Ongoing ignores it. "
+DELIVERY_URL = (
+    "Your bot's endpoint: replies, operator messages, hand-offs and closes of its conversations "
+    f"are pushed here. An https:// URL of at most {DELIVERY_URL_MAX_LENGTH} characters whose host "
+    "is a name resolving only to public addresses (CHAT_DELIVERY_ALLOW_PRIVATE_URLS lifts both "
+    "rules, for local testing only); an empty string pushes nothing."
+)
+BOT_SOURCE_MODE = "any: every address may call the bot API. list: only `bot_allowed_source_cidrs`."
+BOT_ALLOWED_SOURCE_CIDRS = (
+    "With bot_source_mode list: 1 to "
+    f"{MAX_ALLOWED_SENDER_ENTRIES} IPv4 or IPv6 networks or addresses (an address is its own /32 "
+    "or /128), stored normalized with repeats merged. Empty with any."
+)
+# The raw list a request may send, refused before any entry is parsed. Above
+# MAX_ALLOWED_SENDER_ENTRIES, so a list with repeats still gets the clearer "at most 50".
+MAX_RAW_ALLOWED_SENDER_ENTRIES = 200
 
 BindingName = Annotated[
     str,
@@ -138,6 +156,13 @@ class BindingInput(BaseSchema):
         + DURATION.format("CHAT_CLOSE_AFTER_MAX")
         + " Omitted: CHAT_CLOSE_AFTER_DEFAULT.",
     )
+    delivery_url: NulFreeStr = Field(default="", description=DELIVERY_URL)
+    bot_source_mode: Literal["any", "list"] = Field(default="any", description=BOT_SOURCE_MODE)
+    bot_allowed_source_cidrs: list[NulFreeStr] = Field(
+        default_factory=list,
+        max_length=MAX_RAW_ALLOWED_SENDER_ENTRIES,
+        description=BOT_ALLOWED_SOURCE_CIDRS,
+    )
 
     @field_validator(
         "token_budget_per_conversation",
@@ -210,6 +235,25 @@ class BindingPatch(BaseSchema):
         le=INTEGER_COLUMN_MAX,
         description=CLOSE_AFTER + DURATION.format("CHAT_CLOSE_AFTER_MAX"),
     )
+    # Null is refused by the orchestrator (NullFieldsError), like every other field here.
+    delivery_url: NulFreeStr | None = Field(default=None, description=DELIVERY_URL)
+    bot_source_mode: Literal["any", "list"] | None = Field(
+        default=None, description=BOT_SOURCE_MODE
+    )
+    bot_allowed_source_cidrs: list[NulFreeStr] | None = Field(
+        default=None,
+        max_length=MAX_RAW_ALLOWED_SENDER_ENTRIES,
+        description=BOT_ALLOWED_SOURCE_CIDRS
+        + " Omitted: the stored list, with bot_source_mode list.",
+    )
+
+
+class TelegramConnectionOutput(BaseSchema):
+    """A desk's Telegram bot. Its token and the webhook's secret are never shown."""
+
+    bot_username: str = Field(description="The bot's @username, without the @.")
+    webhook_url: str = Field(description="Where Telegram posts the bot's updates.")
+    connected_at: datetime
 
 
 class BindingOutput(BaseSchema):
@@ -241,10 +285,88 @@ class BindingOutput(BaseSchema):
     on_response_timeout: str
     handback_message: str
     close_after_seconds: int
+    delivery_url: str = Field(description="Empty when the desk pushes nothing.")
+    messages_endpoint: str = Field(
+        description="Where the desk's bot posts its users' messages, with the bot key."
+    )
+    bot_api_enabled: bool = Field(
+        description="The desk has a bot key; the key is never shown again."
+    )
+    bot_source_mode: str
+    bot_allowed_source_cidrs: list[str]
+    delivery_failing_since: datetime | None = Field(
+        description="Since when pushes to `delivery_url` fail; null while the latest one went through."
+    )
+    delivery_last_error: str = Field(
+        description="Why the latest push failed: HTTP <status>, timeout, connection_error or "
+        "blocked_address; expired when a push was dropped unsent after "
+        f"{MAX_AGE_SECONDS // 3600} hours of retries; "
+        "empty when none did."
+    )
+    telegram: TelegramConnectionOutput | None = Field(
+        description="The desk's Telegram bot; null when none is connected. A desk has a bot "
+        "key or a Telegram bot, never both."
+    )
+
+    @classmethod
+    def from_binding(
+        cls, binding: Binding, messages_endpoint: str, telegram_webhook_url: str
+    ) -> Self:
+        computed = {
+            "messages_endpoint": messages_endpoint,
+            "telegram": (
+                TelegramConnectionOutput(
+                    bot_username=binding.telegram_bot_username,
+                    webhook_url=telegram_webhook_url,
+                    connected_at=binding.telegram_connected_at,
+                )
+                if binding.telegram_connected
+                else None
+            ),
+        }
+        fields = {name: getattr(binding, name) for name in cls.model_fields if name not in computed}
+        return cls.model_validate({**fields, **computed})
 
 
 class BindingWithSecretOutput(BindingOutput):
     identity_secret: str | None
+
+
+class TelegramConnectInput(BaseSchema):
+    # The format is checked after the desk is found (TelegramConnector.connect), so an unknown
+    # desk answers 404 whatever the token; the length cap only bounds what is read.
+    bot_token: NulFreeStr = Field(
+        max_length=256,
+        description="The bot's token from @BotFather. Stored encrypted and never shown again.",
+    )
+    replace_webhook: bool = Field(
+        default=False,
+        description="Take the bot's webhook over when it posts its updates to another address. "
+        "Without it that case is refused (409 `telegram_webhook_conflict`, the address in "
+        "`context.current_url`) and nothing changes.",
+    )
+
+
+class TelegramWebhookOutput(BaseSchema):
+    """Where the desk's bot sends its updates now, by Telegram's `getWebhookInfo`."""
+
+    url: str = Field(description="The bot's webhook; empty when it has none.")
+    points_here: bool = Field(
+        description="Whether `url` is this desk's webhook. False: the desk receives nothing "
+        "from the bot until it is registered again (POST on this path)."
+    )
+    pending_update_count: int = Field(description="Updates Telegram holds, not yet delivered.")
+    last_error_message: str | None = Field(
+        description="Telegram's text about its last failed delivery to `url`; null when none."
+    )
+    last_error_at: datetime | None = Field(description="When that delivery failed.")
+
+
+class BotKeyOutput(BaseSchema):
+    bot_key: str = Field(
+        description="Shown once: only its encryption is stored. The bot sends it as "
+        "`Authorization: Bearer <bot_key>`, and pushes are signed with it."
+    )
 
 
 class ContractMissing(BaseSchema):

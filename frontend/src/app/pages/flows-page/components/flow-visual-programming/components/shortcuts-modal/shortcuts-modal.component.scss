@@ -89,7 +89,7 @@
 .shortcuts__header-title {
     font-weight: var(--text-h3-weight);
     font-size: var(--text-h3-size);
-    line-height: 1;
+    padding-block: var(--text-heading-clip-padding);
     color: var(--fog-200);
 
     white-space: nowrap;
@@ -135,7 +135,6 @@
 
 .shortcuts__size-btn i {
     font-size: 1.25rem;
-    line-height: 1;
     display: block;
 }
 

@@ -9,7 +9,7 @@ waits for it to finish first."""
 
 import pytest
 from ai_models.models import EmbeddingConfig, EmbeddingModel, LLMConfig, Provider
-from tables.models.knowledge_models import (
+from knowledge.models import (
     BaseRagType,
     DocumentMetadata,
     GraphRag,

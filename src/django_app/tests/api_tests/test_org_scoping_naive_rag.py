@@ -1,15 +1,10 @@
 import pytest
 from rest_framework.test import APIClient
 
-from tables.models import SourceCollection
+from knowledge.models import SourceCollection
 from ai_models.models import EmbeddingConfig
-from tables.models.knowledge_models import (
-    BaseRagType,
-    NaiveRag,
-    NaiveRagChunk,
-    NaiveRagDocumentConfig,
-)
-from tables.models.knowledge_models.collection_models import DocumentMetadata
+from knowledge.models import BaseRagType, NaiveRag, NaiveRagChunk, NaiveRagDocumentConfig
+from knowledge.models.collection_models import DocumentMetadata
 from rbac.models import Organization, OrganizationUser, Role
 from rbac.models.enums import BuiltInRole
 from tests.error_envelope import attr_details, error_codes
@@ -89,9 +84,10 @@ def test_naive_rag_retrieve_own_org(client_member, org_a):
 
 
 @pytest.mark.django_db
-def test_naive_rag_retrieve_cross_org_404(client_member, org_b):
+@pytest.mark.parametrize("subpath", ["", "document-configs/"])
+def test_naive_rag_read_cross_org_404(client_member, org_b, subpath):
     nr, _ = _naive_rag(org_b)
-    assert client_member.get(f"/api/naive-rag/{nr.naive_rag_id}/").status_code == 404
+    assert client_member.get(f"/api/naive-rag/{nr.naive_rag_id}/{subpath}").status_code == 404
 
 
 @pytest.mark.django_db

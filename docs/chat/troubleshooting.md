@@ -86,8 +86,8 @@ tables below is `errors[0].code`; a field the error names is in `attr`, and its 
 
 ## Replies never arrive
 
-1. **The run never started.** The visitor sees "The flow could not be started." and the chat log
-   shows `run-session failed for conversation … HTTP 400: …`. If the body says
+1. **The run never started.** The visitor sees "Something went wrong. Please try again later."
+   and the chat log shows `run-session failed for conversation … HTTP 400: …`. If the body says
    "Host is not an allowed callback target", add the host of `CHAT_CALLBACK_URL` to EpicStaff's
    `DJANGO_SESSION_CALLBACK_ALLOWED_HOSTS` (host only, no port) and restart `django_app`.
 2. **The callback is not delivered.** Ask Django for the session:
@@ -141,3 +141,64 @@ only to new ones:
   already silent for longer than that, at up to 500 per pass.
 - Switching it to hand back, or shortening its response time, hands back every visitor already
   waiting for longer, however long ago they wrote, each with the notice.
+
+## Telegram
+
+The desk's Telegram connection is described in [telegram.md](telegram.md).
+
+- **Connect answers `telegram_needs_https`.** `CHAT_PUBLIC_BASE_URL` is `http://` or names a
+  port Telegram does not post to. Set it to the deployment's public `https://` address (no port,
+  or 443, 80, 88, 8443) and restart `chat`.
+- **Connect, Reconnect, Disconnect or deleting the desk answers `telegram_change_in_progress`.**
+  Another Telegram change of the desk (for a connect or reconnect, also another desk's connect
+  of the same bot) is still waiting for Telegram. Nothing was changed; try again in a moment.
+- **Connect shows "This bot already sends its updates to another address".** Something else
+  (another service, a flow's webhook trigger, another EpicStaff) is the bot's webhook. Press
+  **Replace** only when this desk should take the bot over: the other address stops getting its
+  messages. A flow trigger set up for the same bot stops firing.
+- **The desk shows "Connected to @your_bot" but receives nothing.** A bot has one webhook, and
+  something else took it: a flow's Telegram trigger node for the same bot, a bridge script,
+  another service or another EpicStaff (or a `deleteWebhook` sent with the token). The
+  **Integration** tab checks the bot's webhook with Telegram and says when it does not point at
+  this desk, with the address it uses now. Press **Reconnect** to point the bot at the desk
+  again; whatever used it then stops getting the bot's messages. If both should get the bot's
+  messages, they cannot: use one bot per receiver. Over the API: `GET` and `POST
+  /chat/operator/v1/bindings/{id}/telegram/webhook` ([telegram.md](telegram.md#checking-the-webhook-and-reconnecting)).
+- **Checking the webhook or Reconnect answers `telegram_token_rejected`.** The stored token was
+  revoked or regenerated in @BotFather, or no configured `CHAT_ENCRYPTION_KEY` decrypts it (the
+  chat log says so). Connect again with the bot's token.
+- **The bot does not answer at all.** Ask Telegram what it sees, with the bot's token:
+  `curl https://api.telegram.org/bot<token>/getWebhookInfo` (the **Integration** tab shows the
+  same).
+  - `url` is not this desk's webhook (the **Integration** tab shows it): something replaced it.
+    Press **Reconnect**.
+  - `last_error_message` "Wrong response from the webhook: 403 Forbidden": the address nginx
+    sees is not in `NGINX_TRUSTED_PROXIES`, so the service takes it for the caller's instead of
+    Telegram's ([SSL: real client addresses](../setup/ssl.md#real-client-addresses)). The chat
+    log names it: `Telegram update for desk … refused: caller address … is outside Telegram's
+    networks`. Behind a tunnel or load balancer, list the proxy's address. On Docker, the
+    address nginx sees for a published port is the gateway of one of nginx's networks, and it
+    can change when the container is recreated: until it is pinned, list each network's gateway
+    (for example `172.20.0.1,172.22.0.1,172.26.0.1`; `docker network inspect` shows them). Do
+    this only when nothing but the tunnel or load balancer can reach nginx's published ports
+    (block the rest with a firewall): a client reaching them directly comes from that gateway
+    too, and can then choose its own address in `X-Forwarded-For`
+    ([SSL: behind a load balancer](../setup/ssl.md#behind-a-load-balancer)).
+  - `last_error_message` "Wrong response from the webhook: 401 Unauthorized": the secret Telegram
+    holds is not this desk's (the bot was connected again elsewhere, the desk was disconnected,
+    or a first connect or a switch to this bot answered `telegram_unavailable` after Telegram
+    took the webhook, or a reconnect found a pending secret no configured `CHAT_ENCRYPTION_KEY`
+    decrypts and its own secret did not reach Telegram). Connect again.
+  - A TLS or connection error: `CHAT_PUBLIC_BASE_URL` is not reachable from the internet with a
+    certificate Telegram trusts.
+- **The bot answers some users and not others.** Messages a desk does not take are dropped
+  without a notice: the desk is paused or broken, or the text is over the desk's message length.
+  A user over the desk's messages per minute is dropped too, but told "Too many messages. Try
+  again in N s." The chat log has `Telegram update for desk … from chat … not taken: <code>`.
+  Group chats are never answered.
+- **The Integration tab shows "Telegram rejected the bot token".** The token was revoked or
+  regenerated in @BotFather. Connect again with the new token, without disconnecting first: the
+  replies still waiting then go out with it (a disconnect drops them). Replies wait for 24 hours
+  and are then dropped.
+- **Buttons answer "This button is no longer active."** Only the latest bot reply's buttons
+  work, and none while an operator has the conversation.

@@ -1,7 +1,7 @@
 // Typography: font family, Figma text styles, and utility classes.
 //
 // HOW TO USE
-//   Prefer a full text style (class or all three --text-* tokens together).
+//   Prefer a full text style (class or the size + weight tokens together).
 //   For weight alone use 400 / 500 / 700 (regular / medium / bold).
 //   600 / semibold is NOT used in our design system.
 //
@@ -12,7 +12,27 @@
 //     .foo {
 //       font-size: var(--text-body-size);
 //       font-weight: var(--text-body-weight);
-//       line-height: var(--text-body-line-height);
+//     }
+//
+//   line-height — DO NOT set it by default. _reset.scss wires it globally:
+//     body { line-height: var(--text-body-line-height); }  // 1.3, inherited by all non-heading text
+//     h1–h6 { line-height: var(--text-h1-line-height); }   // 1, applies to every heading tag
+//   Two exceptions:
+//     1. A heading (h1–h4) that overrides font-size/weight — set
+//        line-height: var(--text-hN-line-height) explicitly so a nested rule's
+//        non-1 inheritance can't leak in.
+//     2. Form controls (<input>, <textarea>, <button>) — UA default is ~1.15,
+//        they do NOT inherit from body. Set
+//        line-height: var(--text-body-line-height) on them explicitly.
+//
+//   Descender clip guard — any element that combines line-height: 1 with
+//   overflow: hidden (headings with ellipsis, spans using a heading token, etc.)
+//   clips the descenders of g / y / p / q / j by ~1.5–2px. Add
+//   padding-block: var(--text-heading-clip-padding) to prevent the clip:
+//     .my-title {
+//       overflow: hidden;
+//       text-overflow: ellipsis;
+//       padding-block: var(--text-heading-clip-padding);
 //     }
 //
 //   Units: use the SIZE token only together with its WEIGHT token (a full text
@@ -52,7 +72,7 @@
 
     --text-h4-size: 1.125rem; // 18px — Card names
     --text-h4-weight: 400;
-    --text-h4-line-height: 1.3;
+    --text-h4-line-height: 1;
 
     --text-body-large-size: 0.875rem; // 14px — UPPERCASE Titles, headings
     --text-body-large-weight: 700;
@@ -82,6 +102,8 @@
     --text-caption-size: 0.625rem; // 10px — Labels, meta information
     --text-caption-weight: 400;
     --text-caption-line-height: 1.3;
+
+    --text-heading-clip-padding: 0.15em;
 }
 
 .text-h1-hero {

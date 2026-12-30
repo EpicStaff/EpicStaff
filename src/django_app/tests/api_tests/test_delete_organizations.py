@@ -93,7 +93,7 @@ def test_dry_run_reports_and_deletes_nothing(superadmin, doomed_org, surviving_o
 
 @pytest.mark.django_db
 def test_the_preview_matches_what_the_delete_does(superadmin, doomed_org, surviving_org):
-    from tables.models.knowledge_models.collection_models import SourceCollection
+    from knowledge.models.collection_models import SourceCollection
 
     # A SourceCollection is swept outside the Collector's own closure,
     # so this exercises the merged-count report.

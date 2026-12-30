@@ -5,7 +5,8 @@ from django.test import override_settings
 from django.urls import reverse
 from rest_framework import status
 
-from tables.models import DocumentMetadata, SourceCollection, StorageFile
+from knowledge.models import DocumentMetadata, SourceCollection
+from tables.models import StorageFile
 from tables.services.storage_service.manager import StorageManager
 from tests.storage_tests.in_memory_backend import InMemoryStorageBackend, seed_file, zip_bytes
 from tests.error_envelope import error_codes, error_text
@@ -13,7 +14,7 @@ from tests.knowledge_content import stored_document_content, stored_document_byt
 
 pytestmark = pytest.mark.django_db
 
-_VIEW_STORAGE_MANAGER = "tables.views.knowledge_views.document_management_views.get_storage_manager"
+_VIEW_STORAGE_MANAGER = "knowledge.views.document_management_views.get_storage_manager"
 
 
 class _BackendWithDownloadHook(InMemoryStorageBackend):

@@ -86,6 +86,7 @@ class ExportWriteService:
 
         `scope` is the one taken from the token that started the export, so the
         file holds exactly what that caller could read when they asked for it.
+        A job deleted meanwhile stops the export and leaves no file.
         """
         file_path: str | None = None
         try:
@@ -117,6 +118,11 @@ class ExportWriteService:
                     getattr(body, "match_scope", None),
                     scope=scope,
                 ):
+                    # Deleting the job freed its slot, so the export must end too;
+                    # mark_done then finds no job and the partial file is removed.
+                    if not await job_service.record_progress(job_id):
+                        break
+
                     new_rows = [e for e in page if e.id not in seen_ids]
                     if not new_rows:
                         continue
@@ -152,7 +158,9 @@ class ExportWriteService:
 
             was_recorded = await job_service.mark_done(job_id, file_path, truncated)
 
-            if not was_recorded:
+            if was_recorded:
+                await job_service.remove_exports_over_stored_limits(scope.org_id)
+            else:
                 Path(file_path).unlink(missing_ok=True)
 
         except Exception:

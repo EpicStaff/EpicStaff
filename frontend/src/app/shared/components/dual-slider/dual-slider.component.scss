@@ -29,8 +29,8 @@
             justify-content: center;
             aspect-ratio: 1;
             height: 100%;
-            background: var(--color-ks-line, #2b2d30);
-            border: 1px solid var(--color-ks-line, #2b2d30);
+            background: var(--color-line);
+            border: 1px solid var(--color-line);
             color: var(--color-text-primary, #d9d9de);
             cursor: pointer;
             transition: background-color 0.2s ease;
@@ -69,8 +69,7 @@
         min-width: 2.5rem;
         font-weight: 400;
         font-size: 0.875rem;
-        line-height: 130%;
-        color: var(--color-ks-text);
+        color: var(--color-text-primary);
     }
 
     .track {

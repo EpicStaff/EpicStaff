@@ -12,8 +12,8 @@ import json
 
 import pytest
 
-from tables.import_export.enums import EntityType
-from tables.import_export.registry import entity_registry
+from import_export.enums import EntityType
+from import_export.registry import entity_registry
 from tables.import_export.services.partial_export_service import (
     GraphPartialExportService,
     NodeRef,

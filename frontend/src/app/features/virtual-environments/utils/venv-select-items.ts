@@ -1,6 +1,6 @@
-import { SelectItem } from '@shared/components';
+import { SelectItem, STATUS_BADGE_TONE_COLORS } from '@shared/components';
 
-import { Venv, VENV_STATUS_VIEWS } from '../models/venv.model';
+import { Venv, venvStatusView } from '../models/venv.model';
 
 /** The headings the venv pickers split their options under. One definition, so the two
  *  pickers cannot drift apart in wording. */
@@ -27,17 +27,21 @@ function librarySummary(venv: Venv): string | undefined {
 }
 
 export function toVenvSelectItems(venvs: Venv[]): SelectItem[] {
-    const toItem = (venv: Venv): SelectItem => ({
-        name: venv.name,
-        value: venv.id,
-        group: venv.is_favorite ? FAVORITES_GROUP : OTHER_GROUP,
-        meta: librarySummary(venv),
-        // The status the venv list page shows on its badge, in the same words and color.
-        tip: VENV_STATUS_VIEWS[venv.status]?.label,
-        tipColor: VENV_STATUS_VIEWS[venv.status]?.color,
-        // A build that failed produces no environment to run in, so there is nothing to pick;
-        // a build still running is a choice the user may make, after a warning.
-        disabled: venv.status === 'failed',
-    });
+    const toItem = (venv: Venv): SelectItem => {
+        // A ready venv is the usual case, so the picker names only the statuses worth a second look.
+        const statusView = venv.status === 'completed' ? null : venvStatusView(venv.status);
+        return {
+            name: venv.name,
+            value: venv.id,
+            group: venv.is_favorite ? FAVORITES_GROUP : OTHER_GROUP,
+            meta: librarySummary(venv),
+            // The status the venv list page shows on its badge, in the same words and color.
+            tip: statusView?.label,
+            tipColor: statusView ? STATUS_BADGE_TONE_COLORS[statusView.tone] : undefined,
+            // A build that failed produces no environment to run in, so there is nothing to pick;
+            // a build still running is a choice the user may make, after a warning.
+            disabled: venv.status === 'failed',
+        };
+    };
     return [...venvs.filter((venv) => venv.is_favorite), ...venvs.filter((venv) => !venv.is_favorite)].map(toItem);
 }

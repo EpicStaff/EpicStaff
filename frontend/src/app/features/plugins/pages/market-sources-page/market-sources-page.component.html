@@ -73,7 +73,7 @@
                             >{{ key.fingerprint }}</code
                         >
                         @if (key.retiring) {
-                            <app-plugin-badge
+                            <app-status-badge
                                 class="sources__key-retiring"
                                 label="Retiring"
                                 tone="warning"
@@ -91,7 +91,7 @@
         @if (entryOf(row); as entry) {
             <div class="sources__stack">
                 @if (entry.isPrivate) {
-                    <app-plugin-badge
+                    <app-status-badge
                         class="sources__private"
                         label="Private"
                     />
@@ -139,7 +139,7 @@
         @if (entryOf(row); as entry) {
             <div class="sources__stack sources__network">
                 @if (entry.isInternalNetwork) {
-                    <app-plugin-badge
+                    <app-status-badge
                         class="sources__internal-network"
                         label="Internal network"
                     />
@@ -213,19 +213,20 @@
                     aria-live="polite"
                 >
                     <div class="sources__badges">
-                        <app-plugin-badge
+                        <app-status-badge
                             class="sources__status"
                             [label]="entry.statusLabel"
                             [tone]="entry.statusTone"
                         />
                         @if (entry.activityLabel; as activity) {
-                            <app-plugin-badge
+                            <app-status-badge
                                 class="sources__activity"
                                 [label]="activity"
+                                [tone]="entry.activityTone"
                             />
                         }
                         @if (entry.staleSince) {
-                            <app-plugin-badge
+                            <app-status-badge
                                 class="sources__stale-badge"
                                 label="Stale"
                                 tone="warning"

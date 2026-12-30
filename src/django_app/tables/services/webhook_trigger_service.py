@@ -9,7 +9,6 @@ from src.shared.models import (
     WebhookConfigData,
     parse_trigger_config_id,
 )
-from tables.import_export.utils import ensure_unique_slug
 from tables.models.graph_models import WebhookTriggerNode
 from tables.models.secret_models import Secret
 from tables.models.webhook_models import (
@@ -28,6 +27,7 @@ from tables.services.webhook_reachability import (
     trigger_has_public_https_url,
 )
 from tables.validators.trigger_auth_secret_validator import validate_trigger_auth_plaintext
+from utils.naming import ensure_unique_slug
 from utils.singleton_meta import SingletonMeta
 
 if TYPE_CHECKING:
