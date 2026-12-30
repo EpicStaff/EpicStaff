@@ -191,6 +191,38 @@ class VenvCRUDOrchestrator:
         logger.info("Updated venv {}, status {}", venv.id, venv.status.value)
         return venv
 
+    async def stop_build(self, id: int) -> Venv:
+        """Call off the build of a venv that has not started building yet.
+
+        A venv waiting to be built, or waiting for a custom library, is marked stopped,
+        and the builder no longer picks it up. Setting its libraries again declares it
+        anew. A built, failed, stopped or building venv is left as it is.
+
+        Raises:
+            VenvNotFoundError: No venv with this id.
+            SystemVenvProtectedError: The venv is built by the sandbox itself.
+        """
+        await self._retrieve_tenant_venv(id)
+        async with self.uow:
+            venv = await self.uow.venv_repo.retrieve(id=id)
+            if venv is None:
+                raise VenvNotFoundError(venv_id=id)
+            if venv.status in (VenvStatus.DECLARED, VenvStatus.WAITING):
+                venv.mark_as_stopped()
+                venv = await self.uow.venv_repo.update(venv)
+                await self.uow.commit()
+                logger.info("Stopped the build of venv {}", id)
+        return venv
+
+    async def _retrieve_tenant_venv(self, id: int) -> Venv:
+        async with self.uow:
+            venv = await self.uow.venv_repo.retrieve(id=id)
+        if venv is None:
+            raise VenvNotFoundError(venv_id=id)
+        if venv.system_key is not None:
+            raise SystemVenvProtectedError(venv_id=id)
+        return venv
+
     async def remove(self, id: int):
         """Delete the venv.
 
@@ -294,6 +326,12 @@ class VenvBuildOrchestrator:
         self.file_storage = file_storage
 
     async def build(self, target: int | Venv):
+        """Build a venv, unless it was stopped or removed since it was read.
+
+        The first write of a build, whatever it records, is a claim
+        (`claim_for_build`): a venv stopped or removed between the read and that write
+        is left alone, and nothing is overwritten.
+        """
         if isinstance(target, int):
             venv = await self._retrieve(id=target)
         else:
@@ -305,18 +343,21 @@ class VenvBuildOrchestrator:
             custom_wheels = await offered_wheels(self.uow, venv)
         except CustomLibraryStillBuildingError as waiting:
             venv.mark_as_waiting()
-            await self._update(venv)
-            logger.info("Venv {} waits: {}", venv.id, waiting)
+            if await self._claim(venv) is not None:
+                logger.info("Venv {} waits: {}", venv.id, waiting)
             return
         except BaseError as error:
             venv.mark_as_failed(error)
-            await self._update(venv)
-            # The row keeps only the code; the ids and names the error is about stay here.
-            logger.bind(**error.fields).warning("Venv {} cannot be built: {}", venv.id, error)
+            if await self._claim(venv) is not None:
+                # The row keeps only the code; the ids and names the error is about stay here.
+                logger.bind(**error.fields).warning("Venv {} cannot be built: {}", venv.id, error)
             return
 
         venv.mark_as_processing()
-        venv = await self._update(venv)
+        claimed = await self._claim(venv)
+        if claimed is None:
+            return
+        venv = claimed
         logger.info("Building venv {} with {} libraries", venv.id, len(venv.libs))
 
         try:
@@ -403,10 +444,20 @@ class VenvBuildOrchestrator:
         return venv
 
     async def _update(self, venv: Venv) -> Venv:
+        # The build state only: the build's copy of the venv is as old as the build.
         async with self.uow:
-            venv = await self.uow.venv_repo.update(venv)
+            venv = await self.uow.venv_repo.update_build_state(venv)
             await self.uow.commit()
         return venv
+
+    async def _claim(self, venv: Venv) -> Venv | None:
+        """Save the venv's new build state, or None if it was stopped or removed meanwhile."""
+        async with self.uow:
+            claimed = await self.uow.venv_repo.claim_for_build(venv)
+            await self.uow.commit()
+        if claimed is None:
+            logger.info("Venv {} was stopped or removed before its build started", venv.id)
+        return claimed
 
     @staticmethod
     async def _rmtree(path: Path, /):

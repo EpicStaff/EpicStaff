@@ -99,6 +99,8 @@ def test_an_unused_venv_moves_to_the_recycle_bin(auth_client, binding, sandbox_c
     sandbox_client.update.assert_called_once_with(
         UPSTREAM_ID, {"scope": f"recycle-bin:{binding.pk}"}
     )
+    # A deleted venv is not built.
+    sandbox_client.stop_build.assert_called_once_with(UPSTREAM_ID)
 
 
 @pytest.mark.django_db
@@ -118,6 +120,7 @@ def test_a_venv_a_live_owner_runs_in_is_refused_before_anything_changes(
     assert error_codes(response.data) == ["venv_in_use"]
     assert named_owner in error_text(response.data)
     sandbox_client.update.assert_not_called()
+    sandbox_client.stop_build.assert_not_called()
     assert SandboxVenvBinding.objects.filter(pk=binding.pk).exists()
 
 

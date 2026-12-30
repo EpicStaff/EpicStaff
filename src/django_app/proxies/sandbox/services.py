@@ -232,7 +232,8 @@ class VenvService:
 
         Only live tools and nodes count: the code of binned ones, and code no tool or
         node owns, keeps its link and never blocks. The venv stays in the sandbox, in a
-        scope of its own (`recycle_bin_scope`), so no lookup of the organization finds it.
+        scope of its own (`recycle_bin_scope`), so no lookup of the organization finds it,
+        and its build is called off.
 
         Raises:
             VenvInUseError: A live tool or node runs in it. Rendered as 409.
@@ -254,6 +255,8 @@ class VenvService:
             move_to_recycle_bin(binding, user)
             # Last, so a sandbox failure rolls the move back and the venv stays live.
             client.update(binding.resource_id, {"scope": recycle_bin_scope(binding)})
+            # A deleted venv is not built: a restore sends its libraries again.
+            client.stop_build(binding.resource_id)
 
     def names_of(self, bindings: QuerySet[SandboxVenvBinding]) -> dict[int, str]:
         """The sandbox's name of each venv `bindings` reaches, binned ones included, by binding id."""

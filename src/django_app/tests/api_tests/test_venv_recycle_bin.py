@@ -256,3 +256,31 @@ def test_restore_sends_the_libraries_of_a_venv_that_did_not_finish_building(
     _venv_id, payload = sandbox.updates[-1]
     assert [library["name"] for library in payload["libs"]] == ["lib-b"]
 
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("waiting_status", ["declared", "waiting"])
+def test_a_deleted_venv_that_waits_to_be_built_is_not_built(
+    auth_client, default_org, sandbox, waiting_status
+):
+    binding = sandbox.add_venv(default_org, "data", status=waiting_status)
+
+    assert auth_client.delete(f"{VENVS_URL}{binding.pk}/").status_code == status.HTTP_204_NO_CONTENT
+
+    assert sandbox.venvs[binding.resource_id]["status"] == "stopped"
+
+
+@pytest.mark.django_db
+def test_a_venv_stopped_by_its_delete_is_built_again_on_restore(auth_client, default_org, sandbox):
+    binding = sandbox.add_venv(
+        default_org,
+        "data",
+        libs=[{"name": "requests", "is_custom": False, "specification": "==2.32.3"}],
+        status="declared",
+    )
+    auth_client.delete(f"{VENVS_URL}{binding.pk}/")
+
+    assert auth_client.post(f"{VENVS_URL}{binding.pk}/restore/").status_code == status.HTTP_200_OK
+
+    # Sending the libraries is what declares the venv anew in the sandbox.
+    _venv_id, payload = sandbox.updates[-1]
+    assert [library["name"] for library in payload["libs"]] == ["requests"]

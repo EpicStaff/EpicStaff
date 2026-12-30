@@ -257,3 +257,47 @@ async def test_remove_of_a_system_venv_is_refused_and_not_committed(uow, system_
         await VenvCRUDOrchestrator(uow).remove(stored.id)
     assert stored.id in uow.venv_repo.rows
     assert uow.commits == 0
+
+
+@pytest.mark.parametrize("waiting", [VenvStatus.DECLARED, VenvStatus.WAITING])
+async def test_stop_build_stops_a_venv_that_waits_to_be_built(uow, waiting):
+    stored = uow.venv_repo.seed(make_venv(status=waiting))[0]
+
+    stopped = await VenvCRUDOrchestrator(uow).stop_build(stored.id)
+
+    assert stopped.status is VenvStatus.STOPPED
+    assert uow.venv_repo.rows[stored.id].status is VenvStatus.STOPPED
+    assert uow.commits == 1
+
+
+@pytest.mark.parametrize("settled", [VenvStatus.COMPLETED, VenvStatus.FAILED, VenvStatus.STOPPED])
+async def test_stop_build_leaves_a_venv_that_does_not_wait_as_it_is(uow, settled):
+    stored = uow.venv_repo.seed(make_venv(status=settled))[0]
+
+    result = await VenvCRUDOrchestrator(uow).stop_build(stored.id)
+
+    assert result.status is settled
+    assert uow.commits == 0
+
+
+async def test_stop_build_of_a_missing_venv_raises(uow):
+    with pytest.raises(VenvNotFoundError):
+        await VenvCRUDOrchestrator(uow).stop_build(404)
+
+
+@pytest.mark.parametrize("system_key", list(SYSTEM_VENV_LIBS))
+async def test_stop_build_of_a_system_venv_is_refused(uow, system_key):
+    stored = uow.venv_repo.seed(make_venv(name=system_key, system_key=system_key))[0]
+
+    with pytest.raises(SystemVenvProtectedError):
+        await VenvCRUDOrchestrator(uow).stop_build(stored.id)
+    assert uow.venv_repo.rows[stored.id].status is VenvStatus.DECLARED
+    assert uow.commits == 0
+
+
+async def test_a_stopped_venv_is_declared_again_when_its_libraries_are_set(uow):
+    stored = uow.venv_repo.seed(make_venv(status=VenvStatus.STOPPED))[0]
+
+    await VenvCRUDOrchestrator(uow).update(stored.id, name=None, libs=[make_library(name="numpy")])
+
+    assert uow.venv_repo.rows[stored.id].status is VenvStatus.DECLARED

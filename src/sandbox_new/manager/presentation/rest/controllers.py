@@ -212,6 +212,33 @@ class VenvController(Controller):
         obj = await orchestrator.update(id, data.name, libs, data.scope)
         return schemas.VenvRetrieveSchema.from_domain(obj)
 
+    @post(
+        path="/{id:int}/stop-build",
+        summary="Stop building a virtual environment",
+        description=(
+            "Calls off the build of a venv that has not started building: one that waits "
+            "to be built or waits for a custom library is marked `stopped` and the "
+            "background builder no longer picks it up. Setting its `libs` again declares "
+            "it anew. A built, failed, stopped or building venv is returned unchanged."
+        ),
+        response_description="The venv as stored after the call.",
+        status_code=200,
+        responses=error_responses(
+            not_found="No venv with this id.",
+            conflict="The venv is built by the sandbox itself.",
+        ),
+    )
+    async def stop_build(self, id: int, uow: AbstractUnitOfWork) -> schemas.VenvRetrieveSchema:
+        """Stop the build of a venv that has not started building yet.
+
+        Raises:
+            VenvNotFoundError: No venv with this id, rendered as 404.
+            SystemVenvProtectedError: The venv is built by the sandbox itself, rendered
+                as 409.
+        """
+        obj = await VenvCRUDOrchestrator(uow).stop_build(id)
+        return schemas.VenvRetrieveSchema.from_domain(obj)
+
     @delete(
         path="/{id:int}",
         summary="Delete a virtual environment",

@@ -73,6 +73,12 @@ class FakeSandbox:
         self.venvs[venv_id].update(payload)
         return dict(self.venvs[venv_id])
 
+    def stop_venv_build(self, venv_id):
+        venv = self.venvs[venv_id]
+        if venv.get("status") in ("declared", "waiting"):
+            venv["status"] = "stopped"
+        return dict(venv)
+
     def remove_venv(self, venv_id):
         if self.remove_error is not None:
             raise self.remove_error
@@ -98,6 +104,7 @@ def patched_sandbox() -> Iterator[FakeSandbox]:
         venv_client.retrieve.side_effect = lambda venv_id: dict(fake.venvs[venv_id])
         venv_client.update.side_effect = fake.update_venv
         venv_client.remove.side_effect = fake.remove_venv
+        venv_client.stop_build.side_effect = fake.stop_venv_build
         library_client = library_client_class.return_value.__enter__.return_value
         library_client.list.side_effect = fake.list_libraries
         library_client.retrieve.side_effect = lambda library_id: dict(fake.libraries[library_id])

@@ -569,3 +569,50 @@ async def test_prepare_returns_a_venv_that_failed_to_build_as_failed(
     venv = await VenvBuildOrchestrator(uow, uv_provider, file_storage).prepare(stored)
 
     assert venv.status is VenvStatus.FAILED
+
+
+async def test_the_builder_does_not_build_a_venv_stopped_since_it_was_listed(
+    uow, uv_provider, venvs_dir, file_storage
+):
+    # The copy the builder's tick read, before the venv was stopped.
+    listed = uow.venv_repo.seed(make_venv(libs=[make_library(name="pandas")]))[0]
+    uow.venv_repo.rows[listed.id] = listed.model_copy(update={"status": VenvStatus.STOPPED})
+
+    await VenvBuildOrchestrator(uow, uv_provider, file_storage).build(listed)
+
+    assert uow.venv_repo.rows[listed.id].status is VenvStatus.STOPPED
+    assert uv_provider.apply_calls == []
+
+
+async def test_the_builder_skips_a_venv_removed_since_it_was_listed(
+    uow, uv_provider, venvs_dir, file_storage
+):
+    listed = uow.venv_repo.seed(make_venv(libs=[make_library(name="pandas")]))[0]
+    uow.venv_repo.rows.pop(listed.id)
+
+    await VenvBuildOrchestrator(uow, uv_provider, file_storage).build(listed)
+
+    assert uv_provider.apply_calls == []
+
+
+async def test_a_build_keeps_the_scope_and_name_a_client_set_while_it_ran(
+    uow, uv_provider, venvs_dir, file_storage
+):
+    stored = uow.venv_repo.seed(make_venv(name="data", libs=[make_library(name="pandas")]))[0]
+    apply = uv_provider.apply
+
+    async def apply_while_the_venv_moves(venv_path, *libs, wheelhouse=None, offline=False):
+        # A delete moves the venv to the recycle bin while uv runs.
+        uow.venv_repo.rows[stored.id] = uow.venv_repo.rows[stored.id].model_copy(
+            update={"scope": "recycle-bin:5", "name": "data-2"}
+        )
+        await apply(venv_path, *libs, wheelhouse=wheelhouse, offline=offline)
+
+    uv_provider.apply = apply_while_the_venv_moves
+
+    await VenvBuildOrchestrator(uow, uv_provider, file_storage).build(stored)
+
+    built = uow.venv_repo.rows[stored.id]
+    assert built.status is VenvStatus.COMPLETED
+    assert built.scope == "recycle-bin:5"
+    assert built.name == "data-2"
