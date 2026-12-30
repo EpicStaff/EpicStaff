@@ -304,6 +304,68 @@ async def test_a_stopped_venv_is_declared_again_when_its_libraries_are_set(uow):
     assert uow.venv_repo.rows[stored.id].status is VenvStatus.DECLARED
 
 
+BUILT_LIBS = [
+    make_library(name="pandas", specification=">=2.0", version="2.1.0", description="frames"),
+    make_library(name="requests", specification=">=2.0", version="2.31.0"),
+]
+
+
+@pytest.mark.parametrize(
+    ("status", "libs", "declared"),
+    [
+        pytest.param(VenvStatus.COMPLETED, BUILT_LIBS, False, id="the-list-sent-back"),
+        pytest.param(VenvStatus.COMPLETED, BUILT_LIBS[::-1], False, id="another-order"),
+        pytest.param(
+            VenvStatus.COMPLETED,
+            [BUILT_LIBS[0].model_copy(update={"description": "tables"}), BUILT_LIBS[1]],
+            False,
+            id="another-description",
+        ),
+        pytest.param(
+            VenvStatus.COMPLETED,
+            [make_library(name="pandas", specification=">=2.0,<3", version="2.1.0"), BUILT_LIBS[1]],
+            False,
+            id="a-specification-the-version-already-meets",
+        ),
+        pytest.param(
+            VenvStatus.COMPLETED,
+            [make_library(name="pandas", specification=">=2.0"), BUILT_LIBS[1]],
+            True,
+            id="a-version-cleared",
+        ),
+        pytest.param(
+            VenvStatus.COMPLETED,
+            [make_library(name="pandas", specification=">=2.0", version="2.2.0"), BUILT_LIBS[1]],
+            True,
+            id="another-version",
+        ),
+        pytest.param(
+            VenvStatus.COMPLETED,
+            [BUILT_LIBS[0].model_copy(update={"is_custom": True}), BUILT_LIBS[1]],
+            True,
+            id="from-a-custom-library",
+        ),
+        pytest.param(
+            VenvStatus.COMPLETED,
+            [*BUILT_LIBS, make_library(name="numpy")],
+            True,
+            id="a-library-added",
+        ),
+        pytest.param(VenvStatus.FAILED, BUILT_LIBS, True, id="the-last-build-failed"),
+        pytest.param(VenvStatus.STOPPED, BUILT_LIBS, True, id="the-last-build-was-stopped"),
+    ],
+)
+async def test_update_rebuilds_only_when_the_requirements_change(uow, status, libs, declared):
+    stored = uow.venv_repo.seed(make_venv(libs=BUILT_LIBS, status=status, hash="1abc"))[0]
+
+    venv = await VenvCRUDOrchestrator(uow).update(stored.id, name=None, libs=libs)
+
+    row = uow.venv_repo.rows[stored.id]
+    assert row.libs == libs
+    assert row.status is (VenvStatus.DECLARED if declared else status)
+    assert venv.status is row.status
+
+
 class StopRecorder(RunningVenvBuilds):
     """A record of running builds that remembers which venvs a stop was asked for."""
 

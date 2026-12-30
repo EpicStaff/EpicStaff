@@ -282,6 +282,10 @@ SYSTEM_VENV_LIBS: dict[str, list[Library]] = {
 }
 
 
+def _requirements(libs: list[Library]) -> set[tuple[str, bool]]:
+    return {(library.requirement, library.is_custom) for library in libs}
+
+
 class Venv(Entity):
     id: int | None = Field(default=None, frozen=True)
     # At most the 255 characters of its column, so a longer name is refused as invalid
@@ -332,14 +336,25 @@ class Venv(Entity):
     def rename(self, value: str, /):
         self.name = value
 
-    def set_libs(self, value: list[Library], /):
+    def set_libs(self, value: list[Library], /) -> bool:
         """Replace the libraries, keeping what the update check found for each package.
+
+        The venv goes back to be built only when the requirements change, or when its
+        last build failed or was stopped: a client may send the list it read back
+        unchanged, and a rebuild would download every library again for nothing.
 
         A client sends the whole list back without the available versions, which only
         the check writes, so each package takes the one stored for it. A library drops
         one its new specification no longer allows, or that is no longer an update, by
         itself (see `Library.drop_unavailable_update`).
+
+        Returns:
+            Whether the venv was declared to be built again.
         """
+        declare = not self.has_same_requirements(value) or self.status in (
+            VenvStatus.FAILED,
+            VenvStatus.STOPPED,
+        )
         found = {library.distribution_name: library.available_version for library in self.libs}
         self.libs = [
             library.with_available_version(found.get(library.distribution_name))
@@ -347,7 +362,19 @@ class Venv(Entity):
             else library
             for library in value
         ]
-        self.mark_as_declared()
+        if declare:
+            self.mark_as_declared()
+        return declare
+
+    def has_same_requirements(self, libs: list[Library], /) -> bool:
+        """Whether `libs` would install what this venv's libraries install.
+
+        Compares what a build hands uv, in any order: the requirement, which carries the
+        version when one is set, and whether it comes from a custom library. A
+        description, or a specification a set version already satisfies, changes nothing
+        a build installs.
+        """
+        return _requirements(self.libs) == _requirements(libs)
 
     def set_scope(self, value: str, /):
         self.scope = value

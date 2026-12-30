@@ -147,8 +147,7 @@ class VenvCRUDOrchestrator:
                 venv = await self.uow.venv_repo.create(
                     Venv(name=system_key, libs=libs, system_key=system_key)
                 )
-            elif venv.status is VenvStatus.FAILED or not _same_pins(venv.libs, libs):
-                venv.set_libs(libs)
+            elif venv.set_libs(libs):
                 venv = await self.uow.venv_repo.update(venv)
             else:
                 return venv
@@ -261,13 +260,6 @@ def _name_list(names: list[str]) -> str:
     if len(names) > _MAX_NAMED_VENVS:
         shown = f"{shown} and {len(names) - _MAX_NAMED_VENVS} more"
     return shown
-
-
-def _same_pins(stored: list[Library], pinned: list[Library]) -> bool:
-    """Compare what was asked for, ignoring the versions a build stamps on `stored`."""
-    return [(library.name, library.specification) for library in stored] == [
-        (library.name, library.specification) for library in pinned
-    ]
 
 
 async def offered_wheels(uow: AbstractUnitOfWork, venv: Venv) -> list[Wheel]:

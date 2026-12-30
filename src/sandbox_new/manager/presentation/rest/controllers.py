@@ -187,10 +187,11 @@ class VenvController(Controller):
         summary="Change a virtual environment",
         description=(
             "Applies the fields present in the body and leaves the rest untouched. "
-            "Sending `libs` replaces the whole library list -- it is not merged -- and "
-            "returns the venv to `declared` status, which has the background builder "
-            "rebuild it. Omitting `libs` keeps both the libraries and the build state, "
-            "so renaming a built venv does not rebuild it."
+            "Sending `libs` replaces the whole library list -- it is not merged. When "
+            "the requirements change, or the last build failed or was stopped, the venv "
+            "returns to `declared` status, which has the background builder rebuild it. "
+            "The same requirements sent back keep the build state, as does omitting "
+            "`libs`, so renaming a built venv does not rebuild it."
         ),
         response_description="The venv as stored after the change.",
         responses=error_responses(
