@@ -50,6 +50,10 @@ const PROVIDERS: { key: RealtimeProvider; label: string }[] = [
 /** Marks the chosen model in its select's list when the provider does not offer it. */
 const UNAVAILABLE_TIP = 'Unavailable';
 
+const REVIEW_TITLE = 'Configuration needs review';
+
+const MODEL_FIELDS = ['model_name', 'transcription_model_name'];
+
 function requiredText(value = ''): FormControl<string> {
     return new FormControl(value, { nonNullable: true, validators: Validators.required });
 }
@@ -100,7 +104,40 @@ export class RealtimeConfigFormComponent implements OnInit {
     readonly issues = computed<Issue[]>(() => {
         this.formTick();
         const errors = collectControlIssues(this.activeForm(), CONTROL_LABELS);
-        return this.isModelNamePending() ? errors.filter(({ path }) => path !== 'model_name') : errors;
+        return [
+            ...this.reviewIssues(),
+            ...(this.isModelNamePending() ? errors.filter(({ path }) => path !== 'model_name') : errors),
+        ];
+    });
+    /** Each chosen model that is not available; the reasons stored with the config while the models are not known. */
+    private readonly reviewIssues = computed<Issue[]>(() => {
+        if (!this.models()) {
+            const reasons = this.storedReviewReasons();
+            return reasons.length
+                ? [{ id: 'info:needs-review', type: 'info', title: REVIEW_TITLE, message: reasons.join(' ') }]
+                : [];
+        }
+        return [
+            ...this.unavailableModelIssues('model_name', 'Voice model', this.modelItems()),
+            ...(this.selectedProvider() === 'openai'
+                ? this.unavailableModelIssues(
+                      'transcription_model_name',
+                      'Transcription model',
+                      this.transcriptionModelItems()
+                  )
+                : []),
+        ];
+    });
+    /** The stored reasons, without those naming a model the user has replaced since. */
+    private readonly storedReviewReasons = computed<string[]>(() => {
+        this.formTick();
+        const config = this.config();
+        if (!config || this.usesOwnServer()) return [];
+        const chosen: Partial<Record<string, unknown>> = this.activeForm().getRawValue();
+        const replaced = Object.entries(config)
+            .filter(([field, name]) => MODEL_FIELDS.includes(field) && name && name !== chosen[field])
+            .map(([, name]) => `'${name}'`);
+        return config.review_reasons.filter((reason) => !replaced.some((name) => reason.includes(name)));
     });
     /** The models the server offers; null until they are loaded. */
     private readonly models = signal<RealtimeModelsMap | null>(null);
@@ -322,6 +359,20 @@ export class RealtimeConfigFormComponent implements OnInit {
 
     protected hasUnavailableModel(items: SelectItem[]): boolean {
         return items.some(({ tip }) => tip === UNAVAILABLE_TIP);
+    }
+
+    /** The issue of the field at `path` when its chosen model is not available, worded as the server's review reason. */
+    private unavailableModelIssues(path: string, kind: string, items: SelectItem[]): Issue[] {
+        return items
+            .filter(({ tip }) => tip === UNAVAILABLE_TIP)
+            .map(({ name }) => ({
+                id: `info:needs-review:${path}`,
+                type: 'info',
+                label: CONTROL_LABELS[path],
+                title: REVIEW_TITLE,
+                message: `${kind} '${name}' is not available.`,
+                path,
+            }));
     }
 
     /** Chooses the server's defaults where no model is chosen yet; an edited config may have no transcription model. */
