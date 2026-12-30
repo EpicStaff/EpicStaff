@@ -197,6 +197,21 @@ describe('FlowIssuesService', () => {
             expect(fileAccessReport(savedAgent())).toEqual(expected);
         });
 
+        it('tells on the badge where to see which files and folders the agent misses', () => {
+            loadSummary([]);
+            const node = savedAgent();
+            TestBed.inject(FlowService).setFlow({ nodes: [node], connections: [], storageFilePermissions: [] });
+
+            expect(
+                service
+                    .nodeWarnings(node)
+                    .filter((badge) => badge.label === 'Missing file access')
+                    .map((badge) => badge.tooltip)
+            ).toEqual([
+                'The agent gets less file access in this flow than its surfaces ask. Open the node to see which files and folders.',
+            ]);
+        });
+
         it('flags nothing while the summary of the flow is not loaded', () => {
             expect(fileAccessReport(savedAgent())).toEqual({ badges: [], issues: [] });
         });

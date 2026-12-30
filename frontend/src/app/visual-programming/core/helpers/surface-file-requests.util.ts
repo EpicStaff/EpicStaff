@@ -36,10 +36,13 @@ interface PlacedSurfaceRow {
  *   nothing); an action is asked when some surface allows it there and none denies it;
  * - an entry inside another entry's folder that asks no more than the folder is dropped: the folder speaks for it;
  * - it gets an asked action when, on its path or somewhere inside it, the surfaces ask it and the flow's rows, decided
- *   the same way, give it.
+ *   the same way, give it;
+ * - a path of a row inside an asked entry (not asked itself) is an entry too when the flow closes there an asked action
+ *   the folder it lies in gives, and gives less there than is asked: it asks what the surfaces ask on it (List only
+ *   on a folder) and gets what the flow gives on that path alone (`narrowedInside`).
  *
  * A row of a file the reader can't see, or whose path `pathOf` does not know, is skipped. An entry names every surface
- * that allows something on its path, in surface order.
+ * that allows something on its path, in surface order. Entries are sorted by path, as the server sorts them.
  */
 export function surfaceFileRequestNoteEntries(
     surfaces: readonly SurfaceWithFileRows[],
@@ -75,7 +78,7 @@ export function surfaceFileRequestNoteEntries(
         return requestedActions.length > 0 ? [{ path, surfaceNames, requestedActions }] : [];
     });
 
-    return requests
+    const asked = requests
         .filter(
             (request) =>
                 !requests.some(
@@ -89,6 +92,62 @@ export function surfaceFileRequestNoteEntries(
             ...request,
             givenActions: givenRequestedActions(request, flowFiles, rowPaths, asks),
         }));
+    const askedPaths = asked.map((request) => request.path);
+    const surfaceNamesAllowingOn = (path: string, actions: readonly FlowFileAction[]): string[] =>
+        surfaces
+            .filter((_, index) => {
+                const decider = decidingRow(path, placedSurfaces[index]);
+                return decider !== undefined && actions.some((action) => stateOf(decider.row, action) === 'allow');
+            })
+            .map((surface) => surface.name);
+    const inside = narrowedInside(rowPaths, askedPaths, flowFiles, asks).map((request) => ({
+        ...request,
+        surfaceNames: surfaceNamesAllowingOn(request.path, request.requestedActions),
+    }));
+    return [...asked, ...inside].sort((first, second) =>
+        first.path < second.path ? -1 : first.path > second.path ? 1 : 0
+    );
+}
+
+/**
+ * The paths among `rowPaths` inside an asked one (`askedPaths`, not asked themselves) where the flow gives less than
+ * is asked: the flow closes there an asked action the folder the path lies in gives, and does not give all that is
+ * asked there. Each asks what the surfaces ask on it (List only on a folder) and is given what the flow gives on it
+ * alone. The server's rule for the rows the reader can view.
+ */
+function narrowedInside(
+    rowPaths: readonly string[],
+    askedPaths: readonly string[],
+    flowFiles: readonly FlowFilePathActions[],
+    asks: (action: FlowFileAction, path: string) => boolean
+): { path: string; requestedActions: FlowFileAction[]; givenActions: FlowFileAction[] }[] {
+    return [...new Set(rowPaths)].flatMap((path) => {
+        if (askedPaths.includes(path) || !askedPaths.some((askedPath) => coversPath(askedPath, path))) return [];
+        const requestedActions = FLOW_FILE_ACTIONS.filter(
+            (action) => (action !== 'list' || isFolder(path)) && asks(action, path)
+        );
+        const givenHere = flowFileActionsOn(path, flowFiles);
+        const folder = folderAbove(path);
+        const givenAbove = folder === null ? [] : flowFileActionsOn(folder, flowFiles);
+        const closesGivenAbove = requestedActions.some(
+            (action) => givenAbove.includes(action) && !givenHere.includes(action)
+        );
+        const givenActions = requestedActions.filter((action) => givenHere.includes(action));
+        return closesGivenAbove && givenActions.length < requestedActions.length
+            ? [{ path, requestedActions, givenActions }]
+            : [];
+    });
+}
+
+function isFolder(path: string): boolean {
+    return path.endsWith('/');
+}
+
+/** The folder `path` lies in (`a/b/` for `a/b/c.txt` and `a/b/c/`); null at the top. */
+function folderAbove(path: string): string | null {
+    const trimmed = isFolder(path) ? path.slice(0, -1) : path;
+    const slash = trimmed.lastIndexOf('/');
+    return slash === -1 ? null : trimmed.slice(0, slash + 1);
 }
 
 /**

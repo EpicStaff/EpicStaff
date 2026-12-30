@@ -43,6 +43,10 @@ import { FlowFileAccessStore } from '../../services/flow-file-access.store';
 import { FlowReadOnlyService } from '../../services/flow-readonly.service';
 import { NodeSaveErrorsStore } from '../../services/node-save-errors.store';
 import { storageFilePermissionsKey } from '../../utils/save/payload';
+import {
+    MissingFileAccessRow,
+    MissingFileAccessWarningComponent,
+} from '../node-panels/shared/missing-file-access-warning/missing-file-access-warning.component';
 import { flowFilesRemovalQuestion, RemovedFlowFileRow } from './flow-files-removal-question.util';
 
 type ItemType = 'file' | 'folder';
@@ -60,12 +64,12 @@ interface ListedFlowFile {
     matrixRow: MachineFileAccessRow;
 }
 
-/** A file or folder agents ask for that the flow gives nothing on. */
-interface NotGivenRequest {
-    storageFileId: number;
+/** What the nodes on the canvas ask for on one file or folder, and what some asking node does not get. */
+interface AskedFileAccess {
     path: string;
     nodeNames: string[];
-    /** Rows or surfaces the reader can't see change what is given on it. */
+    asked: Set<FlowFileAction>;
+    missing: Set<FlowFileAction>;
     affectedByHidden: boolean;
 }
 
@@ -88,9 +92,6 @@ const ACCESS_NOTE_TEXT: Readonly<Record<FlowStorageAccessNoteKind, (actions: str
 const PREVIEW_FAILED_MESSAGE =
     "Couldn't check what removing it changes for the nodes, so nothing was removed. Try again.";
 
-/** Told of a request whose given actions access the reader can't see changes; it is never named. */
-const AFFECTED_BY_HIDDEN_TEXT = "Affected by access you can't see";
-
 /** The list of nodes opens under the "Used by" button, or above it near the bottom of the screen. */
 const USAGE_POSITIONS: ConnectedPosition[] = [
     { originX: 'end', originY: 'bottom', overlayX: 'end', overlayY: 'top', offsetY: 4 },
@@ -105,7 +106,8 @@ const AGENT_AND_TASK_TYPES: ReadonlySet<NodeType> = new Set([NodeType.AGENT, Nod
  * folder: on everything inside it, as the summary says); taking away is free, confirmed when the reader could not give
  * it back. Widening a row that nodes use asks first and names the nodes. Removing rows asks the server what that
  * changes for each node (inside a folder it resets the item to the folder) and asks when something changes. On top,
- * the storage limits the summary tells of; at the bottom, read-only: what agents ask for that the flow gives nothing on.
+ * the storage limits the summary tells of; at the bottom, read-only: what nodes ask for that the flow gives nothing or
+ * less of, in the table of the nodes' panel note.
  */
 @Component({
     selector: 'app-flow-files-dialog',
@@ -115,6 +117,7 @@ const AGENT_AND_TASK_TYPES: ReadonlySet<NodeType> = new Set([NodeType.AGENT, Nod
         CdkOverlayOrigin,
         DialogShellComponent,
         MachineFileAccessListComponent,
+        MissingFileAccessWarningComponent,
         RouterLink,
     ],
     templateUrl: './flow-files-dialog.component.html',
@@ -157,15 +160,16 @@ export class FlowFilesDialogComponent {
     );
 
     /**
-     * What the agent and task nodes still on the canvas ask for (as of the last save) that the flow gives nothing on.
-     * While the flow's rows are those the summary was made of, what the summary resolved (rows the reader can't see
-     * included); after an edit, what the visible rows give by the rule of the panels' note (`givenByVisibleRows`): a
+     * What the agent and task nodes still on the canvas ask for (as of the last save) that the flow gives nothing or less
+     * of, a row per file or folder naming every node that asks: a permission shows as given when every node asking it
+     * gets it. While the flow's rows are those the summary was made of, what the summary resolved (rows the reader can't
+     * see included); after an edit, what the visible rows give by the rule of the panels' note (`givenByVisibleRows`): a
      * hidden row then gives nothing, as the reader can't tell what it covers.
      */
-    protected readonly notGivenRequests = computed<NotGivenRequest[]>(() => {
+    protected readonly missingFileAccessRows = computed<MissingFileAccessRow[]>(() => {
         const resolvedBySummary = this.fileAccess.summarizesRows(this.flowService.storageFilePermissions());
         const flowFiles = this.visibleFlowFiles();
-        const byStorageFileId = new Map<number, NotGivenRequest & { isGiven: boolean }>();
+        const byStorageFileId = new Map<number, AskedFileAccess>();
         for (const summaryNode of this.fileAccess.nodes()) {
             const node = this.canvasNodeOf(summaryNode, AGENT_AND_TASK_TYPES);
             if (!node) continue;
@@ -177,28 +181,36 @@ export class FlowFilesDialogComponent {
                 let entry = byStorageFileId.get(request.storage_file);
                 if (!entry) {
                     entry = {
-                        storageFileId: request.storage_file,
                         path: request.reference_names.storage_file,
                         nodeNames: [],
+                        asked: new Set(),
+                        missing: new Set(),
                         affectedByHidden: false,
-                        isGiven: false,
                     };
                     byStorageFileId.set(request.storage_file, entry);
                 }
-                entry.isGiven ||= given[index].length > 0;
+                for (const action of request.requested_actions) {
+                    entry.asked.add(action);
+                    if (!given[index].includes(action)) entry.missing.add(action);
+                }
                 if (!entry.nodeNames.includes(node.node_name)) entry.nodeNames.push(node.node_name);
                 entry.affectedByHidden ||= request.affected_by_hidden === true;
             });
         }
         return [...byStorageFileId.values()]
-            .filter((entry) => !entry.isGiven)
-            .map(({ storageFileId, path, nodeNames, affectedByHidden }) => ({
-                storageFileId,
+            .filter((entry) => entry.missing.size > 0)
+            .map(({ path, nodeNames, asked, missing, affectedByHidden }) => ({
                 path,
-                nodeNames,
+                askedBy: nodeNames,
+                requestedActions: FLOW_FILE_ACTIONS.filter((action) => asked.has(action)),
+                givenActions: FLOW_FILE_ACTIONS.filter((action) => asked.has(action) && !missing.has(action)),
                 affectedByHidden,
             }));
     });
+
+    protected readonly missingFileAccessTitle = computed(
+        () => `Asked by nodes, not fully given by this flow (${this.missingFileAccessRows().length})`
+    );
 
     /**
      * The storage limits the summary tells of (as of the last save), on nodes still on the canvas: one note per node and
@@ -277,7 +289,6 @@ export class FlowFilesDialogComponent {
 
     protected readonly refusal = computed(() => this.previewFailure() ?? this.saveErrors.flowRefusal());
     protected readonly usagePositions = USAGE_POSITIONS;
-    protected readonly affectedByHiddenText = AFFECTED_BY_HIDDEN_TEXT;
 
     private readonly confirmation = inject(ConfirmationDialogService);
     private readonly storageApi = inject(StorageApiService);

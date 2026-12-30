@@ -24,6 +24,27 @@ const GIVEN_NOTHING: SurfaceFileRequestNoteEntry = {
     requestedActions: ['read'],
     givenActions: [],
 };
+/** The surface Team asks every permission on `storage/`; the flow gives List and View there. */
+const STORAGE_GIVEN_LESS: SurfaceFileRequestNoteEntry = {
+    path: 'storage/',
+    surfaceNames: ['Team'],
+    requestedActions: ['list', 'read', 'update', 'delete'],
+    givenActions: ['list', 'read'],
+};
+/** A file inside `storage/` that a flow row closes: asked through the folder, given nothing. */
+const CLOSED_INSIDE: SurfaceFileRequestNoteEntry = {
+    path: 'storage/teams/developer/story2_plan.md',
+    surfaceNames: ['Team'],
+    requestedActions: ['read', 'update', 'delete'],
+    givenActions: [],
+};
+/** The surface Finance asks List and View on `reports/`; the flow gives nothing of it. */
+const FOLDER_GIVEN_NOTHING: SurfaceFileRequestNoteEntry = {
+    path: 'reports/',
+    surfaceNames: ['Finance'],
+    requestedActions: ['list', 'read'],
+    givenActions: [],
+};
 /** Given all that is asked. */
 const GIVEN_ALL: SurfaceFileRequestNoteEntry = {
     path: 'shared/',
@@ -68,6 +89,16 @@ describe('SurfaceFileRequestsNoteComponent', () => {
         root(fixture).querySelector<HTMLElement>('[aria-expanded]')!;
     const rows = (fixture: ComponentFixture<unknown>): HTMLTableRowElement[] =>
         Array.from(root(fixture).querySelectorAll<HTMLTableRowElement>('table tbody tr'));
+    /**
+     * The Asks-for cell of a row as its four permission slots, List, View, Edit and Delete: null for an empty slot,
+     * else the icon's label and whether it is shown dimmed as given.
+     */
+    const slots = (row: HTMLTableRowElement): ({ label: string | null; given: boolean } | null)[] =>
+        Array.from(row.querySelectorAll<HTMLElement>('.permission-slot')).map((slot) => {
+            const icon = slot.querySelector('[role="img"]');
+            if (!icon) return null;
+            return { label: icon.getAttribute('aria-label'), given: slot.classList.contains('permission-slot--given') };
+        });
     const isOpen = (fixture: ComponentFixture<unknown>): boolean =>
         toggle(fixture).getAttribute('aria-expanded') === 'true' && rows(fixture).length > 0;
 
@@ -76,21 +107,27 @@ describe('SurfaceFileRequestsNoteComponent', () => {
         fixture.detectChanges();
     }
 
+    // A folder's path ends with "/"; a zero part is left out.
     it.each([
         {
-            count: 'two files, one given nothing and one given less',
-            entries: [GIVEN_LESS, GIVEN_NOTHING, GIVEN_ALL],
-            header: '2 files: the agent gets less than its surfaces ask',
+            count: 'three folders and one file closed inside one of them',
+            entries: [GIVEN_LESS, STORAGE_GIVEN_LESS, FOLDER_GIVEN_NOTHING, CLOSED_INSIDE, GIVEN_ALL],
+            header: '3 folders and 1 file: the agent gets less than its surfaces ask',
         },
         {
-            count: 'one file',
-            entries: [GIVEN_NOTHING, GIVEN_ALL],
-            header: '1 file: the agent gets less than its surfaces ask',
+            count: 'one folder',
+            entries: [GIVEN_LESS, GIVEN_ALL],
+            header: '1 folder: the agent gets less than its surfaces ask',
         },
-    ])('counts the files given nothing or less in the header: $count', ({ entries, header }) => {
+        {
+            count: 'two files',
+            entries: [GIVEN_NOTHING, CLOSED_INSIDE, GIVEN_ALL],
+            header: '2 files: the agent gets less than its surfaces ask',
+        },
+    ])('counts the folders and files given nothing or less in the header by type: $count', ({ entries, header }) => {
         const fixture = render(entries);
 
-        expect(text(root(fixture))).toContain(header);
+        expect(text(toggle(fixture))).toBe(header);
     });
 
     it('starts collapsed, showing only the header line, whose link opens the flow files', () => {
@@ -136,21 +173,39 @@ describe('SurfaceFileRequestsNoteComponent', () => {
         expect(isOpen(render([GIVEN_NOTHING]))).toBe(false);
     });
 
-    it('opened, shows a row per file given nothing or less with its askers and an icon per asked permission', () => {
-        const fixture = render([GIVEN_LESS, GIVEN_NOTHING, GIVEN_ALL]);
+    it('opened, lists every folder and file given nothing or less, a closed item inside included, with four permission slots', () => {
+        const fixture = render([STORAGE_GIVEN_LESS, CLOSED_INSIDE, GIVEN_NOTHING, GIVEN_LESS, GIVEN_ALL]);
         clickToggle(fixture);
 
+        const headers = Array.from(root(fixture).querySelectorAll('table thead th')).map(text);
+        expect(headers).toEqual(['Resource', 'Asked by', 'Asks for']);
         const cells = rows(fixture).map((row) => Array.from(row.querySelectorAll('td')));
-        expect(cells.map((rowCells) => text(rowCells[0]))).toEqual(['finance/', 'notes.txt']);
-        expect(text(cells[0][1])).toContain('Finance');
-        expect(text(cells[0][1])).toContain('Payroll');
-        const iconLabels = cells.map((rowCells) =>
-            Array.from(rowCells[2].querySelectorAll('[role="img"]')).map((icon) => icon.getAttribute('aria-label'))
-        );
-        expect(iconLabels).toEqual([
-            ['List — the flow does not give it', 'View — the flow gives it', 'Edit — the flow does not give it'],
-            ['View — the flow does not give it'],
+        expect(cells.map((rowCells) => text(rowCells[0]))).toEqual([
+            'storage/',
+            'storage/teams/developer/story2_plan.md',
+            'notes.txt',
+            'finance/',
         ]);
+        expect(text(cells[3][1])).toContain('Finance');
+        expect(text(cells[3][1])).toContain('Payroll');
+        const missing = (label: string) => ({ label: `${label} — the flow does not give it`, given: false });
+        const given = (label: string) => ({ label: `${label} — the flow gives it`, given: true });
+        expect(rows(fixture).map(slots)).toEqual([
+            [given('List'), given('View'), missing('Edit'), missing('Delete')],
+            [null, missing('View'), missing('Edit'), missing('Delete')],
+            [null, missing('View'), null, null],
+            [missing('List'), given('View'), missing('Edit'), null],
+        ]);
+    });
+
+    it('opened, tells inside its row that access the reader cannot see affects a listed path', () => {
+        const fixture = render([GIVEN_LESS, GIVEN_NOTHING], { pathsAffectedByHidden: ['notes.txt'] });
+        clickToggle(fixture);
+
+        const [financeRow, notesRow] = rows(fixture);
+        expect(text(notesRow)).toContain("Affected by access you can't see");
+        expect(text(financeRow)).not.toContain("Affected by access you can't see");
+        expect(text(root(fixture))).not.toContain('"notes.txt":');
     });
 
     it('opened, tells of a path given all but affected by hidden access in a quiet line, not a row', () => {

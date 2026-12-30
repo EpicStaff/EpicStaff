@@ -9,43 +9,7 @@
     display: none;
 }
 
-// The warning note's frame, holding a header line and, opened, a table, stacked full width.
-.note {
-    flex-direction: column;
-    align-items: stretch;
-    gap: 0.5rem;
-}
-
-.note__header {
-    display: flex;
-    align-items: center;
-    gap: 0.5rem;
-    min-height: 20px;
-}
-
-.note__toggle {
-    display: flex;
-    flex: 1;
-    align-items: center;
-    gap: 0.25rem;
-    min-width: 0;
-    padding: 0;
-    border: none;
-    background: none;
-    color: var(--color-yellow);
-    text-align: left;
-    cursor: pointer;
-}
-
-.note__chevron {
-    transition: transform 0.15s ease;
-
-    &--open {
-        transform: rotate(90deg);
-    }
-}
-
-.note__link {
+.link {
     flex-shrink: 0;
     padding: 0;
     border: none;
@@ -55,54 +19,6 @@
 
     &:is(:hover, :focus-visible) {
         text-decoration: underline;
-    }
-}
-
-// Fits the narrow panel: File and Asked by wrap onto more lines, nothing is cut; the icons keep a narrow column.
-.note__table {
-    width: 100%;
-    border-collapse: collapse;
-    table-layout: auto;
-    color: var(--color-text-primary);
-
-    th,
-    td {
-        padding: 0.25rem 0.5rem 0.25rem 0;
-        text-align: left;
-        vertical-align: top;
-        overflow-wrap: anywhere;
-    }
-
-    th {
-        color: var(--color-text-secondary);
-        font-size: var(--text-body-small-large-size);
-        font-weight: var(--text-body-small-large-weight);
-        line-height: var(--text-body-small-large-line-height);
-    }
-
-    th:last-child,
-    td:last-child {
-        width: 1%;
-        padding-right: 0;
-        white-space: nowrap;
-    }
-
-    tbody tr {
-        border-top: 1px solid var(--color-transparent-white);
-    }
-}
-
-.note__actions {
-    display: inline-flex;
-    gap: 0.25rem;
-}
-
-.note__action {
-    display: inline-flex;
-    color: var(--color-text-primary);
-
-    &--given {
-        color: var(--color-white-tertiary);
     }
 }
 

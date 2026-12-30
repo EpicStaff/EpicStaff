@@ -223,7 +223,7 @@ describe('Agent and Task panels: what the flow gives of what the surfaces ask', 
             const root = fixture.nativeElement as HTMLElement;
             const text = (root.textContent ?? '').replace(/\s+/g, ' ');
             // finance/ and report.txt; salaries/ and payroll/ are neither counted nor named.
-            expect(text).toContain('2 files: the agent gets less than its surfaces ask');
+            expect(text).toContain('1 folder and 1 file: the agent gets less than its surfaces ask');
             expect(
                 root.querySelector('app-surface-file-requests-note [aria-expanded]')?.getAttribute('aria-expanded')
             ).toBe('false');

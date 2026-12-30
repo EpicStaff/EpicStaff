@@ -54,23 +54,11 @@
             (removeAll)="onRemoveAll()"
         />
 
-        @if (notGivenRequests().length > 0) {
-            <details class="not-given">
-                <summary class="not-given__summary text-body-small">
-                    Asked by agents, not given by this flow ({{ notGivenRequests().length }})
-                </summary>
-                <ul class="not-given__list">
-                    @for (request of notGivenRequests(); track request.storageFileId) {
-                        <li class="not-given__item text-body-small">
-                            <span class="not-given__path">{{ request.path }}</span>
-                            <span class="not-given__nodes">{{ request.nodeNames.join(', ') }}</span>
-                            @if (request.affectedByHidden) {
-                                <span class="not-given__hidden">{{ affectedByHiddenText }}</span>
-                            }
-                        </li>
-                    }
-                </ul>
-            </details>
+        @if (missingFileAccessRows().length > 0) {
+            <app-missing-file-access-warning
+                [title]="missingFileAccessTitle()"
+                [rows]="missingFileAccessRows()"
+            />
         }
     </div>
 </app-dialog-shell>

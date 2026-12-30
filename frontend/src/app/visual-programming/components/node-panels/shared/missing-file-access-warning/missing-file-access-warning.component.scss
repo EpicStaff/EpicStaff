@@ -1,0 +1,117 @@
+@use '../../../../../../styles/item-note';
+@use '../../../../../../styles/row-highlight';
+
+:host {
+    display: block;
+}
+
+// The warning note's frame, holding a header line and, opened, a table, stacked full width.
+.warning {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0.5rem;
+}
+
+.warning__header {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    min-height: 20px;
+}
+
+.warning__toggle {
+    display: flex;
+    flex: 1;
+    align-items: center;
+    gap: 0.25rem;
+    min-width: 0;
+    padding: 0;
+    border: none;
+    background: none;
+    color: var(--color-yellow);
+    text-align: left;
+    cursor: pointer;
+}
+
+// The file table's folder chevron: pointing right when closed, down when open.
+.warning__chevron {
+    flex-shrink: 0;
+    transform: rotate(-90deg);
+    transition: transform 0.15s ease;
+
+    &--open {
+        transform: rotate(0deg);
+    }
+}
+
+// Fits the narrow panel: Resource and Asked by wrap onto more lines, nothing is cut; the icons keep a narrow column.
+.warning__table {
+    width: 100%;
+    border-collapse: collapse;
+    table-layout: auto;
+    color: var(--color-text-primary);
+
+    th,
+    td {
+        padding: 0.25rem 0.5rem 0.25rem 0;
+        text-align: left;
+        vertical-align: top;
+        overflow-wrap: anywhere;
+    }
+
+    th {
+        color: var(--color-text-secondary);
+        font-size: var(--text-body-small-large-size);
+        font-weight: var(--text-body-small-large-weight);
+        line-height: var(--text-body-small-large-line-height);
+    }
+
+    th:last-child,
+    td:last-child {
+        width: 1%;
+        padding-right: 0;
+        white-space: nowrap;
+    }
+
+    tbody tr {
+        border-top: 1px solid var(--color-transparent-white);
+        @include row-highlight.on-hover;
+    }
+}
+
+.resource {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0 0.5rem;
+
+    &__path {
+        min-width: 0;
+    }
+
+    &__note {
+        @include item-note.note;
+    }
+}
+
+// One fixed slot per permission, so the icons line up from row to row as the Flow files table's columns do.
+.permission-slots {
+    display: inline-flex;
+    gap: 0.25rem;
+}
+
+.permission-slot {
+    display: inline-flex;
+    width: 14px;
+    height: 14px;
+    color: var(--color-text-primary);
+
+    // Given: shown, not the point here; dimmed as the file table's inherited cells.
+    &--given {
+        opacity: 0.4;
+    }
+}
+
+.permission-slot__icon {
+    display: inline-flex;
+}

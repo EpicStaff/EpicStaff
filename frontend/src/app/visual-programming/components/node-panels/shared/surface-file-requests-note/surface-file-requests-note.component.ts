@@ -1,108 +1,45 @@
 import { NgTemplateOutlet } from '@angular/common';
 import { Component, computed, inject, input, linkedSignal } from '@angular/core';
-import { MatTooltip } from '@angular/material/tooltip';
-import { AppSvgIconComponent, WarningNoteComponent } from '@shared/components';
 
 import { SurfaceFileRequestNoteEntry } from '../../../../core/helpers/surface-file-requests.util';
-import {
-    FLOW_FILE_ACTION_ICON,
-    FLOW_FILE_ACTION_LABEL,
-    FlowFileAction,
-} from '../../../../core/models/flow-files.model';
 import { FlowFilesDialogService } from '../../../../services/flow-files-dialog.service';
+import {
+    AFFECTED_BY_HIDDEN_TEXT,
+    MissingFileAccessRow,
+    MissingFileAccessWarningComponent,
+} from '../missing-file-access-warning/missing-file-access-warning.component';
 
 export type { SurfaceFileRequestNoteEntry } from '../../../../core/helpers/surface-file-requests.util';
 
-/** A file or folder the flow gives the agent nothing or less of than its surfaces ask: a row of the table. */
-interface MissingFileRow {
-    path: string;
-    askedBy: string;
-    askedActions: readonly AskedAction[];
-}
-
-/** One asked permission of a row: bright when the flow does not give it, dimmed when it does. */
-interface AskedAction {
-    icon: string;
-    isGiven: boolean;
-    /** The hover text and the icon's accessible name. */
-    hint: string;
-}
-
 /**
  * Under the Surface field of an agent or task node: what its surfaces ask for that the flow does not give. A header
- * counts the files and folders the flow gives nothing or less of; opened, a table lists them with the surfaces that ask
- * and an icon per asked permission. Whether it is open is kept in the browser per flow and node. A path in
- * `pathsAffectedByHidden` gets a quiet line saying that access the reader can't see changes what is given there; with
- * no table row such lines show alone. Nothing when the flow gives all that is asked and nothing hidden changes it.
+ * counts the folders and files the flow gives nothing or less of; opened, a table lists them with the surfaces that
+ * ask and their asked permissions. Whether it is open is kept in the browser per flow and node. A listed path in
+ * `pathsAffectedByHidden` says in its row that access the reader can't see changes what is given there; such a path
+ * with no row gets a quiet line, shown alone when there is no row at all. Nothing when the flow gives all that is
+ * asked and nothing hidden changes it.
  */
 @Component({
     selector: 'app-surface-file-requests-note',
-    imports: [AppSvgIconComponent, MatTooltip, NgTemplateOutlet, WarningNoteComponent],
+    imports: [MissingFileAccessWarningComponent, NgTemplateOutlet],
     template: `
         @if (rows().length > 0) {
-            <app-warning-note class="note">
-                <div class="note__header">
-                    <button
-                        type="button"
-                        class="note__toggle text-body-small-large"
-                        [attr.aria-expanded]="isOpen()"
-                        (click)="toggle()"
-                    >
-                        <app-svg-icon
-                            class="note__chevron"
-                            [class.note__chevron--open]="isOpen()"
-                            icon="chevron-right"
-                            size="12px"
-                        />
-                        <span>{{ header() }}</span>
-                    </button>
-                    <button
-                        type="button"
-                        class="note__link text-body-small"
-                        (click)="openFlowFiles()"
-                    >
-                        Open flow files
-                    </button>
-                </div>
-                @if (isOpen()) {
-                    <table class="note__table text-body-small">
-                        <thead>
-                            <tr>
-                                <th scope="col">File</th>
-                                <th scope="col">Asked by</th>
-                                <th scope="col">Asks for</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            @for (row of rows(); track row.path) {
-                                <tr>
-                                    <td>{{ row.path }}</td>
-                                    <td>{{ row.askedBy }}</td>
-                                    <td>
-                                        <span class="note__actions">
-                                            @for (action of row.askedActions; track action.icon) {
-                                                <span
-                                                    class="note__action"
-                                                    [class.note__action--given]="action.isGiven"
-                                                    role="img"
-                                                    [attr.aria-label]="action.hint"
-                                                    [matTooltip]="action.hint"
-                                                >
-                                                    <app-svg-icon
-                                                        [icon]="action.icon"
-                                                        size="14px"
-                                                    />
-                                                </span>
-                                            }
-                                        </span>
-                                    </td>
-                                </tr>
-                            }
-                        </tbody>
-                    </table>
-                    <ng-container [ngTemplateOutlet]="affectedLines" />
-                }
-            </app-warning-note>
+            <app-missing-file-access-warning
+                [title]="header()"
+                [rows]="rows()"
+                [open]="isOpen()"
+                (openChange)="setOpen($event)"
+            >
+                <button
+                    missingFileAccessHeaderAction
+                    type="button"
+                    class="link text-body-small"
+                    (click)="openFlowFiles()"
+                >
+                    Open flow files
+                </button>
+                <ng-container [ngTemplateOutlet]="affectedLines" />
+            </app-missing-file-access-warning>
         } @else {
             <ng-container [ngTemplateOutlet]="affectedLines" />
         }
@@ -136,32 +73,37 @@ export class SurfaceFileRequestsNoteComponent {
     /** Read again from the browser for each node; collapsed when nothing is kept. */
     protected readonly isOpen = linkedSignal(() => readOpenState(this.openStateKey()));
 
-    protected readonly rows = computed<MissingFileRow[]>(() =>
-        this.surfaceFileRequests()
-            .filter((entry) => entry.givenActions.length < entry.requestedActions.length)
+    protected readonly rows = computed<MissingFileAccessRow[]>(() => {
+        const affectedPaths = new Set(this.pathsAffectedByHidden());
+        return this.surfaceFileRequests()
+            .filter(isGivenLess)
             .map((entry) => ({
                 path: entry.path,
-                askedBy: entry.surfaceNames.join(', '),
-                askedActions: entry.requestedActions.map((action) => askedAction(action, entry.givenActions)),
-            }))
-    );
-
-    protected readonly header = computed(() => {
-        const count = this.rows().length;
-        return `${count} ${count === 1 ? 'file' : 'files'}: the agent gets less than its surfaces ask`;
+                askedBy: entry.surfaceNames,
+                requestedActions: entry.requestedActions,
+                givenActions: entry.givenActions,
+                affectedByHidden: affectedPaths.has(entry.path),
+            }));
     });
 
+    protected readonly header = computed(() => {
+        const folderCount = this.rows().filter((row) => row.path.endsWith('/')).length;
+        const fileCount = this.rows().length - folderCount;
+        const parts = [countLabel(folderCount, 'folder', 'folders'), countLabel(fileCount, 'file', 'files')];
+        return `${parts.filter((part) => part !== null).join(' and ')}: the agent gets less than its surfaces ask`;
+    });
+
+    /** Paths given all that is asked yet affected by access the reader can't see: they have no row to tell it in. */
     protected readonly affectedByHiddenLines = computed(() => {
         const affectedPaths = new Set(this.pathsAffectedByHidden());
         return this.surfaceFileRequests()
-            .filter((entry) => affectedPaths.has(entry.path))
-            .map((entry) => `"${entry.path}": Affected by access you can't see`);
+            .filter((entry) => affectedPaths.has(entry.path) && !isGivenLess(entry))
+            .map((entry) => `"${entry.path}": ${AFFECTED_BY_HIDDEN_TEXT}`);
     });
 
     private readonly flowFilesDialog = inject(FlowFilesDialogService);
 
-    protected toggle(): void {
-        const isOpen = !this.isOpen();
+    protected setOpen(isOpen: boolean): void {
         this.isOpen.set(isOpen);
         writeOpenState(this.openStateKey(), isOpen);
     }
@@ -171,13 +113,13 @@ export class SurfaceFileRequestsNoteComponent {
     }
 }
 
-function askedAction(action: FlowFileAction, givenActions: readonly FlowFileAction[]): AskedAction {
-    const isGiven = givenActions.includes(action);
-    return {
-        icon: FLOW_FILE_ACTION_ICON[action],
-        isGiven,
-        hint: `${FLOW_FILE_ACTION_LABEL[action]} — the flow ${isGiven ? 'gives' : 'does not give'} it`,
-    };
+function isGivenLess(entry: SurfaceFileRequestNoteEntry): boolean {
+    return entry.givenActions.length < entry.requestedActions.length;
+}
+
+/** "2 folders", "1 file"; null for none, so a zero part is left out. */
+function countLabel(count: number, singular: string, plural: string): string | null {
+    return count === 0 ? null : `${count} ${count === 1 ? singular : plural}`;
 }
 
 /** A blocked storage keeps nothing: the note starts collapsed. */

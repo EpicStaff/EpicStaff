@@ -168,7 +168,8 @@ export class FlowIssuesService {
             this.hasMissingFileAccess(node) && {
                 kind: 'notice',
                 label: 'Missing file access',
-                tooltip: 'The agent gets less file access in this flow than its surfaces ask.',
+                tooltip:
+                    'The agent gets less file access in this flow than its surfaces ask. Open the node to see which files and folders.',
             },
             this.hasNoApprovers(node) && NO_APPROVERS_BADGE,
             node.type === NodeType.HUMAN_APPROVAL &&

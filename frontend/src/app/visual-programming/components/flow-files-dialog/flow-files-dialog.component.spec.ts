@@ -541,8 +541,9 @@ describe('FlowFilesDialogComponent', { timeout: DIALOG_TEST_TIMEOUT_MS }, () => 
         expect(http.match(isPreview)).toHaveLength(1);
     });
 
-    it('lists what agents on the canvas ask for and the flow does not give; a hidden row gives nothing', () => {
-        // `Accountant` asks for `invoices/`, for a `salaries.xlsx` the hidden row shares a name with, and for
+    it("warns of what nodes on the canvas ask for and the flow gives nothing or less of, in the node note's table", () => {
+        // `Accountant` asks for `invoices/` (given nothing), for a `salaries.xlsx` the hidden row shares a name with (a
+        // hidden row gives nothing), for `reports/` (given List and View of List, View and Edit) and for
         // `reports/q1.csv`, which its own row closes inside the open `reports/`; the task node `Write summary` the
         // summary still lists is no longer on the canvas.
         open({
@@ -557,6 +558,12 @@ describe('FlowFilesDialogComponent', { timeout: DIALOG_TEST_TIMEOUT_MS }, () => 
                         given_actions: [],
                     },
                     {
+                        storage_file: 12,
+                        reference_names: { storage_file: 'reports/' },
+                        requested_actions: ['list', 'read', 'update'],
+                        given_actions: ['list', 'read'],
+                    },
+                    {
                         storage_file: 13,
                         reference_names: { storage_file: 'reports/q1.csv' },
                         requested_actions: ['read'],
@@ -567,14 +574,42 @@ describe('FlowFilesDialogComponent', { timeout: DIALOG_TEST_TIMEOUT_MS }, () => 
             },
         });
 
-        const section = text(root().querySelector('details'));
-        expect(section).toContain('Asked by agents, not given by this flow (3)');
-        expect(section).toContain('invoices/');
-        expect(section).toContain('salaries.xlsx');
-        expect(section).toContain('reports/q1.csv');
-        expect(section).toContain('Accountant');
-        expect(section).not.toContain('archive/');
-        expect(section).not.toContain('Write summary');
+        const section = Array.from(root().querySelectorAll<HTMLElement>('app-warning-note')).find((note) =>
+            text(note).includes('Asked by nodes, not fully given by this flow')
+        );
+        if (!section) throw new Error('no warning of what nodes ask for');
+        expect(text(section)).toContain('Asked by nodes, not fully given by this flow (4)');
+        const closedToggle = section.querySelector<HTMLElement>('[aria-expanded="false"]');
+        if (closedToggle) {
+            closedToggle.click();
+            fixture.detectChanges();
+        }
+        const headers = Array.from(section.querySelectorAll('table thead th')).map(text);
+        expect(headers).toEqual(['Resource', 'Asked by', 'Asks for']);
+        // Each row's four permission slots, List, View, Edit and Delete: null when not asked.
+        const shown = Object.fromEntries(
+            Array.from(section.querySelectorAll<HTMLTableRowElement>('table tbody tr')).map((row) => {
+                const cells = Array.from(row.querySelectorAll('td'));
+                const slots = Array.from(row.querySelectorAll<HTMLElement>('.permission-slot')).map((slot) => {
+                    const icon = slot.querySelector('[role="img"]');
+                    if (!icon) return null;
+                    return {
+                        label: icon.getAttribute('aria-label'),
+                        given: slot.classList.contains('permission-slot--given'),
+                    };
+                });
+                return [text(cells[0]), { askedBy: text(cells[1]), slots }];
+            })
+        );
+        const missing = (label: string) => ({ label: `${label} — the flow does not give it`, given: false });
+        const given = (label: string) => ({ label: `${label} — the flow gives it`, given: true });
+        expect(shown).toEqual({
+            'invoices/': { askedBy: 'Accountant', slots: [null, missing('View'), missing('Edit'), null] },
+            'salaries.xlsx': { askedBy: 'Accountant', slots: [null, missing('View'), null, null] },
+            'reports/': { askedBy: 'Accountant', slots: [given('List'), given('View'), missing('Edit'), null] },
+            'reports/q1.csv': { askedBy: 'Accountant', slots: [null, missing('View'), null, null] },
+        });
+        expect(text(section)).not.toContain('Write summary');
     });
 
     it('shows no access notes when the summary has none', () => {

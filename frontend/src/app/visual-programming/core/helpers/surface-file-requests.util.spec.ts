@@ -115,4 +115,71 @@ describe('surfaceFileRequestNoteEntries', () => {
             },
         ]);
     });
+
+    // The surface asks List, View, Edit and Delete on "storage/"; the flow gives "storage/" List + View and has a row of
+    // its own on a file inside. A row the reader cannot see is not among the flow's rows the note gets.
+    const STORAGE_ID = 20;
+    const PLAN_PATH = 'storage/teams/developer/story2_plan.md';
+    const INSIDE_CASES: {
+        case: string;
+        planActions: FlowFilePathActions['actions'] | null;
+        expected: Record<string, { requested: string[]; given?: string[] }>;
+    }[] = [
+        {
+            case: 'a file the flow closes inside the asked folder is its own entry; a file has no List',
+            planActions: [],
+            expected: {
+                'storage/': { requested: ['list', 'read', 'update', 'delete'], given: ['list', 'read'] },
+                [PLAN_PATH]: { requested: ['read', 'update', 'delete'], given: [] },
+            },
+        },
+        {
+            case: 'a file the flow gives in full inside the asked folder adds no entry',
+            planActions: ['read', 'update', 'delete'],
+            expected: { 'storage/': { requested: ['list', 'read', 'update', 'delete'] } },
+        },
+        {
+            case: 'a file closed by a row the reader cannot see is not named',
+            planActions: null,
+            expected: {
+                'storage/': { requested: ['list', 'read', 'update', 'delete'], given: ['list', 'read'] },
+            },
+        },
+    ];
+
+    it.each(INSIDE_CASES)(
+        'names a path inside an asked folder the flow gives less on: $case',
+        ({ planActions, expected }) => {
+            const flowFiles: FlowFilePathActions[] = [
+                { path: 'storage/', actions: ['list', 'read'] },
+                ...(planActions === null ? [] : [{ path: PLAN_PATH, actions: planActions }]),
+            ];
+
+            const entries = surfaceFileRequestNoteEntries(
+                [
+                    {
+                        name: 'Everything',
+                        storage_items: [
+                            row(STORAGE_ID, {
+                                can_list: 'allow',
+                                can_view: 'allow',
+                                can_edit: 'allow',
+                                can_delete: 'allow',
+                            }),
+                        ],
+                    },
+                ],
+                flowFiles,
+                (storageFileId) => (storageFileId === STORAGE_ID ? 'storage/' : null)
+            );
+
+            expect(entries.map((entry) => entry.path)).toEqual(Object.keys(expected));
+            for (const entry of entries) {
+                expect(entry.requestedActions).toEqual(expected[entry.path].requested);
+                if (expected[entry.path].given !== undefined) {
+                    expect(entry.givenActions).toEqual(expected[entry.path].given);
+                }
+            }
+        }
+    );
 });
