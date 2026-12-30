@@ -114,29 +114,30 @@ export type ReviewItem =
     | OpenAIRealtimeConfigReviewItem;
 
 /**
- * What an import by the caller would do right now with a secret name the file's code declares: bind the live secret,
- * create a placeholder for it, or leave it unbound for one of the reasons the import reports.
+ * What an import by the caller would do right now with a secret name the file holds, in its code or its settings: use
+ * the live secret, create a placeholder for it, or leave the name without a secret for one of the reasons the import
+ * reports.
  */
 export type SecretOutcome = 'bound' | 'created' | 'not_found' | 'invalid_name' | 'not_referenceable';
 
 /**
- * Each secret name the file's code declares, with its {@link SecretOutcome}; a string, as a newer server may send an
- * outcome this frontend does not know yet.
+ * Each secret name the file's code or settings hold, with its {@link SecretOutcome}; a string, as a newer server may
+ * send an outcome this frontend does not know yet.
  */
 export type SecretOutcomes = Record<string, string>;
 
 export interface InspectResult {
     review_items: ReviewItem[];
     /**
-     * Every secret name the file's code declares, with what the import would do with it; `null` when the caller may
-     * not learn which secrets exist (no Read or no Use on Secrets).
+     * Every secret name the import would decide, from the file's code and settings, with what it would do with it;
+     * `null` when the caller may not learn which secrets exist (no Read or no Use on Secrets).
      */
     secret_outcomes?: SecretOutcomes | null;
-    /** Whether the import would create a placeholder for a declared name that has no secret. */
+    /** Whether the import would create a placeholder for a name that has no secret. */
     creates_missing_secrets?: boolean;
 }
 
-/** What the inspection told about the secrets the file's code declares, as the review dialog takes it. */
+/** What the inspection told about the secrets the file names, as the review dialog takes it. */
 export interface InspectedSecrets {
     secretOutcomes: SecretOutcomes | null;
     createsMissingSecrets: boolean;

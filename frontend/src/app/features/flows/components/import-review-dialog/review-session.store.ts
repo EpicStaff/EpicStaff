@@ -154,7 +154,7 @@ export class ReviewSessionStore {
     public readonly reviewedNodeKeys = signal<Set<string>>(new Set());
     private readonly viewedKeys = signal<Set<string>>(new Set());
     public reviewableEntries: ReviewableEntry[] = [];
-    /** What the import would do with each secret name the file's code declares; null when the caller may not know. */
+    /** What the import would do with each secret name the file holds; null when the caller may not know. */
     private readonly secretOutcomesState = signal<SecretOutcomes | null>(null);
     public readonly secretOutcomes = this.secretOutcomesState.asReadonly();
     public readonly currentReviewIndex = signal(0);

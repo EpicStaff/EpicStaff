@@ -24,16 +24,17 @@ PARTIAL_IMPORT_SWAGGER = {
                 "`content`: the file's nodes and edges in the `GET /graphs/{id}/` shape, NOT written "
                 "to the flow (the client adds them and the flow save persists them). "
                 "`summary`: dependencies keyed by entity type, plus a `Secret` entry "
-                "(`total`, `created`, `reused`, items `{id, name}`) when the code's secret "
-                "names created a placeholder secret or were bound to an existing one; a "
-                "placeholder secret stays even if the content is discarded. "
+                "(`total`, `created`, `reused`, items `{id, name}`) when a secret name in the "
+                "code or in an `epicstaff_secret(<name>)` marker created a placeholder secret "
+                "or matched an existing one; a placeholder secret stays even if the content is "
+                "discarded. "
                 "`skipped`: the file's entries left out, each `{entity_type, entity_id, name, "
                 "reason}`; `reason` is `unsupported` (a CrewAI-era entity or node), "
                 "`disabled` (its feature is switched off) or `provider_unavailable` (a model "
                 "whose provider this server does not have, or a config on such a model; the "
                 "entry also has `provider_name`). "
-                "`missing_secrets`, beside `summary`: the names left unbound, as in the flow "
-                "import response."
+                "`missing_secrets`, beside `summary`: the names left without a secret, as in "
+                "the flow import response."
             )
         ),
         400: OpenApiResponse(

@@ -98,7 +98,7 @@ describe('ImportReviewDialogComponent', () => {
     });
 });
 
-describe('ImportReviewDialogComponent secrets the code names', () => {
+describe('ImportReviewDialogComponent secrets the file names', () => {
     const PYTHON_CODE: ReviewPythonCode = {
         code: 'def main(): pass',
         entrypoint: 'main',
@@ -148,17 +148,17 @@ describe('ImportReviewDialogComponent secrets the code names', () => {
         };
     }
 
-    /** A model config naming org secrets in its settings: the file decides them, but they are no code. */
-    function modelConfigItem(): ModelConfigReviewItem {
+    /** A model config naming one org secret in its settings. */
+    function modelConfigItem(kind: ModelConfigReviewItem['kind'], secretName: string): ModelConfigReviewItem {
         return {
-            kind: 'llm_config',
+            kind,
             file_index: 0,
             name: 'Main model',
             provider_name: 'openai',
             model_name: 'gpt-4o',
             model_is_url: false,
             connection: {},
-            secret_names: ['OPENAI_KEY'],
+            secret_names: [secretName],
         };
     }
 
@@ -366,28 +366,35 @@ describe('ImportReviewDialogComponent secrets the code names', () => {
         expect(summaryTotal(host)).toBe('4');
     });
 
-    it('without outcomes lists each name the reviewed code declares once, sorted, without a pill', () => {
+    it('without outcomes lists each name the reviewed code and model configs hold once, sorted, without a pill', () => {
         const { host } = render(
-            [toolItem(['ZETA_KEY', 'ALPHA_KEY']), toolItem(['ZETA_KEY']), decisionTableItem(), modelConfigItem()],
+            [
+                toolItem(['ZETA_KEY', 'ALPHA_KEY']),
+                toolItem(['ZETA_KEY']),
+                decisionTableItem(),
+                modelConfigItem('llm_config', 'OPENAI_KEY'),
+                modelConfigItem('embedding_config', 'EMBEDDING_KEY'),
+            ],
             { secretOutcomes: null, createsMissingSecrets: true },
             previewOfFlowAndTool()
         );
 
-        // OPENAI_KEY is named by the model config only: no code the import binds.
+        // OPENAI_KEY and EMBEDDING_KEY are named by a model config only: the import makes sure they exist too.
         expect(secretRows(host)).toEqual([
             { name: 'ALPHA_KEY', outcome: null },
             { name: 'API_KEY', outcome: null },
             { name: 'CDT_KEY', outcome: null },
+            { name: 'EMBEDDING_KEY', outcome: null },
+            { name: 'OPENAI_KEY', outcome: null },
             { name: 'ZETA_KEY', outcome: null },
         ]);
-        expect(normalized(summaryCard(host, 'Secret')?.querySelector('.summary-count') ?? null)).toBe('4');
-        expect(summaryTotal(host)).toBe('6');
+        expect(normalized(summaryCard(host, 'Secret')?.querySelector('.summary-count') ?? null)).toBe('6');
+        expect(summaryTotal(host)).toBe('8');
     });
 
     it.each<{ case: string; reviewItems: ReviewItem[]; outcomes: Record<string, string> | null }>([
         { case: 'with outcomes', reviewItems: [flowNodeItem([])], outcomes: {} },
         { case: 'without outcomes', reviewItems: [flowNodeItem([])], outcomes: null },
-        { case: 'when only a model config names secrets', reviewItems: [modelConfigItem()], outcomes: null },
     ])(
         'shows no Secret card and no Secret section when the file declares no names: $case',
         ({ reviewItems, outcomes }) => {
@@ -420,14 +427,17 @@ describe('ImportReviewDialogComponent secrets the code names', () => {
         }
     );
 
+    it('without outcomes shows the general note when only a model config names secrets', () => {
+        const { host } = render([modelConfigItem('llm_config', 'OPENAI_KEY')], {
+            secretOutcomes: null,
+            createsMissingSecrets: true,
+        });
+
+        expect(host.querySelectorAll('[data-test="review-secrets-general-note"]')).toHaveLength(1);
+    });
+
     it.each<{ case: string; reviewItems: ReviewItem[]; outcomes: Record<string, string> | null }>([
         { case: 'without outcomes, for code that declares no secret', reviewItems: [flowNodeItem([])], outcomes: null },
-        // A model config's secret names are no code the import binds.
-        {
-            case: 'without outcomes, when only a model config names secrets',
-            reviewItems: [modelConfigItem()],
-            outcomes: null,
-        },
         { case: 'with outcomes', reviewItems: [flowNodeItem(['LIVE_KEY'])], outcomes: { LIVE_KEY: 'bound' } },
     ])('shows no general note $case', ({ reviewItems, outcomes }) => {
         const { host } = render(reviewItems, { secretOutcomes: outcomes, createsMissingSecrets: true });

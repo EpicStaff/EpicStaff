@@ -2,8 +2,9 @@
 
 Copying a flow or a tool, restoring or creating a flow from a version, restoring a
 recycle-bin item that brings secret-declaring code back or live, and importing a file
-whose code names secrets all give the caller code that reads those secrets, which needs
-secrets:USE (`SecretCodeAccess`, shared as `secret_code_access`).
+that names secrets (in its code, or in the text of its configs and tool connections) all
+give the caller something that reads those secrets, which needs secrets:USE
+(`SecretCodeAccess`, shared as `secret_code_access`).
 `SecretCodeInspector` answers whether, and which, secrets a
 source's code declares. Asked before anything is written, so a refusal leaves nothing
 behind. A Telegram trigger's bot token is not a code declaration.
@@ -112,9 +113,9 @@ _NOT_REFERENCEABLE = (
 
 
 class SecretCodeAccess:
-    """Who may copy or restore code that declares secrets: the secrets:USE gates around it.
+    """Who may copy, restore or import what reads secrets: the secrets:USE gates around it.
 
-    Every copy and restore path asks here, so they refuse alike. The resolver decides;
+    Every copy, restore and import path asks here, so they refuse alike. The resolver decides;
     superadmin passes through it, never through a check here.
     """
 
@@ -145,19 +146,33 @@ class SecretCodeAccess:
             raise CodeWithSecretsRequiresSecretsUsePermissionError(detail=_NOT_REFERENCEABLE)
 
     def assert_may_import(self, effective_permissions: EffectivePermissions) -> None:
-        """Assert a caller holding `effective_permissions` may import code that names secrets.
+        """Assert a caller holding `effective_permissions` may import a file that names secrets.
 
         For the import services, which already hold the resolved permissions. Call it
-        only once the file is known to name a secret (`python_code.secret_names`), before
-        writing. A pinned-org principal is not limited further here: the import binds
-        only the secrets it may reference and reports the rest.
+        only once the file is known to name a secret (`names_a_secret`), before writing. A
+        pinned-org principal is not limited further here: the import binds only the secrets
+        it may reference and reports the rest.
 
         Raises:
             CodeWithSecretsRequiresSecretsUsePermissionError (403): the role lacks USE on
                 secrets.
         """
         if not effective_permissions.can(ResourceType.SECRETS, Permission.USE):
-            raise CodeWithSecretsRequiresSecretsUsePermissionError()
+            raise self._import_refusal()
+
+    def assert_user_may_import(self, user, org_id: int) -> None:
+        """Resolve `user` in `org_id`, then assert what `assert_may_import` asserts.
+
+        For the check before an import job is created, which holds no resolved permissions.
+        """
+        if not secret_use_service.may_use(SecretActor.for_user(user, org_id)):
+            raise self._import_refusal()
+
+    @staticmethod
+    def _import_refusal() -> CodeWithSecretsRequiresSecretsUsePermissionError:
+        return CodeWithSecretsRequiresSecretsUsePermissionError(
+            detail=CodeWithSecretsRequiresSecretsUsePermissionError.import_detail
+        )
 
     def assert_user_may_recreate(self, user, org_id: int, secrets=None) -> None:
         """Resolve `user` in `org_id`, then apply `assert_may_recreate`."""

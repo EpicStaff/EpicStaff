@@ -427,13 +427,20 @@ does not come back refusing to run. The five code sites share one serializer
 (`PythonCodeImportSerializer`): the Python node, the Webhook Trigger node, the pre- and
 post-computation code of the Classification Decision Table node, and the custom tool.
 
+A file also names secrets in `epicstaff_secret(<name>)` markers, exported as written: in the
+`extra_headers` and `connection` of LLM and embedding configs, the `connection` of decision
+configs, and the `settings` of the Python tool connections of surfaces and inline surfaces. The
+gate, the lookup, the result and the review below apply to them too. A marker is text, so nothing is
+linked: the import makes sure that the secret exists (`SecretDeclarationBinder.require`), also for
+a config or surface it reuses, which holds the same markers.
+
 - **Export.** Each code entry has `secret_names`: the sorted names of the live secrets it
   declares. Never an id or a value, and never a system secret or one in the recycle bin.
 - **Why not parse the code on import.** The declaration is an allow-list, so a computed name
   (`get_secret(f"KEY_{env}")`) works at run time but is invisible to the parser, and parsing
   would let the file decide which secrets a node may read without the gate below.
-- **Gate.** A bound secret hands the importer code that reads it. A file with any
-  `secret_names` needs `secrets:USE`; without it the import is refused with
+- **Gate.** A bound secret hands the importer code that reads it, and a marker sends it to the
+  address the file gives. A file with any name needs `secrets:USE`; without it the import is refused with
   `403 code_with_secrets_requires_secrets_use_permission` before anything is written. This
   holds for a file import, an import job (at upload and when it runs) and pasted nodes. A file
   with no names needs nothing.
@@ -454,9 +461,9 @@ post-computation code of the Classification Decision Table node, and the custom 
 - **Result.** The import summary has a `Secret` entry, shaped like every other entity type
   (`total`, `created`, `reused`, items carrying only `id` and `name`). `created` lists the
   placeholder secrets the import created. `reused` lists, sorted by name and once each, the
-  secrets that already existed and that the import bound to at least one code, including a
+  secrets that already existed and that the import bound to code or that a marker names, including a
   secret another request created between the lookup and the placeholder insert. The entry is
-  absent when the import created and bound nothing. Beside it, `missing_secrets` is always
+  absent when the import created and found nothing. Beside it, `missing_secrets` is always
   present (`entity_type`, `name`, `field`, `secret_name`, `reason`). Pasted nodes put the
   `Secret` entry inside `summary` and `missing_secrets` beside `summary`. A created secret
   holds the placeholder until someone enters the real value in the Secrets list, where
@@ -466,7 +473,7 @@ post-computation code of the Classification Decision Table node, and the custom 
   (`{"pre_python_code": [...], "post_python_code": [...]}`) and a tool's as one list. It also
   answers `creates_missing_secrets` (whether this caller's import would create placeholders:
   only with `secrets:USE` and `secrets:CREATE`, never for a plugin's service account) and
-  `secret_outcomes`: for every name the import would bind, what it would do with it right now
+  `secret_outcomes`: for every name the import would decide, what it would do with it right now
   (`bound`, `created`, or one of the reasons above), decided by the same rules as the binding
   and writing nothing. The names of a custom tool the import would reuse are left out, by the
   same reuse rule as the import (see "Reused tools" below). `secret_outcomes` is `null` for a

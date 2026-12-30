@@ -1,7 +1,7 @@
 import { EntityTypeResult, ImportResult } from '../../../../../core/models/import-result.model';
 import { ReviewItem, SecretOutcome, SecretOutcomes } from '../../../../../core/models/review-item.model';
 
-/** The entity type the review lists the secrets of the reviewed code under, as the import result does. */
+/** The entity type the review lists the file's secrets under, as the import result does. */
 export const SECRET_ENTITY_TYPE = 'Secret';
 
 /** How the review's state pill shows what the import will do with a secret name. */
@@ -30,11 +30,12 @@ export function secretOutcomePill(name: string, secretOutcomes: SecretOutcomes |
     return SECRET_OUTCOME_PILLS[outcome as SecretOutcome];
 }
 
-/** The secret names the code the review shows declares, as declared; a model config's secrets are no code. */
-function reviewedCodeSecretNames(reviewItems: ReviewItem[]): string[] {
+/** The secret names the reviewed items hold, as written: in a tool's or node's code or a model config's settings. */
+function reviewedItemSecretNames(reviewItems: ReviewItem[]): string[] {
     return reviewItems.flatMap((item) => {
         if (item.kind === 'python_code_tool') return item.secret_names ?? [];
         if (item.kind === 'flow_node') return Object.values(item.secret_names ?? {}).flat();
+        if (item.kind === 'llm_config' || item.kind === 'embedding_config') return item.secret_names;
         return [];
     });
 }
@@ -42,16 +43,16 @@ function reviewedCodeSecretNames(reviewItems: ReviewItem[]): string[] {
 /**
  * The secret names the import deals with, each once, sorted. With outcomes, exactly the names they cover: the server
  * leaves out the names of a tool the import reuses, as the import binds nothing for them. Without outcomes, the names
- * the reviewed code declares.
+ * the reviewed code and model configs hold.
  */
 export function reviewedSecretNames(reviewItems: ReviewItem[], secretOutcomes: SecretOutcomes | null): string[] {
-    const names = secretOutcomes !== null ? Object.keys(secretOutcomes) : reviewedCodeSecretNames(reviewItems);
+    const names = secretOutcomes !== null ? Object.keys(secretOutcomes) : reviewedItemSecretNames(reviewItems);
     return Array.from(new Set(names)).sort();
 }
 
 /**
- * The preview with the secrets of the reviewed code as one more entity type, so the review lists them as it lists the
- * file's entities: all of them under `created`, as the preview lists every entity. Unchanged when there are none.
+ * The preview with the file's secrets as one more entity type, so the review lists them as it lists the file's
+ * entities: all of them under `created`, as the preview lists every entity. Unchanged when there are none.
  */
 export function withSecretsEntry(importResult: ImportResult, secretNames: string[]): ImportResult {
     if (secretNames.length === 0) return importResult;
@@ -64,15 +65,15 @@ export function withSecretsEntry(importResult: ImportResult, secretNames: string
 }
 
 /**
- * The one line telling, when the caller may not learn which secrets exist, what the import does about a declared
- * name that has none; null when the outcomes are known or the reviewed code declares no name.
+ * The one line telling, when the caller may not learn which secrets exist, what the import does about a name that
+ * has none; null when the outcomes are known or neither the reviewed code nor a model config names a secret.
  */
 export function secretsGeneralNote(
     reviewItems: ReviewItem[],
     secretOutcomes: SecretOutcomes | null,
     createsMissingSecrets: boolean
 ): string | null {
-    if (secretOutcomes !== null || reviewedCodeSecretNames(reviewItems).length === 0) return null;
+    if (secretOutcomes !== null || reviewedItemSecretNames(reviewItems).length === 0) return null;
     return createsMissingSecrets
         ? 'Secrets that do not exist yet will be created with a placeholder value.'
         : 'Secrets that do not exist will not be bound.';

@@ -3,7 +3,7 @@ import { TestBed } from '@angular/core/testing';
 import { ConfirmationDialogService } from '@shared/components';
 import { throwError } from 'rxjs';
 
-import { UsePermissionRefusalService } from './use-permission-refusal.service';
+import { UsePermissionRefusalOperation, UsePermissionRefusalService } from './use-permission-refusal.service';
 
 interface Outcome {
     error: unknown;
@@ -22,10 +22,10 @@ describe('UsePermissionRefusalService', () => {
         service = TestBed.inject(UsePermissionRefusalService);
     });
 
-    function run(failure: HttpErrorResponse): Outcome {
+    function run(failure: HttpErrorResponse, operation: UsePermissionRefusalOperation = 'copy'): Outcome {
         const outcome: Outcome = { error: undefined, completed: false };
         throwError(() => failure)
-            .pipe(service.catchRefusal('copy'))
+            .pipe(service.catchRefusal(operation))
             .subscribe({
                 error: (error: unknown) => (outcome.error = error),
                 complete: () => (outcome.completed = true),
@@ -66,6 +66,18 @@ describe('UsePermissionRefusalService', () => {
             expect(outcome).toEqual({ error: undefined, completed: true });
         }
     );
+
+    // A file may name secrets in its settings too (a model config, a surface); everything else is refused over code.
+    it.each<[UsePermissionRefusalOperation, string]>([
+        ['import', 'This file contains code or settings that use secrets.'],
+        ['partialImport', 'This file contains code or settings that use secrets.'],
+        ['copy', 'This flow contains code that reads secrets.'],
+        ['restore', 'This version contains code that reads secrets.'],
+    ])('names what uses the secrets when the backend refuses %s', (operation, message) => {
+        run(refusal('code_with_secrets_requires_secrets_use_permission'), operation);
+
+        expect(confirm).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ message }));
+    });
 
     it.each([
         [

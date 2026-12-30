@@ -10,7 +10,7 @@ import {
 } from './import-result.model';
 import { mapBackendNodeType } from './review-item.model';
 
-/** What an import did about the secrets its code reads: the placeholders it created and the names it left unbound. */
+/** What an import did about the secrets its file names: the placeholders it created and the names it left unbound. */
 export interface ImportSecretsReport {
     created: ImportResultItem[];
     missing: MissingImportSecret[];
@@ -19,7 +19,7 @@ export interface ImportSecretsReport {
 /** Long enough to read a list of secret names; the toast shows the whole text. */
 export const SECRETS_WARNING_DURATION_MS = 12_000;
 
-/** Why a secret name the imported code reads was (or would be) left unbound, in words. */
+/** Why a secret name the file holds was (or would be) left unbound, in words. */
 export const MISSING_SECRET_REASON_TEXT: Record<MissingImportSecretReason, string> = {
     not_found: 'no secret with this name',
     invalid_name: 'the name is not allowed',
@@ -43,7 +43,7 @@ const MISSING_SECRETS_LEAD = 'Secrets not bound:';
 
 /**
  * The `Secret` entry of an import's result: at its top level for an import, inside `summary` for a node paste.
- * Undefined when the import neither created nor bound a secret (or the result is not an object).
+ * Undefined when the import neither created nor found a secret (or the result is not an object).
  */
 export function importSecretsEntry(result: unknown): EntityTypeResult | undefined {
     if (!isObject(result)) return undefined;
@@ -105,7 +105,7 @@ function isObject(value: unknown): value is Record<string, unknown> {
     return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-/** The node or tool whose code reads the secret; the file is untrusted, so the name may be missing or empty. */
+/** The node, tool, config or surface naming the secret; the file is untrusted, so the name may be missing or empty. */
 function missingSecretOwner(entry: MissingImportSecret): string {
     const owner = entry.name || importEntityTypeLabel(entry.entity_type);
     if (entry.entity_type !== CLASSIFICATION_DECISION_TABLE_NODE) return owner;
