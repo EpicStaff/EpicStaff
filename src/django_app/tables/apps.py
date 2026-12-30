@@ -22,7 +22,6 @@ class TablesConfig(AppConfig):
         import tables.signals.graph_signals
         import tables.signals.profile_signals
         import tables.signals.python_code_signals
-        import tables.signals.python_code_tool_config_signals
         import tables.signals.schedule_signals
         import tables.signals.session_signals
         import tables.signals.telegram_signals

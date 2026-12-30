@@ -155,7 +155,7 @@ function isIgnored(path: string, ignored: Readonly<Record<string, string>>): boo
 describe('semantic projections', () => {
     const flow = buildFlowModelFromGraphDto(richGraph);
 
-    it.each(Object.values(NodeType).filter((type) => type !== NodeType.TOOL))(
+    it.each(Object.values(NodeType))(
         '%s: every field the save comparable reads is projected or ignored on purpose',
         (type) => {
             const node = flow.nodes.find((candidate) => candidate.type === type)!;

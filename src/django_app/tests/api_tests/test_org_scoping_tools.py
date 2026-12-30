@@ -4,7 +4,7 @@ from rest_framework.test import APIClient
 from tables.models.python_models import PythonCode
 from rbac.models import Organization, OrganizationUser, Role
 from rbac.models.enums import BuiltInRole
-from tools.models import McpTool, PythonCodeTool, PythonCodeToolConfig
+from tools.models import McpTool, PythonCodeTool
 
 
 # ---- fixtures ----
@@ -68,12 +68,6 @@ STRICTLY_SCOPED_LISTS = {
         "/api/python-code-tool/",
         lambda org, name: _make_tool(built_in=False, org=org, name=name),
     ),
-    "python-code-tool-configs": (
-        "/api/python-code-tool-configs/",
-        lambda org, name: PythonCodeToolConfig.objects.create(
-            name=name, tool=_make_tool(built_in=True, org=None, name=f"bt-{name}"), org=org
-        ),
-    ),
 }
 
 
@@ -90,7 +84,7 @@ def test_list_shows_only_the_active_orgs_rows(client_a, org_a, org_b, resource):
 
 
 @pytest.mark.django_db
-@pytest.mark.parametrize("resource", ["mcp-tools", "custom-python-code-tools"])
+@pytest.mark.parametrize("resource", list(STRICTLY_SCOPED_LISTS))
 def test_tools_are_listed_newest_first(client_a, org_a, resource):
     url, make = STRICTLY_SCOPED_LISTS[resource]
     for name in ("b-first", "c-second", "a-third"):

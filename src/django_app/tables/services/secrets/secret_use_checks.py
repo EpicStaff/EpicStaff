@@ -259,31 +259,6 @@ def check_python_code_tool_write(actor: SecretActor | None, instance, data: dict
     )
 
 
-def check_python_code_tool_config_write(actor: SecretActor | None, instance, data: dict) -> None:
-    """Gate a PythonCodeToolConfig's `configuration` while its tool's code declares a secret.
-
-    The configuration is merged over the tool code's globals at run time, so it is gated
-    like the code (reported under `configuration`). Every new config counts, since unset
-    variables are stored as null and a null overrides the default; moving a config to
-    another tool counts too. Deleting a config needs nothing.
-    """
-    tool = data.get("tool", _persisted_value(instance, "tool"))
-    configuration = data.get("configuration", _persisted_value(instance, "configuration"))
-    current = (instance.tool_id, instance.configuration) if instance is not None else None
-    incoming = (tool.pk, configuration)
-    if current == incoming:
-        return
-    secret_ids = _declared_secret_ids(tool.python_code)
-    secret_use_service.check_code(
-        actor,
-        field_path=("configuration",),
-        declares_secret=bool(secret_ids),
-        current=current,
-        incoming=incoming,
-        secret_ids=secret_ids,
-    )
-
-
 def check_surface_write(actor: SecretActor | None, instance, data: dict) -> None:
     """Gate a Surface write: the settings of its python tool connections.
 
@@ -334,9 +309,9 @@ def _check_connection_settings(
     """Gate the settings of python tool connections, each against its persisted row.
 
     A connection is matched to its row by `id`; a new one, or an id of another surface,
-    starts from empty settings. Two gates apply, as for the headers of a model config and
-    the configuration of a tool config:
-    - a secret marker a connection's settings gain is a new secret reference;
+    starts from empty settings. Two gates apply:
+    - a secret marker a connection's settings gain is a new secret reference, as in the
+      headers of a model config;
     - changed settings of a tool whose code declares a secret are gated like that code,
       since they override the code's globals at run time.
     """

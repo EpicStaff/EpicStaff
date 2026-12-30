@@ -687,7 +687,7 @@ Queryset scoping protects reads; **FK references in writes** are protected by de
 fields (`rbac/scoping/fields.py`):
 
 - `OrgScopedPrimaryKeyRelatedField(queryset=..., org_lookup="org_id")` — strict targets
-  (AgentDefinition, Graph, LLMConfig, OpenAIRealtimeConfig, McpTool, PythonCodeToolConfig…).
+  (AgentDefinition, Graph, LLMConfig, OpenAIRealtimeConfig, McpTool…).
   `org_lookup` accepts paths like `"graph__org_id"`.
 - `OrgVisiblePrimaryKeyRelatedField(queryset=...)` — hybrid targets (LLMModel,
   EmbeddingModel, PythonCodeTool): built-ins (`built_in=True` /
