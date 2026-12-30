@@ -55,11 +55,14 @@ GRAPH_STORAGE_ACCESS_SUMMARY_SWAGGER = {
         "`is_file_access_locked` is true when the caller lacks a permission of the file "
         "access the node has: then a save may change only its position and connections, "
         "or delete it. `surface_file_requests` (agent and task nodes; empty for the "
-        "others) holds, per file or folder the node's surfaces ask for, "
+        "others) holds, per file or folder the node's surfaces ask for, and per file or "
+        "folder inside a requested folder where the node gets less than the surfaces ask "
+        "because a row there closes what the folder around it gives, "
         "`requested_actions` (what the surfaces allow there, each surface resolved by its "
         "nearest row, then merged), `given_actions` (each requested permission the node gets "
-        "in this flow on the requested path or on something inside it, empty when the "
-        "flow gives none of it) and `affected_by_hidden`. What the node gets is judged as "
+        "in this flow: on a requested path or on something inside it; on a path inside a "
+        "requested folder, on that path alone; empty when the flow gives none of it) and "
+        "`affected_by_hidden`. What the node gets is judged as "
         "its run's credential gives it: all its surfaces and every row of the flow. "
         "`affected_by_hidden` is true when rows or surfaces the caller cannot see change "
         "what is given on the path or inside it. Only files the caller may view, and "
@@ -124,7 +127,8 @@ GRAPH_STORAGE_ACCESS_SUMMARY_SWAGGER = {
                                         "What the node's surfaces ask on the path."
                                     ),
                                     "given_actions": _actions(
-                                        "The requested permissions the node gets on the path or on something inside it."
+                                        "The requested permissions the node gets on the path or on something inside it; "
+                                        "on a path inside a requested folder, on that path alone."
                                     ),
                                     "affected_by_hidden": drf_serializers.BooleanField(
                                         help_text="Rows or surfaces the caller cannot see change what is given here."

@@ -195,6 +195,12 @@ def allowed_at(access: ResolvedAccess, path: str) -> frozenset[StorageAction]:
     return _allowed(path, _values_at(access, path))
 
 
+def allowed_above(access: ResolvedAccess, path: str) -> frozenset[StorageAction]:
+    """The actions `access` allows on the folder `path` lies in; none for a path at the top."""
+    folder = next(_folders_above(path), None)
+    return allowed_at(access, folder) if folder else frozenset()
+
+
 def allowed_at_or_inside(access: ResolvedAccess, path: str) -> frozenset[StorageAction]:
     """The actions `access` allows on `path` or, for a folder, on anything inside it."""
     return allowed_at(access, path).union(

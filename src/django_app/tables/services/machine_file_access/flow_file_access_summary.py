@@ -1,7 +1,7 @@
 """What the flow editor cannot know itself about a saved flow's file access, for one reader."""
 
 from collections import defaultdict
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 
 from django.db.models import Model
 from rbac.access.entity_permissions.kinds import FILE_ACCESS_FLAGS
@@ -14,7 +14,9 @@ from tables.services.machine_file_access.file_access_entries import entry_path
 from tables.services.machine_file_access.file_access_resolution import (
     ResolvedAccess,
     StorageLimit,
+    allowed_above,
     allowed_actions,
+    allowed_at,
     allowed_at_or_inside,
     covers,
     differs_at_or_inside,
@@ -248,10 +250,13 @@ def _surface_file_requests(
     """An agent or task node's `surface_file_requests`: what its shown surfaces ask, and what it is given.
 
     What is asked is read from the surfaces the reader is shown, by the rows of files
-    they can view, resolved and merged. What is given is what the node gets on the
-    requested path or inside it, as its run's credential gives it (`enforced`), computed
-    on every surface and every row of the flow. It is `affected_by_hidden` when the same
-    computed on the shown surfaces and the rows the reader can view differs there.
+    they can view, resolved and merged. Each asked path (`_asked`) is a request, given
+    what the node gets on the path or inside it; so is each path inside one that closes
+    what the folder around it gives (`_narrowed_inside`), given what the node gets on that
+    path alone. What the node gets is read as its run's credential gives it (`enforced`),
+    computed on every surface and every row of the flow. A request is `affected_by_hidden`
+    when the same computed on the shown surfaces and the rows the reader can view differs
+    on its path or inside it.
     """
     shown_surfaces = access.surfaces(node, shown=True)
     asked = _asked(shown_surfaces)
@@ -261,17 +266,27 @@ def _surface_file_requests(
     given = enforced(machine)
     (shown_machine,) = access.machines(node, shown_flow, shown=True)
     shown = enforced(shown_machine)
+    requests = [
+        (path, requested, requested & allowed_at_or_inside(given, path))
+        for path, requested in asked
+    ]
+    requests.extend(
+        (path, requested, requested & allowed_at(given, path))
+        for path, requested in _narrowed_inside(
+            shown_surfaces, given, shown, [*shown_flow, *shown_surfaces], asked
+        )
+    )
     return [
         {
             "storage_file": access.file_id(path),
             "reference_names": {"storage_file": path},
             "requested_actions": action_codes(requested),
-            "given_actions": action_codes(requested & allowed_at_or_inside(given, path)),
+            "given_actions": action_codes(given_actions),
             "affected_by_hidden": differs_at_or_inside(
                 given, shown, path, requested, allowed_only=True
             ),
         }
-        for path, requested in asked
+        for path, requested, given_actions in sorted(requests, key=lambda request: request[0])
     ]
 
 
@@ -292,6 +307,37 @@ def _asked(surfaces: ResolvedAccess) -> list[tuple[str, frozenset[StorageAction]
             for broader, broader_requested in requested_by_path.items()
         )
     ]
+
+
+def _narrowed_inside(
+    surfaces: ResolvedAccess,
+    given: ResolvedAccess,
+    shown: ResolvedAccess,
+    paths: Iterable[str],
+    asked: list[tuple[str, frozenset[StorageAction]]],
+) -> list[tuple[str, frozenset[StorageAction]]]:
+    """Per path among `paths` inside an asked one where the node gets less than the surfaces ask, what they ask there.
+
+    A path is told when, as the reader is shown it (`shown`), it closes a requested action
+    the folder it lies in gives, and the node (`given`) indeed lacks a requested action
+    there. Deciding on `shown` keeps rows the reader cannot see from adding a path. A path
+    that only opens more than the folder around it, or is asked itself, adds nothing.
+
+    Args:
+        surfaces: The shown surfaces, resolved and merged; what they ask on a path is read
+            from its nearest row (List only on a folder).
+        paths: Entry paths of the rows the reader can view: the flow's and the surfaces'.
+    """
+    asked_paths = [path for path, _ in asked]
+    narrowed = []
+    for path in sorted(set(paths) - set(asked_paths)):
+        if not any(covers(asked_path, path) for asked_path in asked_paths):
+            continue
+        requested = allowed_at(surfaces, path)
+        closes_given_above = requested & allowed_above(shown, path) - allowed_at(shown, path)
+        if closes_given_above and not requested <= allowed_at(given, path):
+            narrowed.append((path, requested))
+    return narrowed
 
 
 def _told_limits(machine: ResolvedAccess, shown_machine: ResolvedAccess) -> list[StorageLimit]:

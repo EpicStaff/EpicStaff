@@ -204,22 +204,6 @@ def _closed_by_a_hidden_subfolder_row(acme, viewer_role, flow):
     return [surface], q1, private
 
 
-def _closed_inside_the_asked_folder(hidden):
-    def build(acme, viewer_role, flow):
-        # The surface asks View on "finance/"; the flow gives View on "finance/" and closes
-        # "finance/salaries.csv" by a row the caller can (control) or cannot see.
-        folder, salaries = store(acme, "finance/", "finance/salaries.csv")
-        if hidden:
-            give_rule(viewer_role, salaries, 0)
-        surface = Surface.objects.create(org=acme, name="Finance")
-        SurfaceStorageItem.objects.create(surface=surface, storage_file=folder, can_view=ALLOW)
-        _flow_files_row(flow, folder, READ)
-        _flow_files_row(flow, salaries, 0)
-        return [surface], folder, salaries if hidden else None
-
-    return build
-
-
 def _a_hidden_deny_on_a_file_the_flow_already_closes(acme, viewer_role, flow):
     # The flow gives View on "finance/" and closes "finance/x.txt" by a row the caller can
     # view; a surface hidden from them (its owner agent they cannot view) also denies View
@@ -238,36 +222,28 @@ def _a_hidden_deny_on_a_file_the_flow_already_closes(acme, viewer_role, flow):
 
 @pytest.mark.django_db
 @pytest.mark.parametrize(
-    ("build", "given", "affected_by_hidden"),
+    ("build", "given", "affected_by_hidden", "closed_inside"),
     [
         pytest.param(
             _closed_by_a_hidden_subfolder_row,
             set(),
             True,
+            {},
             id="hidden-row-closes-the-asked-file",
-        ),
-        pytest.param(
-            _closed_inside_the_asked_folder(hidden=True),
-            {"read"},
-            True,
-            id="hidden-row-closes-a-file-inside-the-asked-folder",
-        ),
-        pytest.param(
-            _closed_inside_the_asked_folder(hidden=False),
-            {"read"},
-            False,
-            id="control-the-closing-row-is-viewable",
         ),
         pytest.param(
             _a_hidden_deny_on_a_file_the_flow_already_closes,
             {"read"},
             False,
+            # The viewable row closing x.txt is its own request; the hidden deny there
+            # changes nothing the agent gets, so it does not affect it either.
+            {"finance/x.txt": ({"read"}, set(), False)},
             id="hidden-deny-changes-nothing-allowed",
         ),
     ],
 )
 def test_a_hidden_flow_files_row_is_told_as_affecting_a_request_never_as_given(
-    viewer_client, viewer_role, acme, flow, build, given, affected_by_hidden
+    viewer_client, viewer_role, acme, flow, build, given, affected_by_hidden, closed_inside
 ):
     surfaces, asked, hidden = build(acme, viewer_role, flow)
     node = AgentNode.objects.create(graph=flow, node_name="analyst")
@@ -276,15 +252,92 @@ def test_a_hidden_flow_files_row_is_told_as_affecting_a_request_never_as_given(
     response = _summary(viewer_client, flow)
 
     body = response.json()
-    (request,) = _node_of(body, "agent_node", node)["surface_file_requests"]
+    request, *inner = _node_of(body, "agent_node", node)["surface_file_requests"]
     assert request["storage_file"] == asked.pk
     assert set(request["requested_actions"]) == {"read"}
     assert set(request["given_actions"]) == given
     assert request["affected_by_hidden"] is affected_by_hidden
+    assert {
+        row["reference_names"]["storage_file"]: (
+            set(row["requested_actions"]),
+            set(row["given_actions"]),
+            row["affected_by_hidden"],
+        )
+        for row in inner
+    } == closed_inside
     if hidden is not None:
         # Named only by its own row of the Flow files, as the flow's detail names it.
         assert hidden.pk not in _integers(body)
         assert response.content.decode().count(f'"{hidden.name}"') == 1
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("inner_actions", "hide_inner", "expected", "affected_by_hidden"),
+    [
+        pytest.param(
+            0,
+            False,
+            {
+                "storage/": ({"list", "read", "update", "delete"}, {"list", "read"}),
+                # A file has no List.
+                "storage/teams/developer/story2_plan.md": ({"read", "update", "delete"}, set()),
+            },
+            False,
+            id="closed-inside-gets-its-own-request",
+        ),
+        pytest.param(
+            READ | UPDATE | DELETE,
+            False,
+            {"storage/": ({"list", "read", "update", "delete"}, None)},
+            False,
+            id="given-in-full-inside-adds-no-request",
+        ),
+        pytest.param(
+            0,
+            True,
+            {"storage/": ({"list", "read", "update", "delete"}, {"list", "read"})},
+            True,
+            id="closed-inside-by-a-row-the-caller-cannot-see-is-not-named",
+        ),
+    ],
+)
+def test_a_path_inside_an_asked_folder_the_flow_gives_less_on_is_its_own_request(
+    viewer_client, viewer_role, acme, flow, inner_actions, hide_inner, expected, affected_by_hidden
+):
+    # The surface asks List, View, Edit and Delete on "storage/"; the flow gives "storage/"
+    # List + View and has a row of its own on a file inside.
+    folder, plan = store(acme, "storage/", "storage/teams/developer/story2_plan.md")
+    if hide_inner:
+        give_rule(viewer_role, plan, 0)
+    surface = Surface.objects.create(org=acme, name="Everything")
+    SurfaceStorageItem.objects.create(
+        surface=surface,
+        storage_file=folder,
+        can_list=ALLOW,
+        can_view=ALLOW,
+        can_edit=ALLOW,
+        can_delete=ALLOW,
+    )
+    _flow_files_row(flow, folder, LIST | READ)
+    _flow_files_row(flow, plan, inner_actions)
+    node = _agent_node_listing(flow, surface)
+
+    response = _summary(viewer_client, flow)
+
+    requests = _node_of(response.json(), "agent_node", node)["surface_file_requests"]
+    by_path = {request["reference_names"]["storage_file"]: request for request in requests}
+    assert set(by_path) == set(expected)
+    for path, (requested, given) in expected.items():
+        assert set(by_path[path]["requested_actions"]) == requested
+        if given is not None:
+            assert set(by_path[path]["given_actions"]) == given
+    assert by_path["storage/"]["storage_file"] == folder.pk
+    assert by_path["storage/"]["affected_by_hidden"] is affected_by_hidden
+    if hide_inner:
+        # Named only by its own row of the Flow files, as the flow's detail names it.
+        assert plan.pk not in _integers(response.json())
+        assert response.content.decode().count(f'"{plan.name}"') == 1
 
 
 # ---- nodes: the lock, and what agents ask and get -------------------------------------
