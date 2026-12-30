@@ -38,6 +38,10 @@ EXEMPT: dict[tuple[str, str], str] = {
         "The Twilio settings belong to their voice channel and go to the recycle bin with it, "
         "so they are never saved while that channel is binned."
     ),
+    ("PythonCodeSerializer", "venv_id"): (
+        "Live code never points at a binned venv: its delete is refused while live code runs "
+        "in it, and a restore of code whose venv is binned is refused too."
+    ),
     ("_TwilioChannelInternalSerializer", "channel"): (
         "The Twilio settings belong to their voice channel and go to the recycle bin with it, "
         "so they are never saved while that channel is binned."
