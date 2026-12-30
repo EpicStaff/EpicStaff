@@ -131,9 +131,22 @@ class RecycleBinBulkService:
                 "Recycle bin bulk action failed for {} {}", resource.model.__name__, root.pk
             )
             message = _UNEXPECTED_FAILURE
-        return BulkFailure(
-            id=pk or root.pk, name=getattr(root, resource.name_field), message=message
-        )
+        return BulkFailure(id=pk or root.pk, name=_failure_name(resource, root), message=message)
+
+
+def _failure_name(resource: BinResource, root) -> str:
+    """The failed item's name; empty when it lives outside this database and can't be read.
+
+    The name only labels the failure: an unreachable sandbox (often the failure itself)
+    must not turn one reported failure into a failed request.
+    """
+    if resource.names_from is None:
+        return getattr(root, resource.name_field)
+    try:
+        return resource.name_of(root) or ""
+    except Exception:
+        logger.exception("Could not read the name of {} {}", resource.model.__name__, root.pk)
+        return ""
 
 
 def _newest_first(resource: BinResource) -> tuple[str, ...]:
