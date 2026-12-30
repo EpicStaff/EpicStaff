@@ -12,8 +12,13 @@ from pydantic import ValidationError
 from app.logging_utils import format_exception_for_log, summarize_validation_error
 from app.sandbox.http_client import SandboxHttpClient
 from shared.bench_log import BENCH_LEVEL
-from shared.models.sandbox_execution import ExecutionRequest, sandbox_scope
+from shared.models.sandbox_execution import (
+    CodeResultRecipient,
+    ExecutionRequest,
+    sandbox_scope,
+)
 from shared.models.tools import CodeResultData, CodeTaskData
+from shared.redis_keys import code_result_channel
 from shared.sandbox_errors import SandboxExecutionLostError
 
 _RESUBSCRIBE_DELAY_SECONDS = 1.0
@@ -24,7 +29,7 @@ class SandboxClient:
 
     Intake is `POST /executions` (sandbox_new's HTTP API), through
     `SandboxHttpClient`, which retries a full sandbox and watches over each pending
-    execution. Results come back on the shared Redis result channel and are matched
+    execution. Results come back on agent's own Redis result channel and are matched
     to their pending request by execution_id. The task's storage credentials are
     minted upstream and only passed through here; sandbox_new rejects a task with
     `use_storage` set and no credentials.
@@ -44,7 +49,8 @@ class SandboxClient:
         self._host = host
         self._port = port
         self._password = password
-        self._result_channel = result_channel
+        # Every request names agent as its recipient, so this is the channel its results land on.
+        self._result_channel = code_result_channel(result_channel, CodeResultRecipient.AGENT)
         self._sandbox_base_url = sandbox_base_url
         self._sandbox_timeout = sandbox_timeout
         self._queue_timeout = queue_timeout
@@ -151,6 +157,7 @@ class SandboxClient:
                         else None
                     ),
                     timeout=task.execution_timeout,
+                    reply_to=CodeResultRecipient.AGENT,
                     # From the org id the agent was given, never from the tool's globals.
                     scope=sandbox_scope(task.org_id),
                 ),
