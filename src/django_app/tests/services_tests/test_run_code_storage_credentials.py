@@ -296,6 +296,16 @@ def test_result_completes_the_run_and_revokes_its_credentials(
 
 
 @pytest.mark.django_db
+def test_a_test_run_asks_for_its_result_on_django_apps_own_channel(
+    gateway, org, user, python_code, sandbox_intake
+):
+    _, submitted = _run(python_code, org, user, sandbox_intake)
+
+    (task,) = submitted
+    assert task["reply_to"] == "django"
+
+
+@pytest.mark.django_db
 def test_a_result_for_a_run_that_is_no_longer_pending_revokes_nothing(
     gateway, org, user, python_code
 ):
