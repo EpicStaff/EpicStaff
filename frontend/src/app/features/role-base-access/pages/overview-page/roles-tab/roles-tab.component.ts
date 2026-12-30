@@ -11,6 +11,7 @@ import {
     viewChild,
 } from '@angular/core';
 import { takeUntilDestroyed, toObservable } from '@angular/core/rxjs-interop';
+import { MatTooltip } from '@angular/material/tooltip';
 import {
     AppTableCellDirective,
     AppTableColumnDef,
@@ -29,6 +30,7 @@ import {
     TableRow,
     ViewButtonComponent,
 } from '@shared/components';
+import { TooltipOnOverflowDirective } from '@shared/directives';
 import { ActionCode, GetRoleResponse, ResourceCode } from '@shared/models';
 import { escapeHtml, extractServerMessage, roleDisplayName } from '@shared/utils';
 import { combineLatest, debounceTime, EMPTY, finalize, switchMap } from 'rxjs';
@@ -67,6 +69,8 @@ import { rbacErrorMessage } from '../../../utils';
         DuplicateButtonComponent,
         EditButtonComponent,
         ViewButtonComponent,
+        MatTooltip,
+        TooltipOnOverflowDirective,
     ],
 })
 export class RolesTabComponent {

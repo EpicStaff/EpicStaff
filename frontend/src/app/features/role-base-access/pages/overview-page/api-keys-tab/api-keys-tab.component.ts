@@ -30,6 +30,7 @@ import {
     TableRow,
     UserAvatarComponent,
 } from '@shared/components';
+import { TooltipOnOverflowDirective } from '@shared/directives';
 import { ActionCode, ApiKeyStatus, GetApiKeyWithOwnerResponse, ResourceCode } from '@shared/models';
 import { UserDatePipe } from '@shared/pipes';
 import { extractServerMessage, getRelativeTime } from '@shared/utils';
@@ -82,6 +83,7 @@ const STATUS_ITEMS: SelectItem[] = [
         StopButtonComponent,
         CdkTrapFocus,
         MatTooltip,
+        TooltipOnOverflowDirective,
     ],
     changeDetection: ChangeDetectionStrategy.OnPush,
 })

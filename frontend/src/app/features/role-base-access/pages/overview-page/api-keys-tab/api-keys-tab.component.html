@@ -103,9 +103,16 @@
                 <span
                     class="owner-name"
                     [class.inactive]="row['status'] !== ApiKeyStatus.ACTIVE"
+                    appTooltipOnOverflow
+                    [matTooltip]="row['ownerName']"
                     >{{ row['ownerName'] }}</span
                 >
-                <span class="owner-email">{{ row['ownerEmail'] }}</span>
+                <span
+                    class="owner-email"
+                    appTooltipOnOverflow
+                    [matTooltip]="row['ownerEmail']"
+                    >{{ row['ownerEmail'] }}</span
+                >
             </div>
         </div>
     </ng-template>
@@ -118,6 +125,8 @@
         <span
             class="key-name"
             [class.inactive]="row['status'] !== ApiKeyStatus.ACTIVE"
+            appTooltipOnOverflow
+            [matTooltip]="row['name']"
             >{{ row['name'] }}</span
         >
     </ng-template>
@@ -127,7 +136,12 @@
         appTableCell="orgName"
         let-row
     >
-        <span class="cell-text">{{ row['orgName'] }}</span>
+        <span
+            class="cell-text"
+            appTooltipOnOverflow
+            [matTooltip]="row['orgName']"
+            >{{ row['orgName'] }}</span
+        >
     </ng-template>
 
     <!-- KEY -->
@@ -138,6 +152,8 @@
         <span
             class="key-value"
             [class.inactive]="row['status'] !== ApiKeyStatus.ACTIVE"
+            appTooltipOnOverflow
+            [matTooltip]="row['key']"
             >{{ row['key'] }}</span
         >
     </ng-template>

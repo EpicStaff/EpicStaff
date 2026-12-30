@@ -38,7 +38,12 @@
     >
         <div class="org-cell">
             <app-org-avatar [name]="row['name']" />
-            <span class="org-name">{{ row['name'] }}</span>
+            <span
+                class="org-name"
+                appTooltipOnOverflow
+                [matTooltip]="row['name']"
+                >{{ row['name'] }}</span
+            >
         </div>
     </ng-template>
 
@@ -81,7 +86,12 @@
         appTableCell="retentionTimezone"
         let-row
     >
-        <span class="cell-text">{{ row['retentionTimezone'] }}</span>
+        <span
+            class="cell-text"
+            appTooltipOnOverflow
+            [matTooltip]="row['retentionTimezone']"
+            >{{ row['retentionTimezone'] }}</span
+        >
     </ng-template>
 
     <!-- AUDIT VISIBILITY -->
