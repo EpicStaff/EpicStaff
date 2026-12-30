@@ -1,6 +1,6 @@
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field, replace
-from datetime import date
+from datetime import date, datetime
 
 from ai_models.domain.catalog import Catalog
 from ai_models.domain.registry import ParameterRegistry
@@ -402,3 +402,14 @@ def patch_connection_field(monkeypatch, provider: str, connection_field: Connect
         replace(catalog, providers={**catalog.providers, provider: extended})
     )
     monkeypatch.setattr(CatalogRepository, "default", classmethod(lambda cls: repository))
+
+
+def freeze_catalog_today(monkeypatch, today: date) -> None:
+    """Make the catalog judge shutdown dates as on `today` (UTC); the rest keeps the real clock."""
+
+    class _FrozenDatetime(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cls(today.year, today.month, today.day, 12, tzinfo=tz)
+
+    monkeypatch.setattr("ai_models.repository.datetime", _FrozenDatetime)

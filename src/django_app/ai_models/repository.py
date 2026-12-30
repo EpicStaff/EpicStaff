@@ -1,13 +1,20 @@
 """Read-only access to the model catalog at run time."""
 
 import functools
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from pathlib import Path
 
 from src.shared.litellm_model_names import litellm_lookup_name
 
 from ai_models.domain.catalog import Catalog
-from ai_models.domain.specs import ModelKind, ModelSpec, ParameterSpec, ProviderSpec
+from ai_models.domain.specs import (
+    ModelKind,
+    ModelSpec,
+    ParameterSpec,
+    ProviderSpec,
+    VoiceModelSpec,
+    VoiceModelsSpec,
+)
 
 _CATALOG_PATH = Path(__file__).parent / "data" / "catalog.json"
 
@@ -112,6 +119,33 @@ class CatalogRepository:
             return model.parameter_names
         return provider_spec.common_parameters.get(kind, ())
 
+    def voice_providers(self) -> tuple[str, ...]:
+        return tuple(self._catalog.voice_models)
+
+    def voice_models(self, provider: str) -> VoiceModelsSpec:
+        """Return the voice models `provider` offers today, in the registry's order.
+
+        A default past its shutdown date is replaced by the first model still offered.
+        A provider the catalog has no voice models for offers none.
+        """
+        listed = self._catalog.voice_models.get(provider)
+        if listed is None:
+            return VoiceModelsSpec(models=(), default_model=None)
+        models = _offered_voice_models(listed.models)
+        transcription_models = (
+            None
+            if listed.transcription_models is None
+            else _offered_voice_models(listed.transcription_models)
+        )
+        return VoiceModelsSpec(
+            models=models,
+            default_model=_offered_default(listed.default_model, models),
+            transcription_models=transcription_models,
+            default_transcription_model=_offered_default(
+                listed.default_transcription_model, transcription_models or ()
+            ),
+        )
+
     def _lookup_index(
         self, kind: ModelKind, provider: str, models: dict[str, ModelSpec]
     ) -> dict[str, ModelSpec]:
@@ -137,9 +171,21 @@ class CatalogRepository:
         return iter(self._catalog.models.get(kind, {}).get(provider, {}).values())
 
     def _offered_models(self, kind: ModelKind, provider: str):
-        today = datetime.now(UTC).date()
         return (
             model
             for model in self._all_models(kind, provider)
-            if model.deprecation_date is None or model.deprecation_date >= today
+            if _is_offered_until(model.deprecation_date)
         )
+
+
+def _is_offered_until(last_day: date | None) -> bool:
+    return last_day is None or last_day >= datetime.now(UTC).date()
+
+
+def _offered_voice_models(models: tuple[VoiceModelSpec, ...]) -> tuple[VoiceModelSpec, ...]:
+    return tuple(model for model in models if _is_offered_until(model.shutdown_date))
+
+
+def _offered_default(default: str | None, offered: tuple[VoiceModelSpec, ...]) -> str | None:
+    names = [model.name for model in offered]
+    return default if default in names else next(iter(names), None)

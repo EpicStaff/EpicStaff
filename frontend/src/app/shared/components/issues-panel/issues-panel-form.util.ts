@@ -78,9 +78,10 @@ function walk(
 
 /** Smooth-scrolls `element` into view and focuses the first form control inside it (or itself when it is one). */
 export function scrollAndFocusControl(element: HTMLElement): void {
+    // A field's label may hold a help icon, a button too, before the control itself.
     const focusTarget = element.matches('input, textarea, select, button')
         ? element
-        : element.querySelector<HTMLElement>('input, textarea, select, button');
+        : element.querySelector<HTMLElement>('input, textarea, select, button:not(.help-icon-wrapper)');
     element.scrollIntoView({ behavior: 'smooth', block: 'center' });
     focusTarget?.focus({ preventScroll: true });
 }

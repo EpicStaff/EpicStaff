@@ -1,5 +1,5 @@
-"""An exported `OpenAIRealtimeConfig` imports whatever its `model_name` is: the name is
-free text, and old files carry names no list knows any more.
+"""An exported `OpenAIRealtimeConfig` imports whatever its models are: old files carry names
+that are not offered any more. The created config keeps them and says it needs review.
 """
 
 import pytest
@@ -11,13 +11,25 @@ from realtime.models import OpenAIRealtimeConfig
 RETIRED_MODEL_NAME = "gpt-4o-realtime-preview-2024-12-17"
 
 
+def _review_reasons(client, config):
+    response = client.get(f"/api/openai-realtime-configs/{config.id}/")
+    assert response.status_code == 200, response.data
+    assert response.data["needs_review"] is True
+    return response.data["review_reasons"]
+
+
 @pytest.mark.django_db
-def test_import_creates_a_config_whose_model_name_no_list_knows(import_service, default_org):
+def test_import_keeps_a_voice_model_that_is_not_offered(import_service, auth_client, default_org):
     export_data = {
         "main_entity": EntityType.OPENAI_REALTIME_CONFIG,
         "version": IMPORT_VERSION,
         EntityType.OPENAI_REALTIME_CONFIG: [
-            {"id": 7, "custom_name": "old voice", "model_name": RETIRED_MODEL_NAME}
+            {
+                "id": 7,
+                "custom_name": "old voice",
+                "model_name": RETIRED_MODEL_NAME,
+                "transcription_model_name": None,
+            }
         ],
     }
 
@@ -30,10 +42,15 @@ def test_import_creates_a_config_whose_model_name_no_list_knows(import_service, 
         "old voice",
         RETIRED_MODEL_NAME,
     )
+    assert _review_reasons(auth_client, config) == [
+        f"Voice model '{RETIRED_MODEL_NAME}' is not available."
+    ]
 
 
 @pytest.mark.django_db
-def test_import_keeps_a_transcription_model_a_voice_session_does_not_support(import_service):
+def test_import_keeps_a_transcription_model_a_voice_session_does_not_support(
+    import_service, auth_client
+):
     # Older exports may hold any transcription model; the realtime payload drops it instead.
     export_data = {
         "main_entity": EntityType.OPENAI_REALTIME_CONFIG,
@@ -42,7 +59,7 @@ def test_import_keeps_a_transcription_model_a_voice_session_does_not_support(imp
             {
                 "id": 8,
                 "custom_name": "diarizing voice",
-                "model_name": "gpt-realtime",
+                "model_name": "gpt-realtime-1.5",
                 "transcription_model_name": "gpt-4o-transcribe-diarize",
             }
         ],
@@ -53,3 +70,6 @@ def test_import_keeps_a_transcription_model_a_voice_session_does_not_support(imp
     [created_id] = id_mapper.get_created_ids(EntityType.OPENAI_REALTIME_CONFIG)
     config = OpenAIRealtimeConfig.objects.get(id=created_id)
     assert config.transcription_model_name == "gpt-4o-transcribe-diarize"
+    assert _review_reasons(auth_client, config) == [
+        "Transcription model 'gpt-4o-transcribe-diarize' is not available."
+    ]

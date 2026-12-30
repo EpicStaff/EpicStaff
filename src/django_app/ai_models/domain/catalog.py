@@ -2,7 +2,7 @@
 
 import json
 from collections.abc import Iterable, Mapping
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from datetime import date
 
 from ai_models.domain.specs import (
@@ -12,6 +12,8 @@ from ai_models.domain.specs import (
     ModelSpec,
     ParameterSpec,
     ProviderSpec,
+    VoiceModelSpec,
+    VoiceModelsSpec,
 )
 
 
@@ -20,13 +22,15 @@ class Catalog:
     """Every parameter, provider and model, as generated from LiteLLM and the registry.
 
     `models` is keyed by kind, then provider, then model name. Models refer to parameters
-    by name, so each `ParameterSpec` is stored once.
+    by name, so each `ParameterSpec` is stored once. `voice_models` is keyed by voice
+    provider and comes from the registry alone.
     """
 
     litellm_version: str
     parameters: Mapping[str, ParameterSpec]
     providers: Mapping[str, ProviderSpec]
     models: Mapping[ModelKind, Mapping[str, Mapping[str, ModelSpec]]]
+    voice_models: Mapping[str, VoiceModelsSpec] = field(default_factory=dict)
 
     def to_json(self) -> str:
         """Return the catalog file's text: sorted keys and 2-space indent, so diffs stay small."""
@@ -44,6 +48,10 @@ class Catalog:
                     for provider, models in providers.items()
                 }
                 for kind, providers in self.models.items()
+            },
+            "voice_models": {
+                provider: voice_models.to_dict()
+                for provider, voice_models in self.voice_models.items()
             },
         }
         return json.dumps(data, sort_keys=True, indent=2)
@@ -70,6 +78,10 @@ class Catalog:
                     for provider, models in providers.items()
                 }
                 for kind, providers in data["models"].items()
+            },
+            voice_models={
+                provider: _voice_models_from_dict(fields)
+                for provider, fields in data.get("voice_models", {}).items()
             },
         )
 
@@ -159,4 +171,28 @@ def _model_from_dict(name: str, provider: str, kind: ModelKind, fields: dict) ->
         parameter_names=tuple(fields["parameter_names"]),
         options={setting: tuple(values) for setting, values in fields["options"].items()},
         default_thinking=DefaultThinkingSpec(**default_thinking) if default_thinking else None,
+    )
+
+
+def _voice_models_from_dict(fields: dict) -> VoiceModelsSpec:
+    transcription_models = fields.get("transcription_models")
+    return VoiceModelsSpec(
+        models=_dated_voice_models(fields["models"]),
+        default_model=fields["default_model"],
+        transcription_models=(
+            None if transcription_models is None else _dated_voice_models(transcription_models)
+        ),
+        default_transcription_model=fields.get("default_transcription_model"),
+    )
+
+
+def _dated_voice_models(models: list[dict]) -> tuple[VoiceModelSpec, ...]:
+    return tuple(
+        VoiceModelSpec(
+            name=model["name"],
+            shutdown_date=(
+                date.fromisoformat(model["shutdown_date"]) if model["shutdown_date"] else None
+            ),
+        )
+        for model in models
     )
