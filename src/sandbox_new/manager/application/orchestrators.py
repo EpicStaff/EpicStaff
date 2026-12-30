@@ -76,6 +76,8 @@ from manager.domain.services import offer_wheels, order_by_version
 
 # Read in pieces so that an upload is never held in memory whole.
 _UPLOAD_CHUNK_SIZE = 1024 * 1024
+#: How many venvs a library refusal names before the rest become a count.
+_MAX_NAMED_VENVS = 5
 
 __all__ = [
     "CustomLibraryCRUDOrchestrator",
@@ -205,6 +207,13 @@ class VenvCRUDOrchestrator:
             await self.uow.venv_repo.remove(venv)
             await self.uow.commit()
         logger.info("Removed venv {}", id)
+
+
+def _name_list(names: list[str]) -> str:
+    shown = ", ".join(names[:_MAX_NAMED_VENVS])
+    if len(names) > _MAX_NAMED_VENVS:
+        shown = f"{shown} and {len(names) - _MAX_NAMED_VENVS} more"
+    return shown
 
 
 def _same_pins(stored: list[Library], pinned: list[Library]) -> bool:
@@ -846,7 +855,11 @@ class CustomLibraryCRUDOrchestrator:
             # fail on its next build, and its author never asked for that.
             users = await self.uow.venv_repo.list_using_custom_library(obj.scope, obj.name)
             if users:
-                raise CustomLibraryInUseError(custom_library_id=id, venv_count=len(users))
+                raise CustomLibraryInUseError(
+                    custom_library_id=id,
+                    library_name=obj.name,
+                    venv_names=_name_list(sorted(venv.name for venv in users)),
+                )
 
             obj.mark_as_deleted()
             await self.uow.custom_library_repo.update(obj)
