@@ -40,6 +40,9 @@ const BUSINESS_RULE_FORBIDDEN_CODES = new Set<string>([
     'approvers_need_run_permission',
     // The same, with Flows:Use but without Members:Read; shown the same way.
     'approvers_need_member_view_permission',
+    // A desk's Telegram connect with a secret's bot token, without Secrets:Use; the desk's settings show it under the
+    // field, which a session refresh would close.
+    'secret_use_forbidden',
 ]);
 
 /**

@@ -20,7 +20,6 @@ from rbac.authorship.last_edit import record_last_edit
 from rbac.models.enums import Permission, ResourceType
 from src.shared.models import UserAction
 from tables.models import PythonCode, Secret
-from tables.models.base_models import without_internal_rows
 from tables.services.secrets.pinned_principal_rules import pinned_principal_of_user
 from tables.services.secrets.secret_service import secret_service
 from tables.validators.secret_name_validator import validate_secret_name
@@ -29,7 +28,7 @@ from user_audit.recorder import record_user_action
 
 # The value of a secret an import creates for a name the organization lacked. Not a
 # working credential: the code fails visibly until someone sets the real value.
-PLACEHOLDER_SECRET_VALUE = "replace-me"
+PLACEHOLDER_SECRET_VALUE = "placeholder-EDIT"
 
 _MAX_SECRET_NAME_LENGTH = Secret._meta.get_field("name").max_length
 
@@ -42,7 +41,6 @@ class MissingSecretReason(StrEnum):
     """Why a name the file gives was left unbound."""
 
     NOT_FOUND = "not_found"
-    IN_RECYCLE_BIN = "in_recycle_bin"
     INVALID_NAME = "invalid_name"
     NOT_REFERENCEABLE = "not_referenceable"
 
@@ -57,13 +55,12 @@ class SecretOutcome(StrEnum):
     BOUND = "bound"
     CREATED = "created"
     NOT_FOUND = MissingSecretReason.NOT_FOUND.value
-    IN_RECYCLE_BIN = MissingSecretReason.IN_RECYCLE_BIN.value
     INVALID_NAME = MissingSecretReason.INVALID_NAME.value
     NOT_REFERENCEABLE = MissingSecretReason.NOT_REFERENCEABLE.value
 
 
 class _PlaceholderDue:
-    """No secret holds the name and the importer may create one: a placeholder is due."""
+    """No live secret holds the name and the importer may create one: a placeholder is due."""
 
 
 _PLACEHOLDER_DUE = _PlaceholderDue()
@@ -93,16 +90,16 @@ class SecretDeclarationBinder:
     once however many codes name it, and `outcome()` lists every secret created or reused
     and every name left unbound across the whole import.
 
-    A name is bound only to a live, non-system secret of the target organization. A name
-    held only by a secret in the recycle bin creates nothing: a restore of that secret
-    would collide with the placeholder's name. A pinned-org principal (a plugin's service
-    account) never creates a secret here and binds only secrets it may reference.
+    A name is bound only to a live, non-system secret of the target organization. A secret
+    in the recycle bin does not count: a name only it holds is decided like a name nobody
+    holds, and a restore renames it when its name is taken by then. A pinned-org principal
+    (a plugin's service account) never creates a secret here and binds only secrets it may
+    reference.
 
     An importer who may not read secrets learns from `missing_secrets` only what it could
-    learn by saving the code through the API: every unbound name it gives is `not_found`,
-    never `in_recycle_bin` or `not_referenceable`. Otherwise guessed names in a file would
-    tell it which secrets sit in the recycle bin (a list that needs secrets:READ) or which
-    live secrets a plugin did not create.
+    learn by saving the code through the API: a live secret it may not reference is
+    `not_found`, never `not_referenceable`. Otherwise guessed names in a file would tell a
+    plugin which live secrets it did not create.
 
     A placeholder is created inside the import's transaction, so another request creating
     a secret of the same name waits until the import commits or rolls back. When another
@@ -129,7 +126,7 @@ class SecretDeclarationBinder:
             may_create: Whether the importer may create secrets. Ignored for a pinned-org
                 principal, which never creates one.
             may_read: Whether the importer may read secrets. Without it, a name held by
-                a secret the importer cannot bind is reported as `not_found`, so the
+                a secret the importer may not reference is reported as `not_found`, so the
                 report does not reveal that the secret exists.
             actor: Who the placeholders' `created` user-action records name; None names
                 the caller of the request being served (see `record_user_action`).
@@ -165,7 +162,7 @@ class SecretDeclarationBinder:
 
     @property
     def creates_missing_secrets(self) -> bool:
-        """Whether a name no secret holds gets a placeholder (see `__init__`'s `may_create`)."""
+        """Whether a name no live secret holds gets a placeholder (see `__init__`'s `may_create`)."""
         return self._may_create
 
     def resolve(self, names: Iterable[str]) -> None:
@@ -220,27 +217,15 @@ class SecretDeclarationBinder:
                 valid_names.append(name)
             else:
                 decisions[name] = MissingSecretReason.INVALID_NAME
-        if not valid_names:
-            return decisions
 
-        live: dict[str, Secret] = {}
-        binned: set[str] = set()
-        # Scoped to the target organization: a name held only by another organization
-        # counts as not found. Never a system secret, even on a name match.
-        candidates = without_internal_rows(
-            Secret.all_objects.filter(org_id=self._org_id, name__in=valid_names)
-        )
-        for secret in candidates:
-            if secret.active:
-                live[secret.name] = secret
-            else:
-                binned.add(secret.name)
-
+        # `objects`: live secrets only, and never a system secret, even on a name match.
+        live_secrets = {
+            secret.name: secret
+            for secret in Secret.objects.filter(org_id=self._org_id, name__in=valid_names)
+        }
         for name in valid_names:
-            if name in live:
-                decisions[name] = self._referenceable_or_reason(live[name])
-            elif name in binned:
-                decisions[name] = self._reason_seen_by_importer(MissingSecretReason.IN_RECYCLE_BIN)
+            if name in live_secrets:
+                decisions[name] = self._referenceable_or_reason(live_secrets[name])
             elif self._may_create:
                 decisions[name] = _PLACEHOLDER_DUE
             else:
@@ -326,12 +311,11 @@ class SecretDeclarationBinder:
     def _referenceable_or_reason(self, secret: Secret) -> Secret | MissingSecretReason:
         if self._principal is None or self._principal.may_reference_secrets(frozenset({secret.pk})):
             return secret
-        return self._reason_seen_by_importer(MissingSecretReason.NOT_REFERENCEABLE)
-
-    def _reason_seen_by_importer(self, reason: MissingSecretReason) -> MissingSecretReason:
-        # `reason` names an existing secret the importer cannot bind; only an importer
-        # who may read secrets is told it exists (see the class docstring).
-        return reason if self._may_read else MissingSecretReason.NOT_FOUND
+        # Only an importer who may read secrets is told that this one exists (see the
+        # class docstring).
+        if self._may_read:
+            return MissingSecretReason.NOT_REFERENCEABLE
+        return MissingSecretReason.NOT_FOUND
 
     def _create_placeholder(self, name: str) -> Secret:
         try:
@@ -342,6 +326,7 @@ class SecretDeclarationBinder:
                     text=PLACEHOLDER_SECRET_VALUE,
                     org_id=self._org_id,
                     name=name,
+                    is_placeholder=True,
                     created_by=resolve_author(self._user),
                 )
         except IntegrityError:

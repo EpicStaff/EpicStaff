@@ -80,6 +80,8 @@ def telegram_connector(state: State) -> TelegramConnector:
         lambda: SQLAlchemyUnitOfWork(state.session_factory),
         api=state.telegram,
         cipher=state.cipher,
+        secrets=state.django,
+        transport_cryptographer=state.transport_cryptographer,
         user_actions=state.django,
         public_base_url=state.settings.CHAT_PUBLIC_BASE_URL,
     )

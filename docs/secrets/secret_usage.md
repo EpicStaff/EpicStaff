@@ -442,13 +442,13 @@ post-computation code of the Classification Decision Table node, and the custom 
   | The organization has | Result |
   |---|---|
   | a live secret with that name | bound |
-  | none, and the importer has `secrets:CREATE` | a secret is created with a placeholder value and bound |
+  | none, and the importer has `secrets:CREATE` | a secret is created with a placeholder value (`is_placeholder: true`) and bound |
   | none, and the importer lacks `secrets:CREATE` or is a plugin's service account | not bound, reason `not_found` |
-  | only a secret in the recycle bin | not bound, reason `in_recycle_bin` |
   | a name `validate_secret_name` rejects | not bound, reason `invalid_name` |
   | a secret a plugin's service account did not create | not bound, reason `not_referenceable` |
 
-  An importer without `secrets:READ` gets `not_found` in place of both `in_recycle_bin` and
+  A secret in the recycle bin counts as none; restoring it after the import created one of the
+  same name renames it (`<name>-2`). An importer without `secrets:READ` gets `not_found` in place of
   `not_referenceable`, so names guessed in a file do not reveal which secrets exist.
 
 - **Result.** The import summary has a `Secret` entry, shaped like every other entity type
@@ -459,8 +459,9 @@ post-computation code of the Classification Decision Table node, and the custom 
   absent when the import created and bound nothing. Beside it, `missing_secrets` is always
   present (`entity_type`, `name`, `field`, `secret_name`, `reason`). Pasted nodes put the
   `Secret` entry inside `summary` and `missing_secrets` beside `summary`. A created secret
-  holds the placeholder until someone enters the real value in the Secrets list; a flow that
-  runs before that sends the placeholder.
+  holds the placeholder until someone enters the real value in the Secrets list, where
+  `is_placeholder` shows it with a "Needs value" badge until then; a flow that runs before that
+  sends the placeholder.
 - **Review.** The import review (`import/inspect/`) lists a flow node's names per code field
   (`{"pre_python_code": [...], "post_python_code": [...]}`) and a tool's as one list. It also
   answers `creates_missing_secrets` (whether this caller's import would create placeholders:

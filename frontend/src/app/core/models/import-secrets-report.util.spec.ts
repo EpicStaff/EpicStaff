@@ -125,9 +125,9 @@ describe('describeMissingSecret', () => {
                 name: 'Route',
                 field: 'pre_python_code',
                 secret_name: 'OLD_KEY',
-                reason: 'in_recycle_bin' as const,
+                reason: 'not_found' as const,
             },
-            expected: 'Route (pre-computation code) — OLD_KEY: the secret is in the recycle bin',
+            expected: 'Route (pre-computation code) — OLD_KEY: no secret with this name',
         },
         {
             owner: "a Classification Decision Table's post-computation code",

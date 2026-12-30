@@ -78,7 +78,14 @@ DELIVERY_ENV = {"CHAT_DELIVERY_ALLOW_PRIVATE_URLS": "false"}
 # The key the desks' bot keys are encrypted with.
 ENCRYPTION_ENV = {"CHAT_ENCRYPTION_KEY": "e" * 32}
 
-ALL_ENV = {**REQUIRED, **DURATION_AND_RATE_ENV, **BUDGET_ENV, **LIFECYCLE_ENV, **DELIVERY_ENV, **ENCRYPTION_ENV}
+# The src/env.yaml defaults outside the key; what EpicStaff's sealed secret values open with.
+TRANSPORT_ENV = {
+    "SECRETS_TRANSPORT_KEY": "t" * 32,
+    "SECRETS_TRANSPORT_PREVIOUS_KEYS": "none",
+    "SECRETS_TRANSPORT_HKDF_INFO": "epicstaff.secrets.transport.v1",
+}
+
+ALL_ENV = {**REQUIRED, **DURATION_AND_RATE_ENV, **BUDGET_ENV, **LIFECYCLE_ENV, **DELIVERY_ENV, **ENCRYPTION_ENV, **TRANSPORT_ENV}
 
 
 @pytest.fixture
@@ -168,7 +175,7 @@ def test_every_setting_is_required_with_no_code_default(environ, name):
         load_settings(Env())
 
 
-@pytest.mark.parametrize("name", ["DJANGO_API_KEY", "CHAT_DB_PASSWORD", "CHAT_INTERNAL_API_KEY", "CHAT_ENCRYPTION_KEY"])
+@pytest.mark.parametrize("name", ["DJANGO_API_KEY", "CHAT_DB_PASSWORD", "CHAT_INTERNAL_API_KEY", "CHAT_ENCRYPTION_KEY", "SECRETS_TRANSPORT_KEY"])
 @pytest.mark.parametrize("value", ["", "   ", "none", "NONE"])
 def test_secrets_refuse_empty_or_none(load, name, value):
     with pytest.raises(EnvironmentBlankError, match=name):

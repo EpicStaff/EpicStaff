@@ -437,7 +437,7 @@
                 fill: var(--accent-color);
             }
 
-            &:has(.navigate-button) .item-status {
+            &:has(.navigate-button, .item-go-to) .item-status {
                 margin-right: 0;
             }
 

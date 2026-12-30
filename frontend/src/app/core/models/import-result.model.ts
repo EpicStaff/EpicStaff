@@ -63,7 +63,7 @@ export interface SkippedImportEntry {
 }
 
 /** Why the import could not bind a secret name the imported code reads. */
-export type MissingImportSecretReason = 'not_found' | 'in_recycle_bin' | 'invalid_name' | 'not_referenceable';
+export type MissingImportSecretReason = 'not_found' | 'invalid_name' | 'not_referenceable';
 
 /** A secret name the imported code reads that the import left unbound. */
 export interface MissingImportSecret {

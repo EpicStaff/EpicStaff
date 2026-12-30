@@ -29,7 +29,7 @@ def review_declared_secrets(
 ) -> dict:
     """Return the import review's secret keys for an import of `data` by `user` into `org_id`.
 
-    `creates_missing_secrets` tells whether a name no secret holds would get a
+    `creates_missing_secrets` tells whether a name no live secret holds would get a
     placeholder: only for a caller with USE and CREATE on secrets that is not a plugin's
     service account (without USE the import would be refused). `secret_outcomes` maps
     every name the imported code would be bound to (not a model config's secret markers,

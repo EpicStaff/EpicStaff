@@ -21,6 +21,8 @@ DELIVERY_URL = f"https://{DELIVERY_HOST}/hooks/chat"
 PUBLIC_ADDRESS = "93.184.216.34"
 # An operator who may change desks in every org the tests use; the bot key comes through them.
 KEY_HOLDER = "bot-key-holder"
+# What connecting a desk to a bot takes: changing the desk, and using the secret holding the token.
+KEY_HOLDER_PERMISSIONS = {"chats": ["read", "update"], "secrets": ["use"]}
 
 
 async def create_bot_key(client, django, binding) -> str:
@@ -31,7 +33,7 @@ async def create_bot_key(client, django, binding) -> str:
     holder = django.users.setdefault(KEY_HOLDER, {"active": True, "user_id": 90, "email": "keys@x", "scopes": [], "org_ids": [1, 2], "is_superadmin": False})
     if binding.org_id not in holder["org_ids"]:
         holder["org_ids"].append(binding.org_id)
-    django.permissions.setdefault((KEY_HOLDER, binding.org_id), {"chats": ["read", "update"]})
+    django.permissions.setdefault((KEY_HOLDER, binding.org_id), KEY_HOLDER_PERMISSIONS)
     response = await client.post(
         f"/chat/operator/v1/bindings/{binding.id}/bot-key",
         headers={"Authorization": f"Bearer {KEY_HOLDER}", "X-Organization-Id": str(binding.org_id)},

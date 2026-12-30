@@ -279,9 +279,9 @@ def _import_post_schema(*, model_name: str) -> dict:
                     "one also has `provider_name`). Beside the entity types, "
                     "`missing_secrets` (`{entity_type, name, field, "
                     "secret_name, reason}` per name left unbound; reason `not_found`, "
-                    "`in_recycle_bin`, `invalid_name` or `not_referenceable`; without "
-                    "secrets:READ, `in_recycle_bin` and `not_referenceable` are reported as "
-                    "`not_found`; an empty list when every name was bound)."
+                    "`invalid_name` or `not_referenceable`; without secrets:READ, "
+                    "`not_referenceable` is reported as `not_found`; an empty list when "
+                    "every name was bound)."
                 ),
             ),
             401: UNAUTHORIZED_401_RESPONSE,

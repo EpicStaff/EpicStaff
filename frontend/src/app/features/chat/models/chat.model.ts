@@ -104,10 +104,11 @@ export interface ChatTelegramWebhookStatus {
     last_error_at: string | null;
 }
 
-// `POST /bindings/{id}/telegram`: `replace_webhook` takes the bot over from a webhook set elsewhere; without it the
+// `POST /bindings/{id}/telegram`: `secret_id` is the secret that holds the bot token; the desk keeps its own copy of the
+// value and no link to the secret. `replace_webhook` takes the bot over from a webhook set elsewhere; without it the
 // server refuses with 409 `telegram_webhook_conflict` and names that address.
 export interface ChatTelegramConnectInput {
-    bot_token: string;
+    secret_id: number;
     replace_webhook: boolean;
 }
 

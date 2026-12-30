@@ -36,6 +36,7 @@ __all__ = [
     "RateLimitedError",
     "RunInProgressError",
     "RunNotFoundError",
+    "SecretUseForbiddenError",
     "SenderNotAllowedError",
     "SessionMismatchError",
     "TelegramBotInUseError",
@@ -49,6 +50,7 @@ __all__ = [
     "UndecryptableError",
     "UnknownFlowError",
     "UnknownRunError",
+    "UnknownSecretError",
     "UpstreamUnavailableError",
 ]
 
@@ -144,6 +146,17 @@ class FlowForbiddenError(ChatError):
         403,
         "flows:read is required to bind this flow.",
     )
+
+
+class SecretUseForbiddenError(ChatError):
+    code, status_code, default_message = (
+        "secret_use_forbidden",
+        403,
+        "secrets:use is required to use this secret.",
+    )
+
+    def __init__(self):
+        super().__init__(field="secret_id")
 
 
 class OriginNotAllowedError(ChatError):
@@ -339,7 +352,7 @@ class TelegramTokenRejectedError(ChatError):
     )
 
     def __init__(self):
-        super().__init__(field="bot_token")
+        super().__init__(field="secret_id")
 
 
 class UnknownFlowError(ChatError):
@@ -348,6 +361,17 @@ class UnknownFlowError(ChatError):
         400,
         "The flow does not exist in this organization.",
     )
+
+
+class UnknownSecretError(ChatError):
+    code, status_code, default_message = (
+        "unknown_secret",
+        400,
+        "The secret does not exist in this organization.",
+    )
+
+    def __init__(self):
+        super().__init__(field="secret_id")
 
 
 class BudgetAboveCapError(ChatError):

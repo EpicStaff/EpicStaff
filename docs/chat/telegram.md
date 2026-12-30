@@ -19,17 +19,27 @@ The flow sees a Telegram chat as any bot conversation (see [flow-contract.md](fl
   ([SSL: real client addresses](../setup/ssl.md#real-client-addresses)). The desk accepts updates
   only from Telegram's networks (`149.154.160.0/20`, `91.108.4.0/22`); without that setting the
   service sees the tunnel's address instead of Telegram's, and refuses every update with 403.
-- **A bot** from [@BotFather](https://t.me/BotFather) (`/newbot`) and its token.
+- **A bot** from [@BotFather](https://t.me/BotFather) (`/newbot`), with its token saved as a secret
+  of your organization (**Settings**, **Secrets**).
+- **Permissions on Secrets.** Whoever connects the bot needs **Read** on Secrets to choose the
+  secret and **Use** to connect with it, besides `chats:update`. **Disconnect** and **Reconnect**
+  do not need them.
 
 ## Setup
 
 In the desk's settings, tab **Integration**, **Connect through** **Telegram** (needs
 `chats:update`). Picking **Telegram** on a desk with a bot key asks first, then removes the key.
 
-1. Paste the bot token and press **Connect**. The chat service checks the token with Telegram,
-   registers the desk's webhook with a new random secret and stores the token encrypted (with
-   `CHAT_ENCRYPTION_KEY`). The token is never shown again.
+1. Select the secret that holds the bot token and press **Connect**. The chat service gets the
+   token from EpicStaff, checks it with Telegram, registers the desk's webhook with a new random
+   secret and stores its own copy of the token, encrypted with `CHAT_ENCRYPTION_KEY`. The token is
+   never shown.
 2. The tab shows **Connected to @your_bot**. Open the bot in Telegram and write to it.
+
+**Change token.** The desk keeps its own copy of the token. It is not linked to the secret:
+changing or deleting the secret changes nothing on the desk, and the desk is not listed in the
+secret's usage. After you change the secret's value, press **Change token** and select the secret
+again.
 
 **A desk uses the bot API or Telegram, never both.** A desk with a bot key cannot connect
 Telegram (`bot_api_enabled`): picking **Telegram** on the tab removes the key first. A desk
@@ -83,7 +93,7 @@ The operator API, with `chats:update` unless noted:
 
 | Call | Body | Answer |
 |---|---|---|
-| `POST /chat/operator/v1/bindings/{id}/telegram` | `{bot_token, replace_webhook: false}` | 200, the desk |
+| `POST /chat/operator/v1/bindings/{id}/telegram` | `{secret_id, replace_webhook: false}` | 200, the desk |
 | `DELETE /chat/operator/v1/bindings/{id}/telegram` | | 204, also when nothing was connected |
 | `GET /chat/operator/v1/bindings/{id}/telegram/webhook` (`chats:read`) | | 200, the bot's webhook (below) |
 | `POST /chat/operator/v1/bindings/{id}/telegram/webhook` | | 200, the desk |
@@ -96,8 +106,8 @@ whether that is the desk's `webhook_url`, and `last_error_message` and `last_err
 or `null`) Telegram's report of its last failed delivery to `url`. Both calls answer 409
 `telegram_not_connected` for a desk without a bot, and `telegram_token_rejected` and
 `telegram_unavailable` as **Connect** does (below). A stored token no configured
-`CHAT_ENCRYPTION_KEY` decrypts answers `telegram_token_rejected` too (logged as an error): connect
-the bot again with its token.
+`CHAT_ENCRYPTION_KEY` decrypts answers `telegram_token_rejected` too (logged as a warning): connect
+the bot again by selecting the secret with its token.
 
 ## What the user sends
 
@@ -166,7 +176,7 @@ Messages to Telegram go out like the bot API's pushes (see **Delivery rules** in
 | 429 (too many requests) | Retried, no sooner than Telegram asks. |
 | 5xx, no answer, a timeout | Retried. |
 | 403 (the user blocked the bot), 400 (no such chat) | Dropped. This is one user, not a desk failure: the desk's status stays clear. |
-| 401, 404 (the token no longer works, for example revoked in @BotFather) | Retried; the desk shows **Telegram rejected the bot token**. Connect the bot again with its new token; the messages still waiting then go out with it. |
+| 401, 404 (the token no longer works, for example revoked in @BotFather) | Retried; the desk shows **Telegram rejected the bot token**. Put the new token in the secret and select it again with **Change token**; the messages still waiting then go out with it. |
 
 The **Integration** tab shows **Delivery failing since ...** while messages fail, as it does for
 the bridge; the first one that goes through clears it, and so do disconnecting and connecting
@@ -177,8 +187,10 @@ change the status when Telegram answers it afterwards.
 
 | Status / code | Cause |
 |---|---|
-| 400 `validation_error`, `attr` `bot_token` | Not a token in @BotFather's format (`<digits>:<35 or so characters>`). Telegram is not called. |
-| 400 `telegram_token_rejected` | Telegram knows no bot by this token: mistyped, or revoked in @BotFather. |
+| 400 `validation_error`, `attr` `secret_id` | The secret does not hold a token in @BotFather's format (`<digits>:<35 or so characters>`). Telegram is not called. |
+| 400 `unknown_secret`, `attr` `secret_id` | Your organization has no such secret, or it is in the recycle bin. |
+| 403 `secret_use_forbidden`, `attr` `secret_id` | You do not have **Use** on Secrets in this organization. |
+| 400 `telegram_token_rejected`, `attr` `secret_id` | Telegram knows no bot by this token: mistyped, or revoked in @BotFather. |
 | 409 `telegram_not_connected` | Checking or reconnecting the webhook of a desk that has no Telegram bot. Connect one first. |
 | 409 `telegram_needs_https` | `CHAT_PUBLIC_BASE_URL` is not `https://`, or is on a port Telegram does not post to. |
 | 409 `telegram_change_in_progress` | Another **Connect** or **Disconnect** of this desk, its delete, or another desk's **Connect** of the same bot is running. Nothing was changed; try again in a moment. Disconnecting and deleting a desk answer it too, while a **Connect**, **Disconnect** or delete of the same desk runs. |
@@ -186,6 +198,7 @@ change the status when Telegram answers it afterwards.
 | 409 `telegram_bot_in_use` | Another desk has this bot; `context.desk_name` names it when it is in your organization. |
 | 409 `telegram_webhook_conflict` | The bot's webhook points elsewhere: `context.current_url`. Send again with `replace_webhook: true` to take it over. |
 | 502 `telegram_unavailable` | Telegram did not answer usefully (unreachable, a timeout, 5xx, 429). The desk's connection was not changed; try again. When the desk already had this bot, Telegram may still have taken the new webhook: the desk then keeps receiving the bot's messages. |
+| 503 `upstream_unavailable` | EpicStaff did not hand over the secret: it was unreachable or timed out, it answered with an error (the `django_app` log says why), or the chat service and `django_app` do not have the same `SECRETS_TRANSPORT_KEY`. The chat log says which. The desk was not changed. |
 
 See [troubleshooting.md](troubleshooting.md#telegram) when the bot does not answer.
 

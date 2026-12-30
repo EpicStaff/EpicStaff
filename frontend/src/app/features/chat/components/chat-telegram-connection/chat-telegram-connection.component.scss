@@ -20,6 +20,11 @@ app-hint-message {
     color: var(--accent-color);
 }
 
+.telegram-connection__field {
+    display: flex;
+    flex-direction: column;
+}
+
 .telegram-connection__token-error {
     @include validation-message.item;
     margin: 8px 0 0;

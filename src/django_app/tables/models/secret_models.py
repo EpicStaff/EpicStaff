@@ -30,6 +30,9 @@ class Secret(OrgScopedModel, LastEditTrackedModel, TimestampMixin, MetadataMixin
     to the bin. SecretResolver reads through `objects`, so a binned secret never
     resolves.
 
+    `is_placeholder` marks a secret an import created with a placeholder value for a name
+    the organization lacked; the first value change clears it.
+
     `system=True` rows (e.g. org-level storage admin credentials) are internal to
     storage_credentials: they are `internal_rows`, so `objects` and
     `deleted_objects` never return them and they never reach the recycle bin.
@@ -59,6 +62,14 @@ class Secret(OrgScopedModel, LastEditTrackedModel, TimestampMixin, MetadataMixin
             "Infrastructure secret (e.g. org-level storage credentials) managed "
             "internally by storage_credentials. Never exposed through the "
             "user-facing Secret API."
+        ),
+    )
+    is_placeholder = models.BooleanField(
+        default=False,
+        editable=False,
+        help_text=(
+            "Created by an import with a placeholder value that nobody has replaced yet. "
+            "Cleared when the value is changed."
         ),
     )
 

@@ -1,8 +1,12 @@
-import { HttpErrorResponse } from '@angular/common/http';
+import { HttpErrorResponse, provideHttpClient } from '@angular/common/http';
+import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { ConfirmationDialogService } from '@shared/components';
+import { ActionCode, ActivePermissions, ResourceCode } from '@shared/models';
 import { of, Subject, throwError } from 'rxjs';
 
+import { PermissionsService } from '../../../../services/auth/permissions.service';
+import { ConfigService } from '../../../../services/config';
 import { ToastService } from '../../../../services/notifications';
 import { CHAT_BINDING_DEFAULTS, ChatBinding, ChatTelegramWebhookStatus } from '../../models/chat.model';
 import { ChatApiService } from '../../services/chat-api.service';
@@ -15,7 +19,15 @@ class ResizeObserverStub {
     disconnect(): void {}
 }
 
-const TOKEN = '111:AAH9f8Kq2c7XvYbN4pLmR1sT6uW0zEjDdQo';
+const API_URL = 'http://api/';
+const SECRETS_URL = `${API_URL}secrets/`;
+const BOT_SECRET = { id: 7, name: 'Support bot token', tail: 'DdQo' };
+const OTHER_SECRET = { id: 8, name: 'Sales bot token', tail: 'zzzz' };
+const BINNED_SECRET = { id: 9, name: 'Retired bot token' };
+const NOTHING_SELECTED = 'Select a secret';
+const PERMISSIONS_NEEDED =
+    'Connecting Telegram needs the "Read" and "Use" permissions on Secrets. ' +
+    'Ask an organization admin to grant them.';
 const OTHER_HOOK = 'https://other.example.com/hook';
 const CONNECTION = {
     bot_username: 'desk_bot',
@@ -79,8 +91,39 @@ const refusalError = (status: number, code: string, attr: string | null = null, 
 const refusal = (status: number, code: string, attr: string | null = null, context: object | null = null) =>
     throwError(() => refusalError(status, code, attr, context));
 
+/** The selected secret was deleted meanwhile: unlike after the other refusals, it cannot stay selected. */
+const UNKNOWN_SECRET_REFUSAL = {
+    answer: 'the secret is gone',
+    error: () => refusalError(400, 'unknown_secret', 'secret_id'),
+    says: 'This secret no longer exists. Choose another one.',
+};
+
+/** The refusals of a secret that still exists. */
+const LIVE_SECRET_REFUSALS = [
+    {
+        answer: 'the secret holds no bot token',
+        error: () => refusalError(400, 'validation_error', 'secret_id'),
+        says: 'This secret does not hold a bot token from @BotFather.',
+    },
+    {
+        answer: 'Telegram refused the token',
+        error: () => refusalError(400, 'telegram_token_rejected', 'secret_id'),
+        says: 'Telegram did not accept this bot token.',
+    },
+    {
+        answer: 'the user may not use secrets',
+        error: () => refusalError(403, 'secret_use_forbidden', 'secret_id'),
+        says: 'You need the "Use" permission on Secrets to connect Telegram.',
+    },
+];
+
+/** The refusals about the selected secret: the server names `secret_id`, and the tab says why under the field. */
+const SECRET_REFUSALS = [...LIVE_SECRET_REFUSALS, UNKNOWN_SECRET_REFUSAL];
+
 describe('ChatTelegramConnectionComponent', () => {
     let fixture: ComponentFixture<ChatTelegramConnectionComponent>;
+    /** What the secrets API answers with. */
+    let secretsOnServer: { live: object[]; binned: object[] };
     const chatApi = {
         connectTelegram: vi.fn(),
         disconnectTelegram: vi.fn(),
@@ -90,8 +133,14 @@ describe('ChatTelegramConnectionComponent', () => {
     const confirmation = { confirm: vi.fn(), confirmDelete: vi.fn() };
     const toast = { error: vi.fn(), success: vi.fn(), warning: vi.fn(), info: vi.fn() };
 
-    /** Renders the tab; like the settings dialog, it takes back each desk the tab emits. */
+    /** Renders the tab with the secrets loaded. */
     function render(desk: ChatBinding, canUpdate = true): void {
+        renderBeforeSecretsLoad(desk, canUpdate);
+        answerSecretsLoad();
+    }
+
+    /** Renders the tab; like the settings dialog, it takes back each desk the tab emits. */
+    function renderBeforeSecretsLoad(desk: ChatBinding, canUpdate = true): void {
         fixture = TestBed.createComponent(ChatTelegramConnectionComponent);
         fixture.componentRef.setInput('binding', desk);
         fixture.componentRef.setInput('canUpdate', canUpdate);
@@ -99,6 +148,27 @@ describe('ChatTelegramConnectionComponent', () => {
             fixture.componentRef.setInput('binding', updated)
         );
         fixture.detectChanges();
+    }
+
+    /** Answers whatever the tab asked of the secrets API so far: the live secrets, and those in the recycle bin. */
+    function answerSecretsLoad(): void {
+        const http = TestBed.inject(HttpTestingController);
+        for (const request of http.match((candidate) => candidate.url === SECRETS_URL)) {
+            request.flush({ count: secretsOnServer.live.length, results: secretsOnServer.live });
+        }
+        for (const request of http.match((candidate) => candidate.url === `${SECRETS_URL}recycle-bin/`)) {
+            request.flush({ count: secretsOnServer.binned.length, results: secretsOnServer.binned });
+        }
+        fixture.detectChanges();
+    }
+
+    function grantOnSecrets(actions: ActionCode[]): void {
+        TestBed.inject(PermissionsService).setActivePermissions({
+            org_id: 1,
+            is_superadmin: false,
+            role: null,
+            permissions: { [ResourceCode.Secrets]: actions } as ActivePermissions['permissions'],
+        });
     }
 
     function host(): HTMLElement {
@@ -110,16 +180,37 @@ describe('ChatTelegramConnectionComponent', () => {
     }
 
     /** The label of the token field: "Bot token" to connect a bot, "New bot token" to change the connected one's. */
-    function tokenLabel(): HTMLLabelElement | undefined {
-        return Array.from(host().querySelectorAll('label')).find((candidate) =>
-            ['Bot token', 'New bot token'].includes(candidate.textContent?.trim() ?? '')
-        );
+    function tokenLabel(): string | undefined {
+        return Array.from(host().querySelectorAll('*'))
+            .filter((element) => element.childElementCount === 0)
+            .map((element) => element.textContent?.trim() ?? '')
+            .find((text) => ['Bot token', 'New bot token'].includes(text));
     }
 
-    /** The token field, found by its label as a screen reader finds it. */
-    function tokenField(): HTMLInputElement | null {
-        const label = tokenLabel();
-        return label ? (host().ownerDocument.getElementById(label.htmlFor) as HTMLInputElement | null) : null;
+    /** The token field: the button that opens the list of secrets, the only one on the tab that opens anything. */
+    function tokenField(): HTMLButtonElement | null {
+        return host().querySelector<HTMLButtonElement>('button[aria-expanded]');
+    }
+
+    /** What the token field shows as selected. */
+    function selectedSecret(): string | undefined {
+        return tokenField()?.textContent?.trim();
+    }
+
+    /** Opens the token field's list of secrets. */
+    function openSecrets(): HTMLElement {
+        if (!tokenField()) throw new Error('No secret select for the bot token');
+        tokenField()!.click();
+        fixture.detectChanges();
+        answerSecretsLoad();
+        const list = document.getElementById(tokenField()!.getAttribute('aria-controls') ?? '');
+        if (!list) throw new Error('The list of secrets did not open');
+        return list;
+    }
+
+    /** The secrets the open list offers. */
+    function offeredSecrets(list: HTMLElement): HTMLButtonElement[] {
+        return Array.from(list.querySelectorAll<HTMLButtonElement>('button[aria-pressed]'));
     }
 
     /** The live region screen readers read a refusal or a conflict from. */
@@ -137,6 +228,13 @@ describe('ChatTelegramConnectionComponent', () => {
         return Array.from(host().querySelectorAll('app-hint-message, .telegram-connection__warning')).map(
             (callout) => callout.textContent?.replace(/\s+/g, ' ').trim() ?? ''
         );
+    }
+
+    /** What the token field is described by: its hint, and the refusal shown under it. */
+    function fieldDescription(): string {
+        return describedBy()
+            .map((id) => document.getElementById(id)?.textContent?.replace(/\s+/g, ' ').trim())
+            .join(' ');
     }
 
     /** The ids the token field is described by. */
@@ -157,37 +255,154 @@ describe('ChatTelegramConnectionComponent', () => {
         fixture.detectChanges();
     }
 
-    function typeToken(value: string): void {
-        const field = tokenField();
-        if (!field) throw new Error('No bot token field');
-        field.value = value;
-        field.dispatchEvent(new Event('input'));
+    function selectSecret(secret: { name: string } = BOT_SECRET): void {
+        const option = offeredSecrets(openSecrets()).find((candidate) => candidate.textContent?.includes(secret.name));
+        if (!option) throw new Error(`${secret.name} is not offered`);
+        option.click();
         fixture.detectChanges();
     }
 
     beforeEach(() => {
         vi.stubGlobal('ResizeObserver', ResizeObserverStub);
         vi.clearAllMocks();
+        secretsOnServer = { live: [BOT_SECRET, OTHER_SECRET], binned: [BINNED_SECRET] };
         chatApi.getTelegramWebhook.mockReturnValue(of(POINTS_HERE));
         TestBed.configureTestingModule({
             imports: [ChatTelegramConnectionComponent],
             providers: [
+                provideHttpClient(),
+                provideHttpClientTesting(),
+                { provide: ConfigService, useValue: { apiUrl: API_URL } },
                 { provide: ChatApiService, useValue: chatApi },
                 { provide: ConfirmationDialogService, useValue: confirmation },
                 { provide: ToastService, useValue: toast },
             ],
         });
+        grantOnSecrets([ActionCode.Read, ActionCode.Use]);
     });
 
-    it('connects with the typed token, not replacing another webhook', () => {
+    it('connects with the selected secret, only once one is selected, not replacing another webhook', () => {
         chatApi.connectTelegram.mockReturnValue(of(binding({ telegram: CONNECTION })));
         render(binding());
-        typeToken(TOKEN);
+        expect(tokenLabel()).toBe('Bot token');
+        expect(selectedSecret()).toBe(NOTHING_SELECTED);
+        expect(button('Connect')?.disabled).toBe(true);
+
+        selectSecret();
+        expect(selectedSecret()).toContain(BOT_SECRET.name);
         click('Connect');
+
         expect(chatApi.connectTelegram).toHaveBeenCalledExactlyOnceWith('b-1', {
-            bot_token: TOKEN,
+            secret_id: BOT_SECRET.id,
             replace_webhook: false,
         });
+    });
+
+    it('offers the live secrets of the organization, not those in the recycle bin, and searches them by name', () => {
+        render(binding());
+
+        const list = openSecrets();
+        expect(offeredSecrets(list).map((option) => option.textContent)).toEqual([
+            expect.stringContaining(BOT_SECRET.name),
+            expect.stringContaining(OTHER_SECRET.name),
+        ]);
+
+        const search = list.querySelector<HTMLInputElement>('input');
+        if (!search) throw new Error('No search field in the list of secrets');
+        search.value = 'sales';
+        search.dispatchEvent(new Event('input'));
+        fixture.detectChanges();
+        expect(offeredSecrets(list).map((option) => option.textContent)).toEqual([
+            expect.stringContaining(OTHER_SECRET.name),
+        ]);
+    });
+
+    it.each([
+        { granted: 'Read and Use', actions: [ActionCode.Read, ActionCode.Use], canSelect: true },
+        { granted: 'Read only', actions: [ActionCode.Read, ActionCode.Update], canSelect: false },
+        { granted: 'Use only', actions: [ActionCode.Use, ActionCode.Update], canSelect: false },
+        { granted: 'nothing', actions: [], canSelect: false },
+    ])(
+        'lets a user with $granted on Secrets select one: $canSelect; else says which permissions it needs',
+        ({ actions, canSelect }) => {
+            grantOnSecrets(actions);
+
+            render(binding());
+
+            expect(tokenField()?.disabled).toBe(!canSelect);
+            expect(shown().includes(PERMISSIONS_NEEDED)).toBe(!canSelect);
+        }
+    );
+
+    it('cannot connect with a selected secret once the user loses Use on Secrets', () => {
+        render(binding());
+        selectSecret();
+        expect(button('Connect')?.disabled).toBe(false);
+
+        grantOnSecrets([ActionCode.Read]);
+        fixture.detectChanges();
+
+        expect(tokenField()?.disabled).toBe(true);
+        expect(button('Connect')?.disabled).toBe(true);
+    });
+
+    it('says in a toast that the secrets could not be loaded', () => {
+        renderBeforeSecretsLoad(binding());
+        expect(toast.error).not.toHaveBeenCalled();
+
+        TestBed.inject(HttpTestingController)
+            .expectOne(SECRETS_URL)
+            .flush(null, { status: 500, statusText: 'Server Error' });
+
+        expect(toast.error.mock.calls.map(([message]) => message)).toEqual(['Failed to load secrets.']);
+    });
+
+    // Another secret selected meanwhile would be the one a Replace sends, not the one the conflict is about.
+    it('locks the token field while a connect runs, and Replace then sends the secret the conflict is about', () => {
+        const answer = new Subject<ChatBinding>();
+        chatApi.connectTelegram.mockReturnValueOnce(answer);
+        chatApi.connectTelegram.mockReturnValue(of(binding({ telegram: CONNECTION })));
+        render(binding());
+        selectSecret();
+        expect(tokenField()?.disabled).toBe(false);
+
+        click('Connect');
+        expect(tokenField()?.disabled).toBe(true);
+
+        answer.error(refusalError(409, 'telegram_webhook_conflict', null, { current_url: OTHER_HOOK }));
+        fixture.detectChanges();
+        expect(tokenField()?.disabled).toBe(false);
+        expect(selectedSecret()).toContain(BOT_SECRET.name);
+
+        click('Replace');
+        expect(chatApi.connectTelegram).toHaveBeenLastCalledWith('b-1', {
+            secret_id: BOT_SECRET.id,
+            replace_webhook: true,
+        });
+    });
+
+    it('loads the secrets again when the selected one no longer exists, and connects only with another one', () => {
+        chatApi.connectTelegram.mockReturnValue(throwError(UNKNOWN_SECRET_REFUSAL.error));
+        render(binding());
+        selectSecret();
+        // Deleted by another user meanwhile: a deleted secret goes to the recycle bin.
+        secretsOnServer = { live: [OTHER_SECRET], binned: [BINNED_SECRET, BOT_SECRET] };
+
+        click('Connect');
+        answerSecretsLoad();
+
+        expect(fieldDescription()).toContain(UNKNOWN_SECRET_REFUSAL.says);
+        expect(button('Connect')?.disabled).toBe(true);
+        expect(offeredSecrets(openSecrets()).map((option) => option.textContent)).toEqual([
+            expect.stringContaining(OTHER_SECRET.name),
+        ]);
+        tokenField()?.click();
+        fixture.detectChanges();
+
+        selectSecret(OTHER_SECRET);
+
+        expect(shown()).not.toContain(UNKNOWN_SECRET_REFUSAL.says);
+        expect(button('Connect')?.disabled).toBe(false);
     });
 
     it.each([
@@ -207,14 +422,14 @@ describe('ChatTelegramConnectionComponent', () => {
             chatApi.connectTelegram.mockReturnValue(of(binding({ telegram: CONNECTION })));
             render(desk());
             open();
-            typeToken(TOKEN);
+            selectSecret();
             click(send);
             expect(shown()).toContain(OTHER_HOOK);
 
             click('Replace');
             expect(chatApi.connectTelegram).toHaveBeenCalledTimes(2);
             expect(chatApi.connectTelegram).toHaveBeenLastCalledWith('b-1', {
-                bot_token: TOKEN,
+                secret_id: BOT_SECRET.id,
                 replace_webhook: true,
             });
             expect(tokenField()).toBeNull();
@@ -227,7 +442,7 @@ describe('ChatTelegramConnectionComponent', () => {
             refusal(409, 'telegram_webhook_conflict', null, { current_url: OTHER_HOOK })
         );
         render(binding());
-        typeToken(TOKEN);
+        selectSecret();
         click('Connect');
         click('Cancel');
         expect(chatApi.connectTelegram).toHaveBeenCalledTimes(1);
@@ -235,14 +450,26 @@ describe('ChatTelegramConnectionComponent', () => {
         expect(button('Replace')).toBeUndefined();
     });
 
-    it('says why a token Telegram refused was not connected, and keeps the field', () => {
-        chatApi.connectTelegram.mockReturnValue(refusal(400, 'telegram_token_rejected', 'bot_token'));
-        render(binding());
-        typeToken(TOKEN);
-        click('Connect');
-        expect(shown()).toMatch(/did not accept/i);
-        expect(tokenField()).not.toBeNull();
-    });
+    it.each(LIVE_SECRET_REFUSALS)(
+        'says under the field that $answer, keeps the selection, and drops the refusal once another secret is selected',
+        ({ error, says }) => {
+            chatApi.connectTelegram.mockReturnValue(throwError(error));
+            render(binding());
+            selectSecret();
+            expect(fieldDescription()).not.toContain(says);
+
+            click('Connect');
+
+            expect(fieldDescription()).toContain(says);
+            expect(shown()).toContain(says);
+            expect(selectedSecret()).toContain(BOT_SECRET.name);
+
+            selectSecret(OTHER_SECRET);
+
+            expect(shown()).not.toContain(says);
+            expect(fieldDescription()).not.toContain(says);
+        }
+    );
 
     it('shows the connected bot with a link to it, and no token field', () => {
         render(binding({ telegram: CONNECTION }));
@@ -270,7 +497,7 @@ describe('ChatTelegramConnectionComponent', () => {
 
     it('cannot connect a desk that has a bot key: a desk uses the bot API or Telegram', () => {
         render(binding({ bot_api_enabled: true }));
-        typeToken(TOKEN);
+        selectSecret();
         expect(button('Connect')?.disabled).toBe(true);
         button('Connect')?.click();
         expect(chatApi.connectTelegram).not.toHaveBeenCalled();
@@ -294,7 +521,7 @@ describe('ChatTelegramConnectionComponent', () => {
             delivery_last_error: 'telegram_token_rejected',
         };
 
-        it('sends the new token as a connect that replaces no other webhook, and shows the desk it answers', () => {
+        it('sends the newly selected secret as a connect that replaces no other webhook, and shows the desk it answers', () => {
             const answer = binding({ telegram: CONNECTION });
             chatApi.connectTelegram.mockReturnValue(of(answer));
             render(binding(REJECTED));
@@ -302,13 +529,13 @@ describe('ChatTelegramConnectionComponent', () => {
             fixture.componentInstance.bindingChange.subscribe((desk) => emitted.push(desk));
 
             click('Change token');
-            expect(tokenLabel()?.textContent?.trim()).toBe('New bot token');
+            expect(tokenLabel()).toBe('New bot token');
             expect(button('Disconnect')).toBeUndefined();
-            typeToken(TOKEN);
+            selectSecret();
             click('Save token');
 
             expect(chatApi.connectTelegram).toHaveBeenCalledExactlyOnceWith('b-1', {
-                bot_token: TOKEN,
+                secret_id: BOT_SECRET.id,
                 replace_webhook: false,
             });
             expect(emitted).toEqual([answer]);
@@ -316,15 +543,18 @@ describe('ChatTelegramConnectionComponent', () => {
             expect(toast.success).toHaveBeenCalledTimes(1);
             expect(tokenField()).toBeNull();
             expect(shown()).not.toMatch(/rejected the bot token/i);
-            expect(button('Change token')).toBeDefined();
             expect(button('Disconnect')).toBeDefined();
+
+            // The next change starts from nothing: the desk is not linked to the secret it was connected with.
+            click('Change token');
+            expect(selectedSecret()).toBe(NOTHING_SELECTED);
         });
 
-        it('keeps the field after Telegram refuses the token, and Cancel drops the token and the refusal', () => {
-            chatApi.connectTelegram.mockReturnValue(refusal(400, 'telegram_token_rejected', 'bot_token'));
+        it('keeps the field after Telegram refuses the token, and Cancel drops the selection and the refusal', () => {
+            chatApi.connectTelegram.mockReturnValue(refusal(400, 'telegram_token_rejected', 'secret_id'));
             render(binding({ telegram: CONNECTION }));
             click('Change token');
-            typeToken(TOKEN);
+            selectSecret();
             click('Save token');
             expect(shown()).toMatch(/did not accept/i);
             expect(tokenField()).not.toBeNull();
@@ -336,7 +566,7 @@ describe('ChatTelegramConnectionComponent', () => {
             expect(button('Disconnect')).toBeDefined();
 
             click('Change token');
-            expect(tokenField()?.value).toBe('');
+            expect(selectedSecret()).toBe(NOTHING_SELECTED);
             expect(shown()).not.toMatch(/did not accept/i);
             expect(chatApi.connectTelegram).toHaveBeenCalledTimes(1);
             expect(toast.success).not.toHaveBeenCalled();
@@ -352,19 +582,19 @@ describe('ChatTelegramConnectionComponent', () => {
             );
             render(binding({ telegram: CONNECTION }));
             click('Change token');
-            typeToken(TOKEN);
+            selectSecret();
 
             click('Save token');
 
             expect(toast.success).toHaveBeenCalledExactlyOnceWith(says);
         });
 
-        it('leaves no typed token behind when the bot is disconnected meanwhile', () => {
+        it('leaves no selected secret behind when the bot is disconnected meanwhile', () => {
             confirmation.confirm.mockReturnValue(of(true));
             chatApi.disconnectTelegram.mockReturnValue(of(undefined));
             render(binding({ telegram: CONNECTION }));
             click('Change token');
-            typeToken(TOKEN);
+            selectSecret();
 
             // The settings dialog's switch to Bridge disconnects while the token field shows.
             fixture.componentInstance.confirmAndDisconnect().subscribe();
@@ -372,7 +602,7 @@ describe('ChatTelegramConnectionComponent', () => {
 
             expect(chatApi.disconnectTelegram).toHaveBeenCalledExactlyOnceWith('b-1');
             expect(button('Connect')).toBeDefined();
-            expect(tokenField()?.value).toBe('');
+            expect(selectedSecret()).toBe(NOTHING_SELECTED);
             expect(button('Connect')?.disabled).toBe(true);
         });
     });
@@ -380,9 +610,9 @@ describe('ChatTelegramConnectionComponent', () => {
     describe('while the settings dialog saves the desk', () => {
         it.each([
             {
-                state: 'a token typed to connect',
+                state: 'a secret selected to connect',
                 desk: () => binding(),
-                arrange: () => typeToken(TOKEN),
+                arrange: () => selectSecret(),
                 locked: ['Connect'],
                 open: [] as string[],
                 tryAnyway: (tab: ChatTelegramConnectionComponent) => tab.connect(),
@@ -401,11 +631,11 @@ describe('ChatTelegramConnectionComponent', () => {
                 fieldShown: false,
             },
             {
-                state: 'a new token typed for the connected bot',
+                state: 'a new secret selected for the connected bot',
                 desk: () => binding({ telegram: CONNECTION }),
                 arrange: () => {
                     click('Change token');
-                    typeToken(TOKEN);
+                    selectSecret();
                 },
                 locked: ['Save token'],
                 open: ['Cancel'],
@@ -419,7 +649,7 @@ describe('ChatTelegramConnectionComponent', () => {
                     chatApi.connectTelegram.mockReturnValueOnce(
                         refusal(409, 'telegram_webhook_conflict', null, { current_url: OTHER_HOOK })
                     );
-                    typeToken(TOKEN);
+                    selectSecret();
                     click('Connect');
                 },
                 locked: ['Replace'],
@@ -493,7 +723,7 @@ describe('ChatTelegramConnectionComponent', () => {
     ])('says which desk holds the bot when the server names it ($holder)', ({ context, says }) => {
         chatApi.connectTelegram.mockReturnValue(refusal(409, 'telegram_bot_in_use', null, context));
         render(binding());
-        typeToken(TOKEN);
+        selectSecret();
 
         click('Connect');
 
@@ -508,7 +738,7 @@ describe('ChatTelegramConnectionComponent', () => {
             render(binding());
             expect(alerts()).toHaveLength(1);
             expect(announced()).toBe('');
-            typeToken(TOKEN);
+            selectSecret();
 
             click('Connect');
 
@@ -516,26 +746,13 @@ describe('ChatTelegramConnectionComponent', () => {
             expect(alerts()).toHaveLength(1);
         });
 
-        const tokenRefusals = [
-            {
-                answer: 'Telegram refused the token',
-                error: () => refusalError(400, 'telegram_token_rejected', 'bot_token'),
-                says: /did not accept/i,
-            },
-            {
-                answer: 'not a bot token',
-                error: () => refusalError(400, 'validation_error', 'bot_token'),
-                says: /BotFather/,
-            },
-        ];
-
         // The token field it focuses reads the refusal as its description; saying it again would repeat it.
-        it.each(tokenRefusals)(
+        it.each(SECRET_REFUSALS)(
             'stays silent on "$answer" when the focus goes to the token field',
             async ({ error }) => {
                 chatApi.connectTelegram.mockReturnValue(throwError(error));
                 render(binding());
-                typeToken(TOKEN);
+                selectSecret();
 
                 click('Connect');
                 await fixture.whenStable();
@@ -547,13 +764,13 @@ describe('ChatTelegramConnectionComponent', () => {
             }
         );
 
-        it.each(tokenRefusals)(
+        it.each(SECRET_REFUSALS)(
             'says "$answer" with the field it is about when the user moved the focus outside the tab',
             async ({ error, says }) => {
                 const answer = new Subject<ChatBinding>();
                 chatApi.connectTelegram.mockReturnValue(answer);
                 render(binding());
-                typeToken(TOKEN);
+                selectSecret();
                 click('Connect');
                 const elsewhere = document.createElement('input');
                 document.body.append(elsewhere);
@@ -568,7 +785,7 @@ describe('ChatTelegramConnectionComponent', () => {
 
                     expect(document.activeElement).toBe(elsewhere);
                     expect(announced()).toMatch(/^Bot token: /);
-                    expect(announced()).toMatch(says);
+                    expect(announced()).toContain(says);
                     expect(alerts()).toHaveLength(1);
                 } finally {
                     elsewhere.remove();
@@ -587,7 +804,7 @@ describe('ChatTelegramConnectionComponent', () => {
         ])('says "$answer" in the words the tab shows, as the only alert on the tab', ({ reply, says }) => {
             chatApi.connectTelegram.mockReturnValue(reply());
             render(binding());
-            typeToken(TOKEN);
+            selectSecret();
 
             click('Connect');
 
@@ -598,9 +815,9 @@ describe('ChatTelegramConnectionComponent', () => {
 
         it.each([
             {
-                clearedBy: 'editing the token',
+                clearedBy: 'selecting another secret',
                 reply: () => refusal(503, 'telegram_unavailable'),
-                then: () => typeToken('222:BBH9f8Kq2c7XvYbN4pLmR1sT6uW0zEjDdQo'),
+                then: () => selectSecret(OTHER_SECRET),
             },
             {
                 clearedBy: 'Cancel',
@@ -618,7 +835,7 @@ describe('ChatTelegramConnectionComponent', () => {
         ])('falls silent on $clearedBy', ({ reply, then }) => {
             chatApi.connectTelegram.mockReturnValue(reply());
             render(binding());
-            typeToken(TOKEN);
+            selectSecret();
             click('Connect');
             expect(announced()).not.toBe('');
 
@@ -627,28 +844,6 @@ describe('ChatTelegramConnectionComponent', () => {
             expect(announced()).toBe('');
             expect(alerts()).toHaveLength(1);
         });
-    });
-
-    it('ties the token refusal to the field only while it shows', () => {
-        chatApi.connectTelegram.mockReturnValue(refusal(400, 'validation_error', 'bot_token'));
-        render(binding());
-        typeToken('not-a-token');
-        const describedBefore = describedBy();
-        expect(tokenField()?.getAttribute('aria-invalid')).toBeNull();
-
-        click('Connect');
-
-        const added = describedBy().filter((id) => !describedBefore.includes(id));
-        expect(added).toHaveLength(1);
-        expect(document.getElementById(added[0])?.textContent).toMatch(/BotFather/);
-        expect(tokenField()?.getAttribute('aria-invalid')).toBe('true');
-
-        typeToken(TOKEN);
-
-        expect(describedBy()).not.toContain(added[0]);
-        expect(document.getElementById(added[0])).toBeNull();
-        expect(tokenField()?.getAttribute('aria-invalid')).toBeNull();
-        for (const id of describedBy()) expect(document.getElementById(id)).not.toBeNull();
     });
 
     describe('a refused disconnect', () => {
@@ -695,7 +890,7 @@ describe('ChatTelegramConnectionComponent', () => {
             fixture.componentRef.setInput('binding', binding());
             fixture.detectChanges();
             chatApi.connectTelegram.mockReturnValue(of(binding({ telegram: CONNECTION })));
-            typeToken(TOKEN);
+            selectSecret();
             click('Connect');
 
             expect(shown()).toContain('@desk_bot');
@@ -739,13 +934,13 @@ describe('ChatTelegramConnectionComponent', () => {
             },
             {
                 answer: 'Telegram refused the token',
-                reply: () => refusal(400, 'telegram_token_rejected', 'bot_token'),
+                reply: () => refusal(400, 'telegram_token_rejected', 'secret_id'),
                 target: tokenField,
                 focus: 'the token field',
             },
             {
-                answer: 'not a bot token',
-                reply: () => refusal(400, 'validation_error', 'bot_token'),
+                answer: 'the secret holds no bot token',
+                reply: () => refusal(400, 'validation_error', 'secret_id'),
                 target: tokenField,
                 focus: 'the token field',
             },
@@ -764,7 +959,7 @@ describe('ChatTelegramConnectionComponent', () => {
         ])('goes to $focus when Connect is answered "$answer"', async ({ reply, target }) => {
             chatApi.connectTelegram.mockReturnValue(reply());
             render(binding());
-            typeToken(TOKEN);
+            selectSecret();
 
             await act('Connect');
 
@@ -778,7 +973,7 @@ describe('ChatTelegramConnectionComponent', () => {
             );
             chatApi.connectTelegram.mockReturnValue(of(binding({ telegram: CONNECTION })));
             render(binding());
-            typeToken(TOKEN);
+            selectSecret();
             await act('Connect');
             (document.activeElement as HTMLElement | null)?.blur();
 
@@ -792,7 +987,7 @@ describe('ChatTelegramConnectionComponent', () => {
                 via: 'Save token',
                 finish: async () => {
                     chatApi.connectTelegram.mockReturnValue(of(binding({ telegram: CONNECTION })));
-                    typeToken(TOKEN);
+                    selectSecret();
                     await act('Save token');
                 },
             },
@@ -813,7 +1008,7 @@ describe('ChatTelegramConnectionComponent', () => {
                 refusal(409, 'telegram_webhook_conflict', null, { current_url: OTHER_HOOK })
             );
             render(binding());
-            typeToken(TOKEN);
+            selectSecret();
             await act('Connect');
             (document.activeElement as HTMLElement | null)?.blur();
 
@@ -852,11 +1047,24 @@ describe('ChatTelegramConnectionComponent', () => {
             expect(document.activeElement).toBe(target());
         });
 
+        // The token field is disabled for this user, so it cannot take the focus.
+        it('goes to the text on the permissions needed when a user without Use on Secrets disconnects', async () => {
+            grantOnSecrets([ActionCode.Read]);
+            confirmation.confirm.mockReturnValue(of(true));
+            chatApi.disconnectTelegram.mockReturnValue(of(undefined));
+            render(binding({ telegram: CONNECTION }));
+
+            await act('Disconnect');
+
+            expect(document.activeElement).not.toBe(document.body);
+            expect(document.activeElement?.textContent?.replace(/\s+/g, ' ').trim()).toBe(PERMISSIONS_NEEDED);
+        });
+
         it('stays where the user moved it outside the tab while the connect ran', async () => {
             const answer = new Subject<ChatBinding>();
             chatApi.connectTelegram.mockReturnValue(answer);
             render(binding());
-            typeToken(TOKEN);
+            selectSecret();
             click('Connect');
             const elsewhere = document.createElement('input');
             document.body.append(elsewhere);
@@ -974,7 +1182,7 @@ describe('ChatTelegramConnectionComponent', () => {
                         })
                     );
                     click('Change token');
-                    typeToken(TOKEN);
+                    selectSecret();
                     click('Save token');
                 },
                 changes: [{ ...CONNECTION, connected_at: '2026-12-23T09:00:00+00:00' }],

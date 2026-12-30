@@ -8,10 +8,11 @@ every reply, operator message, hand-off and close is pushed, signed, to your bot
 The flow sees a bot conversation exactly as a widget one: same start variables, same outputs
 (see [flow-contract.md](flow-contract.md)).
 
-**For Telegram, use the built-in connector** ([telegram.md](telegram.md)): paste the bot's token
-and the desk talks to Telegram itself, with no bot of your own to run. A desk uses either the bot
-API or Telegram, never both: a desk connected to Telegram cannot create a bot key (409
-`telegram_connected`), and a desk with a bot key cannot connect Telegram.
+**For Telegram, use the built-in connector** ([telegram.md](telegram.md)): select the
+secret that holds the bot's token, and the desk talks to Telegram itself, with no bot of your own
+to run. A desk uses either the bot API or Telegram, never both: a desk connected to Telegram
+cannot create a bot key (409 `telegram_connected`), and a desk with a bot key cannot connect
+Telegram.
 
 ## Setup
 

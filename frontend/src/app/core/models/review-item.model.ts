@@ -117,7 +117,7 @@ export type ReviewItem =
  * What an import by the caller would do right now with a secret name the file's code declares: bind the live secret,
  * create a placeholder for it, or leave it unbound for one of the reasons the import reports.
  */
-export type SecretOutcome = 'bound' | 'created' | 'not_found' | 'in_recycle_bin' | 'invalid_name' | 'not_referenceable';
+export type SecretOutcome = 'bound' | 'created' | 'not_found' | 'invalid_name' | 'not_referenceable';
 
 /**
  * Each secret name the file's code declares, with its {@link SecretOutcome}; a string, as a newer server may send an

@@ -80,18 +80,6 @@
             }
             <span class="item-name">
                 {{ item.name }}
-                @if (secretRecycleBinUrl(item); as recycleBinUrl) {
-                    <app-go-to-button
-                        class="item-go-to"
-                        data-test="review-secret-recycle-bin-link"
-                        variant="icon"
-                        tone="accent"
-                        label="Open in recycle bin"
-                        target="_blank"
-                        [href]="recycleBinUrl"
-                        (click)="$event.stopPropagation()"
-                    />
-                }
                 @if (!store.hasPythonCode(entityType(), position) && toolTransport(item); as transport) {
                     <span class="item-transport">{{ transport }}</span>
                 } @else if (configSummary?.endpoint) {

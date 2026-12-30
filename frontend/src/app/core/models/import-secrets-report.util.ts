@@ -22,7 +22,6 @@ export const SECRETS_WARNING_DURATION_MS = 12_000;
 /** Why a secret name the imported code reads was (or would be) left unbound, in words. */
 export const MISSING_SECRET_REASON_TEXT: Record<MissingImportSecretReason, string> = {
     not_found: 'no secret with this name',
-    in_recycle_bin: 'the secret is in the recycle bin',
     invalid_name: 'the name is not allowed',
     not_referenceable: 'this credential may not use it',
 };

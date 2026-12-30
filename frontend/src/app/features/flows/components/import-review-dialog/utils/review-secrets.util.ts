@@ -15,7 +15,6 @@ const SECRET_OUTCOME_PILLS: Record<SecretOutcome, SecretOutcomePill> = {
     bound: { label: 'Exists', positive: true },
     created: { label: 'Will be created', positive: false },
     not_found: { label: 'Not bound: no secret with this name', positive: false },
-    in_recycle_bin: { label: 'Not bound: in recycle bin', positive: false },
     invalid_name: { label: 'Not bound: name not allowed', positive: false },
     not_referenceable: { label: 'Not bound: not allowed for this credential', positive: false },
 };
@@ -25,21 +24,10 @@ const SECRET_OUTCOME_PILLS: Record<SecretOutcome, SecretOutcomePill> = {
  * not cover the name, or a newer server sends an outcome not known here.
  */
 export function secretOutcomePill(name: string, secretOutcomes: SecretOutcomes | null): SecretOutcomePill | null {
-    const outcome = secretOutcomeOf(name, secretOutcomes);
-    // Own keys only: an outcome such as "constructor" must not read an object's prototype.
+    // Own keys only, for both: a name or an outcome such as "constructor" must not read an object's prototype.
+    const outcome = secretOutcomes && Object.hasOwn(secretOutcomes, name) ? secretOutcomes[name] : undefined;
     if (outcome === undefined || !Object.hasOwn(SECRET_OUTCOME_PILLS, outcome)) return null;
     return SECRET_OUTCOME_PILLS[outcome as SecretOutcome];
-}
-
-/** Whether the import leaves a name unbound because the org's secret of that name sits in the recycle bin. */
-export function isSecretInRecycleBin(name: string, secretOutcomes: SecretOutcomes | null): boolean {
-    return secretOutcomeOf(name, secretOutcomes) === ('in_recycle_bin' satisfies SecretOutcome);
-}
-
-/** The outcome the server sent for a name, as sent; undefined when the caller may not know or it covers no such name. */
-function secretOutcomeOf(name: string, secretOutcomes: SecretOutcomes | null): string | undefined {
-    // Own keys only: a name such as "constructor" must not read an object's prototype.
-    return secretOutcomes && Object.hasOwn(secretOutcomes, name) ? secretOutcomes[name] : undefined;
 }
 
 /** The secret names the code the review shows declares, as declared; a model config's secrets are no code. */
