@@ -48,8 +48,8 @@ class RunningVenvBuilds:
         if build is not None:
             build.settled.set()
 
-    async def stop(self, venv_id: int) -> bool:
-        """Call off the running build of this venv and wait until it has ended.
+    def cancel(self, venv_id: int) -> bool:
+        """Call off the running build of this venv without waiting for it to end.
 
         Returns:
             False when no build of this venv is running here.
@@ -60,6 +60,17 @@ class RunningVenvBuilds:
         build.stop_requested = True
         if build.task is not None:
             build.task.cancel()
+        return True
+
+    async def stop(self, venv_id: int) -> bool:
+        """Call off the running build of this venv and wait until it has ended.
+
+        Returns:
+            False when no build of this venv is running here.
+        """
+        build = self._builds.get(venv_id)
+        if not self.cancel(venv_id):
+            return False
         # Not waited for forever: the build still ends and records it was stopped.
         with contextlib.suppress(TimeoutError):
             await asyncio.wait_for(build.settled.wait(), timeout=STOP_WAIT_SECONDS)

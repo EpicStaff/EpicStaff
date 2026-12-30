@@ -165,12 +165,14 @@ class VenvCRUDOrchestrator:
         """Rename the venv, replace its libraries, move it to a scope, or any of these.
 
         A new scope changes where its custom libraries are looked up, not what was
-        built, so it alone does not send the venv back to be built.
+        built, so it alone does not send the venv back to be built. New requirements
+        call off a build in progress: it builds what is no longer asked for.
 
         Raises:
             VenvNotFoundError: No venv with this id.
             SystemVenvProtectedError: The venv is built by the sandbox itself.
         """
+        declared = False
         async with self.uow:
             # Locked: the write below carries the build state as read, and a build
             # finishing in between would otherwise be put back to how it was.
@@ -184,12 +186,17 @@ class VenvCRUDOrchestrator:
                 venv.rename(name)
 
             if libs is not None:
-                venv.set_libs(libs)
+                declared = venv.set_libs(libs)
 
             if scope is not None:
                 venv.set_scope(scope)
 
             venv = await self.uow.venv_repo.update(venv)
+            # Before the commit, while the row is locked: the build called off waits for
+            # the commit and then finds the new libraries, and no build of them can have
+            # started yet for this to call off instead.
+            if declared and self.running_builds is not None:
+                self.running_builds.cancel(id)
             await self.uow.commit()
 
         logger.info("Updated venv {}, status {}", venv.id, venv.status.value)

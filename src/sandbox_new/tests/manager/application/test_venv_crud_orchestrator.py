@@ -366,6 +366,35 @@ async def test_update_rebuilds_only_when_the_requirements_change(uow, status, li
     assert venv.status is row.status
 
 
+class CancelRecorder(RunningVenvBuilds):
+    """A record of running builds that remembers which venvs were called off."""
+
+    def __init__(self):
+        super().__init__()
+        self.cancelled: list[int] = []
+
+    def cancel(self, venv_id: int) -> bool:
+        self.cancelled.append(venv_id)
+        return True
+
+
+@pytest.mark.parametrize(
+    ("name", "libs", "cancelled"),
+    [
+        pytest.param(None, [make_library(name="numpy")], True, id="new-libraries"),
+        pytest.param(None, BUILT_LIBS, False, id="the-same-libraries"),
+        pytest.param("renamed", None, False, id="a-rename"),
+    ],
+)
+async def test_update_calls_off_the_build_only_for_new_requirements(uow, name, libs, cancelled):
+    stored = uow.venv_repo.seed(make_venv(libs=BUILT_LIBS, status=VenvStatus.PROCESSING))[0]
+    builds = CancelRecorder()
+
+    await VenvCRUDOrchestrator(uow, builds).update(stored.id, name=name, libs=libs)
+
+    assert builds.cancelled == ([stored.id] if cancelled else [])
+
+
 class StopRecorder(RunningVenvBuilds):
     """A record of running builds that remembers which venvs a stop was asked for."""
 
