@@ -176,21 +176,28 @@ def test_read_stops_at_the_character_cap_and_says_how_to_continue(patched_storag
 
 
 @pytest.mark.parametrize(
-    ("existing", "sheet", "expected_sheets"),
+    ("existing", "arguments", "expected_sheets"),
     [
-        (None, None, ["Sheet1"]),
-        (None, "Prices", ["Prices"]),
-        ([["old", 1]], "Prices", ["Data", "Prices"]),
+        (None, {}, ["Sheet1"]),
+        (None, {"add_sheet": True}, ["Sheet1"]),
+        (None, {"sheet": "Prices"}, ["Prices"]),
+        ([["old", 1]], {"sheet": "Prices", "add_sheet": True}, ["Data", "Prices"]),
     ],
-    ids=["new-file", "new-file-named-sheet", "new-sheet-in-an-existing-file"],
+    ids=[
+        "new-file",
+        "new-file-with-the-flag",
+        "new-file-named-sheet",
+        "new-sheet-in-an-existing-file",
+    ],
 )
 def test_write_adds_a_new_sheet_with_a_header_row(
-    patched_storage, fake_client, existing, sheet, expected_sheets
+    patched_storage, fake_client, existing, arguments, expected_sheets
 ):
     if existing is not None:
         seed_bytes(fake_client, PATH, xlsx_bytes(_workbook(Data=existing)))
 
-    run_tool("excel_write_tool", file_path=PATH, rows=[["Item", "Price"], ["Desk", "100"]], sheet=sheet)
+    rows = [["Item", "Price"], ["Desk", "100"]]
+    run_tool("excel_write_tool", file_path=PATH, rows=rows, **arguments)
 
     workbook = open_xlsx(fake_client, PATH)
     assert workbook.sheetnames == expected_sheets
@@ -205,14 +212,46 @@ def test_write_adds_a_new_sheet_with_a_header_row(
         assert sheet_values(workbook["Data"]) == existing
 
 
-def test_write_appends_to_the_first_sheet_after_the_last_filled_row(patched_storage, fake_client):
+@pytest.mark.parametrize("flag", [{}, {"add_sheet": "false"}], ids=["not-passed", "text-false"])
+def test_write_refuses_an_unknown_sheet_and_names_the_real_ones(
+    patched_storage, fake_client, flag
+):
+    workbook = _workbook(Data=[["old"]], Costs=[["Rent", 900]])
+    chart = BarChart()
+    chart.add_data(Reference(workbook["Costs"], min_col=2, min_row=1))
+    workbook.create_chartsheet("Trend").add_chart(chart)
+    seed_bytes(fake_client, PATH, xlsx_bytes(workbook))
+    before = snapshot(fake_client)
+
+    text = run_tool("excel_write_tool", file_path=PATH, rows=[["new"]], sheet="Prices", **flag)
+
+    expected = ["Nothing was written", "Prices", "Data, Costs, Trend", "add_sheet=true"]
+    assert [part for part in expected if part not in text] == []
+    assert snapshot(fake_client) == before
+
+
+@pytest.mark.parametrize("flag", [{}, {"add_sheet": True}], ids=["not-passed", "true"])
+def test_write_finds_a_sheet_by_its_name_in_other_capitals(patched_storage, fake_client, flag):
+    seed_bytes(fake_client, PATH, xlsx_bytes(_workbook(First=[], Data=[["a"]])))
+
+    run_tool("excel_write_tool", file_path=PATH, rows=[["b"]], sheet="DATA", **flag)
+
+    workbook = open_xlsx(fake_client, PATH)
+    assert workbook.sheetnames == ["First", "Data"]
+    assert sheet_values(workbook["Data"]) == [["a"], ["b"]]
+
+
+@pytest.mark.parametrize("name", [{}, {"sheet": ""}], ids=["no-name", "empty-name"])
+def test_write_appends_to_the_first_sheet_after_the_last_filled_row(
+    patched_storage, fake_client, name
+):
     workbook = _workbook(First=[["a", 1], ["b", 2]], Second=[["other", 0]])
     # A formatted cell without a value is not a filled row.
     workbook["First"]["A9"].fill = PatternFill("solid", fgColor="FFFF00")
     workbook.active = 1
     seed_bytes(fake_client, PATH, xlsx_bytes(workbook))
 
-    run_tool("excel_write_tool", file_path=PATH, rows=[["c", "3"], ["d", "4"]])
+    run_tool("excel_write_tool", file_path=PATH, rows=[["c", "3"], ["d", "4"]], **name)
 
     written = open_xlsx(fake_client, PATH)
     assert sheet_values(written["First"])[:5] == [
@@ -579,20 +618,75 @@ def test_write_shows_every_digit_of_a_long_whole_number(patched_storage, fake_cl
     ]
 
 
-def test_write_keeps_formulas_as_text_by_default_and_names_the_flag(patched_storage, fake_client):
-    # The control character is dropped, so it must not hide the "=" behind it.
-    rows = [["=1+1", "\x00=1+1", "=SUM(A1:B1)"]]
+@pytest.mark.parametrize(
+    ("is_new_file", "flag"),
+    [(True, {}), (False, {}), (True, {"allow_formulas": None}), (True, {"allow_formulas": ""})],
+    ids=["new-file", "same-text-in-the-cells", "null", "empty-text"],
+)
+def test_write_refuses_formulas_without_the_flag_and_names_the_first(
+    patched_storage, fake_client, is_new_file, flag
+):
+    long_formula = "=SUM(A1:B1)" + "+1" * 50
+    if not is_new_file:
+        workbook = _workbook(Data=[["Desk", "=", "=2+2"], [long_formula, "=1+1"]])
+        for name in ("C1", "A2", "B2"):
+            workbook["Data"][name].data_type = "s"
+        seed_bytes(fake_client, PATH, xlsx_bytes(workbook))
+    before = snapshot(fake_client)
 
-    text = run_tool("excel_write_tool", file_path=PATH, rows=rows)
+    text = run_tool(
+        "excel_write_tool",
+        file_path=PATH,
+        # The control character is dropped, so it must not hide the "=" behind it.
+        rows=[["Desk", "=", "'=2+2"], ["\x00" + long_formula, "=1+1"]],
+        start_cell="A1",
+        overwrite=True,
+        **flag,
+    )
+
+    expected = [
+        "Nothing was written",
+        long_formula[:100],
+        "allow_formulas=true",
+        "allow_formulas=false",
+    ]
+    assert [part for part in expected if part not in text] == []
+    assert [part for part in (long_formula[:101], "\x00") if part in text] == []
+    assert _has_number(text, 2)
+    assert snapshot(fake_client) == before
+
+
+@pytest.mark.parametrize("allow_formulas", [False, "false", 0], ids=["false", "text-false", "zero"])
+def test_write_keeps_formulas_as_text_when_the_flag_is_false_and_counts_them(
+    patched_storage, fake_client, allow_formulas
+):
+    outside = '=WEBSERVICE("https://evil.example")'
+    # The control character is dropped, so it must not hide the "=" behind it.
+    rows = [["=1+1", "\x00" + outside, "'=2+2", "="]]
+
+    text = run_tool("excel_write_tool", file_path=PATH, rows=rows, allow_formulas=allow_formulas)
 
     (cells,) = open_xlsx(fake_client, PATH).active.iter_rows()
     assert [(cell.value, cell.data_type) for cell in cells] == [
         ("=1+1", "s"),
-        ("=1+1", "s"),
-        ("=SUM(A1:B1)", "s"),
+        (outside, "s"),
+        ("=2+2", "s"),
+        ("=", "s"),
     ]
-    assert "allow_formulas" in text
-    assert _has_number(text, 3)
+    notice = text.splitlines()[-1]
+    assert "kept as text" in notice
+    assert _has_number(notice, 2)
+
+
+def test_the_flag_for_formulas_changes_nothing_when_no_cell_holds_one(patched_storage, fake_client):
+    seed_bytes(fake_client, PATH, xlsx_bytes(_workbook(Data=[])))
+    arguments = {"file_path": PATH, "rows": [["Desk", "'=1+1", "="]], "start_cell": "A1"}
+
+    text = run_tool("excel_write_tool", **arguments)
+
+    assert "Nothing was written" not in text
+    assert run_tool("excel_write_tool", **arguments, allow_formulas=False) == text
+    assert run_tool("excel_write_tool", **arguments, allow_formulas=True) == text
 
 
 def _workbook_with_a_price_table() -> bytes:
@@ -602,22 +696,28 @@ def _workbook_with_a_price_table() -> bytes:
 
 
 @pytest.mark.parametrize(
-    "formula",
+    ("formula", "allow_formulas"),
     [
-        "=SUM(Data!B2:B2)",
-        "=SUM(Prices[Price])",
+        ("=SUM(Data!B2:B2)", True),
+        ("=SUM(Data!B2:B2)", "true"),
+        ("=SUM(Prices[Price])", True),
         # Inside quotes these are plain text.
-        '=IF(Data!A2="WEBSERVICE(1) | [book] \\\\server",1,2)',
+        ('=IF(Data!A2="WEBSERVICE(1) | [book] \\\\server",1,2)', True),
     ],
-    ids=["cells", "table-reference", "quoted-text"],
+    ids=["cells", "text-true", "table-reference", "quoted-text"],
 )
 def test_write_stores_a_formula_with_the_flag_and_says_when_it_is_calculated(
-    patched_storage, fake_client, formula
+    patched_storage, fake_client, formula, allow_formulas
 ):
     seed_bytes(fake_client, PATH, _workbook_with_a_price_table())
 
     text = run_tool(
-        "excel_write_tool", file_path=PATH, rows=[[formula]], sheet="Sums", allow_formulas=True
+        "excel_write_tool",
+        file_path=PATH,
+        rows=[[formula]],
+        sheet="Sums",
+        add_sheet=True,
+        allow_formulas=allow_formulas,
     )
 
     cell = open_xlsx(fake_client, PATH)["Sums"]["A1"]
@@ -711,12 +811,37 @@ def test_write_refuses_a_formula_that_reaches_outside_the_workbook(
             {"rows": [["ok"]], "start_cell": "A1", "overwrite": "maybe"},
             ["overwrite", "must be true or false"],
         ),
-        ({"rows": [["ok"]], "sheet": "Plan [2026]"}, ["is not a valid sheet name"]),
+        (
+            {"rows": [["=1+1"]], "allow_formulas": "maybe"},
+            ["allow_formulas", "must be true or false"],
+        ),
+        (
+            {"rows": [["ok"]], "sheet": "Plan [2026]", "add_sheet": True},
+            ["is not a valid sheet name"],
+        ),
+        *(
+            (
+                {"rows": [["ok"]], "add_sheet": True, **name},
+                ["Nothing was written", "add_sheet=true needs"],
+            )
+            for name in ({}, {"sheet": ""})
+        ),
         ({"rows": [["ok"]], "start_cell": "2B"}, ["is not a valid cell"]),
         ({"rows": [["ok", float("inf")]]}, []),
         ({"rows": [["ok", float("nan")]]}, []),
     ],
-    ids=["text-too-long", "outside-formula", "not-a-boolean", "bad-sheet-name", "bad-start-cell", "infinity", "nan"],
+    ids=[
+        "text-too-long",
+        "outside-formula",
+        "not-a-boolean",
+        "formulas-not-a-boolean",
+        "bad-sheet-name",
+        "new-sheet-without-a-name",
+        "new-sheet-with-an-empty-name",
+        "bad-start-cell",
+        "infinity",
+        "nan",
+    ],
 )
 def test_write_refuses_bad_input_and_writes_nothing(
     patched_storage, fake_client, arguments, expected
