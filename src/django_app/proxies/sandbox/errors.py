@@ -7,7 +7,12 @@ status the gateway renders it as.
 
 from utils.exceptions import CustomAPIExeption
 
-__all__ = ["UnknownCustomLibraryError", "VenvInUseError", "VenvNameTakenError"]
+__all__ = [
+    "UnknownCustomLibraryError",
+    "VenvInRecycleBinError",
+    "VenvInUseError",
+    "VenvNameTakenError",
+]
 
 
 class UnknownCustomLibraryError(CustomAPIExeption):
@@ -45,3 +50,14 @@ class VenvNameTakenError(CustomAPIExeption):
     status_code = 400
     default_detail = "This organization already has a virtual environment with that name."
     default_code = "venv_name_taken"
+
+
+class VenvInRecycleBinError(CustomAPIExeption):
+    """Raised when a restore would bring back Python code whose venv is in the recycle bin.
+
+    Nothing live may point at a binned venv, so the venv comes back first.
+    """
+
+    status_code = 409
+    default_detail = "Restore the virtual environment first."
+    default_code = "venv_in_recycle_bin"

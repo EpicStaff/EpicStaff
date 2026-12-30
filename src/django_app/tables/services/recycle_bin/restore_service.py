@@ -17,6 +17,7 @@ from tables.services.copy_services.helpers import (
 )
 from tables.services.recycle_bin.registry import BinResource, bin_resource_for, bin_resources
 from tables.services.recycle_bin.restoring import mark_restoring
+from tables.services.recycle_bin.venv_access import assert_code_venvs_live
 from user_audit.recorder import record_user_action
 
 _RESTORED_FIELDS = ["active", "soft_deleted_at", "soft_delete_batch"]
@@ -80,6 +81,7 @@ class RestoreService:
         Raises:
             NotInRecycleBinError: The root isn't binned, or was binned before
                 batches existed (restoring it would match every such row).
+            VenvInRecycleBinError: Code the restore brings back runs in a binned venv.
         """
         resource = bin_resource_for(type(root))
         # A copy, so an owner made by a restore that rolls back is never reused.
@@ -107,6 +109,7 @@ class RestoreService:
                     stored.refresh_from_db()
 
             batch = stored.soft_delete_batch
+            assert_code_venvs_live(stored, batch)
             restored_name = None
             renamed_from = None
             if resource.free_names is None:
