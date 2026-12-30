@@ -1,7 +1,7 @@
 from src.shared.models import RealtimeAgentChatData
 
 # Used when the voice configuration names no transcription model.
-DEFAULT_TRANSCRIPTION_MODEL = "gpt-4o-mini-transcribe"
+DEFAULT_TRANSCRIPTION_MODEL = "gpt-transcribe"
 
 
 def transcription_model_name(config: RealtimeAgentChatData) -> str:

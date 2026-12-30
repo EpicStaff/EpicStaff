@@ -76742,7 +76742,7 @@
     },
     "openai": {
       "default_model": "gpt-realtime-1.5",
-      "default_transcription_model": "whisper-1",
+      "default_transcription_model": "gpt-transcribe",
       "models": [
         {
           "name": "gpt-realtime-2.1",

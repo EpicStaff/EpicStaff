@@ -94,7 +94,7 @@ def test_the_endpoint_lists_each_providers_models_and_defaults(client):
                 ("gpt-4o-transcribe", "2027-02-26"),
                 ("gpt-4o-mini-transcribe", "2027-02-26"),
             ),
-            "default_transcription_model": "whisper-1",
+            "default_transcription_model": "gpt-transcribe",
         },
         "elevenlabs": {
             "models": _entries(
