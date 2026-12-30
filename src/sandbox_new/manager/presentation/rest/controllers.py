@@ -187,10 +187,12 @@ class VenvController(Controller):
         summary="Change a virtual environment",
         description=(
             "Applies the fields present in the body and leaves the rest untouched. "
-            "Sending `libs` replaces the whole library list -- it is not merged -- and "
-            "returns the venv to `declared` status, which has the background builder "
-            "rebuild it. Omitting `libs` keeps both the libraries and the build state, "
-            "so renaming a built venv does not rebuild it."
+            "Sending `libs` replaces the whole library list -- it is not merged. When "
+            "the requirements change, or the last build failed or was stopped, the venv "
+            "returns to `declared` status, which has the background builder rebuild it, "
+            "and a build in progress is called off. The same requirements sent back keep "
+            "the build state, as does omitting `libs`, so renaming a built venv does not "
+            "rebuild it."
         ),
         response_description="The venv as stored after the change.",
         responses=error_responses(
@@ -199,7 +201,11 @@ class VenvController(Controller):
         ),
     )
     async def update(
-        self, id: int, data: schemas.VenvUpdateSchema, uow: AbstractUnitOfWork
+        self,
+        id: int,
+        data: schemas.VenvUpdateSchema,
+        uow: AbstractUnitOfWork,
+        running_venv_builds: RunningVenvBuilds,
     ) -> schemas.VenvRetrieveSchema:
         """Apply a partial change to a venv.
 
@@ -208,7 +214,7 @@ class VenvController(Controller):
             SystemVenvProtectedError: The venv is built by the sandbox itself, rendered
                 as 409.
         """
-        orchestrator = VenvCRUDOrchestrator(uow)
+        orchestrator = VenvCRUDOrchestrator(uow, running_venv_builds)
         libs = None if data.libs is None else [lib.to_domain() for lib in data.libs]
         obj = await orchestrator.update(id, data.name, libs, data.scope)
         return schemas.VenvRetrieveSchema.from_domain(obj)

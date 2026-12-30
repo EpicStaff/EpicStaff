@@ -9,7 +9,7 @@ import hashlib
 
 import pytest
 
-from manager.application.orchestrators import VenvBuildOrchestrator
+from manager.application.orchestrators import VenvBuildOrchestrator, VenvCRUDOrchestrator
 from manager.application.venv_builds import RunningVenvBuilds
 from manager.domain.enums import VenvStatus, WheelStatus
 from manager.application.ports.errors import PackageNotFoundError
@@ -458,7 +458,7 @@ async def test_a_waiting_venv_builds_once_the_version_is_there(
     wheel.mark_as_completed("1.4.2", "acme_core-1.4.2-py3-none-any.whl")
     await uow.wheel_repo.update(wheel)
     file_storage.objects[wheel.wheel_key] = b"the wheel"
-    await orchestrator.build(uow.venv_repo.rows[stored.id])
+    await orchestrator.build(stored.id)
 
     assert uow.venv_repo.rows[stored.id].status is VenvStatus.COMPLETED
 
@@ -648,3 +648,106 @@ async def test_a_build_keeps_the_scope_and_name_a_client_set_while_it_ran(
     assert built.status is VenvStatus.COMPLETED
     assert built.scope == "recycle-bin:5"
     assert built.name == "data-2"
+
+
+def give_other_libraries(uow, venv_id: int) -> None:
+    """What a client's save of new libraries leaves in the row."""
+    row = uow.venv_repo.rows[venv_id]
+    row.set_libs([make_library(name="numpy")])
+    uow.venv_repo.rows[venv_id] = row
+
+
+async def test_the_builder_leaves_a_venv_given_other_libraries_since_it_was_listed(
+    uow, uv_provider, venvs_dir, file_storage
+):
+    listed = uow.venv_repo.seed(make_venv(libs=[make_library(name="pandas")]))[0]
+    give_other_libraries(uow, listed.id)
+
+    await VenvBuildOrchestrator(uow, uv_provider, file_storage).build(listed)
+
+    row = uow.venv_repo.rows[listed.id]
+    assert [library.name for library in row.libs] == ["numpy"]
+    assert row.status is VenvStatus.DECLARED
+    assert uv_provider.apply_calls == []
+
+
+@pytest.mark.parametrize(
+    "step",
+    [
+        pytest.param("apply", id="before-the-venv-is-moved-into-place"),
+        pytest.param("install_local", id="after-the-venv-is-moved-into-place"),
+    ],
+)
+async def test_libraries_saved_while_the_venv_builds_are_kept_for_the_next_build(
+    uow, uv_provider, venvs_dir, file_storage, step
+):
+    stored = uow.venv_repo.seed(make_venv(libs=[make_library(name="pandas")]))[0]
+    original = getattr(uv_provider, step)
+
+    async def save_other_libraries_first(*args, **kwargs):
+        give_other_libraries(uow, stored.id)
+        return await original(*args, **kwargs)
+
+    setattr(uv_provider, step, save_other_libraries_first)
+
+    await VenvBuildOrchestrator(uow, uv_provider, file_storage).build(stored)
+
+    row = uow.venv_repo.rows[stored.id]
+    assert [(library.name, library.version) for library in row.libs] == [("numpy", None)]
+    assert row.status is VenvStatus.DECLARED
+    assert not (venvs_dir / "builds" / f"venv-{stored.id}").exists()
+
+
+async def test_an_edit_that_keeps_the_requirements_survives_the_build_it_lands_in(
+    uow, uv_provider, venvs_dir, file_storage
+):
+    stored = uow.venv_repo.seed(
+        make_venv(libs=[make_library(name="pandas"), make_library(name="numpy")])
+    )[0]
+    uv_provider.resolved_versions = {"pandas": "2.2.3", "numpy": "2.1.0"}
+    apply = uv_provider.apply
+
+    async def edit_while_uv_runs(*args, **kwargs):
+        row = uow.venv_repo.rows[stored.id]
+        row.set_libs([make_library(name="numpy"), make_library(name="pandas", description="frames")])
+        await apply(*args, **kwargs)
+
+    uv_provider.apply = edit_while_uv_runs
+
+    await VenvBuildOrchestrator(uow, uv_provider, file_storage).build(stored)
+
+    row = uow.venv_repo.rows[stored.id]
+    assert row.status is VenvStatus.COMPLETED
+    assert [(library.name, library.description, library.version) for library in row.libs] == [
+        ("numpy", None, "2.1.0"),
+        ("pandas", "frames", "2.2.3"),
+    ]
+
+
+async def test_new_libraries_call_off_the_build_and_leave_the_venv_to_be_built_again(
+    uow, uv_provider, venvs_dir, file_storage
+):
+    stored = uow.venv_repo.seed(make_venv(libs=[make_library(name="pandas")]))[0]
+    builds = RunningVenvBuilds()
+    resolving = asyncio.Event()
+
+    async def apply_until_cancelled(venv_path, *libs, wheelhouse=None, offline=False):
+        resolving.set()
+        await asyncio.Event().wait()
+
+    uv_provider.apply = apply_until_cancelled
+    building = asyncio.create_task(
+        VenvBuildOrchestrator(uow, uv_provider, file_storage, running_builds=builds).build(stored)
+    )
+    await resolving.wait()
+
+    await VenvCRUDOrchestrator(uow, builds).update(
+        stored.id, name=None, libs=[make_library(name="numpy")]
+    )
+    # Bounded: a build nobody calls off would wait in uv forever.
+    await asyncio.wait_for(building, timeout=5)
+
+    row = uow.venv_repo.rows[stored.id]
+    assert [library.name for library in row.libs] == ["numpy"]
+    assert row.status is VenvStatus.DECLARED
+    assert not (venvs_dir / "builds" / f"venv-{stored.id}").exists()

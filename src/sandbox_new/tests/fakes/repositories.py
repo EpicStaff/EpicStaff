@@ -139,12 +139,6 @@ class FakeVenvRepository(AbstractVenvRepository):
         stored = self.rows[obj.id]
         return await self.update(obj.model_copy(update={"name": stored.name, "scope": stored.scope}))
 
-    async def claim_for_build(self, obj: Venv) -> Venv | None:
-        stored = self.rows.get(obj.id)
-        if stored is None or stored.status is VenvStatus.STOPPED:
-            return None
-        return await self.update_build_state(obj)
-
     async def retrieve_for_update(self, id: int) -> Venv | None:
         # Nothing writes concurrently in memory, so a plain read stands for the lock.
         return await self.retrieve(id)

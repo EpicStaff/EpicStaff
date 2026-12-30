@@ -130,13 +130,6 @@ class PiccoloVenvRepository(AbstractVenvRepository):
         rows = await self._write(self._build_state(obj), VenvTable.id == obj.id)
         return VenvMapper.to_domain(VenvTable(**rows[0]))
 
-    async def claim_for_build(self, obj: Venv) -> Venv | None:
-        rows = await self._write(
-            self._build_state(obj),
-            (VenvTable.id == obj.id) & (VenvTable.status != VenvStatus.STOPPED),
-        )
-        return VenvMapper.to_domain(VenvTable(**rows[0])) if rows else None
-
     @staticmethod
     def _build_state(obj: Venv) -> dict:
         """The columns a build writes: never the name or the scope a client owns."""

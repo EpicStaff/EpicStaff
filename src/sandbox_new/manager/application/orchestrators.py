@@ -147,8 +147,7 @@ class VenvCRUDOrchestrator:
                 venv = await self.uow.venv_repo.create(
                     Venv(name=system_key, libs=libs, system_key=system_key)
                 )
-            elif venv.status is VenvStatus.FAILED or not _same_pins(venv.libs, libs):
-                venv.set_libs(libs)
+            elif venv.set_libs(libs):
                 venv = await self.uow.venv_repo.update(venv)
             else:
                 return venv
@@ -166,14 +165,18 @@ class VenvCRUDOrchestrator:
         """Rename the venv, replace its libraries, move it to a scope, or any of these.
 
         A new scope changes where its custom libraries are looked up, not what was
-        built, so it alone does not send the venv back to be built.
+        built, so it alone does not send the venv back to be built. New requirements
+        call off a build in progress: it builds what is no longer asked for.
 
         Raises:
             VenvNotFoundError: No venv with this id.
             SystemVenvProtectedError: The venv is built by the sandbox itself.
         """
+        declared = False
         async with self.uow:
-            venv = await self.uow.venv_repo.retrieve(id=id)
+            # Locked: the write below carries the build state as read, and a build
+            # finishing in between would otherwise be put back to how it was.
+            venv = await self.uow.venv_repo.retrieve_for_update(id)
             if venv is None:
                 raise VenvNotFoundError(venv_id=id)
             if venv.system_key is not None:
@@ -183,12 +186,17 @@ class VenvCRUDOrchestrator:
                 venv.rename(name)
 
             if libs is not None:
-                venv.set_libs(libs)
+                declared = venv.set_libs(libs)
 
             if scope is not None:
                 venv.set_scope(scope)
 
             venv = await self.uow.venv_repo.update(venv)
+            # Before the commit, while the row is locked: the build called off waits for
+            # the commit and then finds the new libraries, and no build of them can have
+            # started yet for this to call off instead.
+            if declared and self.running_builds is not None:
+                self.running_builds.cancel(id)
             await self.uow.commit()
 
         logger.info("Updated venv {}, status {}", venv.id, venv.status.value)
@@ -263,13 +271,6 @@ def _name_list(names: list[str]) -> str:
     return shown
 
 
-def _same_pins(stored: list[Library], pinned: list[Library]) -> bool:
-    """Compare what was asked for, ignoring the versions a build stamps on `stored`."""
-    return [(library.name, library.specification) for library in stored] == [
-        (library.name, library.specification) for library in pinned
-    ]
-
-
 async def offered_wheels(uow: AbstractUnitOfWork, venv: Venv) -> list[Wheel]:
     """The wheels this venv's custom libraries offer, in two queries for them all.
 
@@ -329,6 +330,18 @@ async def fill_wheelhouse(
     return directory
 
 
+class _BuildSupersededError(Exception):
+    """The venv was stopped, changed or removed while it was being built."""
+
+
+def _is_current(current: Venv | None, requested: list[Library], status: VenvStatus) -> bool:
+    return (
+        current is not None
+        and current.status is status
+        and current.has_same_requirements(requested)
+    )
+
+
 class VenvBuildOrchestrator:
     def __init__(
         self,
@@ -345,12 +358,13 @@ class VenvBuildOrchestrator:
         self.running_builds = running_builds
 
     async def build(self, target: int | Venv):
-        """Build a venv, unless it was stopped or removed since it was read.
+        """Build a venv, unless it was stopped, changed or removed since it was read.
 
-        The first write of a build, whatever it records, is a claim
-        (`claim_for_build`): a venv stopped or removed between the read and that write
-        is left alone, and nothing is overwritten. A build in progress can be called
-        off through `running_builds`: uv is killed and the venv is marked stopped.
+        Every write of a build goes through `_write_if_current`: a venv stopped,
+        removed or given other libraries meanwhile is left alone, and nothing is
+        overwritten. A build in progress can be called off through `running_builds`:
+        uv is killed and the venv is marked stopped, unless it was given other
+        libraries, which are then built next.
         """
         if isinstance(target, int):
             venv = await self._retrieve(id=target)
@@ -366,24 +380,28 @@ class VenvBuildOrchestrator:
             self.running_builds.end(venv.id)
 
     async def _build_and_record(self, venv: Venv):
+        # What the build was asked for, held apart: the build stamps the installed
+        # versions on its copy, and every write compares the row against this.
+        requested = venv.libs
+        read_status = venv.status
         # Before anything is started: a venv refused here has had nothing done to it,
         # and one that is only waiting must not look like one that is being built.
         try:
             custom_wheels = await offered_wheels(self.uow, venv)
         except CustomLibraryStillBuildingError as waiting:
             venv.mark_as_waiting()
-            if await self._claim(venv) is not None:
+            if await self._write_if_current(venv, requested, read_status) is not None:
                 logger.info("Venv {} waits: {}", venv.id, waiting)
             return
         except BaseError as error:
             venv.mark_as_failed(error)
-            if await self._claim(venv) is not None:
+            if await self._write_if_current(venv, requested, read_status) is not None:
                 # The row keeps only the code; the ids and names the error is about stay here.
                 logger.bind(**error.fields).warning("Venv {} cannot be built: {}", venv.id, error)
             return
 
         venv.mark_as_processing()
-        claimed = await self._claim(venv)
+        claimed = await self._write_if_current(venv, requested, read_status)
         if claimed is None:
             return
         venv = claimed
@@ -391,17 +409,21 @@ class VenvBuildOrchestrator:
 
         # A task of its own, so a stop can cancel the build without cancelling the
         # builder's tick.
-        build = asyncio.create_task(self._build(venv, custom_wheels))
+        build = asyncio.create_task(self._build(venv, requested, custom_wheels))
         if self.running_builds is not None:
             self.running_builds.attach(venv.id, build)
+        resolved_versions = None
         try:
-            await build
+            resolved_versions = await build
         except asyncio.CancelledError:
             current = asyncio.current_task()
             if not build.cancelled() or (current is not None and current.cancelling()):
                 # The builder itself is being cancelled (shutdown), not this build.
                 raise
-            await self._record_stopped(venv)
+            await self._record_stopped(venv, requested)
+            return
+        except _BuildSupersededError:
+            await self._drop_staging(venv)
             return
         except Exception as e:
             venv.mark_as_failed(e)
@@ -410,25 +432,33 @@ class VenvBuildOrchestrator:
             venv.mark_as_completed()
             logger.info("Venv {} built, hash {}", venv.id, venv.hash)
 
-        await self._update(venv)
+        await self._write_if_current(venv, requested, VenvStatus.PROCESSING, resolved_versions)
 
-    async def _record_stopped(self, venv: Venv):
+    async def _record_stopped(self, venv: Venv, requested: list[Library]):
         """Mark a venv whose build was called off as stopped, and drop its half-built copy.
 
         The row is read again rather than saved from the build's copy: whatever called
         the build off may have changed the venv meanwhile (moved it to another scope),
-        and the build's copy would put that back.
+        and the build's copy would put that back. A venv given other libraries is left
+        as it is: it was called off to build those, not to stop.
         """
+        await self._drop_staging(venv)
+        async with self.uow:
+            current = await self.uow.venv_repo.retrieve_for_update(venv.id)
+            if not _is_current(current, requested, VenvStatus.PROCESSING):
+                logger.info(
+                    "Called off the build of venv {}, changed or removed meanwhile", venv.id
+                )
+                return
+            current.mark_as_stopped()
+            await self.uow.venv_repo.update(current)
+            await self.uow.commit()
+        logger.info("Stopped the build of venv {}", venv.id)
+
+    async def _drop_staging(self, venv: Venv):
         staging_path = settings.VENV_STAGING_DIR / f"venv-{venv.id}"
         if staging_path.exists():
             await self._rmtree(staging_path)
-        async with self.uow:
-            current = await self.uow.venv_repo.retrieve(id=venv.id)
-            if current is not None:
-                current.mark_as_stopped()
-                await self.uow.venv_repo.update(current)
-                await self.uow.commit()
-        logger.info("Stopped the build of venv {}", venv.id)
 
     async def prepare(self, venv: Venv) -> Venv:
         """Build the venv unless it is built, and return it as it now stands.
@@ -451,7 +481,10 @@ class VenvBuildOrchestrator:
             wheelhouse=settings.PREDEFINED_WHEELHOUSE_DIR,
         )
 
-    async def _build(self, venv: Venv, custom_wheels: list[Wheel]) -> Venv:
+    async def _build(
+        self, venv: Venv, requested: list[Library], custom_wheels: list[Wheel]
+    ) -> dict[str, str]:
+        """Build the venv into place and return the versions uv installed, by package."""
         staging_path = settings.VENV_STAGING_DIR / f"venv-{venv.id}"
         if staging_path.exists():
             await self._rmtree(staging_path)
@@ -472,14 +505,16 @@ class VenvBuildOrchestrator:
                     self.file_storage, custom_wheels, Path(workspace)
                 )
                 await self.uv_provider.apply(staging_path, *libs, wheelhouse=wheelhouse)
-            # Held, not applied yet: stamping the libraries is what the user sees as the
-            # outcome of the build, so it must not survive a step below that fails.
+            # Returned, not applied here: stamping the libraries is what the user sees as
+            # the outcome of the build, so it must not survive a step below that fails.
             resolved_versions = self.uv_provider.read_resolved_versions(staging_path)
 
         lock_file = self.uv_provider.get_lock_file(staging_path)
         lock_hash = hashlib.sha256(lock_file.read_bytes()).hexdigest()
         venv.hash = f"{venv.id}{lock_hash}"
-        await self._update(venv)
+        # Before the move: the orphan sweep keeps only the folders a stored hash names.
+        if await self._write_if_current(venv, requested, VenvStatus.PROCESSING) is None:
+            raise _BuildSupersededError
 
         venv_path = settings.VENVS_DIR / f"venv-{venv.hash}"
         if venv_path.exists():
@@ -491,9 +526,7 @@ class VenvBuildOrchestrator:
         # -- freshly built or reused -- so existing venvs also pick them up on the next
         # build. They are intentionally kept out of venv.libs.
         await self._install_predefined(venv_path)
-
-        venv.apply_resolved_versions(resolved_versions)
-        return venv
+        return resolved_versions
 
     async def _retrieve(self, id: int) -> Venv:
         async with self.uow:
@@ -502,21 +535,36 @@ class VenvBuildOrchestrator:
             raise VenvNotFoundError(venv_id=id)
         return venv
 
-    async def _update(self, venv: Venv) -> Venv:
-        # The build state only: the build's copy of the venv is as old as the build.
-        async with self.uow:
-            venv = await self.uow.venv_repo.update_build_state(venv)
-            await self.uow.commit()
-        return venv
+    async def _write_if_current(
+        self,
+        venv: Venv,
+        requested: list[Library],
+        expected_status: VenvStatus,
+        resolved_versions: dict[str, str] | None = None,
+    ) -> Venv | None:
+        """Save the venv's build state if the row is still the one this build took.
 
-    async def _claim(self, venv: Venv) -> Venv | None:
-        """Save the venv's new build state, or None if it was stopped or removed meanwhile."""
+        The row must still ask for `requested` and be in `expected_status`. A stop, a
+        removal or other libraries saved meanwhile win over the build, which then
+        writes nothing. The outcome goes onto the libraries the row holds now, with
+        `resolved_versions` stamped on them when given: an edit that kept the
+        requirements (a description, the order) may have been saved meanwhile, and the
+        build's copy of the venv is as old as the build.
+
+        Returns:
+            The venv as saved, or None when nothing was written.
+        """
         async with self.uow:
-            claimed = await self.uow.venv_repo.claim_for_build(venv)
+            current = await self.uow.venv_repo.retrieve_for_update(venv.id)
+            if not _is_current(current, requested, expected_status):
+                logger.info("Venv {} was stopped, changed or removed; the build leaves it", venv.id)
+                return None
+            venv.libs = current.libs
+            if resolved_versions is not None:
+                venv.apply_resolved_versions(resolved_versions)
+            saved = await self.uow.venv_repo.update_build_state(venv)
             await self.uow.commit()
-        if claimed is None:
-            logger.info("Venv {} was stopped or removed before its build started", venv.id)
-        return claimed
+        return saved
 
     @staticmethod
     async def _rmtree(path: Path, /):
