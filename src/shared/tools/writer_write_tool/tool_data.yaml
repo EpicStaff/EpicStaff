@@ -1,0 +1,7 @@
+tool-data:
+  name: "Writer Write Tool"
+  description: "Create a LibreOffice Writer document (.odt) in storage from Markdown, or add to an existing one. Params: file_path, content (both required); mode (default create) - create makes a new file and refuses an existing one, append adds the content to the end of an existing document in that document's own styles, replace overwrites the file with a new document. content supports headings (# to ######), paragraphs, **bold**, *italic*, ~~strikethrough~~, `code`, code blocks, links (http, https, mailto and tel), nested bullet and numbered lists, tables and > quotes. A line holding only --- is a page break. Every numbered list starts at 1. Images and HTML are kept as plain text. Files up to 10 MB can be appended to, but not digitally signed ones. To change text inside a document use Writer Edit Tool; to fill in a prepared template use Writer Fill Template Tool; for tables of data use Calc Write Tool."
+  args-schema: "args_schema.json"
+  code-file: "main.py"
+  entrypoint: "main"
+  labels: ["Office/Writer", "Offline"]

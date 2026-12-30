@@ -1,0 +1,22 @@
+{
+  "title": "WriterWriteArgs",
+  "type": "object",
+  "properties": {
+    "file_path": {
+      "type": "string",
+      "description": "Storage path of the .odt file to write."
+    },
+    "content": {
+      "type": "string",
+      "description": "The document's content as Markdown."
+    },
+    "mode": {
+      "type": "string",
+      "description": "One of create, append, replace. Defaults to create."
+    }
+  },
+  "required": [
+    "file_path",
+    "content"
+  ]
+}

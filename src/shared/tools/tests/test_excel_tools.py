@@ -131,6 +131,23 @@ def test_read_shows_only_the_asked_sheet_or_range(
     assert lines[lines.index(rows[0]) - 1].split("\t")[-2:] == letters
 
 
+@pytest.mark.parametrize(
+    ("cell_range", "expected"),
+    [
+        ("C3", "C3 of sheet 'Data' is empty."),
+        ("2:4", "2:4 of sheet 'Data' is empty."),
+        ("C:D", "C:D of sheet 'Data' is empty."),
+        (None, "Sheet 'Data' is empty."),
+    ],
+)
+def test_read_says_what_is_empty(patched_storage, fake_client, cell_range, expected):
+    seed_bytes(fake_client, PATH, xlsx_bytes(_workbook(Data=[])))
+
+    text = run_tool("excel_read_tool", file_path=PATH, cell_range=cell_range)
+
+    assert text.splitlines()[-1] == expected
+
+
 def _shown_rows_and_rest(text: str) -> tuple[list[int], str]:
     rows = list(re.finditer(r"^(\d+)\t.*$", text, re.MULTILINE))
     return [int(row[1]) for row in rows], text[rows[-1].end() :]

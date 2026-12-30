@@ -23,6 +23,8 @@ from office_samples import (
     docx_bytes,
     drop_default_style,
     edit_zip,
+    part_with_namespaces,
+    recode_part,
     run_tool,
     seed_bytes,
     snapshot,
@@ -325,6 +327,90 @@ def test_filling_a_template_never_overwrites_it_or_an_unnamed_existing_file(
 
     assert expected in text
     assert snapshot(fake_client) == before
+
+
+# ---- namespaces, encodings and removed elements ----
+
+OTHER_PART = {".docx": "word/media/other.xml", ".xlsx": "xl/media/other.xml"}
+
+
+@pytest.mark.parametrize("tool", ["word_edit_tool", "excel_write_tool"])
+@pytest.mark.parametrize(
+    ("declarations", "elements", "is_refused"),
+    # The limit is 200,000,000 elements x declarations.
+    [(1_000, 199_990, False), (1_001, 199_990, True), (1_500, 1_000, False)],
+    ids=["under-the-limit", "over-the-limit", "many-declarations-few-elements"],
+)
+def test_a_part_with_too_many_elements_times_namespaces_is_refused(
+    patched_storage, fake_client, tool, declarations, elements, is_refused
+):
+    """Copying an element takes that many steps, and nothing can stop it."""
+    path = _path_of(tool)
+    part = part_with_namespaces(declarations, elements)
+    content = edit_zip(_sample(path[-5:]), {OTHER_PART[path[-5:]]: lambda _: part})
+    original = seed_bytes(fake_client, path, content)
+
+    text = run_tool(tool, **ARGUMENTS[tool](path))
+
+    assert ("declares too many XML namespaces" in text) == is_refused
+    assert (snapshot(fake_client)[path] == original) == is_refused
+
+
+@pytest.mark.parametrize("tool", ["word_edit_tool", "excel_write_tool"])
+@pytest.mark.parametrize(
+    ("encoding", "is_refused"), [("utf-7", True), ("utf-8-sig", False), ("utf-16", False)]
+)
+def test_only_an_encoding_that_can_hide_an_entity_is_refused(
+    patched_storage, fake_client, tool, encoding, is_refused
+):
+    path = _path_of(tool)
+    content = recode_part(_sample(path[-5:]), MAIN_PART[path[-5:]], encoding)
+    original = seed_bytes(fake_client, path, content)
+
+    text = run_tool(tool, **ARGUMENTS[tool](path))
+
+    assert ("can't be opened" in text) == is_refused
+    assert (snapshot(fake_client)[path] == original) == is_refused
+
+
+@pytest.mark.parametrize("tool", ["word_edit_tool", "excel_write_tool"])
+def test_a_picture_in_an_older_encoding_is_accepted(patched_storage, fake_client, tool):
+    path = _path_of(tool)
+    folder = {".docx": "word", ".xlsx": "xl"}[path[-5:]]
+    name = f"{folder}/media/logo.svg"
+    svg = '<svg xmlns="http://www.w3.org/2000/svg"><title>Café</title></svg>'
+    content = edit_zip(_sample(path[-5:]), {name: lambda _: svg})
+    original = seed_bytes(fake_client, path, recode_part(content, name, "iso-8859-1"))
+
+    run_tool(tool, **ARGUMENTS[tool](path))
+
+    assert snapshot(fake_client)[path] != original
+
+
+def test_word_fill_repeats_a_row_with_very_many_elements_fast(patched_storage, fake_client):
+    row = (
+        f"<w:tr><w:tc><w:p><w:r><w:t>{{{{items.title}}}}</w:t></w:r>{'<w:proofErr/>' * 400_000}"
+        "</w:p></w:tc></w:tr>"
+    )
+    table = f"<w:tbl><w:tblPr/><w:tblGrid><w:gridCol/></w:tblGrid>{row}</w:tbl><w:sectPr"
+    content = edit_zip(
+        _sample(".docx"), {MAIN_PART[".docx"]: lambda xml: xml.replace("<w:sectPr", table, 1)}
+    )
+    seed_bytes(fake_client, "docs/file.docx", content)
+    started = time.process_time()
+
+    run_tool(
+        "word_fill_template_tool",
+        template_path="docs/file.docx",
+        output_path="docs/out.docx",
+        values=NAME_VALUE,
+        tables=[{"name": "items", "columns": ["title"], "rows": [["Desk"]]}],
+    )
+
+    # Far above what the call needs; removing the row in one go takes over half a minute.
+    assert time.process_time() - started < 15
+    (table,) = docx.Document(io.BytesIO(snapshot(fake_client)["docs/out.docx"])).tables
+    assert [cell.text for row in table.rows for cell in row.cells] == ["Desk"]
 
 
 # ---- long answers ----
