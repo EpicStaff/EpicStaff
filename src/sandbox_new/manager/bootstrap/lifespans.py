@@ -111,9 +111,14 @@ async def start_scheduled_tasks(app: Litestar):
     async def build_declared_venv():
         await tasks.build_declared_venv(file_storage, running_builds)
 
+    async def remove_orphaned_venv():
+        # Read per run: the runtime publishes the registry in a startup hook of its own.
+        await tasks.remove_orphaned_venv(app.state.execution_registry)
+
     task_scheduler.schedule(build_declared_wheel, interval=5)
     task_scheduler.schedule(reap_deleted_custom_libraries, interval=60)
     task_scheduler.schedule(build_declared_venv, interval=5)
+    task_scheduler.schedule(remove_orphaned_venv, interval=60)
 
     await task_scheduler.start()
 

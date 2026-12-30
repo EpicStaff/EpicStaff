@@ -179,6 +179,14 @@ async def test_submit_against_a_completed_venv_dispatches_it(
     assert status is ExecutionStatus.QUEUED
 
 
+async def test_a_dispatched_job_keeps_its_venv_folder_in_use(uow, orchestrator, registry):
+    venv = uow.venv_repo.seed(make_venv(status=VenvStatus.COMPLETED, hash="1abc"))[0]
+
+    await orchestrator.submit(venv_id=venv.id, **SUBMISSION)
+
+    assert registry.venv_hashes_in_use() == {"1abc"}
+
+
 @pytest.mark.parametrize(
     "status", [VenvStatus.DECLARED, VenvStatus.PROCESSING, VenvStatus.WAITING]
 )

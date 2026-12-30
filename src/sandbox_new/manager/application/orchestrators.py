@@ -807,7 +807,7 @@ class JobOrchestrator:
         waiting for one for good, and the credentials it issued unrevoked.
         """
         job.queued_at = self.wall_clock()
-        self.registry.mark_queued(job.execution_id)
+        self.registry.mark_queued(job.execution_id, venv_hash=job.venv_hash)
         try:
             await self.dispatcher.dispatch(job)
         except Exception as error:
