@@ -1,0 +1,45 @@
+{
+  "title": "ExcelFillTemplateArgs",
+  "type": "object",
+  "properties": {
+    "template_path": {
+      "type": "string",
+      "description": "Storage path of the .xlsx template. It is never changed."
+    },
+    "output_path": {
+      "type": "string",
+      "description": "Storage path for the filled file. Must end with .xlsx and differ from template_path."
+    },
+    "values": {
+      "type": "array",
+      "description": "One entry per placeholder name, like [{\"name\": \"client\", \"value\": \"ACME\"}]. Pass an empty list when there is nothing to fill in here.",
+      "items": {
+        "type": "object",
+        "description": "The value of one placeholder.",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "The placeholder's name without the braces, exactly as in the template. It may hold letters, digits, _ and -."
+          },
+          "value": {
+            "type": "string",
+            "description": "The text to put in its place. In a cell that holds only the placeholder, 1200.5 becomes a number and 2026-12-28 a date, and the cell keeps its number format. Put ' first to keep it as text. Inside longer text the value goes in as text."
+          }
+        },
+        "required": [
+          "name",
+          "value"
+        ]
+      }
+    },
+    "overwrite": {
+      "type": "boolean",
+      "description": "Set to true to replace an existing file at output_path. Defaults to false."
+    }
+  },
+  "required": [
+    "template_path",
+    "output_path",
+    "values"
+  ]
+}

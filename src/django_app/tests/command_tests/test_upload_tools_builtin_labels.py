@@ -253,6 +253,17 @@ CATEGORY_BY_TOOL = {
     **{name: "Database/Vector" for name in ("Qdrant Vector Search Tool", "MongoDB Vector Search Tool")},
     **{name: "Images" for name in ("Vision Tool", "Picture Tool")},
     "GitHub Search Tool": "Code",
+    **{
+        name: "Office/Word"
+        for name in (
+            "Word Read Tool",
+            "Word Write Tool",
+            "Word Edit Tool",
+            "Word Fill Template Tool",
+            "Word Comment Tool",
+        )
+    },
+    **{name: "Office/Excel" for name in ("Excel Read Tool", "Excel Write Tool", "Excel Fill Template Tool")},
 }
 # Every built-in tool carries its category plus exactly one of Online (needs the internet,
 # a cloud AI API included) and Offline.
@@ -272,13 +283,16 @@ def test_the_shipped_tool_folders_carry_the_agreed_built_in_labels(acme):
     labels_by_tool = {tool.name: {label.full_path for label in tool.labels.all()} for tool in tools}
     assert labels_by_tool == EXPECTED_LABELS_BY_TOOL
     assert sorted(name for name, paths in labels_by_tool.items() if "Online" in paths) == sorted(ONLINE)
-    assert len([name for name, paths in labels_by_tool.items() if "Offline" in paths]) == 20
+    assert len([name for name, paths in labels_by_tool.items() if "Offline" in paths]) == 28
     assert set(_built_in_labels()) == {
         "Code",
         "Database",
         "Database/SQL",
         "Database/Vector",
         "Images",
+        "Office",
+        "Office/Excel",
+        "Office/Word",
         "Offline",
         "Online",
         "Storage",

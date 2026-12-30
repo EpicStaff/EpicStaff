@@ -1,0 +1,84 @@
+{
+  "title": "WordFillTemplateArgs",
+  "type": "object",
+  "properties": {
+    "template_path": {
+      "type": "string",
+      "description": "Storage path of the .docx template. It is never changed."
+    },
+    "output_path": {
+      "type": "string",
+      "description": "Storage path for the filled file. Must end with .docx and differ from template_path."
+    },
+    "values": {
+      "type": "array",
+      "description": "One entry per placeholder name, like [{\"name\": \"client\", \"value\": \"ACME\"}]. Pass an empty list when there is nothing to fill in here.",
+      "items": {
+        "type": "object",
+        "description": "The value of one placeholder.",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "The placeholder's name without the braces, exactly as in the template. It may hold letters, digits, _ and -."
+          },
+          "value": {
+            "type": "string",
+            "description": "The text to put in its place, as plain text, not Markdown. A line break in it stays a line break."
+          }
+        },
+        "required": [
+          "name",
+          "value"
+        ]
+      }
+    },
+    "tables": {
+      "type": "array",
+      "description": "Lists that repeat a table row of the template, one entry per list, like [{\"name\": \"items\", \"columns\": [\"title\", \"price\"], \"rows\": [[\"Desk\", \"100\"]]}] for a row with {{items.title}} and {{items.price}}.",
+      "items": {
+        "type": "object",
+        "description": "The items of one repeated row.",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "The part before the dot: items for the placeholder {{items.title}}."
+          },
+          "columns": {
+            "type": "array",
+            "description": "The parts after the dot, in the order the rows use.",
+            "items": {
+              "type": "string",
+              "description": "Column name, such as title for {{items.title}}."
+            }
+          },
+          "rows": {
+            "type": "array",
+            "description": "One entry per item. An empty list removes the row.",
+            "items": {
+              "type": "array",
+              "description": "The item's values, one for each of the columns.",
+              "items": {
+                "type": "string",
+                "description": "The value for one column."
+              }
+            }
+          }
+        },
+        "required": [
+          "name",
+          "columns",
+          "rows"
+        ]
+      }
+    },
+    "overwrite": {
+      "type": "boolean",
+      "description": "Set to true to replace an existing file at output_path. Defaults to false."
+    }
+  },
+  "required": [
+    "template_path",
+    "output_path",
+    "values"
+  ]
+}

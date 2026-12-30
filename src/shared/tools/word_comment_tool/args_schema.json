@@ -1,0 +1,27 @@
+{
+  "title": "WordCommentArgs",
+  "type": "object",
+  "properties": {
+    "file_path": {
+      "type": "string",
+      "description": "Storage path of the .docx file."
+    },
+    "text": {
+      "type": "string",
+      "description": "Exact text to attach the comment to. Must occur exactly once."
+    },
+    "comment": {
+      "type": "string",
+      "description": "The comment, as plain text."
+    },
+    "author": {
+      "type": "string",
+      "description": "Name shown as the comment's author. Defaults to EpicStaff agent."
+    }
+  },
+  "required": [
+    "file_path",
+    "text",
+    "comment"
+  ]
+}
