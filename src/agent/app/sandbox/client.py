@@ -16,6 +16,8 @@ from shared.models.sandbox_execution import ExecutionRequest, sandbox_scope
 from shared.models.tools import CodeResultData, CodeTaskData
 from shared.sandbox_errors import SandboxExecutionLostError
 
+_RESUBSCRIBE_DELAY_SECONDS = 1.0
+
 
 class SandboxClient:
     """Submits code executions to sandbox_new over HTTP; receives results on Redis.
@@ -116,9 +118,12 @@ class SandboxClient:
                 The message is fit to show the user.
             ClientError: A status check was refused with a non-transient 4xx.
             ConnectionError: The client stopped, or its result listener failed,
-                while the execution was pending.
+                while the execution was pending, or the listener is subscribing again
+                and the result could be published while nobody listens.
         """
         assert self._http is not None, "SandboxClient.start() must be called before submit()"
+        if self._pubsub is None:
+            raise _listener_failed()
         execution_id = str(uuid.uuid4())
 
         loop = asyncio.get_running_loop()
@@ -174,53 +179,81 @@ class SandboxClient:
             self._pending.pop(execution_id, None)
 
     async def _reader_loop(self) -> None:
-        assert self._pubsub is not None, "SandboxClient.start() must be called before _reader_loop"
+        """Hand each published result to its pending submit; resubscribe after a disconnect.
+
+        A disconnect fails the submits pending at that moment (their results may have
+        been published while nobody listened) and then subscribes again, so later
+        submits still get theirs.
+        """
+        assert self._redis is not None, "SandboxClient.start() must be called before _reader_loop"
+        while True:
+            try:
+                if self._pubsub is None:
+                    pubsub = self._redis.pubsub()
+                    await pubsub.subscribe(self._result_channel)
+                    self._pubsub = pubsub
+                    logger.info("SandboxClient resubscribed to {}", self._result_channel)
+
+                async for message in self._pubsub.listen():
+                    if message["type"] == "message":
+                        self._resolve(message["data"])
+                # `listen()` also ends without an error once nothing is subscribed any more.
+                raise ConnectionError("result subscription ended")
+
+            except asyncio.CancelledError:
+                raise
+
+            except Exception as error:
+                logger.error(
+                    "SandboxClient reader loop failed: error={}, resubscribing in {}s",
+                    format_exception_for_log(error),
+                    _RESUBSCRIBE_DELAY_SECONDS,
+                )
+                connection_error = _listener_failed()
+
+                for future in self._pending.values():
+                    if not future.done():
+                        future.set_exception(connection_error)
+
+                self._pending.clear()
+
+                # Cleared before the first await: from here until the new subscription is
+                # confirmed, `submit` refuses instead of waiting for a result nobody reads.
+                broken_pubsub, self._pubsub = self._pubsub, None
+                if broken_pubsub is not None:
+                    with contextlib.suppress(Exception):
+                        await broken_pubsub.aclose()
+                await asyncio.sleep(_RESUBSCRIBE_DELAY_SECONDS)
+
+    def _resolve(self, data: bytes | str) -> None:
+        if isinstance(data, bytes):
+            data = data.decode()
+
         try:
-            async for message in self._pubsub.listen():
-                if message["type"] != "message":
-                    continue
-
-                data = message["data"]
-
-                if isinstance(data, bytes):
-                    data = data.decode()
-
-                try:
-                    result = CodeResultData.model_validate_json(data)
-                except ValidationError as error:
-                    logger.warning(
-                        "SandboxClient: failed to parse pubsub message: validation={}",
-                        summarize_validation_error(error),
-                    )
-                    continue
-                except Exception as error:
-                    logger.warning(
-                        "SandboxClient: failed to parse pubsub message: error={}",
-                        format_exception_for_log(error),
-                    )
-                    continue
-
-                future = self._pending.get(result.execution_id)
-
-                if future is not None and not future.done():
-                    future.set_result(result)
-
-        except asyncio.CancelledError:
-            raise
-
-        except Exception as error:
-            logger.error(
-                "SandboxClient reader loop failed: error={}", format_exception_for_log(error)
+            result = CodeResultData.model_validate_json(data)
+        except ValidationError as error:
+            logger.warning(
+                "SandboxClient: failed to parse pubsub message: validation={}",
+                summarize_validation_error(error),
             )
-            # The pending submits hand this text to the model as their tool result, so it
-            # names the failure without the cause: a Redis error quotes the host and port.
-            connection_error = ConnectionError("SandboxClient result listener failed")
+            return
+        except Exception as error:
+            logger.warning(
+                "SandboxClient: failed to parse pubsub message: error={}",
+                format_exception_for_log(error),
+            )
+            return
 
-            for future in self._pending.values():
-                if not future.done():
-                    future.set_exception(connection_error)
+        future = self._pending.get(result.execution_id)
 
-            self._pending.clear()
+        if future is not None and not future.done():
+            future.set_result(result)
+
+
+def _listener_failed() -> ConnectionError:
+    # Submits hand this text to the model as their tool result, so it names the failure
+    # without the cause: a Redis error quotes the host and port.
+    return ConnectionError("SandboxClient result listener failed")
 
 
 def _log_rejected(
