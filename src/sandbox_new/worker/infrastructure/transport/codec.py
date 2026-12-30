@@ -29,7 +29,7 @@ def decode_job(message: ExecutionJobMessage) -> Job:
         # and a chained cause would carry it into any traceback that gets logged.
         raise UndecodableJobError(
             message.execution_id,
-            reply_to_crew_channel=message.reply_to_crew_channel,
+            reply_to=message.reply_to,
             # The session id may be the very field that failed to decode.
             session_id=message.session_id if isinstance(message.session_id, int) else None,
         ) from None
@@ -54,7 +54,7 @@ def encode_result(
         returncode=result.returncode,
         failure_code=None if result.failure is None else result.failure.value,
         mutations=mutations_message,
-        reply_to_crew_channel=result.reply_to_crew_channel,
+        reply_to=result.reply_to,
         ran=result.ran,
         session_id=result.session_id,
     )

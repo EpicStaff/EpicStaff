@@ -4,12 +4,11 @@ Results go to the result channel in the shape the existing consumers already rea
 (``result_data``/``stdout``/``stderr``/``returncode``/``error``); ``error`` is
 ``{code, detail}`` for a job the sandbox failed itself and None otherwise. The result
 arrives with the failure's code only; the text the user reads for it is chosen here,
-the one place a result leaves the sandbox. A result whose job asked for it goes to
-crew's own result channel instead, so crew never has to sift through results meant for
-django_app, agent or realtime. Both channel names are configured here from the
-sandbox's own settings, never taken from a submission. Storage mutations, when
-present, go to their own channel as the mutation event the storage consumer expects,
-whichever result channel was used.
+the one place a result leaves the sandbox. Each result goes to the channel of the
+service its job named, so no service sifts through results meant for another. The
+channel name is derived here from the sandbox's own setting and the validated
+recipient, never taken from a submission. Storage mutations, when present, go to their
+own channel as the mutation event the storage consumer expects.
 """
 
 import json
@@ -20,6 +19,7 @@ from common.failure_codes import SandboxFailureCode
 from loguru import logger
 from redis.asyncio import Redis
 from src.shared.bench_log import BENCH_LEVEL
+from src.shared.redis_keys import code_result_channel
 
 from manager.infrastructure.transport.result_publisher import AbstractResultPublisher
 
@@ -69,12 +69,10 @@ class RedisResultPublisher(AbstractResultPublisher):
         redis: Redis,
         *,
         result_channel: str,
-        crew_result_channel: str,
         mutation_channel: str,
     ):
         self._redis = redis
         self._result_channel = result_channel
-        self._crew_result_channel = crew_result_channel
         self._mutation_channel = mutation_channel
 
     async def publish(self, result: ExecutionResultMessage) -> None:
@@ -86,9 +84,7 @@ class RedisResultPublisher(AbstractResultPublisher):
             "returncode": result.returncode,
             "error": _render_failure(result.failure_code),
         }
-        channel = (
-            self._crew_result_channel if result.reply_to_crew_channel else self._result_channel
-        )
+        channel = code_result_channel(self._result_channel, result.reply_to)
         await self._redis.publish(channel, json.dumps(payload))
         logger.log(
             BENCH_LEVEL,

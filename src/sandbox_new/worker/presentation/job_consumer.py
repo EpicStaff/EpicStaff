@@ -94,7 +94,7 @@ class JobConsumer:
                     error.execution_id,
                     SandboxFailureCode.SERVER_ERROR,
                     session_id=error.session_id,
-                    reply_to_crew_channel=error.reply_to_crew_channel,
+                    reply_to=error.reply_to,
                 )
                 continue
             if self._has_expired(job):
@@ -123,7 +123,7 @@ class JobConsumer:
                     job.execution_id,
                     SandboxFailureCode.SERVER_ERROR,
                     session_id=job.session_id,
-                    reply_to_crew_channel=job.reply_to_crew_channel,
+                    reply_to=job.reply_to,
                 )
             except Exception as fail_error:
                 logger.error(
@@ -158,5 +158,5 @@ class JobConsumer:
             job.execution_id,
             SandboxFailureCode.OVERLOADED,
             session_id=job.session_id,
-            reply_to_crew_channel=job.reply_to_crew_channel,
+            reply_to=job.reply_to,
         )

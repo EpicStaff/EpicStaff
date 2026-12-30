@@ -10,6 +10,7 @@ import asyncio
 
 from common.contracts import ExecutionResultMessage
 from common.failure_codes import SandboxFailureCode
+from common.result_recipients import ResultRecipient
 
 from manager.application.ports import AbstractJobFailureSink
 
@@ -26,14 +27,14 @@ class QueueJobFailureSink(AbstractJobFailureSink):
         failure: SandboxFailureCode,
         *,
         session_id: int | None,
-        reply_to_crew_channel: bool,
+        reply_to: ResultRecipient,
     ) -> None:
         await self._queue.put(
             ExecutionResultMessage(
                 execution_id=execution_id,
                 returncode=1,
                 failure_code=failure.value,
-                reply_to_crew_channel=reply_to_crew_channel,
+                reply_to=reply_to,
                 session_id=session_id,
             )
         )

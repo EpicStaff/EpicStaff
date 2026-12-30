@@ -11,6 +11,7 @@ outputs of the isolation domain services (see ``domain/services/isolation.py``).
 from typing import Any
 
 from common.failure_codes import SandboxFailureCode
+from common.result_recipients import ResultRecipient
 from foundation.base import ValueObject
 from pydantic import Field
 
@@ -61,7 +62,7 @@ class Job(ValueObject):
     timeout: float | None = None
     # Carried for the manager's benefit only: the worker echoes it onto the result so the
     # manager can publish to the channel the submitter listens on. Nothing here reads it.
-    reply_to_crew_channel: bool = False
+    reply_to: ResultRecipient
     # Wall-clock seconds when the manager queued the job; it is failed instead of run
     # once it has waited longer than the queue timeout.
     queued_at: float | None = None
@@ -91,8 +92,8 @@ class ExecutionResult(ValueObject):
     # Set when the worker failed the job itself rather than the code failing; stderr is
     # then the code's output only.
     failure: SandboxFailureCode | None = None
-    # Echoed from the job; see ``Job.reply_to_crew_channel``.
-    reply_to_crew_channel: bool = False
+    # Echoed from the job; see ``Job.reply_to``.
+    reply_to: ResultRecipient
     # The job was really executed, as opposed to failed without running.
     ran: bool = False
     # Echoed from the job so the manager's BENCH checkpoint can name the session.

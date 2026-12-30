@@ -21,6 +21,7 @@ import json
 from collections.abc import Callable
 
 from common.contracts import ExecutionJobMessage
+from common.result_recipients import ResultRecipient
 from common.runner import terminate_process
 from foundation.transport.http import AsyncClient
 from foundation.transport.http.errors import (
@@ -90,8 +91,8 @@ class HttpJobSource(AbstractJobSource):
 def _undecodable(body: bytes) -> UndecodableJobError | None:
     """The error that fails a drifted job back to its producer.
 
-    None when the body does not even name an execution: there is nothing to fail, and
-    the polling loop logs and carries on.
+    None when the body does not even name an execution and the service to answer:
+    there is nothing to fail, and the polling loop logs and carries on.
     """
     try:
         fields = json.loads(body)
@@ -99,9 +100,15 @@ def _undecodable(body: bytes) -> UndecodableJobError | None:
         return None
     if not isinstance(fields, dict) or not isinstance(fields.get("execution_id"), str):
         return None
+    try:
+        reply_to = ResultRecipient(fields.get("reply_to"))
+    except ValueError:
+        # No service to trust: the manager fails it as worker-lost, on the channel it
+        # recorded, once the heartbeats stop reporting it.
+        return None
     session_id = fields.get("session_id")
     return UndecodableJobError(
         fields["execution_id"],
-        reply_to_crew_channel=bool(fields.get("reply_to_crew_channel")),
+        reply_to=reply_to,
         session_id=session_id if isinstance(session_id, int) else None,
     )
