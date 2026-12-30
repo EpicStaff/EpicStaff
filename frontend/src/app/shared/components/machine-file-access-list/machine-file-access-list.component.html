@@ -151,6 +151,9 @@
                     @if (row.itemsInsideDiffer) {
                         <span class="file-row__tag file-row__tag--differ">Items inside differ</span>
                     }
+                    @for (note of row.notes; track note) {
+                        <span class="file-row__note">{{ note }}</span>
+                    }
                     @if (row.entry; as entry) {
                         @if (rowDetail(); as detail) {
                             <span class="file-row__detail">
@@ -177,6 +180,9 @@
                         [matTooltip]="row.entry.path || row.entry.name"
                         >{{ row.entry.name }}</span
                     >
+                    @for (note of row.notes; track note) {
+                        <span class="file-row__note">{{ note }}</span>
+                    }
                     @if (rowDetail(); as detail) {
                         <span class="file-row__detail">
                             <ng-container
@@ -277,10 +283,6 @@
                         }
                     }
                 </span>
-            }
-
-            @for (note of row.notes; track note) {
-                <span class="file-row__note">{{ note }}</span>
             }
         </div>
     } @empty {

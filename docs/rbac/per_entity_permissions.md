@@ -234,8 +234,8 @@ Each permission is ticked or not. **Only a ticked permission is given:** a permi
 
 - A folder row covers everything inside it, also files added later. Example: the flow *Monthly report* has the folder `inbox/` with View. A file uploaded to `inbox/` next week can be read by the flow at once. The list says so under the folder: "Covers everything inside, now and later, except the rows below".
 - **The closest row decides.** A file or folder with its own row is decided by that row alone; without one, by the nearest folder row above it. Example: *Monthly report* has `reports/` with View and Edit, and `reports/q1.csv` with nothing ticked. The flow may change `reports/2026.csv`, but not open `reports/q1.csv`.
-- An item without its own row shows the ticks of the folder row that decides it, greyed, with "from reports/". If that folder row is one you can't see, it says "from a folder you can't see".
-- A row you add inside a folder starts with the ticks the folder row gives it ("Copied from reports/"), so adding a row changes nothing until you change a tick. A row with no folder row above it starts with nothing ticked.
+- An item without its own row shows the ticks of the folder row that decides it, greyed, with "Inherited from reports" after its name. If that folder row is one you can't see, it says "from a folder you can't see".
+- A row you add inside a folder starts with the ticks the folder row gives it, so adding a row changes nothing until you change a tick. A row with no folder row above it starts with nothing ticked.
 - A file or folder is in the list once.
 - Changes to Flow files are saved with the flow, so they need Edit on the flow.
 - A subflow uses its own Flow files, not those of the flow that calls it.

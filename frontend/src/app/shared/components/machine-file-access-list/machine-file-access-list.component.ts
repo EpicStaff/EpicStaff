@@ -124,7 +124,7 @@ interface FolderDisplayRow {
     decider?: Decider | null;
     /** A row the reader can see inside the folder holds other ticks than the folder's own row. */
     itemsInsideDiffer?: boolean;
-    /** The lines shown under the row. */
+    /** The notes shown after the name, on the same line. */
     notes: string[];
 }
 
@@ -242,8 +242,6 @@ export class MachineFileAccessListComponent {
     /** The catalog's action labels (the role editor's words); without the catalog the action codes are shown. */
     private readonly actionLabels = signal<ReadonlyMap<ActionCode, string>>(new Map());
     private readonly collapsedFolderPaths = signal<ReadonlySet<string>>(new Set());
-    /** The rows added here, by file id: the path of the folder row each was copied from. */
-    private readonly copiedFromPaths = signal<ReadonlyMap<number, string>>(new Map());
 
     private readonly storageIndex = computed(() => indexTree(this.fileTree()));
     protected readonly pickerNodes = computed(() => this.storageIndex().nodes);
@@ -264,7 +262,6 @@ export class MachineFileAccessListComponent {
     protected readonly displayRows = computed<DisplayRow[]>(() => {
         const entries = this.listedRows();
         const hiddenDecided = this.pathsDecidedByHiddenRows();
-        const copiedFrom = this.copiedFromPaths();
         const differingFolders = foldersWithDifferingItems(entries);
         return buildDisplayRows(entries, this.collapsedFolderPaths()).map((displayRow) => {
             const entry = displayRow.entry;
@@ -272,12 +269,7 @@ export class MachineFileAccessListComponent {
                 const decider = deciderOf(`${displayRow.path}/`, entries, hiddenDecided);
                 return { ...displayRow, decider, notes: decider ? [deciderNote(decider)] : [] };
             }
-            const storageFile = entry?.row.storage_file ?? null;
-            const copiedFromPath = storageFile === null ? undefined : copiedFrom.get(storageFile);
-            const notes = [
-                ...(copiedFromPath ? [`Copied from ${copiedFromPath}`] : []),
-                ...(entry?.row.affected_by_hidden ? [AFFECTED_BY_HIDDEN_NOTE] : []),
-            ];
+            const notes = entry?.row.affected_by_hidden ? [AFFECTED_BY_HIDDEN_NOTE] : [];
             if (displayRow.kind === 'file') return { ...displayRow, notes };
             return { ...displayRow, notes, itemsInsideDiffer: differingFolders.has(asFolderPath(displayRow.path)) };
         });
@@ -359,7 +351,7 @@ export class MachineFileAccessListComponent {
         const questions = unpicked
             .filter((entry) => this.isRemovable(entry))
             .flatMap((entry) => this.removalQuestion(entry, placed) ?? []);
-        const { added, copiedFrom } = this.addedRows(
+        const added = this.addedRows(
             pickedIds.filter((id) => !kept.has(id)),
             [...placed]
         );
@@ -370,7 +362,6 @@ export class MachineFileAccessListComponent {
         this.confirmThen(
             combinedQuestion(questions),
             () => {
-                this.copiedFromPaths.set(copiedFrom);
                 this.rowsChange.emit([...picked, ...unremovable.map((entry) => entry.row)]);
             },
             // The picker keeps what was saved in it: show the rows' picks again.
@@ -623,16 +614,11 @@ export class MachineFileAccessListComponent {
 
     /**
      * The rows of `ids`, new to the list: each a copy of the folder row deciding it among `placed` (with the rows
-     * added before it, outer folders first), and the folder each was copied from; closed when none decides it, or a
-     * hidden row does.
+     * added before it, outer folders first); closed when none decides it, or a hidden row does.
      */
-    private addedRows(
-        ids: readonly number[],
-        placed: PlacedRow[]
-    ): { added: Map<number, MachineFileAccessRow>; copiedFrom: Map<number, string> } {
+    private addedRows(ids: readonly number[], placed: PlacedRow[]): Map<number, MachineFileAccessRow> {
         const { known } = this.storageIndex();
         const hiddenDecided = this.pathsDecidedByHiddenRows();
-        const copiedFrom = new Map(this.copiedFromPaths());
         const added = new Map<number, MachineFileAccessRow>();
         const depth = (id: number): number => known.get(id)?.path.length ?? 0;
         for (const id of [...ids].sort((left, right) => depth(left) - depth(right))) {
@@ -641,11 +627,9 @@ export class MachineFileAccessListComponent {
             const decider = item ? deciderOf(item.path, placed, hiddenDecided) : null;
             const row = copiedRow(id, type, decider?.kind === 'row' ? decider.access : null);
             added.set(id, row);
-            if (decider?.kind === 'row') copiedFrom.set(id, decider.folderPath);
-            else copiedFrom.delete(id);
             if (item) placed.push({ path: item.path, type, hidden: false, row });
         }
-        return { added, copiedFrom };
+        return added;
     }
 
     private setCell(entry: ListedRow, column: FileAccessColumn, state: FileAccessState): void {
@@ -760,7 +744,7 @@ function foldersWithDifferingItems(rows: readonly ListedRow[]): ReadonlySet<stri
 }
 
 function deciderNote(decider: Decider): string {
-    return decider.kind === 'row' ? `from ${decider.folderPath}` : HIDDEN_DECIDER_NOTE;
+    return decider.kind === 'row' ? `Inherited from ${decider.folderPath.replace(/\/$/, '')}` : HIDDEN_DECIDER_NOTE;
 }
 
 /** List exists only on folders. A hidden row's type is unknown: it keeps every cell. */

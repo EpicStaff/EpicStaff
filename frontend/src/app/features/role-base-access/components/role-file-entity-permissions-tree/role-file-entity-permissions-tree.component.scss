@@ -1,4 +1,5 @@
 @use '../role-items';
+@use '../../../../../styles/item-note';
 @use '../../../../../styles/row-more-menu';
 
 // No side padding: the rows line up with the columns of the table above.
@@ -36,10 +37,7 @@
 }
 
 .source-text {
-    flex-shrink: 0;
-    font-size: var(--text-caption-size);
-    font-weight: var(--text-caption-weight);
-    color: var(--color-text-secondary);
+    @include item-note.note;
 }
 
 .icon-button {

@@ -1,0 +1,8 @@
+// The note after an item's name and tags ("Inherited from finance"), on the same line. Shared by the role editor's
+// file tree and the file access list, so both draw it alike.
+@mixin note {
+    flex-shrink: 0;
+    color: var(--color-text-secondary);
+    font-size: var(--text-caption-size);
+    font-weight: var(--text-caption-weight);
+}

@@ -460,14 +460,20 @@ describe('MachineFileAccessListComponent', { timeout: TEST_TIMEOUT_MS }, () => {
 
             // finance/q1/ has no row: finance/ decides it.
             expect(shownState(host, 'q1', 'View')).toBe('allow');
-            expect(text(rowOf(host, 'q1'))).toContain('from finance/');
-            expect(text(rowOf(host, 'q1'))).not.toContain('from finance/archive/');
+            expect(text(rowOf(host, 'q1'))).toContain('Inherited from finance');
+            expect(text(rowOf(host, 'q1'))).not.toContain('Inherited from finance/archive');
             // finance/archive/2020/ has no row: the nearer finance/archive/ decides it, not finance/.
             expect(shownState(host, '2020', 'View')).toBe('unset');
-            expect(text(rowOf(host, '2020'))).toContain('from finance/archive/');
+            expect(text(rowOf(host, '2020'))).toContain('Inherited from finance/archive');
             // finance/q1/summary.csv has its own row: its unset closes it, nothing is inherited.
             expect(shownState(host, 'summary.csv', 'View')).toBe('unset');
-            expect(text(rowOf(host, 'summary.csv'))).not.toContain('from ');
+            expect(text(rowOf(host, 'summary.csv'))).not.toContain('Inherited from');
+        });
+
+        it('shows the inherited note on the same line as the folder name', () => {
+            const { host } = render([row(20, { can_view: 'allow' }), row(26)]);
+
+            expect(text(rowOf(host, 'q1').querySelector('.file-row__resource'))).toContain('Inherited from finance');
         });
 
         it("names no folder when the nearest row deciding a folder is one the reader can't see", () => {
@@ -476,7 +482,7 @@ describe('MachineFileAccessListComponent', { timeout: TEST_TIMEOUT_MS }, () => {
             });
 
             expect(text(rowOf(host, 'q1'))).toContain("from a folder you can't see");
-            expect(text(rowOf(host, 'q1'))).not.toContain('from finance/');
+            expect(text(rowOf(host, 'q1'))).not.toContain('Inherited from finance');
         });
 
         it.each([
@@ -486,16 +492,14 @@ describe('MachineFileAccessListComponent', { timeout: TEST_TIMEOUT_MS }, () => {
                 storageFile: 22,
                 name: 'budget.csv',
                 copied: { can_view: 'allow', can_edit: 'allow', can_delete: 'deny' },
-                hint: 'Copied from finance/',
             },
             {
                 case: 'a copy of the nearest folder row, closed',
                 storageFile: 25,
                 name: 'old.csv',
                 copied: { can_view: 'unset', can_edit: 'unset', can_delete: 'unset' },
-                hint: 'Copied from finance/archive/',
             },
-        ])('starts a row added inside a folder as $case', ({ storageFile, name, copied, hint }) => {
+        ])('starts a row added inside a folder as $case, with no copy note', ({ storageFile, name, copied }) => {
             const { fixture, host, emitted } = render([
                 row(20, { can_list: 'allow', can_view: 'allow', can_edit: 'allow', can_delete: 'deny' }),
                 row(23),
@@ -508,7 +512,7 @@ describe('MachineFileAccessListComponent', { timeout: TEST_TIMEOUT_MS }, () => {
 
             const added = emitted[0].find((item) => item.storage_file === storageFile);
             expect(added).toMatchObject(copied);
-            expect(text(rowOf(host, name))).toContain(hint);
+            expect(text(rowOf(host, name))).not.toContain('Copied from');
         });
     });
 
