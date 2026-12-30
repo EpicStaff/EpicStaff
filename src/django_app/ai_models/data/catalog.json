@@ -76676,5 +76676,125 @@
       "main_secret_label": "Provider key",
       "recommended": false
     }
+  },
+  "voice_models": {
+    "elevenlabs": {
+      "default_model": "eleven_turbo_v2_5",
+      "models": [
+        {
+          "name": "eleven_v4_turbo",
+          "shutdown_date": null
+        },
+        {
+          "name": "eleven_v4",
+          "shutdown_date": null
+        },
+        {
+          "name": "eleven_v3_conversational",
+          "shutdown_date": null
+        },
+        {
+          "name": "eleven_multilingual_v2",
+          "shutdown_date": null
+        },
+        {
+          "name": "eleven_flash_v2_5",
+          "shutdown_date": null
+        },
+        {
+          "name": "eleven_flash_v2",
+          "shutdown_date": null
+        },
+        {
+          "name": "eleven_turbo_v2_5",
+          "shutdown_date": null
+        },
+        {
+          "name": "eleven_turbo_v2",
+          "shutdown_date": null
+        }
+      ]
+    },
+    "gemini": {
+      "default_model": "gemini-3.1-flash-live-preview",
+      "models": [
+        {
+          "name": "gemini-live-1",
+          "shutdown_date": null
+        },
+        {
+          "name": "gemini-4-live",
+          "shutdown_date": null
+        },
+        {
+          "name": "gemini-3.8-live",
+          "shutdown_date": null
+        },
+        {
+          "name": "gemini-3.8-live-extended-thinking",
+          "shutdown_date": null
+        },
+        {
+          "name": "gemini-3.1-flash-live-preview",
+          "shutdown_date": null
+        }
+      ]
+    },
+    "openai": {
+      "default_model": "gpt-realtime-1.5",
+      "default_transcription_model": "whisper-1",
+      "models": [
+        {
+          "name": "gpt-realtime-2.1",
+          "shutdown_date": null
+        },
+        {
+          "name": "gpt-realtime-2.1-mini",
+          "shutdown_date": null
+        },
+        {
+          "name": "gpt-realtime-1.5",
+          "shutdown_date": null
+        },
+        {
+          "name": "gpt-realtime-2",
+          "shutdown_date": "2027-06-01"
+        },
+        {
+          "name": "gpt-realtime",
+          "shutdown_date": "2027-01-20"
+        },
+        {
+          "name": "gpt-realtime-2025-08-28",
+          "shutdown_date": "2027-01-20"
+        },
+        {
+          "name": "gpt-realtime-mini",
+          "shutdown_date": "2027-01-20"
+        },
+        {
+          "name": "gpt-realtime-mini-2025-12-15",
+          "shutdown_date": "2027-01-20"
+        }
+      ],
+      "transcription_models": [
+        {
+          "name": "gpt-transcribe",
+          "shutdown_date": null
+        },
+        {
+          "name": "whisper-1",
+          "shutdown_date": "2027-02-26"
+        },
+        {
+          "name": "gpt-4o-transcribe",
+          "shutdown_date": "2027-02-26"
+        },
+        {
+          "name": "gpt-4o-mini-transcribe",
+          "shutdown_date": "2027-02-26"
+        }
+      ]
+    }
   }
 }

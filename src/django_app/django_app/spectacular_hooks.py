@@ -77,6 +77,7 @@ TAG_MAP = [
     ("api/elevenlabs-realtime-configs", "Voice & Realtime"),
     ("api/gemini-realtime-configs", "Voice & Realtime"),
     ("api/realtime-channels", "Voice & Realtime"),
+    ("api/realtime-models", "Voice & Realtime"),
     ("api/realtime-voices", "Voice & Realtime"),
     ("api/twilio-channels", "Voice & Realtime"),
     ("api/twilio", "Voice & Realtime"),

@@ -158,3 +158,51 @@ class ModelSpec:
     parameter_names: tuple[str, ...]
     options: Mapping[str, tuple[str, ...]]
     default_thinking: DefaultThinkingSpec | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class VoiceModelSpec:
+    """A model a voice session can use, offered up to and including `shutdown_date`."""
+
+    name: str
+    shutdown_date: date | None
+
+
+@dataclass(frozen=True, slots=True)
+class VoiceModelsSpec:
+    """The models one voice provider offers, in the order users see them.
+
+    `transcription_models` is None for a provider whose voice config names no
+    transcription model.
+    """
+
+    models: tuple[VoiceModelSpec, ...]
+    default_model: str | None
+    transcription_models: tuple[VoiceModelSpec, ...] | None = None
+    default_transcription_model: str | None = None
+
+    @property
+    def model_names(self) -> tuple[str, ...]:
+        return tuple(model.name for model in self.models)
+
+    @property
+    def transcription_model_names(self) -> tuple[str, ...]:
+        return tuple(model.name for model in self.transcription_models or ())
+
+    def to_dict(self) -> dict:
+        """Return the JSON form that `catalog.json` stores and the API returns."""
+        fields = {"models": _voice_model_dicts(self.models), "default_model": self.default_model}
+        if self.transcription_models is not None:
+            fields["transcription_models"] = _voice_model_dicts(self.transcription_models)
+            fields["default_transcription_model"] = self.default_transcription_model
+        return fields
+
+
+def _voice_model_dicts(models: tuple[VoiceModelSpec, ...]) -> list[dict]:
+    return [
+        {
+            "name": model.name,
+            "shutdown_date": model.shutdown_date.isoformat() if model.shutdown_date else None,
+        }
+        for model in models
+    ]

@@ -1,3 +1,4 @@
+from datetime import date
 from pathlib import Path
 
 import ai_models
@@ -52,6 +53,18 @@ def _add_anthropic(data, aliases):
     data["providers"]["anthropic"] = {"label": "Anthropic", "kinds": ["llm"], "aliases": aliases}
 
 
+def _voice_models(**fields):
+    return {
+        "openai": {
+            "models": {"gpt-realtime-2.1": None, "gpt-realtime-2": date(2027, 6, 1)},
+            "default_model": "gpt-realtime-2.1",
+            "transcription_models": {"whisper-1": date(2027, 2, 26)},
+            "default_transcription_model": "whisper-1",
+            **fields,
+        }
+    }
+
+
 @pytest.mark.parametrize(
     ("mistake", "named"),
     [
@@ -71,6 +84,11 @@ def _add_anthropic(data, aliases):
             lambda data: data.update(default_thinking={"claude-x": {"thinks_by_default": False, "efort": "high"}}),
             "efort",
         ),
+        (lambda data: data.update(voice_models=_voice_models(default_model="gpt-typo")), "gpt-typo"),
+        (
+            lambda data: data.update(voice_models=_voice_models(default_transcription_model="whisper-typo")),
+            "whisper-typo",
+        ),
     ],
     ids=[
         "unknown-top-level-key",
@@ -86,6 +104,8 @@ def _add_anthropic(data, aliases):
         "secret-argument-a-connection-field-uses",
         "secret-argument-a-call-already-uses",
         "unknown-default-thinking-key",
+        "default-voice-model-not-listed",
+        "default-voice-transcription-model-not-listed",
     ],
 )
 def test_registry_file_with_a_mistake_is_refused(tmp_path, mistake, named):

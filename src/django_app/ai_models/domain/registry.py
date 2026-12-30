@@ -1,6 +1,7 @@
 """The hand-written parameter registry: what LiteLLM does not say about settings and providers."""
 
 from collections.abc import Collection, Iterable, Mapping
+from datetime import date
 from pathlib import Path
 
 import yaml
@@ -15,13 +16,15 @@ from ai_models.domain.specs import (
     ModelKind,
     ParameterSpec,
     ProviderSpec,
+    VoiceModelSpec,
+    VoiceModelsSpec,
 )
 from ai_models.domain.value_types import ValueTypeRegistry
 
 _TOP_LEVEL_KEYS = frozenset(
     {"parameters", "hidden", "providers", "kind_parameters", "recommended_models"}
 )
-_TOP_LEVEL_OPTIONAL = {"default_thinking": {}}
+_TOP_LEVEL_OPTIONAL = {"default_thinking": {}, "voice_models": {}}
 _CONTROLS = frozenset(
     {"slider", "percent", "stepper", "toggle", "select", "chips", "list", "json", "text"}
 )
@@ -70,6 +73,9 @@ _DEFAULT_THINKING_FIELDS = frozenset({"default_effort", "thinking_type_to_turn_o
 _THINKING_TYPES_TO_TURN_OFF = frozenset({"between_tools", "disabled"})
 _DEFAULT_EFFORTS = frozenset(REASONING_EFFORT_VALUES) - {NO_REASONING_EFFORT}
 
+_VOICE_MODELS_REQUIRED = frozenset({"models", "default_model"})
+_VOICE_MODELS_OPTIONAL = {"transcription_models": None, "default_transcription_model": None}
+
 
 class ParameterRegistry:
     """Read-only view of `parameter_registry.yaml`.
@@ -87,6 +93,7 @@ class ParameterRegistry:
         kind_parameters: Mapping[ModelKind, Mapping[str, tuple[str, ...]]],
         recommended_models: Mapping[str, frozenset[str]],
         default_thinking: Mapping[str, DefaultThinkingSpec | None],
+        voice_models: Mapping[str, VoiceModelsSpec] | None = None,
     ) -> None:
         self._parameters = parameters
         self._providers = providers
@@ -94,6 +101,7 @@ class ParameterRegistry:
         self._kind_parameters = kind_parameters
         self._recommended_models = recommended_models
         self._default_thinking = default_thinking
+        self.voice_models = voice_models or {}
 
     @classmethod
     def load(cls, path: Path) -> "ParameterRegistry":
@@ -101,7 +109,8 @@ class ParameterRegistry:
 
         Raises:
             ValueError: The file has an unknown key, misses a required one, or names a
-                parameter, provider, kind, value type or control that does not exist.
+                parameter, provider, kind, value type, control or default voice model that
+                does not exist.
         """
         data = _with_defaults(
             yaml.safe_load(path.read_text()), _TOP_LEVEL_KEYS, _TOP_LEVEL_OPTIONAL, "registry"
@@ -134,6 +143,10 @@ class ParameterRegistry:
                 for base_name, fields in _mapping(
                     data["default_thinking"], "default_thinking"
                 ).items()
+            },
+            voice_models={
+                provider: _voice_models(provider, fields)
+                for provider, fields in _mapping(data["voice_models"], "voice_models").items()
             },
         )
 
@@ -336,6 +349,37 @@ def _default_thinking(base_name: str, value: object) -> DefaultThinkingSpec | No
         raise ValueError(f"{where}.thinking_type_to_turn_off: unknown type: {thinking_type}")
     return DefaultThinkingSpec(
         default_effort=fields["default_effort"], thinking_type_to_turn_off=thinking_type
+    )
+
+
+def _voice_models(provider: str, value: object) -> VoiceModelsSpec:
+    where = f"voice_models.{provider}"
+    fields = _with_defaults(value, _VOICE_MODELS_REQUIRED, _VOICE_MODELS_OPTIONAL, where)
+    transcription_models = None
+    if any(fields[name] is not None for name in _VOICE_MODELS_OPTIONAL):
+        transcription_models = _dated_voice_models(
+            fields, "transcription_models", "default_transcription_model", where
+        )
+    return VoiceModelsSpec(
+        models=_dated_voice_models(fields, "models", "default_model", where),
+        default_model=fields["default_model"],
+        transcription_models=transcription_models,
+        default_transcription_model=fields["default_transcription_model"],
+    )
+
+
+def _dated_voice_models(
+    fields: Mapping, models_key: str, default_key: str, where: str
+) -> tuple[VoiceModelSpec, ...]:
+    models = _mapping(fields[models_key], f"{where}.{models_key}")
+    for name, shutdown_date in models.items():
+        if shutdown_date is not None and not isinstance(shutdown_date, date):
+            raise ValueError(f"{where}.{models_key}.{name}: must be a date or null")
+    if fields[default_key] not in models:
+        raise ValueError(f"{where}.{default_key}: not in {models_key}: {fields[default_key]}")
+    return tuple(
+        VoiceModelSpec(name=name, shutdown_date=shutdown_date)
+        for name, shutdown_date in models.items()
     )
 
 

@@ -1,7 +1,8 @@
 from dataclasses import replace
+from datetime import date
 
 import pytest
-from ai_models.domain.specs import ModelKind
+from ai_models.domain.specs import ModelKind, VoiceModelsSpec, VoiceModelSpec
 from ai_models.repository import CatalogRepository
 
 from tests.ai_models_tests.factories import make_model, make_provider, make_runtime_catalog
@@ -124,6 +125,31 @@ def test_a_provider_registered_only_for_decisions_is_unknown_for_llms():
     assert repository.models(ModelKind.LLM, provider, include_deprecated=True) == []
     assert repository.model(ModelKind.LLM, provider, name) is None
     assert _names(repository.models(ModelKind.DECISION, provider)) == [name]
+
+
+def test_a_voice_default_past_its_shutdown_date_is_replaced_by_the_first_offered_model():
+    past, future = date(2020, 1, 1), date(2999, 1, 1)
+    voice_models = VoiceModelsSpec(
+        models=(
+            VoiceModelSpec("voice-1", past),
+            VoiceModelSpec("voice-2", future),
+            VoiceModelSpec("voice-3", None),
+            VoiceModelSpec("voice-4", past),
+        ),
+        default_model="voice-4",
+        transcription_models=(
+            VoiceModelSpec("listener-1", None),
+            VoiceModelSpec("listener-2", past),
+            VoiceModelSpec("listener-3", None),
+        ),
+        default_transcription_model="listener-2",
+    )
+    catalog = replace(make_runtime_catalog(), voice_models={"openai": voice_models})
+
+    offered = CatalogRepository(catalog).voice_models("openai")
+
+    assert offered.default_model == "voice-2"
+    assert offered.default_transcription_model == "listener-1"
 
 
 def test_committed_catalog_resolves_database_provider_names():
