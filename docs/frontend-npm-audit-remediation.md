@@ -368,9 +368,10 @@ prettier is a separate command. That gap is now closed in CI. The `frontend-chec
 `scripts/check-undeclared-imports.mjs`, `scripts/check-third-party-notices.mjs`, `npm test`
 and `npm audit --audit-level=high`.
 
-One control is still outside the repository and still open: `frontend-checks` is not yet a
-required status check in branch protection, so a pull request can be merged without it having
-passed. Setting it requires admin rights on the ruleset.
+One control is outside the repository: the required status check. `pr-checks`, which fails when
+`frontend-checks` fails, is required for pull requests into `main` only, so a pull request into
+`developer` can be merged without it having passed. Changing that requires admin rights on the
+ruleset.
 
 ## Files
 

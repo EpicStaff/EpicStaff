@@ -65,7 +65,7 @@ Then set these in `src/.env`:
 | Variable | Value |
 |---|---|
 | `PLUGINS_ENABLED` | `true` |
-| `COMPOSE_PROFILES` | add `plugins`: `dev,chat,auditor,plugins` |
+| `COMPOSE_PROFILES` | add `plugins`: `dev,chat,auditor,realtime,plugins` |
 | `NGINX_SERVER_NAME` | `epicstaff.localhost` |
 | `DJANGO_FRONTEND_BASE_URL` | `http://epicstaff.localhost` |
 | `PLUGINS_HOST_TEMPLATE`, `DJANGO_REFRESH_COOKIE_SECURE`, `NGINX_SSL_MODE`, `DJANGO_DEBUG` | Keep the development defaults: `{id}.plugins.epicstaff.localhost`, `false`, `off`, `true` |
@@ -412,7 +412,8 @@ network access for images, packages and browsers.
   | `E2E_PROJECT` | `epicstaff-plugin-e2e`, the Compose project |
 
   Any other variable of `src/env.yaml` set in your shell overrides the run's own value, except `IMAGE_TAG`,
-  `COMPOSE_PROFILES`, `PLUGINS_NETWORK_SUBNET` and the secrets, which every run sets itself.
+  `COMPOSE_PROFILES`, `PLUGINS_NETWORK_SUBNET`, `PLUGINS_DEV_MODE`, `REALTIME_ENABLED` and the secrets, which every
+  run sets itself.
 
 The workflow `.github/workflows/plugin-platform-stack.yml` runs the same script on pull requests that change the
 plugin platform, and on request. It is not a required check.

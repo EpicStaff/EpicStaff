@@ -4,22 +4,26 @@ The user-facing profile surface. Replaces the deprecated
 `/api/auth/me/` and `/api/auth/password-change/` endpoints (both
 removed in Story 6).
 
-**Auth:** every endpoint requires a JWT user context. API keys with
-`created_by=None` (env-seeded service keys) get a 403.
+**Auth:** every endpoint below accepts a JWT or a USER API key (`ApiKeyAuthentication`),
+which acts as the user who owns it; only `PATCH /api/profile/preferences/<section>/` refuses
+API keys. A SYSTEM API key has no user behind it and
+gets a 403.
 
 ---
 
 ## Overview
 
-Six endpoints. Read, partial update, avatar upload/delete, and a
-two-step password change.
+Eight endpoints. Read, partial update, avatar upload/delete, UI
+preferences, guided tours, and a two-step password change.
 
 | Method | URL | Purpose |
 |---|---|---|
 | GET | `/api/profile/` | Read own profile (id, email, display name, avatar URL, memberships). |
-| PATCH | `/api/profile/` | Update mutable fields. Today: `display_name`. |
+| PATCH | `/api/profile/` | Update mutable fields: `display_name`, `custom_shortcuts`. |
 | POST | `/api/profile/avatar/` | Upload or replace avatar (multipart). JPEG / PNG, ≤ 10 MB (`DJANGO_AVATAR_MAX_SIZE`). |
 | DELETE | `/api/profile/avatar/` | Clear avatar. |
+| PATCH | `/api/profile/preferences/<section>/` | Change one section of the UI preferences (`general`, `flow_editor`, `code`, `lists`). JWT only. Returns the section. |
+| POST | `/api/profile/tours/<tour_key>/complete/` | Mark a guided tour as completed or skipped. Returns the full profile. |
 | POST | `/api/profile/password-change/request/` | Step 1: verify current password, get a ticket. |
 | POST | `/api/profile/password-change/confirm/` | Step 2: consume ticket, set new password, get a fresh JWT pair. |
 
@@ -126,9 +130,10 @@ For a superadmin the same `memberships[]` block lists every active organization 
   "id": 4,
   "email": "user1@example.com",
   "display_name": "Alice",
-  "avatar_url": "http://host/media/avatars/4/9f2b1e0a8c.png",
+  "avatar_url": "http://host/media/avatars/4/9f2b1e0a8c.png?<signature>",
   "is_superadmin": false,
   "is_active": true,
+  "last_login": "2026-05-11T14:20:00.000000Z",
   "created_at": "2026-05-06T10:04:42.284563Z",
   "updated_at": "2026-05-11T14:22:00.000000Z",
   "memberships": [
@@ -138,9 +143,16 @@ For a superadmin the same `memberships[]` block lists every active organization 
       "role": {"id": 2, "name": "Org Admin"},
       "joined_at": "2026-05-06T10:04:42.288373Z"
     }
-  ]
+  ],
+  "active_organization_id": null,
+  "active_permissions": null,
+  "completed_tours": ["quick-start"],
+  "custom_shortcuts": {"custom": [], "overrides": {}},
+  "preferences": {"general": {}, "flow_editor": {}, "code": {}, "lists": {}}
 }
 ```
+
+The sections of `preferences` are shown empty here; the response has every setting of each section, defaults included. The payload also has `avatar`, the same URL as `avatar_url`.
 
 For a superadmin, `memberships[]` lists every active organization with the `Superadmin` role; each such entry has `id: null` and `joined_at: null`.
 
@@ -154,7 +166,7 @@ For a superadmin, `memberships[]` lists every active organization with the `Supe
 
 To clear: `{"display_name": null}`. Empty object `{}` is a 200 no-op (returns current profile).
 
-**Response 200:** the full updated profile (same shape as GET).
+**Response 200:** the full updated profile (same shape as GET, but `active_organization_id` and `active_permissions` are always `null`).
 
 ### POST `/api/profile/avatar/`
 
@@ -180,8 +192,8 @@ No body.
 { "ticket": "k7Xq8...", "expires_in": 300 }
 ```
 
-Throttled by `LoginThrottle` (default 5/min, env `DJANGO_LOGIN_THROTTLE_RATE`). The body carries no
-`email`, so the bucket is the caller's IP alone, shared with the login scope rather than per account.
+Throttled by `LoginThrottle` (default 5/min, env `DJANGO_LOGIN_THROTTLE_RATE`). The view names no
+account field, so the bucket is the caller's IP alone, shared with the login scope rather than per account.
 
 ### POST `/api/profile/password-change/confirm/`
 
@@ -217,7 +229,7 @@ With a personal API key the header is ignored: the active organization is always
 3. Set `X-Organization-Id: <id>` as a default header on every subsequent request via your HTTP interceptor.
 4. Refetch `GET /api/profile/` with the header to get `active_permissions`. Cache in FE state.
 5. On org switch: update the header, refetch `/profile/`, replace cached state.
-6. If a gated endpoint returns 403 `org_membership_required` mid-session (membership removed): clear the header, redirect to org-picker. On 403 `organization_deactivated` (the active org was deactivated): reload the profile and switch to another available org.
+6. If a gated endpoint returns 403 `org_membership_required` mid-session (membership removed): reload the profile and switch to another available org. On 403 `organization_deactivated` (the active org was deactivated): reload the profile and switch to another available org.
 
 See [roles_and_permissions.md](roles_and_permissions.md) for the catalog endpoint, /permissions/me/ details, and the role-list endpoints used by FE pickers.
 
@@ -249,6 +261,8 @@ fault (null for an error of the request as a whole). A submitted value is never 
 | 400 | `invalid_password_change_ticket` | Ticket is unknown, expired, already used, or does not belong to the calling user. |
 | 400 | `invalid_avatar` | Upload is not a valid JPEG or PNG. |
 | 400 | `avatar_too_large` | Upload exceeds `DJANGO_AVATAR_MAX_SIZE`. |
+| 400 | `tour_limit_exceeded` | The user already completed the maximum number of tours (50). |
+| 404 | `preference_section_not_found` | Unknown preferences section. |
 | 401 | (default DRF) | Unauthenticated. |
 | 403 | — | Authenticated but lacks user context (e.g., env-seeded API key). |
 | 404 | — | URL not registered (defense against stale FE that still calls `/api/auth/me/`). |
@@ -258,7 +272,7 @@ fault (null for an error of the request as a whole). A submitted value is never 
 
 ## Deployment
 
-- `MEDIA_URL` must be served by the reverse proxy (nginx / Caddy) in production. Django serves `MEDIA_URL` only in DEBUG mode.
+- Under `MEDIA_URL` nginx serves only avatars. Django never serves `MEDIA_ROOT`, not even in DEBUG mode.
 - Avatars are visible only to logged-in users. They are stored in the `STORAGE_BUCKET` bucket under `system/avatars/`, and nginx serves them at `/media/avatars/` only with a valid signed URL, which django_app puts in authenticated API responses (`avatar_url`). The link expires at the end of the next UTC day (24–48 h after it is issued); an image first loaded after that fails until the data is refetched, and the UI falls back to initials. A missing or wrong signature is 403, an expired one 410. django_app and nginx share the signing key `AVATAR_URL_SIGNING_SECRET` (required). `storage-init` lets nginx read that prefix without credentials (`s3:GetObject` only); storage publishes no port, so only containers in the docker network can use that. Every upload gets a new key, stored with `Cache-Control: public, max-age=31536000, immutable`. A migration clears avatars uploaded before the move to object storage (and deletes their local files); those users upload again.
 - Env vars:
   - `DJANGO_PASSWORD_CHANGE_TICKET_TTL` (default `5m`)
@@ -266,4 +280,4 @@ fault (null for an error of the request as a whole). A submitted value is never 
   - `DJANGO_AVATAR_ALLOWED_FORMATS` (default `JPEG,PNG`)
   - `DJANGO_LOGIN_THROTTLE_RATE` (shared with login; reused for password-change request)
 - Redis 6.2+ required (`GETDEL` for atomic ticket consume).
-- Pillow is already a Django `ImageField` dependency — no additional install. Avatar decoding is restricted to JPEG and PNG formats at the `Image.open()` level (defense in depth: whitelist format check at line 117 remains as secondary validation).
+- Pillow is already a Django `ImageField` dependency — no additional install. Avatar decoding is restricted to JPEG and PNG formats at the `Image.open()` level (defense in depth: the format whitelist check remains as secondary validation).

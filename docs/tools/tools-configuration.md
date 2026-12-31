@@ -1,6 +1,6 @@
 # Tool Variables Configuration
 
-Python code tools use a unified **`variables`** field to define every input a tool accepts. A single list replaces the old two-table system (`args_schema` + `PythonCodeToolConfigField`) and controls, per-variable, whether the LLM sees it, the user configures it, or both.
+Python code tools use a unified **`variables`** field to define every input a tool accepts. A single list replaces the old two-table system (`args_schema` + `PythonCodeToolConfigField`) and controls, per-variable, whether the LLM sees it, the user configures it, or both. A user sets values on the connection of the tool to a surface.
 
 ---
 
@@ -10,12 +10,12 @@ Each entry in the top-level `variables` list is a JSON object:
 
 ```jsonc
 {
-  "name": "query",              // identifier — must match the kwarg name in main(**kwargs)
+  "name": "query",              // identifier — the kwarg name in main(**kwargs), or the global name for user_input
   "type": "string",             // see allowed values below
   "description": "...",         // shown to LLM; write clear descriptions for better tool calls
   "input_type": "agent_input",  // routing rule: "agent_input" | "user_input" | "mixed"
-  "required": true,             // only enforced for agent_input in the LLM schema
-  "default_value": null,        // fallback injected server-side for user_input and mixed
+  "required": true,             // see the `input_type` table below
+  "default_value": null,        // fallback set server-side for user_input and mixed
 
   // when type = "object" — both `properties` and `required_properties` are required:
   "properties": {               // map of field name → nested descriptor (see "Nested descriptors" below)
@@ -33,7 +33,7 @@ Each entry in the top-level `variables` list is a JSON object:
 }
 ```
 
-**Allowed `type` values:** `string`, `number`, `boolean`, `object`, `array`
+**Allowed `type` values:** `string`, `integer`, `number`, `boolean`, `object`, `array`, `any`
 
 ### Nested descriptors
 
@@ -41,7 +41,7 @@ Values inside `properties` and `item` are **nested descriptors** — same shape 
 
 | Field | Required | Notes |
 |---|---|---|
-| `type` | yes | One of the 5 allowed values |
+| `type` | yes | One of the allowed values |
 | `description` | no | Shown to LLM; defaults to empty |
 | `default_value` | no | Same semantics as top-level |
 | `properties` + `required_properties` | only if `type === "object"` | Both required when type is `object` |
@@ -107,11 +107,13 @@ Note the separation:
 
 ## `input_type` — the routing field
 
-| `input_type`  | In LLM args schema | In sandbox `kwargs` | Required in schema |
+| `input_type`  | In LLM args schema | How the code receives it | Required in schema |
 |---------------|--------------------|---------------------|--------------------|
-| `agent_input` | Yes | Via agent call | Yes, if `required: true` |
-| `user_input`  | No  | Via `global_kwargs` (default or config) | Never |
-| `mixed`       | Yes (always optional) | Both paths — agent value wins | Never |
+| `agent_input` | Yes | `kwargs`, from the agent call | Yes, if `required: true` |
+| `user_input`  | No  | Module global, via `global_kwargs` (default or connection setting) | Never |
+| `mixed`       | Yes | `kwargs` when the agent passes it; the default or connection setting is a module global | Yes, if `required: true` (the UI has no Required box for it) |
+
+A `user_input` variable with `required: true` and no `default_value` must be set on every surface connection of the tool.
 
 ---
 
@@ -125,11 +127,10 @@ Tool definition (variables list)
     ┌──────────────────────────────────────────────┐
     │  builds args_schema                           │
     │    ← agent_input + mixed variables only       │
-    │    ← mixed variables are never "required"     │
     │                                               │
     │  builds global_kwargs                         │
     │    ← user_input + mixed default_values        │
-    │    ← PythonCodeToolConfig overrides on top    │
+    │    ← connection `settings` override on top    │
     └──────────────────────────────────────────────┘
            │                       │
            ▼                       ▼
@@ -139,25 +140,30 @@ Tool definition (variables list)
            └──────────┬────────────┘
                       ▼
              sandbox execution
-             main(**{**global_kwargs, **agent_kwargs})
+             globals().update(global_kwargs)
+             main(**agent_kwargs)
 ```
 
+`global_kwargs` never arrive in `main`'s `kwargs`. Read them with `resolve_setting(globals(), "<name>", <default>)` from `epicstaff_common`: it returns the default for a blank value and fills in `epicstaff_secret(<name>)` markers.
+
 **Override priority (highest wins):**
-agent-provided kwargs > PythonCodeToolConfig values > variable `default_value`
+connection `settings` > the code's own `global_kwargs` > variable `default_value`. For a `mixed` variable, the code itself must prefer the value in `kwargs` (see use case 4).
 
 ---
 
 ## Python types in `main()`
 
-When a variable's `type` is `object` or `array`, the value passed to `main(**kwargs)` is wrapped:
+When a variable's `type` is `object` or `array`, the value the agent passes to `main(**kwargs)` is wrapped (a value set as a module global stays a plain `dict` or `list`):
 
 | Variable `type` | Python type received by `main()` |
 |----|----|
 | `string` | `str` |
+| `integer` | `int` |
 | `number` | `int` or `float` |
 | `boolean` | `bool` |
 | `object` | `DotDict` (attribute access supported) |
 | `array` | `DotList` |
+| `any` | whatever JSON value the agent passes |
 
 `DotDict` and `DotList` come from `shared.dotdict` and allow attribute-style access into nested data:
 
@@ -223,7 +229,7 @@ def main(**kwargs):
 
 ### 2. user_input with default — injected silently
 
-The variable is invisible to the LLM. The `default_value` is injected automatically. No `PythonCodeToolConfig` needed.
+The variable is invisible to the LLM. The `default_value` is set automatically as a module global.
 
 ```json
 {
@@ -248,11 +254,14 @@ The variable is invisible to the LLM. The `default_value` is injected automatica
 }
 ```
 
-The LLM only sees `item`. At runtime, `suffix="_done"` arrives via `global_kwargs`:
+The LLM only sees `item`. At runtime, `suffix="_done"` arrives as a module global:
 
 ```python
+from epicstaff_common import resolve_setting
+
+
 def main(**kwargs):
-    return kwargs["item"] + kwargs.get("suffix", "")
+    return kwargs["item"] + resolve_setting(globals(), "suffix", "")
 
 
 # result: "hello_done"
@@ -260,9 +269,9 @@ def main(**kwargs):
 
 ---
 
-### 3. user_input with PythonCodeToolConfig override — per-deployment secrets
+### 3. user_input set on the surface connection — per-connection values and secrets
 
-Use this when the variable has no safe default (e.g., an API key) or when different deployments need different values.
+Use this when the variable has no safe default (e.g., an API key) or when different agents need different values.
 
 **Step 1 — Define the tool:**
 ```json
@@ -288,36 +297,36 @@ Use this when the variable has no safe default (e.g., an API key) or when differ
 }
 ```
 
-**Step 2 — Create a config:**
+**Step 2 — Set the value on the tool's connection to a surface:**
 ```http
-POST /api/python-code-tool-configs/
+PATCH /api/surfaces/{id}/
 {
-  "name": "production",
-  "tool": 42,
-  "configuration": {
-    "api_key": "sk-prod-..."
-  }
+  "python_tools": [
+    {
+      "python_tool": 42,
+      "mode": "allow",
+      "name": "production_search",
+      "description": "",
+      "settings": { "api_key": "epicstaff_secret(SEARCH_API_KEY)" }
+    }
+  ]
 }
 ```
 
-**Step 3 — Assign to agent using config ID:**
-```json
-{ "tool_ids": ["python-code-tool-config:7"] }
-```
+`python_tools` replaces the surface's whole list. `epicstaff_secret(<name>)` refers to a secret of the organization, so the value itself is never stored on the connection. A tool can be connected several times, each time with its own `name`, `description` and `settings`.
 
-At runtime: `api_key="sk-prod-..."` arrives via `global_kwargs`; LLM never sees it.
+At runtime the code reads the value with `resolve_setting(globals(), "api_key")`; the LLM never sees it.
 
-Validation rules for `configuration`:
-- Only `user_input` and `mixed` variables may appear in `configuration`
-- Sending an `agent_input` variable key → HTTP 400
-- Missing a required `user_input` variable → HTTP 400
-- Type mismatch (e.g., string for a number field) → HTTP 400
+Validation rules for `settings`:
+- Only `user_input` and `mixed` variables may appear → otherwise HTTP 400
+- A required `user_input` variable with no default must be set → otherwise HTTP 400
+- A secret marker may only be in a top-level string value → otherwise HTTP 400
 
 ---
 
 ### 4. mixed — LLM can override a server default
 
-The LLM sees the variable as optional (never required) and may pass a value. If it doesn't, `default_value` is used.
+The LLM sees the variable as optional (with `required: false`) and may pass a value. If it doesn't, the code falls back to the module global, which holds the connection setting or `default_value`.
 
 ```json
 {
@@ -347,11 +356,15 @@ LLM schema for `count`:
 "count": { "type": "number", "description": "How many times to repeat (default: 3)", "default": 3 }
 ```
 
-The variable is not in `required`. If the agent omits it, the sandbox receives `count=3` from `global_kwargs`. If the agent passes `count=7`, the agent value wins.
+The variable is not in `required`. If the agent omits it, `kwargs` has no `count` and the global `count` is 3. If the agent passes `count=7`, it arrives in `kwargs`.
 
 ```python
+from epicstaff_common import resolve_setting
+
+
 def main(**kwargs):
-    return f"{kwargs['item']}*{kwargs.get('count', 1)}"
+    count = kwargs.get("count", resolve_setting(globals(), "count", 1))
+    return f"{kwargs['item']}*{count}"
 ```
 
 ---
@@ -363,11 +376,11 @@ def main(**kwargs):
 | Method | Path | Description |
 |--------|------|-------------|
 | `GET` | `/api/python-code-tool/` | List all tools; response includes full `variables` array |
-| `POST` | `/api/python-code-tool/` | Create a tool; `name`, `description`, `python_code`, `variables` required |
+| `POST` | `/api/python-code-tool/` | Create a tool; `name`, `description`, `python_code` required |
 | `GET` | `/api/python-code-tool/{id}/` | Retrieve single tool |
 | `PUT` | `/api/python-code-tool/{id}/` | Full update (rejected for built-in tools) |
-| `PATCH` | `/api/python-code-tool/{id}/` | Partial update (rejected for built-in tools) |
-| `DELETE` | `/api/python-code-tool/{id}/` | Delete (rejected for built-in tools) |
+| `PATCH` | `/api/python-code-tool/{id}/` | Partial update (built-in tools accept only `labels`) |
+| `DELETE` | `/api/python-code-tool/{id}/` | Move to the recycle bin (rejected for built-in tools) |
 | `POST` | `/api/python-code-tool/{id}/copy/` | Duplicate tool; `variables` are copied as-is |
 
 Minimal create body:
@@ -378,7 +391,6 @@ Minimal create body:
   "python_code": {
     "code": "def main(**kwargs): return str(kwargs)",
     "entrypoint": "main",
-    "libraries": [],
     "global_kwargs": {}
   },
   "variables": []
@@ -387,25 +399,20 @@ Minimal create body:
 
 ### `/api/python-code-tool-configs/`
 
+Stored tool configurations. They are exported with the tool, but no run reads them: an agent run takes its values from the surface connection.
+
 | Method | Path | Description |
 |--------|------|-------------|
 | `GET` | `/api/python-code-tool-configs/` | List all configs |
 | `POST` | `/api/python-code-tool-configs/` | Create config; validated against tool's variables |
 | `GET` | `/api/python-code-tool-configs/{id}/` | Retrieve config |
 | `PUT` | `/api/python-code-tool-configs/{id}/` | Full update (re-validates) |
-| `PATCH` | `/api/python-code-tool-configs/{id}/` | Partial update (re-validates) |
+| `PATCH` | `/api/python-code-tool-configs/{id}/` | Update (re-validates). Send `name`, `tool` and the full `configuration`: without `name` or `tool` it is a 400, and a missing `configuration` counts as empty, so the stored values are replaced with nulls (or a 400 if a variable is required) |
 | `DELETE` | `/api/python-code-tool-configs/{id}/` | Delete |
 
 ### Referencing a tool from an Agent
 
-```json
-{
-  "tool_ids": [
-    "python-code-tool:42",          // use tool defaults
-    "python-code-tool-config:7"     // use a specific config
-  ]
-}
-```
+An agent has no tool list of its own. It gets the tools connected (`mode: "allow"`) on its surfaces; see [../agents/surfaces.md](../agents/surfaces.md).
 
 ---
 

@@ -23,9 +23,9 @@ The resource types and actions are those of EpicStaff's permission catalog
 (`GET /api/permissions/catalog/` lists them; [Declare access](declare-access.md) explains how to
 choose). A call outside the declared access gets 403
 `permission_denied`, and a service account never reaches another organization: a call naming
-one gets 404. `organizations`, `memberships`, `roles`, `api_keys`, `audit` and `chats` cannot be
-declared, and some surfaces refuse service accounts altogether: key management, the
-administration pages, flow assistants, realtime sessions, notification email, favorites and
+one gets 404. `organizations`, `memberships`, `roles`, `api_keys`, `audit`, `user_audit`, `chats`
+and `dashboard` cannot be declared, and some surfaces refuse service accounts altogether: key management, the
+administration pages, flow assistants, realtime sessions, favorites and
 audit filter presets.
 
 Everything a service account creates is recorded as owned by the plugin, and every change it

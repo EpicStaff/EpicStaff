@@ -36,8 +36,8 @@ A caller lacking the required permission gets `403`. Built-in role grants:
 Org Admin = C R U D E; Member = C R U E; Viewer = R.
 
 **Cross-org file transfer** — `move` / `copy` with
-`source_org_id != destination_org_id` — is **superadmin-only**; any other caller
-gets `403`. Such a request must still send the `X-Organization-Id` header (any org
+`source_org_id != destination_org_id` — is **superadmin-only**, and only from a
+signed-in session; any other caller, and every API key, gets `403`. Such a request must still send the `X-Organization-Id` header (any org
 the caller can resolve); the active org is otherwise unused for the transfer.
 
 **Graph references are org-scoped.** `add-to-graph` links files only to graphs in the
@@ -56,7 +56,7 @@ existence leak.
 5. [Download File](#download-file)
 6. [Preview File](#preview-file)
 7. [Upload Limits](#upload-limits)
-8. [Upload Files](#upload-files)
+8. [Upload a File](#upload-a-file)
 9. [Download ZIP](#download-zip)
 10. [Create Folder](#create-folder)
 11. [Bulk Delete](#bulk-delete)
@@ -68,10 +68,15 @@ existence leak.
 17. [Remove from Graph](#remove-from-graph)
 18. [Graph Files](#graph-files)
 19. [Session Output Files](#session-output-files)
-20. [Blocked Extensions Reference](#blocked-extensions-reference)
-21. [Archive Format Reference](#archive-format-reference)
-22. [Path Normalization](#path-normalization)
-23. [HTTP Status Codes](#http-status-codes)
+20. [Files by ID](#files-by-id)
+21. [Recycle Bin](#recycle-bin)
+22. [Blocked Extensions Reference](#blocked-extensions-reference)
+23. [Archive Format Reference](#archive-format-reference)
+24. [Path Normalization](#path-normalization)
+25. [HTTP Status Codes](#http-status-codes)
+
+The entries returned by list, tree, search and info also carry `id`, `created_by`, `created_at`,
+`last_edited_by` and `last_edited_at`. The examples below leave them out.
 
 ---
 
@@ -100,7 +105,7 @@ Lists files and folders at the given path.
 
 **Error:** `404 Not Found`
 ```json
-{"path": "Path does not exist: nonexistent/folder"}
+{"type": "client_error", "errors": [{"code": "not_found", "detail": "Path does not exist: nonexistent/folder", "attr": "path", "context": null}]}
 ```
 
 **Item fields:**
@@ -110,7 +115,7 @@ Lists files and folders at the given path.
 | `name` | string | File or folder name |
 | `type` | string | `"file"` or `"folder"` |
 | `size` | integer | Size in bytes; `0` for folders |
-| `modified` | string \| null | ISO 8601 timestamp; `null` for empty folders |
+| `modified` | string \| null | ISO 8601 timestamp; `null` when unknown |
 | `is_empty` | boolean | Always present. `true` if the folder has no children; always `false` for files |
 
 ---
@@ -119,7 +124,7 @@ Lists files and folders at the given path.
 
 **GET** `/api/storage/tree/`
 
-Returns the entire folder subtree under `path` as a nested structure. One paginated S3 `list_objects_v2` call (no delimiter) powers the whole response — much faster than N calls to `/list/`. Files only appear as leaf nodes with `children: null`; folders carry a `children` array (possibly empty).
+Returns the entire folder subtree under `path` as a nested structure. The whole response is read from the `StorageFile` mirror in the database, not from S3 — much faster than N calls to `/list/`. Files only appear as leaf nodes with `children: null`; folders carry a `children` array (possibly empty).
 
 **Query Parameters:**
 
@@ -227,7 +232,7 @@ Substring match on filename (the last path segment). Backed by a Postgres `pg_tr
 Response is intentionally lean — no `size`/`modified`. Call `/api/storage/info/?path=...` for full metadata on a click.
 
 **Semantics:**
-- **Files only.** Folders are not indexed.
+- **Files only.** Folders are not returned.
 - **Filename only.** Search for `report` matches `q1_report.pdf` but not the folder `reports/`.
 - **Case-insensitive.** `REPORT` and `report` return the same results.
 - **Substring, not fuzzy.** `reprot` returns nothing — typo tolerance is out of scope.
@@ -267,7 +272,7 @@ caller lacks **FLOWS** `READ`.
 ```json
 {
     "name": "reports",
-    "path": "reports",
+    "path": "reports/",
     "modified": "2026-04-15T10:30:00Z",
     "graphs": []
 }
@@ -275,7 +280,7 @@ caller lacks **FLOWS** `READ`.
 
 **Error:** `404 Not Found`
 ```json
-{"path": "File does not exist: some/path"}
+{"type": "client_error", "errors": [{"code": "not_found", "detail": "File does not exist: some/path", "attr": "path", "context": null}]}
 ```
 
 ---
@@ -292,15 +297,20 @@ Downloads a single file as a binary stream. Requires `files:export`; to view a f
 |-----------|------|----------|-------------|
 | `path` | string | Yes | Path to the file |
 
-**Response:** `200 OK`
+**Request Headers (optional):** `Range: bytes=<first>-[<last>]` returns only that part.
+
+**Response:** `200 OK` (whole file) or `206 Partial Content` (with `Range`)
 - Content-Type: `application/octet-stream`
 - Header: `Content-Disposition: attachment; filename="<name>"`
 - Header: `Content-Length` (the body is streamed, never held whole by the server)
+- Header: `Content-Range` (206 only)
 - Body: Binary file stream
 
-**Error:** `400 Bad Request`
+**Error:** `416 Range Not Satisfiable` (`range_not_satisfiable`) — the range starts past the end of the file.
+
+**Error:** `404 Not Found`
 ```json
-{"path": "File does not exist: some/path"}
+{"type": "client_error", "errors": [{"code": "not_found", "detail": "File does not exist: some/path", "attr": "path", "context": null}]}
 ```
 
 ---
@@ -326,9 +336,11 @@ Returns a single file's content for in-app viewing. Requires `files:read`. Same 
 - Header: `Content-Range` (206 only)
 - Body: Binary file stream
 
+**Error:** `416 Range Not Satisfiable` (`range_not_satisfiable`) — the range starts past the end of the file.
+
 **Error:** `404 Not Found`
 ```json
-{"path": "File does not exist: some/path"}
+{"type": "client_error", "errors": [{"code": "not_found", "detail": "File does not exist: some/path", "attr": "path", "context": null}]}
 ```
 
 ---
@@ -344,6 +356,7 @@ client can reject a file before sending it. Needs `FILES:READ`.
 ```json
 {
     "max_file_size": 2147483648,
+    "max_knowledge_file_size": 52428800,
     "max_archive_size": 52428800,
     "free_bytes": 53687091200,
     "archive_suffixes": [".tar", ".tar.bz2", ".tar.gz", ".tar.xz", ".taz", ".tbz", ".tbz2", ".tgz", ".txz", ".zip"],
@@ -354,6 +367,7 @@ client can reject a file before sending it. Needs `FILES:READ`.
 | Field | Type | Description |
 |-------|------|-------------|
 | `max_file_size` | integer \| null | Max bytes of one plain file (`DJANGO_MAX_STREAM_UPLOAD_FILE_SIZE`); `null` = unlimited |
+| `max_knowledge_file_size` | integer \| null | Max bytes of one knowledge document (`DJANGO_MAX_UPLOAD_FILE_SIZE`); `null` = unlimited |
 | `max_archive_size` | integer | Max compressed bytes of one archive (`DJANGO_MAX_ARCHIVE_FILE_SIZE`); never `null` |
 | `free_bytes` | integer | Bytes the organization may still upload (quota minus used, never below 0) |
 | `archive_suffixes` | string[] | Lower-case suffixes, with the leading dot, of names uploaded as archives; sorted |
@@ -366,7 +380,9 @@ and with none of `document_extensions`. This is exactly the server's routing rul
 `free_bytes` is a snapshot: it ignores uploads still in flight and does not credit
 a file an upload would overwrite (the upload itself only charges the size
 difference). It shrinks as files are added, so read it again before each batch;
-the upload's own `413` stays authoritative.
+the upload's own `413` stays authoritative. Files in the recycle bin count as used,
+so an upload bigger than `free_bytes` can still succeed when it may purge the bin
+(see [Upload a File](#upload-a-file)).
 
 **Errors:** `400` no `X-Organization-Id` header (`org_context_required`) · `401` not
 authenticated · `403` missing `FILES:READ`, or the header names an organization the
@@ -385,6 +401,10 @@ regardless of file size. One plain file may be at most
 archive at most `DJANGO_MAX_ARCHIVE_FILE_SIZE` (default `50mb`, compressed); a
 bigger one is rejected with `413` (`upload_too_large`). Everything is also bounded
 by the organization's free storage quota (`413`, `storage_quota_exceeded`).
+When the file does not fit and the caller is signed in with a session and has
+`FILES:DELETE`, the organization's oldest recycle bin entries are purged first, only
+as many as needed; `recycle_bin_purged` in the response lists them. Copy and
+cross-org move do the same.
 Read the limits up front from [Upload Limits](#upload-limits).
 
 When the request declares a `Content-Length` over the size limit, it is rejected
@@ -425,8 +445,8 @@ Note the exact path: there is **no trailing slash**.
 - Checks the whole archive before anything is written: executables inside,
   empty, password-protected or damaged archives, zip-slip and symlinked members,
   tar members that are not plain files or folders (hardlinks, FIFOs, devices,
-  sparse files), tar headers over 64 KiB, ZIP members with an unsupported
-  compression method (e.g. Deflate64), bad member names, a file and a folder
+  sparse files), tar headers over 64 KiB, ZIP members compressed with
+  any method other than Stored and Deflate (e.g. bzip2, LZMA, Deflate64), bad member names, a file and a folder
   with the same name, more than `DJANGO_MAX_ARCHIVE_ENTRIES` entries; empty
   folders inside are kept. Each of these answers `400`
 - The unpacked size has no cap of its own: an archive that would not fit the
@@ -434,17 +454,21 @@ Note the exact path: there is **no trailing slash**.
 
 **Response (regular file):** `200 OK`
 ```json
-{"status": "DONE", "path": "reports/data.csv", "size": 5120}
+{"status": "DONE", "path": "reports/data.csv", "size": 5120, "recycle_bin_purged": []}
 ```
 
 **Response (archive):** `200 OK`
 ```json
 {
     "status": "DONE",
-    "path": "reports/dataset-3f2a9c1b",
-    "extracted": ["reports/dataset-3f2a9c1b/file1.csv", "reports/dataset-3f2a9c1b/file2.csv"]
+    "path": "reports/dataset",
+    "extracted": ["reports/dataset/file1.csv", "reports/dataset/file2.csv"],
+    "recycle_bin_purged": []
 }
 ```
+
+The folder is named after the archive; when the name is taken it becomes `dataset (1)`, `dataset (2)`, ….
+Each `recycle_bin_purged` item is `{"name", "size"}`; `name` is `null` when the caller lacks `FILES:READ`.
 
 **Errors:** `400` blocked extension, malformed or too long name/path, or bad
 archive · `401` not authenticated (with `WWW-Authenticate`) · `403` missing
@@ -485,14 +509,14 @@ Packages one or more files and/or folders into a ZIP archive and streams it. Fol
 
 **Response:** `200 OK`
 - Content-Type: `application/zip`
-- Header: `Content-Disposition: attachment; filename="download.zip"`
+- Header: `Content-Disposition: attachment; filename="<name>.zip"` for one file or folder, `download.zip` for several paths
 - Body: Binary ZIP stream
 
 A file selected more than once (a repeated path, or inside another selected folder) is included once. The archive is built while streaming, so it is never held in memory whole.
 
 **Error:** `400 Bad Request` when `paths` is empty or has more than 1000 entries, a path does not exist, or the selection holds more files than `DJANGO_MAX_ARCHIVE_ENTRIES`.
 ```json
-{"paths": "..."}
+{"type": "client_error", "errors": [{"code": "invalid", "detail": "...", "attr": "paths", "context": null}]}
 ```
 
 ---
@@ -524,7 +548,7 @@ Creates a new folder at the specified path, including any intermediate directori
 
 **DELETE** `/api/storage/delete/`
 
-Deletes one or more files or folders. Folders are deleted recursively.
+Moves one or more files or folders to the [recycle bin](#recycle-bin). Folders are moved with everything inside.
 
 **Request:**
 ```json
@@ -533,7 +557,7 @@ Deletes one or more files or folders. Folders are deleted recursively.
 
 | Field | Type | Required | Description |
 |-------|------|----------|-------------|
-| `paths` | string[] | Yes | At least 1 path required |
+| `paths` | string[] | Yes | At least 1 path required; the storage root is refused, a path with nothing at it is skipped |
 
 **Response:** `204 No Content`
 
@@ -585,13 +609,13 @@ Renames a file or folder in-place. Cannot rename to a blocked executable extensi
 
 **Request:**
 ```json
-{"from": "reports/old-name.pdf", "to": "reports/new-name.pdf"}
+{"from_path": "reports/old-name.pdf", "to_path": "reports/new-name.pdf"}
 ```
 
 | Field | Type | Required | Description |
 |-------|------|----------|-------------|
-| `from` | string | Yes | Current path of the file or folder |
-| `to` | string | Yes | New path (same directory) |
+| `from_path` | string | Yes | Current path of the file or folder |
+| `to_path` | string | Yes | New full path |
 
 **Response:** `200 OK`
 ```json
@@ -600,7 +624,7 @@ Renames a file or folder in-place. Cannot rename to a blocked executable extensi
 
 **Error (source not found):** `400 Bad Request`
 ```json
-{"from": "Source path does not exist: ..."}
+{"type": "client_error", "errors": [{"code": "invalid", "detail": "Source path does not exist: ...", "attr": "from", "context": null}]}
 ```
 
 **Error (destination exists):** `400 Bad Request`
@@ -610,7 +634,7 @@ Renames a file or folder in-place. Cannot rename to a blocked executable extensi
 
 **Error (blocked extension):** `400 Bad Request`
 ```json
-{"type": "client_error", "errors": [{"code": "invalid", "detail": "...", "attr": null, "context": null}]}
+{"type": "client_error", "errors": [{"code": "invalid", "detail": "...", "attr": "to_path", "context": null}]}
 ```
 
 ---
@@ -619,22 +643,22 @@ Renames a file or folder in-place. Cannot rename to a blocked executable extensi
 
 **POST** `/api/storage/move/`
 
-Moves a file or folder to a new location. Supports cross-organization moves by providing `source_org_id` and `destination_org_id`.
+Moves a file or folder into another folder. Supports cross-organization moves by providing `source_org_id` and `destination_org_id`. If the destination folder already has an entry with that name, the name is auto-incremented, as in [Copy](#copy).
 
 > **Note:** Cross-org move is non-atomic. If the delete step fails after the copy completes, the file will exist in both organizations.
 
-A cross-org move counts against the destination organization's storage quota. Over quota it fails with `413` and the source is left untouched.
+A cross-org move counts against the destination organization's storage quota. When it does not fit, even after purging the recycle bin (see [Upload a File](#upload-a-file)), it fails with `413` and the source is left untouched.
 
 **Request (same org):**
 ```json
-{"from": "reports/file.pdf", "to": "archive/file.pdf"}
+{"from_path": "reports/file.pdf", "to_path": "archive"}
 ```
 
 **Request (cross-org):**
 ```json
 {
-    "from": "reports/file.pdf",
-    "to": "archive/file.pdf",
+    "from_path": "reports/file.pdf",
+    "to_path": "archive",
     "source_org_id": 1,
     "destination_org_id": 2
 }
@@ -642,24 +666,24 @@ A cross-org move counts against the destination organization's storage quota. Ov
 
 | Field | Type | Required | Description |
 |-------|------|----------|-------------|
-| `from` | string | Yes | Source path |
-| `to` | string | Yes | Destination path |
-| `source_org_id` | integer \| null | No | Source organization ID for cross-org move |
+| `from_path` | string | Yes | Source path |
+| `to_path` | string | Yes | Destination folder; the entry keeps its own name there. `"/"` = storage root (an empty string is refused) |
+| `source_org_id` | integer \| null | No | Source organization ID for cross-org move. Send both org ids or neither; they must differ |
 | `destination_org_id` | integer \| null | No | Destination organization ID for cross-org move |
 
 **Response:** `200 OK`
 ```json
-{"from": "reports/file.pdf", "to": "archive/file.pdf", "success": true}
+{"from": "reports/file.pdf", "to": "archive", "success": true, "recycle_bin_purged": []}
 ```
 
 **Error:** `400 Bad Request`
 ```json
-{"from": "Source path does not exist: ..."}
+{"type": "client_error", "errors": [{"code": "invalid", "detail": "Source path does not exist: ...", "attr": "from", "context": null}]}
 ```
 
 **Error (into itself):** `400 Bad Request` — the destination is the source or one of its subfolders.
 ```json
-{"detail": "Cannot move an entry into itself or one of its subfolders."}
+{"type": "client_error", "errors": [{"code": "invalid", "detail": "Cannot move an entry into itself or one of its subfolders.", "attr": null, "context": null}]}
 ```
 
 **Error:** `413` — a cross-org move that does not fit the destination organization's storage quota.
@@ -670,18 +694,18 @@ A cross-org move counts against the destination organization's storage quota. Ov
 
 **POST** `/api/storage/copy/`
 
-Copies a file or folder to a new location. Supports cross-organization copies. If the destination path already exists, the name is auto-incremented: `file.pdf` → `file (1).pdf` → `file (2).pdf`.
+Copies a file or folder into a folder. Supports cross-organization copies. If the destination folder already has an entry with that name, the name is auto-incremented: `file.pdf` → `file (1).pdf` → `file (2).pdf`.
 
 **Request (same org):**
 ```json
-{"from": "reports/file.pdf", "to": "backup/file.pdf"}
+{"from_path": "reports/file.pdf", "to_path": "backup"}
 ```
 
 **Request (cross-org):**
 ```json
 {
-    "from": "reports/file.pdf",
-    "to": "backup/file.pdf",
+    "from_path": "reports/file.pdf",
+    "to_path": "backup",
     "source_org_id": 1,
     "destination_org_id": 2
 }
@@ -689,14 +713,14 @@ Copies a file or folder to a new location. Supports cross-organization copies. I
 
 | Field | Type | Required | Description |
 |-------|------|----------|-------------|
-| `from` | string | Yes | Source path |
-| `to` | string | Yes | Destination path |
-| `source_org_id` | integer \| null | No | Source organization ID for cross-org copy |
+| `from_path` | string | Yes | Source path |
+| `to_path` | string | Yes | Destination folder; the entry keeps its own name there. `"/"` = storage root (an empty string is refused) |
+| `source_org_id` | integer \| null | No | Source organization ID for cross-org copy. Send both org ids or neither; they must differ |
 | `destination_org_id` | integer \| null | No | Destination organization ID for cross-org copy |
 
 **Response:** `200 OK`
 ```json
-{"from": "reports/file.pdf", "to": "backup/file.pdf", "success": true}
+{"from": "reports/file.pdf", "to": "backup", "success": true, "recycle_bin_purged": []}
 ```
 
 **Error:** `413` — the copy (every file in a copied folder included) does not fit the destination organization's storage quota. Nothing is left behind.
@@ -731,12 +755,12 @@ Links one or more existing storage paths to one or more graphs. Creates `Storage
 
 **Error:** `400 Bad Request`
 ```json
-{"paths": ["Path does not exist: bad/path.txt"]}
+{"type": "client_error", "errors": [{"code": "invalid", "detail": "Path does not exist: bad/path.txt", "attr": "paths", "context": null}]}
 ```
 
 **Error (graph not in the active org, or non-existent):** `400 Bad Request`
 ```json
-{"graph_ids": ["Graphs not found: [999, 1000]"]}
+{"type": "client_error", "errors": [{"code": "invalid", "detail": "Graphs not found: [999, 1000]", "attr": "graph_ids", "context": null}]}
 ```
 
 Only graphs in the caller's **active organization** may be linked. A cross-org id
@@ -790,7 +814,7 @@ looked up, for any `graph_id`).
 
 **Error:** `404 Not Found`
 ```json
-{"graph_id": "Graph not found: 999"}
+{"type": "client_error", "errors": [{"code": "not_found", "detail": "Graph not found: 999", "attr": "graph_id", "context": null}]}
 ```
 
 ---
@@ -813,6 +837,33 @@ Lists all files written to storage during a session's execution. This endpoint l
     {"id": 5, "path": "reports/generated-report.pdf", "name": "generated-report.pdf", "added_at": "2026-04-15T11:00:00Z"}
 ]
 ```
+
+---
+
+## Files by ID
+
+**GET** `/api/storage/files/?ids=1,2`
+
+Returns the files and folders with these ids in the active org. An id that is missing, in the
+recycle bin or in another org is left out.
+
+**Response:** `200 OK` — a list of entries with `id`, `path`, `name`, `item_type` (`"file"` or
+`"folder"`), `size`, `s3_modified`, `is_system`, `parent_path`, `created_by`, `created_at`,
+`updated_at`, `last_edited_by` and `last_edited_at`.
+
+---
+
+## Recycle Bin
+
+| Endpoint | What it does |
+|----------|--------------|
+| **GET** `/api/storage/recycle-bin/` | Lists the deleted entries. Query: `limit` (default 50, max 100), `offset`, `search`, `item_type` (`file` or `folder`), `ordering` (default `-deleted_at`) |
+| **GET** `/api/storage/recycle-bin/{id}/contents/` | Lists what a deleted folder holds, up to 5000 items |
+| **POST** `/api/storage/recycle-bin/restore/` | Restores entries. The links they had to flows, surfaces and sessions do not come back |
+| **POST** `/api/storage/recycle-bin/purge/` | Deletes entries for good. Superadmin session only |
+
+Restore and purge take either `{"ids": [1, 2]}` (1 to 100 ids) or `{"all": true}`, and answer
+`200 OK` with a `restored` or `purged` list and a `failed` list (`id`, `name`, `message`).
 
 ---
 
@@ -852,7 +903,8 @@ These formats are accepted and automatically extracted into a subfolder named af
 All path inputs are normalized before processing:
 
 - Trailing slashes are stripped from all inputs
-- Paths never start with `/`
+- A leading `/` is stripped, so paths never start with `/`
+- A path that leaves the storage root through `..` is rejected, and so is the reserved folder `.recycle-bin`
 - Folder paths stored in the database use a trailing `/`
 
 ---
@@ -861,11 +913,17 @@ All path inputs are normalized before processing:
 
 | Code | Meaning | Common Use |
 |------|---------|------------|
-| 200 | OK | Successful GET, POST (non-creating), rename, move, copy |
-| 201 | Created | Successful upload, folder creation, add-to-graph |
+| 200 | OK | Successful GET, POST (non-creating), upload, rename, move, copy |
+| 201 | Created | Successful folder creation, add-to-graph |
 | 204 | No Content | Successful delete, remove-from-graph |
+| 206 | Partial Content | Download or preview with a `Range` header |
 | 400 | Bad Request | Validation error, blocked extension, invalid graph IDs |
+| 403 | Forbidden | Missing permission |
 | 404 | Not Found | Non-existing path, file, or graph |
-| 409 | Conflict | Resource already exists (e.g. mkdir on existing path) |
+| 408 | Request Timeout | An upload that stalls or runs too long |
+| 409 | Conflict | Resource already exists (e.g. mkdir on existing path), or a parent folder in the path is a file |
 | 413 | Content Too Large | Upload over the per-file or archive size limit (`upload_too_large`); upload, copy or cross-org move over the organization storage quota (`storage_quota_exceeded`) |
+| 416 | Range Not Satisfiable | Download or preview with a `Range` past the end of the file |
+| 429 | Too Many Requests | The organization already runs its maximum of uploads |
 | 500 | Internal Server Error | Unexpected server error |
+| 503 | Service Unavailable | No free upload slot, or storage unreachable |

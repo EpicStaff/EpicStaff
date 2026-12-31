@@ -155,6 +155,6 @@ source](../operator/add-a-market-source.md#update-a-plugin-from-its-source)).
 ## The trusted keys setting
 
 For operators, `PLUGINS_TRUSTED_SIGNING_KEYS` is a comma-separated list of `<name>:<public key>`
-entries (`none` lists no key). A name is 1–64 letters, digits, `.`, `_` or `-`; names and keys
+entries (`none` lists no key). A name is 1–64 letters, digits, `.`, `_` or `-`, starting with a letter or digit; names and keys
 must not repeat. EpicStaff refuses to start with a malformed list (start-up check
 `plugins.E004`, see [Enable the plugin platform](../operator/enable-plugins.md)).

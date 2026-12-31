@@ -58,6 +58,7 @@ Every provider adapter must implement:
 | `request_response(data)` | After sending text | No-op for auto-VAD providers |
 | `on_stream_start()` | Twilio `start` event | OpenAI sends `response.create` |
 | `call_tool(call_id, name, args)` | Tool call from provider | Execute + send result back |
+| `replay_audio_buffer()` | After a reconnect | No-op unless the provider buffers user audio (Gemini) |
 
 Properties: `stream_sid` (set by Twilio bridge), `is_twilio` (flag for audio format).
 
@@ -67,17 +68,19 @@ Properties: `stream_sid` (set by Twilio bridge), `is_twilio` (flag for audio for
 
 | Feature | OpenAI | ElevenLabs | Gemini |
 |---------|--------|-----------|--------|
-| Model | `gpt-4o-realtime-preview` | configurable LLM | `gemini-2.0-flash-live-001` |
+| Default model | `gpt-realtime-1.5` | `eleven_turbo_v2_5` (TTS) + the agent's LLM | `gemini-3.1-flash-live-preview` |
 | Input audio (Twilio) | g711_ulaw natively | µ-law → PCM 16k inside adapter | µ-law → PCM 16k inside adapter |
-| Output audio (Twilio) | g711_ulaw natively | PCM 24k → µ-law 8k inside handler | PCM 24k → µ-law 8k inside handler |
+| Output audio (Twilio) | g711_ulaw natively | PCM 16k → µ-law 8k inside handler | PCM 24k → µ-law 8k inside handler |
 | Turn detection | `server_vad` (explicit config) | Auto | Gemini auto-VAD |
 | `request_response` | Sends `response.create` | No-op | No-op |
 | `on_stream_start` | Sends `response.create` | No-op | No-op |
 | Tool calling | ✅ Awaited inline | ✅ Awaited inline | ✅ Background task |
-| Session reconnect | ❌ Not needed | ❌ Not needed | ✅ Auto-reconnect on server close |
+| Session reconnect inside the adapter | ❌ | Once, on close code 3000 (agent not found) | ✅ Auto-reconnect on server close |
 | Session versioning | ❌ | ❌ | ✅ (`_session_version` counter) |
-| Conversation history on reconnect | ❌ | ❌ | ✅ Injected via system instruction |
+| Conversation kept on reconnect | ❌ | ❌ | ✅ Session resumption handle |
 | Protocol | OpenAI Realtime API | ElevenLabs Conversational AI | Gemini Live API |
+
+For browser sessions `ConversationService` also reconnects any provider whose session ended. A phone call has no such reconnect.
 
 ---
 
@@ -109,7 +112,7 @@ AI Provider audio output
 ServerEventHandler.handle_event()  (per provider)
   │
   ├─ OpenAI:    response.audio.delta forwarded as-is (already g711_ulaw)
-  ├─ ElevenLabs: PCM 24k → audioop.ratecv 24k→8k → audioop.lin2ulaw → base64
+  ├─ ElevenLabs: PCM 16k → audioop.ratecv 16k→8k → audioop.lin2ulaw → base64
   └─ Gemini:    PCM 24k → audioop.ratecv 24k→8k → audioop.lin2ulaw → base64
   │
   ▼
@@ -137,7 +140,7 @@ ServerEventHandler.handle_event()
 ToolManagerService.execute()
   │  result
   ▼
-provider.send_tool_response / send_tool_result
+client.send_function_result()
   │
   ▼
 Receive loop resumes
@@ -161,17 +164,13 @@ GeminiServerEventHandler._handle_tool_call()
   │     │
   │     ▼
   │   _session.send_tool_response()  (try/except: session may close)
-  │     │
-  │     ▼
-  │   _conversation_history updated (survives reconnect)
   │
   └─ Receive loop continues immediately (not blocked)
 ```
 
 Tool calling in Gemini is non-blocking because:
-1. The receive loop must stay active to receive `session_resumption_update` keep-alives
-2. Gemini sessions close quickly if the message count is exceeded — blocking for a tool result increases that risk
-3. The session may close during tool execution; the session-version guard detects this
+1. The receive loop must stay active to receive `session_resumption_update` (the newest restore point) and `go_away`
+2. The session may close during tool execution; the session-version guard detects this
 
 ---
 
@@ -201,14 +200,17 @@ Tool calling in Gemini is non-blocking because:
        )
 
        client = NewProviderRealtimeAgentClient(
-           api_key=config.rt_api_key,
+           api_key=rt_api_key,  # config.rt_api_key, decrypted at the top of create()
            connection_key=config.connection_key,
            on_server_event=on_server_event,
            tool_manager_service=tool_manager_service,
            rt_tools=rt_tools,
            instructions=instructions,
+           org_id=config.org_id,
+           user_id=config.user_id,
        )
        client.is_twilio = is_twilio
+       client.on_usage = on_usage
        return client
    ```
 
@@ -219,11 +221,12 @@ Tool calling in Gemini is non-blocking because:
 5. Add a factory test in `tests/infrastructure/test_factory.py`:
    ```python
    @patch("infrastructure.providers.newprovider.newprovider_realtime_agent_client.SomeSDK")
-   def test_create_newprovider(mock_sdk, factory, ...):
-       config = _make_config(rt_provider="newprovider")
-       result = factory.create(config=config, ...)
+   def test_create_newprovider(mock_sdk):
+       result = _create(_make_config(rt_provider="newprovider"))
        assert type(result).__name__ == "NewProviderRealtimeAgentClient"
    ```
+
+6. On the Django side the provider needs its own config model and a branch in `RealtimeChatConverter.convert()` (`src/django_app/realtime/services/chat_converter.py`), which sets `rt_provider`.
 
 ### Checklist for a correct adapter
 
@@ -232,6 +235,7 @@ Tool calling in Gemini is non-blocking because:
 - [ ] `call_tool()` has try/except around the network send
 - [ ] Server event handler converts output audio to µ-law 8kHz when `is_twilio=True`
 - [ ] `handle_messages()` handles `asyncio.CancelledError` (task cancellation on call end)
+- [ ] The client has a `server_event_handler` with a `reset()` method: `ConversationService` calls it before a reconnect
 
 ---
 
@@ -239,52 +243,38 @@ Tool calling in Gemini is non-blocking because:
 
 ### Why Gemini reconnects
 
-Gemini Live API enforces a **server-side session limit** (number of messages or duration). When the limit is reached the server closes the WebSocket cleanly — the `receive()` generator ends without raising an exception.
+Gemini closes a Live connection from its side. It may first send `go_away` with the time left; then it closes the WebSocket. Without reconnection, the call would drop.
 
-This happens regularly during normal calls, typically every 25–60 messages. Without reconnection, the call would drop.
+The end of `receive()` is not the end of the session: the SDK ends it after every `turn_complete`, so it is called again for each turn. Only the WebSocket's `ConnectionClosed` marks the end.
 
 ### Reconnection flow
 
 ```
-receive() loop ends normally
+ConnectionClosed while receiving
   │
-  ├─ WARNING: "receive() loop ended after N messages — server closed connection, reconnecting"
+  ├─ INFO: "Gemini: session closed after N messages (code=..., reason=...)"
   │
   ▼
 handle_messages() reconnect block:
   await self.close()
   self.server_event_handler.reset()
-  await self.connect()
-  self._session_version += 1
-  INFO: "Gemini: reconnected successfully"
+  await self.connect()               ← resumes with the stored handle; _session_version += 1
+  await self.replay_audio_buffer()   ← browser audio only; Twilio audio is not buffered
+  INFO: "Gemini: session reopened after a server close"
   │
   ▼
-New receive() loop starts with fresh session
+New receive() loop starts
 ```
+
+`connect()` retries transient failures and gives up after 15 seconds. After 3 reconnects in a row whose sessions closed without a single message, `handle_messages()` stops.
 
 If `connect()` raises `asyncio.CancelledError` (call ended while reconnecting), the loop exits cleanly.
 
 ### Context preservation across sessions
 
-`_conversation_history` accumulates all turns during the call:
+Gemini restores the conversation itself. It sends `session_resumption_update` messages with a handle, and the client stores the newest one (`_resumption_handle`). `connect()` passes the stored handle in the session config.
 
-| Event | What is saved |
-|-------|--------------|
-| `input_transcription` | `{"role": "user", "text": ...}` |
-| `turn_complete` | `{"role": "model", "text": <transcript>}` |
-| `call_tool` result | `{"role": "model", "text": "[Tool name(args) → result]"}` |
-
-On reconnect, `_build_system_instruction()` appends the full history to the system prompt:
-
-```
-{original instructions}
-
----
-Conversation so far (continue naturally from here):
-User: ...
-Assistant: ...
-[Tool echo({"text": "hi"}) → hello]
-```
+When there is no handle, Gemini refuses it, every attempt to resume fails, or the resumed session closes before Gemini confirms it, the new session starts from the configured instructions alone: the earlier conversation is lost. The conversation is never replayed as text in the system instruction.
 
 ### Race condition protection
 
@@ -296,7 +286,7 @@ handle_messages (task)          VoiceCallService.execute (main coro)
   await self.close()              iter_text() raises ConnectionClosedOK
   await self.connect()    ←──     except → finally: message_task.cancel()
   CancelledError caught               await message_task  ← waits for task exit
-  break                               await rt_agent_client.close()  ← safe now
+  finally:                            await rt_agent_client.close()  ← safe now
   await self.close()
 ```
 
@@ -336,20 +326,20 @@ msg #5: tool_call received
   ├─ receive loop continues: msg #6, #7, ... #25
   │
   ▼
-receive() loop ends (server closes session)
+WebSocket closes (server closes session)
   │
   ▼  reconnect starts
-close()  →  _session_version += 1  →  connect()
+close()  →  connect()  →  _session_version += 1
   │
   │  tool execution completes
   ▼
-call_tool: session_version check fails → tool response dropped
-  │         result saved to _conversation_history
-  ▼
-new session starts with history injected in system prompt
+call_tool: session_version check fails → tool response dropped (it is not stored anywhere)
   │
   ▼
-Gemini aware of tool result context — may re-issue tool call if needed
+the resumed session knows the conversation up to its handle, not the tool result
+  │
+  ▼
+Gemini may issue the tool call again if needed
 ```
 
 ---
@@ -368,17 +358,17 @@ Gemini aware of tool result context — may re-issue tool call if needed
 
 | Symptom | Cause |
 |---------|-------|
-| "Agent not provisioned" error | `ElevenLabsAgentProvisioner` failed to create/fetch the agent; check API key and agent config |
+| `EL Provisioner: POST agent create failed` in the log | `ElevenLabsAgentProvisioner` could not create the agent; check API key and agent config |
 | Distorted Twilio audio | PCM→µ-law conversion uses `audioop`; ensure audio chunks are 16-bit mono |
-| Interruptions not clearing Twilio buffer | ElevenLabs emits `interruption` not `input_audio_buffer.speech_started`; both are handled in `VoiceCallService._handle_provider_event` |
+| Interruptions not clearing Twilio buffer | ElevenLabs sends `interruption`; the adapter turns it into `input_audio_buffer.speech_started`, which `VoiceCallService._handle_provider_event` handles |
 
 ### Gemini
 
 | Symptom | Cause |
 |---------|-------|
-| `receive() loop ended after N messages` (WARNING, not ERROR) | Normal — server-side session limit. Reconnect is automatic. |
+| `Gemini: session closed after N messages` (INFO) | Normal: Gemini closed the connection. Reconnect is automatic. |
 | `anext(): asynchronous generator is already running` | Two concurrent `close()` calls. `asyncio.Lock` in `close()` serializes them; warning is benign. |
-| Tool response dropped (`session was replaced`) | Session closed during tool execution. Result is in history for next session. |
-| `Gemini: invalid voice 'X', falling back to 'Puck'` | Voice name not in `_VALID_GEMINI_VOICES`. Valid: Puck, Charon, Kore, Fenrir, Aoede, Leda, Orus, Zephyr. |
-| Model not found error on connect | Preview models (`gemini-3.1-flash-live-preview`) may not be available in all regions or may be deprecated. Use a stable model like `gemini-2.0-flash-live-001`. |
-| Rapid interruptions drop the call | User interrupts while Gemini session limit is near. Each interruption generates audio chunks; session closes quickly. Reconnect handles this — check for `asyncio.CancelledError` in close() log. |
+| Tool response dropped (`session was replaced`) | Session closed during tool execution. The result is lost; the model may call the tool again. |
+| `Gemini: voice 'X' is not in the catalog, using Puck` | Voice name not in the `gemini` list of `src/shared/realtime_voices.json` (`GET /api/realtime-voices/`). |
+| Model not found error on connect | Preview models (`gemini-3.1-flash-live-preview`) may not be available in all regions or may be deprecated. Use another model that `GET /api/realtime-models/` lists. |
+| `Gemini: 4 sessions in a row closed before any message, not reopening` | Gemini closes every session it opens. Check the close code and reason logged before it. |

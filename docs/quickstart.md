@@ -52,8 +52,8 @@ For each run, quickstart creates the following configs in the database:
 
 - **LLMConfig** — fills the agent, Flow Assistant and Classification Decision Table defaults
 - **EmbeddingConfig** — fills the embedding default
-- **OpenAIRealtimeConfig** — voice, with gpt-transcribe for transcription (OpenAI only)
-- **GeminiRealtimeConfig** — voice (Gemini only)
+- **OpenAIRealtimeConfig** — voice, with gpt-transcribe for transcription (OpenAI only, while voice is on: `REALTIME_ENABLED=true`)
+- **GeminiRealtimeConfig** — voice (Gemini only, while voice is on)
 - **DecisionConfig** — decision model (OpenAI only), on the first recommended OpenAI decision model of the model catalog. Left out when the organization does not allow that model
 
 All configs share one secret holding the API key. The LLM and embedding configs receive the predefined tag `quickstart:latest`, which is automatically moved to the newest config on every subsequent quickstart run.
@@ -84,7 +84,7 @@ Returns the current quickstart status: supported providers, the last created qui
 
 **`last_config`** is `null` if quickstart has never been run.
 
-**`is_synced`** is `true` when every default quickstart fills (the four LLM defaults and `embedding_config`, see [apply](#post-apiquickstartapply)) points to the configs carrying the `quickstart:latest` tag. It becomes `false` again if you run quickstart again without applying, or if the defaults are changed manually.
+**`is_synced`** is `true` when every default quickstart fills (the three LLM defaults and `embedding_config`, see [apply](#post-apiquickstartapply)) points to the configs carrying the `quickstart:latest` tag. It becomes `false` again if you run quickstart again without applying, or if the defaults are changed manually.
 
 ---
 

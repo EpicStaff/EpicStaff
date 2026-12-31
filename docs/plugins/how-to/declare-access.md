@@ -25,8 +25,9 @@ the list, with your reasons.
   `GET /api/permissions/catalog/` lists every resource type and its actions. One entry per type.
 - `reason` says why, in words an administrator can judge.
 - `access` needs a `backend`: only a backend can call EpicStaff.
-- Six types cannot be declared, because their endpoints never accept a plugin's credentials:
-  `organizations`, `memberships`, `roles`, `api_keys`, `audit` and `chats`. Upload refuses them.
+- Eight types cannot be declared, because their endpoints never accept a plugin's credentials:
+  `organizations`, `memberships`, `roles`, `api_keys`, `audit`, `user_audit`, `chats` and
+  `dashboard`. Upload refuses them.
 
 ## Pick the actions
 
@@ -64,8 +65,8 @@ secret uses the new value from its next run.
   a secret the plugin did not create.
 - **Nothing while it is suspended.** A suspended plugin's keys stop working in that organization,
   and runs that use what it owns there are refused ([the plugin lifecycle](../explanation/lifecycle.md)).
-- **Nothing that only people do.** Personal filter presets, favorites, the flow assistant,
-  voice sessions and notification mail refuse service accounts, whatever the declaration.
+- **Nothing that only people do.** Personal filter presets, favorites, the flow assistant
+  and voice sessions refuse service accounts, whatever the declaration.
 - **Nothing beyond the declaration on behalf of a person.** Calling on behalf of an Org Admin
   does not add their rights. And calling on behalf of a Viewer does not remove yours: check the
   person's own `epicstaff_permissions` before you do something for them they could not do

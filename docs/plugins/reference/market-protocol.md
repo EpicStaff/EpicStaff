@@ -265,8 +265,8 @@ shows the text a market writes as text:
 - `homepage`, `support_url`, `privacy_policy_url`, `repository` and the publisher's `url` are
   https URLs ([Rules for every file](#rules-for-every-file)) and open the same way.
 
-Only `stable` versions are shown, newest first; a version the market revoked is marked. Beta
-versions are not shown.
+`stable` versions are shown, newest first; a version the market revoked is marked. `beta`
+versions are shown too when a SuperAdmin turned on **Offer beta versions** for the source.
 
 ## Signatures
 
@@ -582,10 +582,11 @@ resolves that version in the source's listing as the last good sync stored it, n
 `index.json` again, and from then on checks the download against that entry, so a sync running
 meanwhile cannot change what the package is checked against:
 
-- the plugin must be listed (`listed` is not `false`) with at least one `stable` version, or the
-  install is refused with `market_listing_not_found`;
-- the version must be one of its `stable` versions, build metadata aside, or the install is
-  refused with `market_listing_changed`: the listing changed since the Store was loaded.
+- the plugin must be listed (`listed` is not `false`), or already installed from this source,
+  with at least one version on a channel the source offers (`stable`, and `beta` when a SuperAdmin
+  turned on **Offer beta versions**), or the install is refused with `market_listing_not_found`;
+- the version must be one of those versions, build metadata aside, or the install is refused with
+  `market_listing_changed`: the listing changed since the Store was loaded.
 
 The package's `path` is joined to the market address. The [path rules](#rules-for-every-file)
 keep the result under that address, and the download follows the same rules as every other file:
@@ -619,10 +620,11 @@ at that moment. See [Trust and signing](../explanation/trust-and-signing.md#mark
 A plugin installed from a source is bound to that source, and is updated from it only:
 
 - EpicStaff offers an update when the plugin is installed (not uninstalled or being deleted), its
-  source still exists, the source's listing of the plugin is listed, and that listing has a
-  `stable` version the source has not revoked that is newer in SemVer order (build metadata
-  aside) than the installed version, or than the version an upgrade in progress moves to. The
-  newest such version is offered. An unlisted plugin is offered no update. Another source's
+  source still exists, and the source's listing has a version, on a channel the source offers,
+  that the market has neither revoked nor deprecated and that is newer in SemVer order (build
+  metadata aside) than the installed version, or than the version an upgrade in progress moves
+  to. The newest such version is offered. A plugin listed with `listed: false` still gets updates;
+  one the index no longer holds gets none. Another source's
   listing of the same `id` is never read, so it can never offer an update, however high its
   version.
 - The update is downloaded and checked like a first install ([Downloading a

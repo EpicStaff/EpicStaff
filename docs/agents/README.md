@@ -4,8 +4,7 @@ This folder documents the **new agent execution path**: org-scoped agent
 definitions and reusable capability profiles (Surfaces) defined in the Django
 `agents` app, executed by a standalone async **agent service**
 (`src/agent/`) over Redis Streams. This is the only agent execution path; the
-legacy `tables.Agent` / `tables.Crew` models still exist in the database but
-have no API surface and no execution path — do not build on them.
+legacy `tables.Agent` / `tables.Crew` models and their tables were removed.
 
 ## How the pieces fit
 
@@ -24,7 +23,7 @@ combined permission set.
 At execution, the django/crew side serializes a definition plus its resolved
 surface into an `AgentSpec` wrapped in an `AgentRequest`, and dispatches it
 over the Redis Stream `agent.requests` to the **agent service**
-(`src/agent/`), which runs a streaming LiteLLM ReAct loop — calling Sandbox,
+(`src/agent/`), which runs a LiteLLM ReAct loop — calling Sandbox,
 MCP, and Knowledge tools as needed — and streams results back on a Redis
 Stream dedicated to that run, `agent.results:<correlation_id>`.
 

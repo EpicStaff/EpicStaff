@@ -67,7 +67,7 @@ What the end-to-end suite in `tests/e2e/` covers, by behaviour.
 | 4.8 | Extract to subgraph / unpack | — (journey written in test_ui_flow_editor_actions but skipped: the Extract button does not appear in the test browser; the server has no endpoint for it) |
 | 4.9 | Notes / note zones, preview mode read-only | ✅ test_ui_flow_editor_actions (note saved and reloaded; a version's preview is read-only) |
 | 4.10 | Read-only editor without `flows:update`; trigger-node gate | ✅ test_ui_flows, test_ui_flow_editor_actions, test_rbac_matrix (Viewer adds, connects and saves nothing; trigger nodes need `flows:use`) |
-| 4.11 | Flow versions | ✅ test_flow_versions |
+| 4.11 | Flow versions | ✅ test_flow_versions, test_flow_versions_bin_rbac, test_ui_flow_versions_bin (recycle bin: restore and purge) |
 | 4.12 | Copy flow | ✅ test_flow_copy |
 | 4.13 | Flow assistant | ✅ test_flow_assistant (against the mock LLM) |
 | 4.14 | Canvas routing / auto-arrange / visuals | ◐ test_ui_flow_editor_actions (auto-arrange separates nodes and saves positions; routing and visuals not tested) |
@@ -102,7 +102,7 @@ What the end-to-end suite in `tests/e2e/` covers, by behaviour.
 |---|---|---|
 | 6.1 | SSE ticket: short-lived, one use, required | ✅ test_sse |
 | 6.2 | Live delivery in run order, replay after end | ✅ test_sse |
-| 6.3 | Session list / filter / delete | ✅ test_session_filters, test_ui_sessions, test_ui_session_filters (filters, delete, bulk delete; status counts per flow are wrong: capped at 1 per status) |
+| 6.3 | Session list / filter / delete | ✅ test_session_filters, test_ui_sessions, test_ui_session_filters (filters, delete, bulk delete, status counts per flow) |
 | 6.4 | Session page (`graph/:id/session/:id`) renders messages | ✅ test_ui_sessions |
 | 6.5 | Sessions follow their flow into the recycle bin: hidden (404) while binned, back on restore, deleted on purge | ✅ test_sessions_recycle_bin |
 | 6.6 | Session export / import | ◐ test_session_transfer (export as JSON and CSV; sessions have no import) |
@@ -165,4 +165,4 @@ What the end-to-end suite in `tests/e2e/` covers, by behaviour.
 | 10.13 | Guided tours auto-start once, replay from Help | ✅ test_ui_guided_tours |
 | 10.14 | About dialog / system info endpoint | ✅ test_system_info, test_ui_about |
 | 10.15 | Graph visualization / entity tables | ✅ test_ui_graph_rag, test_graph_rag_search |
-| 10.16 | Swagger docs grouping | ✅ test_api_docs (one endpoint is in the catch-all group: expected failure) |
+| 10.16 | Swagger docs grouping | ✅ test_api_docs (no operation is in the catch-all group) |

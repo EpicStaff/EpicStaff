@@ -9,7 +9,7 @@ This guide describes what the frontend needs to render and submit for the new `v
 | Area | Old UI | New UI |
 |------|--------|--------|
 | Tool form | Separate "Args Schema" editor + "Config Fields" panel | Single **Variables** list |
-| Config form | Generic key-value form validated against Config Fields | Dynamic form rendered from tool's `variables` |
+| Config form | Generic key-value form validated against Config Fields | Settings of the tool's surface connection, rendered from tool's `variables` |
 | `PythonCodeToolConfigField` endpoint | `/python-code-tool-config-fields/` (removed) | Gone — all metadata lives in `variables` |
 
 ---
@@ -26,30 +26,30 @@ The `variables` field is a list sent as part of `POST /api/python-code-tool/` or
 | `type` | Dropdown | Always |
 | `description` | Textarea | Always |
 | `input_type` | Dropdown / radio | Always |
-| `required` | Checkbox | Always; disable when `input_type === "mixed"` (mixed is never required in schema) |
-| `default_value` | Type-sensitive input | Hide when `input_type === "agent_input"` |
+| `required` | Checkbox | Hide when `input_type === "mixed"` |
+| `default_value` | Type-sensitive input | Always |
 | `properties` | Nested key→type editor | Show only when `type === "object"` |
 | `required_properties` | Multi-select / tag input | Show only when `type === "object"` |
 | `item` | Sub-schema editor | Show only when `type === "array"` |
 
 ### Allowed `type` values (for dropdown)
 
-`string`, `number`, `boolean`, `object`, `array`
+`string`, `integer`, `number`, `boolean`, `object`, `array`
 
 ### Conditional rules summary
 
 ```
 input_type === "agent_input"
-  → hide default_value
+  → show default_value (only a hint in the LLM schema)
   → required checkbox is active
 
 input_type === "user_input"
   → show default_value
-  → required checkbox is active (required user_input must be provided via config)
+  → required checkbox is active (required user_input with no default must be set on each surface connection)
 
 input_type === "mixed"
   → show default_value
-  → disable / hide required checkbox (always optional in LLM schema)
+  → hide required checkbox
 
 type === "object"
   → show properties editor
@@ -82,9 +82,8 @@ Content-Type: application/json
   "name": "search_api_tool",
   "description": "Call a search API with user query. Use when asked to search for information.",
   "python_code": {
-    "code": "def main(**kwargs):\n    return f\"{kwargs['query']} via {kwargs['api_key']}\"",
+    "code": "from epicstaff_common import resolve_setting\n\ndef main(**kwargs):\n    api_key = resolve_setting(globals(), 'api_key')\n    return f\"{kwargs['query']}\"",
     "entrypoint": "main",
-    "libraries": [],
     "global_kwargs": {}
   },
   "variables": [
@@ -118,9 +117,9 @@ Content-Type: application/json
 
 ---
 
-## 2. Tool Configuration form (`PythonCodeToolConfig`)
+## 2. Tool connection settings
 
-This form lets users provide runtime values for `user_input` and `mixed` variables — per environment, per customer, etc.
+A surface connects a tool (`python_tools` of `/api/surfaces/`). The connection's `settings` provide values for the tool's `user_input` and `mixed` variables — per agent, per customer, etc.
 
 ### Rendering the form
 
@@ -132,80 +131,53 @@ This form lets users provide runtime values for `user_input` and `mixed` variabl
 | `type` | Control |
 |--------|---------|
 | `string` | Text input |
-| `number` | Number input |
+| `integer`, `number` | Number input |
 | `boolean` | Toggle / checkbox |
 | `object` | JSON textarea |
 | `array` | JSON textarea |
 
-5. Mark with asterisk (`*`) if `input_type === "user_input"` and `required === true`.
-6. Pre-fill with `default_value` if present (as placeholder or actual value).
-7. For editing an existing config: pre-fill from `GET /api/python-code-tool-configs/{id}/` → `configuration` dict.
+5. Mark as required if `input_type === "user_input"`, `required === true` and there is no `default_value`.
+6. For editing an existing connection: pre-fill from `GET /api/surfaces/{id}/` → the connection's `settings`.
 
 ### Submit
 
 ```http
-POST /api/python-code-tool-configs/
+PATCH /api/surfaces/{id}/
 Content-Type: application/json
 
 {
-  "name": "production",
-  "tool": 42,
-  "configuration": {
-    "api_key": "sk-prod-...",
-    "max_results": 20
-  }
-}
-```
-
-Only keys that correspond to `user_input` or `mixed` variables should be sent. The server rejects `agent_input` keys with HTTP 400.
-
-### Update
-
-```http
-PATCH /api/python-code-tool-configs/{id}/
-{ "configuration": { "api_key": "sk-new-..." } }
-```
-
-### Server validation errors (HTTP 400)
-
-| Scenario | Error message |
-|----------|--------------|
-| `agent_input` key in `configuration` | `"Field '<name>' is set by the agent and cannot be configured by the user"` |
-| Required `user_input` variable missing | `"Field '<name>' is required"` |
-| Type mismatch (primitive) | `"Error casting value '<value>' into '<type>'"` |
-| Type mismatch (object) | `"Expected an object, got '<actual_type>'"` |
-| Type mismatch (array) | `"Expected an array, got '<actual_type>'"` |
-
----
-
-## 3. Agent form — Wiring tool references
-
-An agent's `tool_ids` array takes strings in one of two formats:
-
-| Format | Meaning |
-|--------|---------|
-| `"python-code-tool:<id>"` | Use the tool with its own `default_value` fallbacks |
-| `"python-code-tool-config:<config_id>"` | Use a `PythonCodeToolConfig` (overrides defaults) |
-
-### Suggested UX flow
-
-1. Show a list of available tools: `GET /api/python-code-tool/`
-2. When the user picks a tool, query its configs: `GET /api/python-code-tool-configs/?tool=<id>`
-3. If configs exist, show a "Select configuration (optional)" dropdown.
-   - No selection → submit `"python-code-tool:<id>"`
-   - Config selected → submit `"python-code-tool-config:<config_id>"`
-4. If no configs exist (or the tool has no `user_input`/`mixed` variables), skip the dropdown.
-
-```jsonc
-// Example agent payload
-{
-  "role": "Researcher",
-  "tool_ids": [
-    "python-code-tool:5",           // tool with no config needed (only agent_input vars)
-    "python-code-tool-config:12"    // tool with user_input vars, using config #12
+  "python_tools": [
+    {
+      "python_tool": 42,
+      "mode": "allow",
+      "name": "production_search",
+      "description": "",
+      "settings": {
+        "api_key": "epicstaff_secret(SEARCH_API_KEY)",
+        "max_results": 20
+      }
+    }
   ]
 }
 ```
+
+`python_tools` replaces the whole list: send every connection, with its `id` when the surface already has it. Only keys that correspond to `user_input` or `mixed` variables should be sent; the server rejects others with HTTP 400. A string value may hold `epicstaff_secret(<name>)`.
+
+### Server validation errors (HTTP 400)
+
+Errors are keyed by the connection's index in `python_tools`, then by field.
+
+| Scenario | Error message |
+|----------|--------------|
+| Key that is not a `user_input` or `mixed` variable | `"Not user-set variables of the tool: [...]."` |
+| Required `user_input` variable with no default is missing | `"Required and not set: [...]."` |
+| Secret marker nested in an object or array | `"A secret may only be used in a top-level string setting, not nested in: [...]."` |
+
+---
+
+## 3. Wiring tools to an agent
+
+An agent has no tool list. In a flow it gets the tools connected on the surfaces of the node that runs it; in a voice session, those of its default surfaces. See [../agents/surfaces.md](../agents/surfaces.md).
 
 ---
 
@@ -221,7 +193,7 @@ When displaying a tool's variables (e.g., on a detail page or tooltip), suggest 
 
 Badge colours (suggestion):
 - `AGENT` → blue (LLM-controlled)
-- `USER` → amber (admin-configured)
+- `USER` → amber (set on the surface connection)
 - `MIXED` → green (LLM-optional, server fallback)
 
 ---
@@ -230,7 +202,7 @@ Badge colours (suggestion):
 
 The `variables` field is included in tool export payloads by default. No special handling is needed — it serializes as a plain JSON array alongside the other tool fields.
 
-Old exports that contain `args_schema` or reference `python-code-tool-config-fields` are from before the migration and are no longer valid.
+Old exports that contain `args_schema` or `python_code_tool_config_fields` are converted to `variables` on import.
 
 ---
 
@@ -240,11 +212,8 @@ Old exports that contain `args_schema` or reference `python-code-tool-config-fie
 |----------|----------|
 | `GET /api/python-code-tool/` | List tools for picker |
 | `POST /api/python-code-tool/` | Create tool |
-| `GET /api/python-code-tool/{id}/` | Read variables to build config form |
+| `GET /api/python-code-tool/{id}/` | Read variables to build the settings form |
 | `PUT/PATCH /api/python-code-tool/{id}/` | Update tool variables |
 | `POST /api/python-code-tool/{id}/copy/` | Duplicate tool |
-| `GET /api/python-code-tool-configs/` | List configs (optionally filter by `?tool=<id>`) |
-| `POST /api/python-code-tool-configs/` | Create config |
-| `GET /api/python-code-tool-configs/{id}/` | Load existing config values |
-| `PUT/PATCH /api/python-code-tool-configs/{id}/` | Update config |
-| `DELETE /api/python-code-tool-configs/{id}/` | Delete config |
+| `GET /api/surfaces/{id}/` | Load the tool connections of a surface |
+| `PATCH /api/surfaces/{id}/` | Update them |

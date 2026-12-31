@@ -119,7 +119,7 @@ EpicStaff is built for engineers shipping multi-agent systems to production. A n
 | Flow Messages | Debug flow execution seamlessly. Read detailed, structured state messages and execution logs for each specific node in real-time. |
 | Webhooks | Trigger flow executions programmatically. Initiate workflows via HTTP POST payloads from any external system, application, or custom source. |
 | Human Approval Node | Pause a running session for a human decision. The node checkpoints the flow state, waits for an approver's Boolean, Choices or Text answer (with an optional timeout branch), then resumes the same session with its variables intact and writes the answer to a flow variable. |
-| Persistent Agent Memory | Dual-Layer Memory: Short-term window context combined with long-term stateful memory across multiple sessions, stored in PostgreSQL (with pgvector) and Redis. |
+| Persistent Variables | Keep flow variables across sessions: a value marked persistent for the organization is stored in PostgreSQL, and the flow's next run starts from it. |
 </details>
 
 ---

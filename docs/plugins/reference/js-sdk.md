@@ -153,12 +153,12 @@ const response = await login.fetch('/api/whoami');
 ### Gateway refusals
 
 Every refusal the gateway answers itself, before your backend sees the request, carries the response header
-`X-EpicStaff-Gateway-Deny` (exported as `GATEWAY_DENY_HEADER`), with EpicStaff's JSON error body:
+`X-EpicStaff-Gateway-Deny` (exported as `GATEWAY_DENY_HEADER`), with the JSON body `{"status_code", "code", "message"}`:
 
 | Status | `X-EpicStaff-Gateway-Deny` | `code` in the body | Meaning |
 |---|---|---|---|
 | 401 | `login` | `login_required` | No token, or one the gateway no longer accepts |
-| 403 | `forbidden` | `forbidden` | The person may no longer use the plugin in this organization. Membership is checked first: a person removed from the organization gets this, whatever state the plugin is in there, and never `maintenance` |
+| 403 | `forbidden` | `forbidden` | The person may no longer use the plugin in this organization. Membership is checked first: a person removed from the organization gets this, whatever state the plugin is in there, and never the organization's `maintenance` |
 | 404 | `not_found` | `not_found` | Not a path the gateway forwards |
 | 413 | `too_large` | `request_too_large` | The body is over the limit |
 | 429 | `rate_limited` | `rate_limited` | A public path's rate limit |
@@ -279,7 +279,7 @@ The values are in [`plugin-sdk/contracts/login-protocol.json`](../../../plugin-s
 | Step | Request |
 |---|---|
 | Authorize (a navigation, never `fetch`) | `GET <authorize_url>?plugin=<id>&state=<state>&code_challenge=<challenge>&code_challenge_method=S256[&org=<id>][&prompt=none]`. No other parameter is accepted |
-| Answer | A redirect to `<plugin origin>/.well-known/epicstaff/callback.html` (or `silent-callback.html` with `prompt=none`) with `#code=<code>&state=<state>`, or `#error=login_required|access_denied|interaction_required&state=<state>` |
+| Answer | A redirect to `<plugin origin>/.well-known/epicstaff/callback.html` (or `silent-callback.html` with `prompt=none`) with `#code=<code>&state=<state>`, or `#error=login_required|access_denied|interaction_required|temporarily_unavailable&state=<state>` |
 | Exchange (cross-origin, within 60 seconds, once) | `POST <token_url>`, `Content-Type: application/json`, `credentials: 'omit'`, body `{"code", "code_verifier"}` |
 | Token | `200 {"access_token", "token_type": "Bearer", "expires_in": 900, "plugin": {"identifier", "version"}, "org": {"id", "name"}, "user": {"id", "email", "name"}, "plugin_permissions": [...]}` |
 

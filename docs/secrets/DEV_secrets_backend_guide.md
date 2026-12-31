@@ -12,8 +12,9 @@ Who may **change** which secret a resource references is a separate, RBAC-side c
 [../rbac/DEV_rbac_backend_guide.md](../rbac/DEV_rbac_backend_guide.md) §5.6. The same
 section covers the destination rule: a secret-bearing row may not be pointed at a new
 endpoint (a config's `connection` endpoint fields, a `base_url`, an MCP `transport`) without
-`USE`. Everything in
-*this* guide is about storing, resolving and delivering the value once a reference exists.
+`USE`. It also covers the code rule: changing code that receives a secret needs `USE` too.
+Everything in *this* guide is about storing, resolving and delivering the value once a
+reference exists.
 
 ---
 
@@ -26,7 +27,7 @@ A credential passes through four stages. Each is a separate defence, and each is
 ┌────────────────────────────────────────────────────────────────────────┐
 │ 1. AT REST        Fernet encryptedtext in Secret.value                 │
 │    SecretEncryption is the only encrypt/decrypt implementation         │
-│    Key derived from SECRET_KEY via HKDF — django_app holds it alone    │
+│    Key derived from SECRETS_ENCRYPTION_KEY; only django_app holds it   │
 ├────────────────────────────────────────────────────────────────────────┤
 │ 2. REFERENCED     Everything points at a Secret by FK or by name       │
 │    No model, payload or API body carries plaintext                     │
@@ -42,19 +43,23 @@ A credential passes through four stages. Each is a separate defence, and each is
 Four invariants shape everything. If a change breaks one of these, it is wrong even if the
 tests pass:
 
-- **django_app is the only decryption authority.** `SECRET_KEY` is set on the `django_app`
-  service only — not in `x-common-env`. `crew`, `sandbox`, `manager` and `realtime` cannot
-  decrypt anything; they receive already-resolved plaintext or nothing.
-- **Resolution happens on a copy.** `resolve_payload()` deep-copies before filling, so
-  plaintext exists only in the payload published to Redis. The caller's object stays
-  unresolved; resolving in place would leave plaintext on it for any later code that logs
-  or stores it.
+- **django_app is the only service that can decrypt a stored secret.** `SECRETS_ENCRYPTION_KEY`
+  and `SECRETS_ENCRYPTION_PREVIOUS_KEYS` reach only the containers that run the django_app image
+  (`x-secrets-encryption-env` in `src/docker-compose.yaml`). The consuming services hold
+  `SECRETS_TRANSPORT_KEY` instead, which opens the values django_app seals for them and never a
+  database row.
+- **Resolution happens on a copy.** `resolve_payload()` deep-copies before filling, and fills
+  each slot with the value sealed with `SECRETS_TRANSPORT_KEY`, so no stored secret
+  travels through Redis in plaintext. The run's temporary storage credentials do travel in that
+  payload unsealed. The caller's object stays unresolved.
 - **A Secret's identity is immutable; its value changes only in place.** The name never
-  changes. Rotating a credential is `SecretService.change_value`
+  changes, except that a restore from the recycle bin renames the secret when a live one has taken
+  its name. Rotating a credential is `SecretService.change_value`
   (`PUT /api/secrets/{id}/value/`), which keeps the id and the name, so no reference is
   repointed. `value` is `editable=False`: no serializer writes it except through the service.
   Several design decisions follow from this — see §7.
-- **Secrets are org-scoped, and the name is the stable key.** `UniqueConstraint(org, name)`.
+- **Secrets are org-scoped, and the name is the stable key.** A name is unique among an
+  organization's live secrets; a secret in the recycle bin frees its name.
   Every resolution path filters by org; a name that exists only in another org is treated as
   missing, never borrowed.
 
@@ -64,12 +69,20 @@ tests pass:
 
 | Model | Table | Purpose |
 |---|---|---|
-| `Secret` | `tables_secret` | `OrgScopedModel` + timestamps + metadata. `name` (CharField 128), `value` (CharField 12000, `editable=False`, holds Fernet encryptedtext), `tail` (CharField 4, `editable=False`). |
+| `Secret` | `tables_secret` | `OrgScopedModel` + last edit + timestamps + metadata + soft delete. `name` (CharField 128), `value` (CharField 12000, `editable=False`, holds Fernet encryptedtext), `tail` (CharField 4, `editable=False`), `system` (storage credentials EpicStaff keeps for itself, never shown in the API), `is_placeholder` (created by an import and not given a real value yet). |
 
 Constraints (`tables/models/secret_models.py`):
 
 ```python
-UniqueConstraint(fields=["org", "name"], name="unique_secret_name_per_org")
+soft_delete_consistency_constraint()
+UniqueConstraint(
+    fields=["org", "name"],
+    condition=Q(active=True, system=False),
+    name="unique_secret_name_per_org",
+)
+UniqueConstraint(
+    fields=["org", "name"], condition=Q(system=True), name="unique_system_secret_name_per_org"
+)
 CheckConstraint(condition=~Q(value=""), name="secret_value_not_empty")
 ```
 
@@ -87,6 +100,7 @@ Two reference styles, and the distinction matters throughout the codebase:
 |---|---|
 | `LLMConfig` | `api_key_secret` |
 | `EmbeddingConfig` | `api_key_secret` |
+| `DecisionConfig` | `api_key_secret` |
 | `OpenAIRealtimeConfig` | `api_key_secret`, `transcription_api_key_secret` |
 | `ElevenLabsRealtimeConfig` | `api_key_secret` |
 | `GeminiRealtimeConfig` | `api_key_secret` |
@@ -118,10 +132,7 @@ allow-list**: it says which secrets that code may read at runtime. Five places o
 > **`PYTHON_CODE_SITES` is shared deliberately.** The declaration validator (§6.2) and the
 > usage sources ([secret_usage.md](secret_usage.md) §1) both read it, so the two features
 > cannot drift on which sites exist. If you add a sixth site, add it there and both pick it
-> up — and the canary test
-> `test_graph_python_code_sites_still_holds_exactly_the_four_known_sites`
-> (`tests/graph_versioning_tests/test_secret_declarations.py`) will fail until you also teach
-> versioning about it.
+> up. A site in `GRAPH_PYTHON_CODE_SITES` is picked up by graph versioning too.
 
 ### 2.2 Detail-row FK sites: Twilio, webhook auth
 
@@ -150,14 +161,21 @@ credential. Every credential on these two models is a `Secret` FK.
 `secret_encryption`. **The only place a secret's text is encrypted or decrypted.**
 
 ```python
-derived = HKDF(algorithm=SHA256(), length=32, salt=None, info=b"epicstaff.secrets.v1")
-              .derive(settings.SECRET_KEY.encode())
-Fernet(base64.urlsafe_b64encode(derived))
+FernetRotatedCryptographer(
+    settings.SECRETS_ENCRYPTION_KEY,            # encrypts and decrypts
+    settings.SECRETS_ENCRYPTION_PREVIOUS_KEYS,  # decrypt only
+    hkdf_info=b"epicstaff.secrets.at-rest.v2",
+    max_data_size=MAX_TEXT_BYTES,
+)
 ```
 
-- **HKDF, not `SECRET_KEY` directly.** Fernet needs exactly 32 url-safe-base64 bytes;
-  `SECRET_KEY` is an arbitrary string. Deriving also means this key is domain-separated
-  from every other use of `SECRET_KEY` (sessions, signing) via `info`.
+`FernetRotatedCryptographer` (`foundation.cryptographer`) derives one Fernet key from each of
+these keys with HKDF-SHA256.
+
+- **HKDF, not the key directly.** Fernet needs exactly 32 url-safe-base64 bytes;
+  `SECRETS_ENCRYPTION_KEY` is an arbitrary string of at least 12 characters
+  (`django_app/settings/secrets.py`). `info` separates this key from every other key derived
+  from the same string.
 - `salt=None` is required, not an oversight: the derivation must be reproducible across
   processes and restarts, so there is nowhere to store a random salt.
 - `MAX_TEXT_BYTES = 8192`, checked on encrypt → `SecretTooLargeError` (400). This sizes
@@ -167,62 +185,70 @@ Fernet(base64.urlsafe_b64encode(derived))
 - `decrypt()` maps `InvalidToken` → `SecretDecryptionError` (500). That is an
   infrastructure fault (wrong key, tampered row), never a user error.
 
-**Rotating `SECRET_KEY` makes every stored secret undecryptable.** There is no key-version
-column and no re-encryption command. Treat `SECRET_KEY` as permanent for any deployment
-holding secrets.
+**Replacing `SECRETS_ENCRYPTION_KEY`.** Put the new key in `SECRETS_ENCRYPTION_KEY` and add the
+old one to `SECRETS_ENCRYPTION_PREVIOUS_KEYS` (comma-separated, `none` when there is none). New
+values are encrypted with the new key, and values under a previous key still decrypt. No command
+re-encrypts the stored values: each moves to the new key only when it is written again.
+
+Remove a previous key only when no stored value uses it, because a value that no listed key reads
+cannot be decrypted. The key protects more than Secrets: also session callback secrets, plugin
+setting secrets, plugin database passwords, plugin signing keys, market read tokens and the
+checkpoints of paused sessions. Keep a removed key archived as long as a backup made under it can
+be restored. `SECRET_KEY` does not protect any of these.
 
 ---
 
 ## 4. Resolution layer
 
 `tables/services/secrets/secret_resolver.py` — `SecretResolver`, singleton
-`secret_resolver`. The only consumer of `SecretEncryption.decrypt`.
+`secret_resolver`. The only code that decrypts a user's `Secret`. The other callers of
+`SecretEncryption.decrypt` read their own encrypted values: plugin setting secrets, plugin
+database passwords, plugin signing keys, market read tokens, organization storage credentials
+and session callback secrets.
 
-Three entry points:
+The main entry points (`resolve_sealed`, `resolve_many`, `resolve_named_sealed` and
+`resolve_header_markers` are variants of them):
 
 | Method | Input | Returns |
 |---|---|---|
 | `resolve(secret_id=, org_id=, context="")` | one id (or `None`) | plaintext, or `None` |
 | `resolve_named(names=, org_id=, context="")` | list of names | `{name: plaintext}` |
-| `resolve_payload(payload=, org_id=)` | a pydantic model | a **deep copy**, plaintext filled in |
+| `resolve_payload(payload=, org_id=)` | a pydantic model | a **deep copy**, filled with values sealed with the transport key |
 
 `context` is a human label (`"LLMConfig.api_key"`) used only in error messages.
 `_message()` never interpolates the value — errors carry the id and a reason, nothing more.
 
 ### 4.1 `resolve_payload` and the two carrier conventions
 
-`resolve_payload` walks the pydantic tree (models, lists, dicts) and fills plaintext slots
-from their carriers. Two conventions, both enforced structurally:
+`resolve_payload` walks the pydantic tree (models, lists, dicts) and fills the secret slots
+from their carriers with sealed values. Two conventions, both enforced structurally:
 
 **`<field>_secret_id` → `<field>`.** A field ending in `_secret_id` is the carrier; the
-same name without that suffix is the plaintext slot. A carrier with no matching slot raises
+same name without that suffix is the slot. A carrier with no matching slot raises
 `SecretResolutionError` rather than silently doing nothing.
 
 **`secret_names` → `secrets`.** The reserved pair for declaration sites: a list of names in,
-a `{name: plaintext}` dict out. (No collision with the suffix rule —
+a `{name: sealed value}` dict out. (No collision with the suffix rule —
 `"secret_names".endswith("_secret_id")` is `False`.)
 
 **`epicstaff_secret(<name>)` markers.** In a dict field whose name ends in one of
-`_MARKER_FIELD_SUFFIXES` (`extra_headers`, `connection`), each marker in a string value is
-replaced by the plaintext of the live secret of that name in `org_id` only. A name the
+`_MARKER_FIELD_SUFFIXES` (`extra_headers`, `connection`), in each marker of a string value
+the name is replaced by the sealed value of the live secret of that name in `org_id` only. A name the
 organization has no live secret for raises `SecretResolutionError`, so another
 organization's secret never resolves.
 
 The carrier fields are declared `Field(exclude=True)` on the pydantic models, so
 `model_dump()` omits them. That is what keeps secret ids out of the published Redis payload,
-and resolving on a copy keeps plaintext off the caller's unresolved original:
+and resolving on a copy keeps the caller's original unresolved:
 
 ```python
-# tables/services/redis_service.py
-def publish_session_data(self, *, session_data: SessionData, org_id: int) -> int:
-    # Resolve here, not upstream: the caller's object stays unresolved,
-    # so plaintext must exist only on this copy.
-    resolved = secret_resolver.resolve_payload(payload=session_data, org_id=org_id)
-    return self.redis_client.publish("sessions:schema", resolved.model_dump_json())
+# tables/services/redis_service.py, in publish_session_data
+# The caller's session_data stays unresolved; the sealed values exist only on this copy.
+resolved = secret_resolver.resolve_payload(payload=session_data, org_id=org_id)
 ```
 
-`publish_realtime_agent_chat` does the same, and deliberately logs the **unresolved**
-object — logging `resolved` would write credentials into the log stream.
+`publish_realtime_agent_chat` (`realtime/services/realtime_service.py`) does the same. It logs
+only `connection_key` and `org_id`, never the whole payload.
 
 The regression guard for all of this is
 `tests/services_tests/test_session_payload_no_plaintext.py`.
@@ -233,7 +259,7 @@ The regression guard for all of this is
 |---|---|---|
 | Non-null reference, row missing or wrong org | `SecretResolutionError` | 500 |
 | Row present, value will not decrypt | `SecretResolutionError` | 500 |
-| Value over 8192 bytes on create | `SecretTooLargeError` | 400 |
+| Value over 8192 bytes on create or value change | `SecretTooLargeError` | 400 |
 | Code reads an undeclared secret | `UndeclaredSecretError` | 400 |
 | Write needs `secrets:USE` and the actor lacks it | `SecretUseDeniedError`, rendered by `custom_exception_handler` (per node in graph bulk save) | 400 |
 
@@ -249,23 +275,24 @@ error can name what *was* injected. Still fail-closed — no credential is expos
 
 ## 5. Writing secrets
 
-`tables/services/secrets/secret_service.py` is deliberately tiny:
+`tables/services/secrets/secret_service.py` has two methods:
 
 ```python
 class SecretService:
-    def create(self, *, text: str, **fields) -> Secret:
-        secret = Secret(**fields)
-        secret_encryption.encrypt(text=text).write_to(secret)
-        secret.save()
-        return secret
+    def create(self, *, text: str, system: bool = False, **fields) -> Secret: ...
+    def change_value(self, *, secret: Secret, text: str, actor: SecretActor | None) -> Secret: ...
 ```
 
-There is **no `update`**. It was removed on purpose: a secret whose value can change makes
-"which credential did that run use?" unanswerable, and the tail/value pair invites drift.
+`create` validates the name, encrypts the text and saves the row. `change_value` replaces the
+value in place, in one transaction: it checks that `actor` may change this secret (a plugin's
+service account may change only a secret it created) and that every webhook trigger authenticated
+by the secret accepts the new value, re-encrypts, clears `is_placeholder`, records the last edit
+and, after commit, pushes the new value to the integrations that keep a copy (§7). Neither
+method changes a secret's name; only a restore from the recycle bin can (see the mental model above).
 
 `SecretSerializer` (`tables/serializers/model_serializers/secret_serializers.py`) takes
-`value` as `write_only` and required, and calls this service in `create()`. Reads return
-`tail`, never `value`.
+`value` as `write_only` and required, and calls `create`. `SecretValueSerializer` calls
+`change_value` for `PUT /api/secrets/{id}/value/`. Reads return `tail`, never `value`.
 
 ---
 
@@ -318,9 +345,10 @@ if violations:
 Consequences worth knowing:
 
 - A `get_secret` in a comment or an unrelated string does **not** count.
-- A non-literal argument (`get_secret(name_var)`) is **invisible** to the parser, so it
-  cannot be declared and will fail at runtime with `SecretNotAvailableError`. Only literals
-  are supported, by design — a computed name cannot be checked ahead of time.
+- A non-literal argument (`get_secret(name_var)`) is **invisible** to the parser, so neither the
+  save nor the session start can check it. It works at run time when the secret is selected
+  under Secrets, because every selected secret is injected, whether the code names it or not.
+  When it is not selected, the call raises `SecretNotAvailableError`.
 - Unparseable code returns an empty set rather than raising, so a syntax error surfaces as
   a syntax error at execution, not as a confusing secrets error at save.
 
@@ -328,8 +356,8 @@ Consequences worth knowing:
 
 ## 7. Consequences of a fixed identity
 
-A secret's id and name never change, and its value changes only in place. That is
-load-bearing in places that are easy to miss:
+A secret's id and name never change (apart from the rename on restore above), and its value
+changes only in place. That is load-bearing in places that are easy to miss:
 
 - **Rotation keeps every reference.** `SecretService.change_value` re-encrypts the value on
   the same row, so FK, name and header-marker bindings all resolve the new value on their
@@ -342,14 +370,16 @@ load-bearing in places that are easy to miss:
   the secret's `post_save` handler; Telegram registrations and the Twilio realtime
   channel-config cache are refreshed by `tables/services/secrets/value_change_propagation.py`
   (`forget_telegram_registrations` inside the transaction, `push_changed_value` on commit).
-  A new integration that caches a secret's plaintext outside a run must be added there, or
+  The Twilio cache subscribes with `register_value_change_listener` (`realtime/apps.py`). A new
+  integration that caches a secret's plaintext outside a run must register a listener too, or
   it keeps the old value until restarted.
-- **Quickstart reuses** an existing secret rather than creating a duplicate per call, and
-  `api_key` became optional there. Without reuse, every quickstart would leave another
-  identical row behind, and `UniqueConstraint(org, name)` would start rejecting them.
-- **Deleting a secret is silent by design at the DB layer** — every FK is
-  `on_delete=SET_NULL` and the M2M rows just disappear. Nothing breaks loudly; a flow simply
-  stops having a credential. That is precisely why the deletion-safety endpoint exists
+- **Quickstart reuses a secret only when it is given one.** The caller sends either
+  `api_key_secret_id` (an existing secret) or `api_key` (a new secret with a free name is
+  created for it), never both.
+- **Deleting a secret is silent by design at the DB layer.** A delete moves it to the recycle
+  bin: every link to it stays, so a restore brings them back, but a binned secret never
+  resolves. The purge then clears the links: every FK is `on_delete=SET_NULL` and the M2M rows
+  disappear. The delete itself is never refused. That is precisely why the deletion-safety endpoint exists
   ([secret_usage.md](secret_usage.md)) — the UI has to tell the user what they are about to
   break, because the database will not.
 
@@ -367,11 +397,14 @@ load-bearing in places that are easy to miss:
    Python code declares are exported as `python_code.secret_names` and bound again on import
    (see [secret_usage.md](secret_usage.md), "Import and export").
 3. If the field must be writable via the API, use
-   `OrgScopedPrimaryKeyRelatedField(queryset=Secret.objects.all())` — a plain
+   `KeptLinkPrimaryKeyRelatedField(queryset=Secret.objects.all())`
+   (`tables/serializers/utils/soft_delete_fields.py`). It is org-scoped, and it lets an entity
+   be saved unchanged while its secret is in the recycle bin;
+   `tests/services_tests/test_kept_reference_coverage.py` fails on a field that does not. A plain
    `PrimaryKeyRelatedField` validates against the unfiltered table and is a cross-org hole.
    That field **requires `context={"request": request}`**; without it it denies every pk.
 4. If the value must reach another service, add the pydantic carrier pair
-   (`<field>_secret_id` with `Field(exclude=True)`, plus the plaintext `<field>` slot) and
+   (`<field>_secret_id` with `Field(exclude=True)`, plus the `<field>` slot, sealed on publish) and
    let `resolve_payload` fill it. Do not decrypt at the call site.
 5. **Gate the field with a secret Use check**, so changing the reference requires
    `secrets:USE`. The serializer does not check it: add or extend the entity's
@@ -418,10 +451,10 @@ All paths are relative to `src/django_app/` unless stated otherwise.
 | Area | Tests |
 |---|---|
 | Encryption, tail, size limit | `tests/services_tests/test_secret_encryption.py` |
-| Resolver: all three entry points, carriers | `tests/services_tests/test_secret_resolver.py`, `test_payload_secret_fields.py` |
-| `secret_service` is the only writer | `tests/services_tests/test_secret_service_call_sites.py` |
+| Resolver: entry points, carriers | `tests/services_tests/test_secret_resolver.py`, `test_payload_secret_fields.py` |
+| Telegram registration and the LiteLLM client send the resolved key | `tests/services_tests/test_secret_service_call_sites.py` |
 | CRUD API, permissions | `tests/api_tests/test_secret_api.py` |
-| Cross-org reference isolation | `tests/api_tests/test_secret_selection_cross_org.py`, `test_init_realtime_cross_org_secret.py`, `tests/services_tests/test_default_config_cross_org_secret.py` |
+| Cross-org reference isolation | `tests/api_tests/test_secret_selection_cross_org.py` |
 | No secret ids in the Redis payload, no plaintext on the caller's object | `tests/services_tests/test_session_payload_no_plaintext.py` |
 | Import/export exclusion guard | `tests/import_export_tests/test_secret_export_exclusion.py` |
 | Copy services preserve the FK | `tests/services_tests/test_copy_services_secret_fk.py` |

@@ -543,10 +543,6 @@ Invoke-RestMethod http://localhost:8000/api/graphs/ `
   organization.
 - `GET /api/auth/api-key/validate/` returns the key's organization as `org_id`
   (`null` for the `SYSTEM` key), so a tool can tell where its key acts.
-- A superadmin's key can still change platform-wide settings that belong to no
-  organization: the providers catalog and the default configs. These are not tied to an organization, so
-  the key's organization does not limit them. This is existing superadmin
-  behaviour, kept on purpose.
 
 ---
 
@@ -585,10 +581,9 @@ curl -s -X POST http://localhost:8000/api/auth/sse-ticket/ \
 - **Seeding:** `python manage.py seed_system_api_key` reads `DJANGO_API_KEY`
   from the environment and hands it to `SystemKeyService.seed_from_env`.
   `entrypoint.sh` runs this command on every container start.
-- **Unset env:** the command logs a warning and does nothing — no
-  `SYSTEM` key exists, and internal services (e.g. `realtime`, which
-  authenticates to `django_app` with `X-API-Key: DJANGO_API_KEY`) cannot
-  authenticate until it's set.
+- **Blank or `none`** (the production default): no `SYSTEM` key is active and
+  any earlier one is revoked, so the internal services that call `django_app`
+  with it (`realtime`, `crew`, `chat`) get `401` until it's set.
 - **Singleton + rotation:** at most one active `SYSTEM` key exists. If the
   env value hashes to the currently-active `SYSTEM` key, seeding is a
   no-op. Otherwise the current active `SYSTEM` key (if any) is revoked and
@@ -602,7 +597,7 @@ curl -s -X POST http://localhost:8000/api/auth/sse-ticket/ \
   `key_type="user"`, so a `SYSTEM` key's id simply isn't found (`404
   api_key_not_found`).
 - **Used by:** internal services holding `DJANGO_API_KEY` — currently
-  `realtime` (see `src/realtime/utils/auth.py`). It is also the only
+  `realtime` (see `src/realtime/utils/auth.py`), `crew` and `chat`. It is also the only
   credential type accepted by `POST /api/auth/introspect/`.
 
 ---
