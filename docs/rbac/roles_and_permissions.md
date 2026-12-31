@@ -101,7 +101,6 @@ of caller and org. Cache-friendly.
     { "code": "surfaces",          "label": "Surfaces",            "group": "workspace", "description": "Agent tool/storage/knowledge access surfaces",   "applicable_actions": ["create", "read", "update", "delete"] },
     { "code": "knowledge_sources", "label": "Knowledge Sources",   "group": "workspace", "description": "RAG collections and embeddings",                 "applicable_actions": ["create", "read", "update", "delete"] },
     { "code": "files",             "label": "Storage (Files)",     "group": "workspace", "description": "Files and folders in organization storage",      "applicable_actions": ["create", "read", "update", "delete", "export"] },
-    { "code": "projects",          "label": "Projects",            "group": "workspace", "description": "Organize AI agents and tasks",                   "applicable_actions": ["create", "read", "update", "delete", "export"] },
     { "code": "llm_configs",       "label": "LLM Configs",         "group": "config",    "description": "LLM model configurations and settings",          "applicable_actions": ["create", "read", "update", "delete"] },
     { "code": "secrets",           "label": "Secrets",             "group": "config",    "description": "Provider credentials and sensitive configuration. Edit replaces a value for everything that uses the secret", "applicable_actions": ["create", "read", "update", "delete", "use"] },
     { "code": "voice",             "label": "Voice",               "group": "config",    "description": "Voice model configurations and settings",        "applicable_actions": ["create", "read", "update", "delete"] },
@@ -146,16 +145,13 @@ access needed to use them.
   "recommended_with": {
     "create": [
       { "resource_type": "flows",       "action": "read" },
-      { "resource_type": "projects",    "action": "read" },
       { "resource_type": "llm_configs", "action": "read" }
     ],
     "read": [
-      { "resource_type": "projects",    "action": "read" },
       { "resource_type": "llm_configs", "action": "read" }
     ],
     "update": [
       { "resource_type": "flows",       "action": "read" },
-      { "resource_type": "projects",    "action": "read" },
       { "resource_type": "llm_configs", "action": "read" }
     ],
     "delete": [{ "resource_type": "flows", "action": "read" }],
@@ -174,14 +170,14 @@ on them is unreachable.
 The shape of the advice:
 
 - **Reading** a resource suggests reading whatever it references — a flow
-  points at projects and LLM configs, an agent at its surfaces and LLM
-  configs, a surface at tools, files and knowledge sources.
+  points at LLM configs, an agent at its surfaces and LLM configs, a surface
+  at tools, files and knowledge sources.
 - **Creating or editing** suggests the resource's own `read` plus everything
   that read suggests. You cannot sensibly author what you cannot see.
 - **Deleting, exporting and running** suggest only the resource's own `read`.
 
-Suggestions are direct, not transitive: `projects:create` recommends
-`flows:create`, and `flows:create` has recommendations of its own. Look up
+Suggestions are direct, not transitive: `files:create` recommends
+`flows:read`, and `flows:read` has recommendations of its own. Look up
 each cell as the user accepts it and the chain unfolds one step at a time,
 which keeps the initial suggestion short and lets the user stop early.
 
@@ -233,7 +229,6 @@ gating.
     "MEMBERSHIPS": ["READ"],
     "ROLES": ["READ"],
     "ORGANIZATIONS": ["READ"],
-    "PROJECTS": ["CREATE", "READ", "UPDATE"],
     "GRAPHS": ["CREATE", "READ", "UPDATE", "EXECUTE"],
     "SESSIONS": ["READ", "EXECUTE"],
     "LLM_CONFIGS": ["READ"],
@@ -1084,7 +1079,6 @@ Three cases differ from plain org ownership:
 |---|---|---|---|
 | FLOWS | graphs, nodes, sessions, **labels**, **webhook-triggers** | C R U Use | C R U D E Use |
 | AGENTS | agent-definitions, realtime-agent-definitions | C R U | C R U D E |
-| PROJECTS | crews, tasks | C R U | C R U D E |
 | TOOLS | python-code-tool(-configs), mcp-tools | C R U | C R U D |
 | KNOWLEDGE_SOURCES | source-collections, documents, naive-rag, graph-rag, indexing | **R** | C R U D |
 | LLM_CONFIGS | llm/embedding/realtime configs **and custom models** | **R** | C R U D |

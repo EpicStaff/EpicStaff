@@ -90,7 +90,7 @@ The whole operation runs inside one outer `transaction.atomic()` block — a fai
 
 Partial import/export are actions on the `Graph` viewset and run under the same RBAC layers as every other org-scoped endpoint.
 
-**Active organization.** The active org is resolved from the `X-Organization-Id` header (`OrgContextService`). The target graph is fetched through the org-scoped queryset, so a graph in another org returns 404. Imported **dependencies** (Crew, Agent, LLM/embedding/realtime configs, tools) are created stamped with the active org; `find_existing()` reuse is scoped to the active org, so a dependency id in the file that matches another org's row is not reused — a fresh row is created in the active org. Nodes carry no org column of their own; they are prepared against the target graph, and inherit its org once the user saves the flow.
+**Active organization.** The active org is resolved from the `X-Organization-Id` header (`OrgContextService`). The target graph is fetched through the org-scoped queryset, so a graph in another org returns 404. Imported **dependencies** (Agent, LLM/embedding/realtime configs, tools) are created stamped with the active org; `find_existing()` reuse is scoped to the active org, so a dependency id in the file that matches another org's row is not reused — a fresh row is created in the active org. Nodes carry no org column of their own; they are prepared against the target graph, and inherit its org once the user saves the flow.
 
 **View-level verb gate (`HasOrgPermission`).**
 
@@ -103,7 +103,6 @@ Partial import/export are actions on the `Graph` viewset and run under the same 
 
 | Dependency | Resource type |
 |---|---|
-| Crew | `PROJECTS` |
 | Agent | `AGENTS` |
 | LLM / embedding / realtime configs & models | `LLM_CONFIGS` |
 | Python code tool, MCP tool | `TOOLS` |
@@ -118,7 +117,7 @@ Missing permissions are collected across the whole file and raised once as a sin
 
 **Atomicity.** The whole import runs in one `transaction.atomic()` block; a permission denial (or any error) rolls back every insert, so a rejected import leaves no partial data.
 
-This mirrors the enforcement applied to full graph/agent/crew import.
+This mirrors the enforcement applied to full graph/agent import.
 
 ---
 

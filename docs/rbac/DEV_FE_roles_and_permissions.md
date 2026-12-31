@@ -11,7 +11,7 @@ This guide walks through everything the FE needs to wire up to make the new perm
 
 ### What landed on the BE
 
-- **Permission framework.** Every authenticated user has a role per organization with a permission bitmask covering 11 resource types (Organizations, Users, Roles, Flows, Agents, Tools, Knowledge Sources, Files, Projects, LLM Configs, Secrets) and the actions applicable to each resource (Create / Read / Update / Delete / Export, plus Use on Secrets, Flows (running) and Conversations — the catalog's `applicable_actions` is the source of truth).
+- **Permission framework.** Every authenticated user has a role per organization with a permission bitmask covering the resource types that `GET /api/permissions/catalog/` lists and the actions applicable to each resource (Create / Read / Update / Delete / Export, plus Use on Secrets, Flows (running) and Conversations — the catalog's `applicable_actions` is the source of truth).
 - **Active-org header.** Endpoints that need to know which workspace the caller is operating in read it from an `X-Organization-Id` request header. Missing → 400. Wrong → 403.
 - **5 new endpoints.** Permission catalog, "what can I do here", role list (active-context + target-context variants), role detail.
 - **Profile extended.** `GET /api/profile/` now echoes `active_organization_id` and `active_permissions` when the header is set — single round-trip workspace bootstrap.
@@ -223,7 +223,7 @@ export type ActionCode =
 export type ResourceCode =
   | 'organizations' | 'users' | 'roles'
   | 'flows' | 'agents' | 'tools' | 'knowledge_sources'
-  | 'files' | 'projects' | 'llm_configs' | 'secrets';
+  | 'files' | 'llm_configs' | 'secrets';
 
 export interface ActivePermissions {
   is_superadmin: boolean;
@@ -509,7 +509,7 @@ export type ActionCode =
 export type ResourceCode =
   | 'organizations' | 'users' | 'roles'
   | 'flows' | 'agents' | 'tools' | 'knowledge_sources'
-  | 'files' | 'projects' | 'llm_configs' | 'secrets';
+  | 'files' | 'llm_configs' | 'secrets';
 
 export interface CatalogResponse {
   actions: { code: ActionCode; label: string; bit: number }[];

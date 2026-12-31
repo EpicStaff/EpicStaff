@@ -117,14 +117,6 @@ RESOURCE_TYPE_METADATA = [
         "platform_actions": [],
     },
     {
-        "code": ResourceType.PROJECTS.value,
-        "label": "Projects",
-        "group": "workspace",
-        "description": "Organize AI agents and tasks",
-        "applicable_actions": ["create", "read", "update", "delete", "export"],
-        "platform_actions": [],
-    },
-    {
         "code": ResourceType.LLM_CONFIGS.value,
         "label": "LLM Configs",
         "group": "config",
@@ -254,9 +246,9 @@ RECOMMENDED_WITH: dict[str, dict[str, tuple[tuple[str, str], ...]]] = {
         "delete": (("api_keys", "read"),),
     },
     ResourceType.FLOWS.value: {
-        "read": (("projects", "read"), ("llm_configs", "read")),
-        "create": (("flows", "read"), ("projects", "read"), ("llm_configs", "read")),
-        "update": (("flows", "read"), ("projects", "read"), ("llm_configs", "read")),
+        "read": (("llm_configs", "read"),),
+        "create": (("flows", "read"), ("llm_configs", "read")),
+        "update": (("flows", "read"), ("llm_configs", "read")),
         "delete": (("flows", "read"),),
         "export": (("flows", "read"),),
         "use": (("flows", "read"),),
@@ -317,12 +309,6 @@ RECOMMENDED_WITH: dict[str, dict[str, tuple[tuple[str, str], ...]]] = {
         "update": (("files", "read"),),
         "delete": (("files", "read"),),
         "export": (("files", "read"),),
-    },
-    ResourceType.PROJECTS.value: {
-        "create": (("projects", "read"), ("flows", "create"), ("flows", "update")),
-        "update": (("projects", "read"), ("flows", "create"), ("flows", "update")),
-        "delete": (("projects", "read"),),
-        "export": (("projects", "read"),),
     },
     ResourceType.LLM_CONFIGS.value: {
         "create": (("llm_configs", "read"),),
