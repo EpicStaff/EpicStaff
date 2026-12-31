@@ -490,7 +490,7 @@ Usage: `epicstaff-store pack <source> --out <file> [--spa-dir <directory>] [--sp
 | `<source>` | The plugin source directory |
 | `--out <file>` | Required. The package to write. An existing file is replaced |
 | `--spa-dir <directory>` | The built single-page app; required when the manifest has `spa`. Its files become `spa/` in the package |
-| `--spa-lock <file>` | The single-page app's `package-lock.json`, packed as `locks/spa/package-lock.json` so the signature covers it; a market checks the app's dependencies against it. Only with an `spa` manifest section. Default: `<source>/spa/package-lock.json`, then `package-lock.json` in the folder above `--spa-dir`, the first that is a regular file. None found is a `warning:` line, not an error, but a market blocks an app without its lock. At most 32 MiB |
+| `--spa-lock <file>` | The single-page app's `package-lock.json`, packed as `locks/spa/package-lock.json` so the signature covers it; a market checks the app's dependencies against it. Only with an `spa` manifest section. Default: `<source>/spa/package-lock.json`, then `package-lock.json` in the folder above `--spa-dir`, the first that is a regular file. None found is a `!` line, not an error, but a market blocks an app without its lock. At most 32 MiB |
 | `--key <secret key>` | An unencrypted minisign secret key to sign with. Without it the package is unsigned |
 | `--download-wheels` | Downloads a binary wheel of every `backend/requirements.lock` entry for each target platform into the package's `backend/wheels/`, with `pip download` and the lock's hashes. Needs `pip` in the Python that runs `epicstaff-store`. Refused (exit `2`) when the source keeps its own `backend/wheels/` |
 | `--platform <tag>` | A Linux wheel platform to download for; repeat for more. Only with `--download-wheels`. Default: `manylinux_2_28_x86_64` and `manylinux_2_28_aarch64`, the platforms EpicStaff's plugin node runs on |
@@ -598,7 +598,7 @@ epicstaff-store verify weather-0.7.0.esplugin --trusted-key acme-plugins:<public
 | `! untrusted`, then `key id` | `0` | Signed with a key not given; EpicStaff installs it with an Untrusted warning |
 | `! untrusted`, then `key id  none (unsigned)` | `0` | Not signed |
 | `✗ invalid`, then `key id`, `reason` | `1` | The signature does not belong to this package; EpicStaff refuses it |
-| `✗ <package> — <n> problems`, then the problems by file | `1` | The package breaks a rule |
+| `✗ <package> is invalid — <n> problems`, then the problems by file | `1` | The package breaks a rule |
 
 [Trust and signing](../explanation/trust-and-signing.md) explains each result.
 
@@ -642,7 +642,8 @@ It writes `market.json`, an empty `revocations.json` (sequence 1) and an empty `
 (sequence 1, `revocations_sequence` 1, valid for 30 days), each with its `.minisig`, and prints
 `initialised market '<name>' in <directory>`, `key id: <key id>` and
 `fingerprint: <fingerprint>`. A value the [market protocol](market-protocol.md#marketjson)
-refuses is printed as `loc: message` lines, exit `1`, and nothing is written.
+refuses is printed as `✗ the market folder — <n> problems` and the problems grouped by file, exit
+`1`, and nothing is written.
 
 ## `epicstaff-store market add`
 
@@ -685,7 +686,8 @@ prints
 Nothing is written when it refuses: a version already listed (build metadata aside), a package
 file already there, or an index that names a newer `revocations.json` than the folder holds is
 exit `2`; a package that breaks a rule or declares more than 100 `access`
-resource types, or options the index refuses, are `loc: message` lines, exit `1`.
+resource types, or options the index refuses, are printed as
+`✗ <subject> — <n> problems` and the problems grouped by file, exit `1`.
 
 ## `epicstaff-store market listing`
 
@@ -728,7 +730,7 @@ Nothing is written when it refuses. An image that is missing, of a format its ki
 allow, over its cap or not the format its extension names, a field both given and cleared, or
 an index that names a newer `revocations.json` than the folder holds is exit `2`. A value the
 index refuses (a category that is not a slug, an `http://` URL, a caption on two lines) is
-printed as `loc: message` lines, exit `1`.
+printed as `✗ the market folder — <n> problems` and the problems grouped by file, exit `1`.
 
 ## `epicstaff-store market revoke`
 
@@ -769,8 +771,8 @@ whose every version it already revokes; a `--replacement` with `--all-versions`,
 a stable version of the plugin in the index, or one that is revoked, by an earlier entry or by
 this one; and an index that names a newer `revocations.json` than the folder holds. Revoking
 every version when some are already revoked is allowed: the earlier entries keep their reasons.
-A version that is not SemVer, or a reason that breaks the rules, is printed as `loc: message`
-lines, exit `1`.
+A version that is not SemVer, or a reason that breaks the rules, is printed as
+`✗ the market folder — <n> problems` and the problems grouped by file, exit `1`.
 
 ## `epicstaff-store market set-access`
 
@@ -897,7 +899,7 @@ than the folder's `revocations.json`: it was signed before the current revocatio
 | Output | Exit | Meaning |
 |---|---|---|
 | `✓ valid: market '<name>', index sequence <n> (<p> plugins, <v> versions), revocations sequence <m>`, `key id: <key id>`, `fingerprint: <fingerprint>` | `0` | Every check passed; the key is the one that signed `market.json`. While the market rotates its key, a line `rotating: retiring key <key id> (<fingerprint>), new key <key id> (<fingerprint>)` follows, and a `note: <text>` line for an index or `revocations.json` signed with a key other than the retiring one: valid, but an EpicStaff that has not confirmed that key refuses the market until it does |
-| `invalid`, then `loc: message` lines | `1` | A check failed. `loc` is a file (`index.json.minisig` for its signature), a rule in a file (`index.plugins[0].summary`), or a package's or an image's path |
+| `✗ <directory> is invalid — <n> problems`, then the problems | `1` | A check failed. `loc` is a file (`index.json.minisig` for its signature), a rule in a file (`index.plugins[0].summary`), or a package's or an image's path |
 
 ## `epicstaff-store market schema`
 
@@ -1346,7 +1348,7 @@ Also takes [common options](#common-options) `--market`, `--insecure`, `--profil
 
 **Who:** Your personal sign-in (a CLI session) only, never a token. It works while the market requires you to set up two-factor sign-in. **Calls:** `POST /api/cli/account/two-factor`, `POST /api/cli/account/two-factor/confirm`.
 
-Needs a terminal: the secret and the `otpauth://` address, then the ten recovery codes, are written to the terminal only, never to standard output or the `--json` document, which says `{"enabled": true}`. It asks for a code from your app and your password. Every other session of the account ends.
+Needs a terminal: the secret and the `otpauth://` address, then the ten recovery codes, are written to the terminal only, never to standard output or the `--json` document, which says `{"enabled": true, "recovery_codes_shown": true}`. It asks for a code from your app and your password. Every other session of the account ends.
 
 ## `epicstaff-store market account two-factor disable`
 
@@ -1563,7 +1565,7 @@ Also takes [common options](#common-options) `--market`, `--insecure`, `--profil
 
 **Who:** A CLI session, or a token with `builds:write` (or a higher level of that area). A token restricted to named plugins uploads only those (`plugin_not_in_token`). **Calls:** `POST /api/cli/uploads`, `GET /api/cli/uploads/{id}`, and with `--wait` once at the end `GET /api/cli/developer/releases/{id}`.
 
-Before anything is sent, the package is read with the rules EpicStaff applies at upload (a package that breaks one is `invalid` and `loc: message` lines, exit `1`), and must carry a signature that names it (unsigned is exit `2`). When the package has an app but no `locks/spa/package-lock.json`, a `warning:` line says the market will block it. `--repository` and `--commit` (40 or 64 lower-case hexadecimal digits) go together and are published in the market's index as declared by you, not verified.
+Before anything is sent, the package is read with the rules EpicStaff applies at upload (a package that breaks one is refused with its problems grouped by file, exit `1`), and must carry a signature that names it (unsigned is exit `2`). When the package has an app but no `locks/spa/package-lock.json`, a `warning:` line says the market will block it. `--repository` and `--commit` (40 or 64 lower-case hexadecimal digits) go together and are published in the market's index as declared by you, not verified.
 
 With `--wait` it asks for the build's state every 5 seconds, backing off to 30 (longer when the market answers `429` with a `Retry-After`), through `verifying`, `checking` and `approved`, until it is `ready` (exit `0`, with the `market dev versions create <plugin> <version> --build <id>` command to run: the version is the build's without its `+build` part), `in_review` or `published` (exit `0`), or `failed` or `rejected` (exit `1`). The wait ending before a decision is exit `3`: the timeout, 10 unanswered reads in a row, a refused status read, a state this tool does not know, or you stopping it; its last line is the `market dev builds status` command to follow it.
 
@@ -2336,7 +2338,7 @@ Writes the unsigned package to `--out` and nowhere else: never under the file na
 
 ## `epicstaff-store market admin releases approve`
 
-Usage: `epicstaff-store market admin releases approve <ID> [--allow-similar <name>] [common options] [--wait [--wait-timeout <minutes>]]`
+Usage: `epicstaff-store market admin releases approve <ID> [--submission <n>] [--allow-similar <name>] [common options] [--wait [--wait-timeout <minutes>]]`
 
 Approve a release: it is published.
 
@@ -2354,7 +2356,7 @@ An uploaded build's decision names the submission you read: `--submission <n>`, 
 
 ## `epicstaff-store market admin releases reject`
 
-Usage: `epicstaff-store market admin releases reject <ID> --reason <reason> [common options] [--wait [--wait-timeout <minutes>]]`
+Usage: `epicstaff-store market admin releases reject <ID> [--submission <n>] --reason <reason> [common options] [--wait [--wait-timeout <minutes>]]`
 
 Reject a release; final.
 

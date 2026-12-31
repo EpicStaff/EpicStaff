@@ -146,7 +146,8 @@ and another glibc or ICU changes collation versions, so text indexes must be reb
 
 The grant matrix lives in one place, [`src/django_app/tables/service_db_grants.py`](../../src/django_app/tables/service_db_grants.py):
 for each service, the env var holding its role name, the tables with their privileges (and
-column-level `UPDATE` where a role may change only some columns), and the sequences.
+column-level `SELECT` or `UPDATE` where a role may read or change only some columns), and the
+sequences.
 
 `apply_service_grants` reads the role names from `MANAGER_DB_USER`, `KNOWLEDGE_DB_USER` and
 `REALTIME_DB_USER`, checks that the roles exist, then for every table and sequence in the

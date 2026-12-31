@@ -140,6 +140,17 @@ describe('describeMissingSecret', () => {
             },
             expected: 'Route (post-computation code) — BAD"NAME: the name is not allowed',
         },
+        {
+            owner: 'a webhook trigger whose existing secret cannot authenticate it',
+            entry: {
+                entity_type: 'WebhookTrigger',
+                name: 'orders',
+                field: 'auth_secret',
+                secret_name: 'SHORT_KEY',
+                reason: 'unsuitable_value' as const,
+            },
+            expected: 'orders — SHORT_KEY: its value cannot be used for this webhook trigger',
+        },
         // A newer server may send a reason this frontend does not know yet.
         {
             owner: 'an unknown reason',

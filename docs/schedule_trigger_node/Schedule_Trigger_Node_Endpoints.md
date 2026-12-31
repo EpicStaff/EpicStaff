@@ -66,7 +66,7 @@ refuses to set `is_active=true` until the schedule is fully configured
   badge number `node_number` tells them apart). A client that retries a
   create must look the node up first and update it by id. If `schedule` is omitted, the
   node is created as a draft (`is_active=false`, all schedule fields
-  `null`) regardless of the `is_active` value sent by the client.
+  `null`); sending `is_active=true` without a `schedule` is a `400` (§2.3).
 
 ### 2.1 Request body — fully configured
 
@@ -81,7 +81,7 @@ refuses to set `is_active=true` until the schedule is fully configured
     "timezone": "Europe/Kyiv",                 // IANA tz; default "UTC" if omitted
     "start_date_time": "2026-04-09T12:00:00",  // naive ISO in `timezone` above
     "interval": {                              // object | null (null if run_mode="once")
-      "every": 1,                              // int >= 1 (required when run_mode="repeat")
+      "every": 1,                              // int >= 1, capped per unit, see §2.3 (required when run_mode="repeat")
       "unit": "seconds" | "minutes" | "hours" | "days" | "weeks" | "months",
       "weekdays": ["mon","tue","wed","thu","fri","sat","sun"]  // or []
     },
@@ -124,7 +124,7 @@ The server will store this as `is_active=false` with `timezone="UTC"`,
 | Field | Type | Notes |
 |---|---|---|
 | `run_mode` | `"once"` \| `"repeat"` \| null | Discriminator. `null` only on drafts. |
-| `timezone` | string \| null | IANA tz (e.g. `Europe/Kyiv`). Defaults to `"UTC"`. Validated against `zoneinfo`. |
+| `timezone` | string \| null | IANA tz (e.g. `Europe/Kyiv`). Omitted or `null`: `"UTC"` on create, the stored value on update. An empty string is refused. Validated against `zoneinfo`. |
 | `start_date_time` | naive ISO 8601 \| null | Wall-clock first (and only, for `once`) fire time, interpreted in `timezone`. |
 | `interval` | object \| null | Recurring settings; `null` for `once` or for drafts. |
 | `end` | object \| null | Stop condition. Required for live schedules; `null` allowed on drafts. |
@@ -133,7 +133,7 @@ The server will store this as `is_active=false` with `timezone="UTC"`,
 
 | Field | Type | Notes |
 |---|---|---|
-| `every` | int ≥ 1 \| null | Interval number. Required when `run_mode="repeat"`. |
+| `every` | int ≥ 1 \| null | Interval number, up to the unit's maximum (§2.3). Required when `run_mode="repeat"`. |
 | `unit` | choice \| null | `seconds` / `minutes` / `hours` / `days` / `weeks` / `months`. Required when `run_mode="repeat"`. |
 | `weekdays` | array of string \| `[]` | Subset of `["mon","tue","wed","thu","fri","sat","sun"]`. Meaningful only for `unit ∈ {days, weeks}`. |
 
@@ -141,7 +141,7 @@ The server will store this as `is_active=false` with `timezone="UTC"`,
 
 | Field | Type | Notes |
 |---|---|---|
-| `type` | `"never"` \| `"on_date"` \| `"after_n_runs"` \| null | Discriminator. `null` only on drafts. |
+| `type` | `"never"` \| `"on_date"` \| `"after_n_runs"` \| null | Discriminator. `null` only in the response for a draft; a request that sends `end` must name a type. |
 | `date_time` | naive ISO 8601 \| null | Wall-clock end time in `timezone`. Required when `type="on_date"`, else `null`. |
 | `max_runs` | int ≥ 1 \| null | Required when `type="after_n_runs"`, else `null`. |
 
@@ -152,20 +152,21 @@ The server will store this as `is_active=false` with `timezone="UTC"`,
 - Setting `is_active=true` requires `run_mode`, `start_date_time`, and
   `end_type` to all be non-null in the post-merge state (incoming `attrs`
   overlaid on the existing instance for partial updates). Otherwise the
-  server returns:
-  ```json
-  { "is_active": ["Cannot activate: schedule is not fully configured."] }
-  ```
+  server returns `400` with `Cannot activate: schedule is not fully
+  configured.` on `is_active` (see §8 for the body).
 
 **Schedule-coherence rules** (evaluated whenever schedule fields are
 present, including drafts where most fields are simply `null`):
 
 - `timezone` must be a valid IANA tz name (parseable by Python's
-  `zoneinfo`). Empty / null defaults to `"UTC"`.
+  `zoneinfo`).
 - `run_mode="once"` → `interval` is `null` (equivalently `every`/`unit`/
   `weekdays` are empty) **and** `end.type` must be `"never"`.
 - `run_mode="repeat"` → `interval.every >= 1` and `interval.unit` are
-  **required**.
+  **required**. `every` is capped at one year in its unit: `31536000`
+  seconds, `525600` minutes, `8760` hours, `365` days, `52` weeks, `12`
+  months. An inactive node saved before the cap existed keeps its larger
+  `every` until the interval changes or the node is activated.
 - `end.type="never"` → `end.date_time` and `end.max_runs` must both be
   `null`.
 - `end.type="on_date"` → `end.date_time` is **required** and must be
@@ -182,13 +183,18 @@ A failing rule returns `400 Bad Request` with a structured error (see §8).
 ```js
 {
   "id": 42,                                    // int, PK (read-only)
+  "uuid": "…",                                 // string, read-only here
   "node_name": "Schedule Trigger",
   "node_number": 3,                            // int, read-only: the node's #N badge in its graph,
                                                // assigned by the server; never sent by clients
   "graph": 1,
   "is_active": true,
   "metadata": {},
-  "content_hash": "…",                         // string, read-only
+  "content_hash": "…",                         // string; send it back on PUT/PATCH to get a 409
+                                               // when the node changed in the meantime
+  "created_by": { /* user summary */ },        // read-only, or null
+  "last_edited_by": { /* user summary */ },    // read-only, or null
+  "last_edited_at": "2026-04-09T12:00:00Z",    // read-only, or null
   "created_at": "2026-04-09T12:00:00Z",        // ISO-8601 UTC, read-only
   "updated_at": "2026-04-09T12:00:00Z",        // ISO-8601 UTC, read-only
   "current_runs": 0,                           // int, read-only
@@ -205,7 +211,7 @@ A failing rule returns `400 Bad Request` with a structured error (see §8).
                                                // the scheduler was down. Set together with
                                                // is_active=false; cleared on reactivation
                                                // or any schedule change.
-    "interval": {                              // null when run_mode="once" or draft
+    "interval": {                              // null when run_mode="once"
       "every": 1,
       "unit": "seconds" | "minutes" | "hours" | "days" | "weeks" | "months",
       "weekdays": ["mon", /* … */]             // or [] when unset
@@ -236,11 +242,13 @@ to `"UTC"` and `interval` is rendered as `{"every": null, "unit": null,
 ## 4. Replace a node (PUT)
 
 - **Endpoint**: `PUT /api/schedule-trigger-nodes/{id}/`
-- **Behavior**: full replace. Writable top-level fields are required (per
-  DRF semantics). `schedule` is **optional**:
+- **Behavior**: `node_name` and `graph` are required; an omitted `is_active`
+  or `metadata` keeps its stored value. `schedule` is **optional**:
   - Omit `schedule` to leave the existing flat schedule columns untouched.
   - Send `schedule: <object>` to replace it. Only the keys present inside
-    `schedule` are written; absent keys preserve current values.
+    `schedule` are written; absent keys preserve current values. One
+    exception: `run_mode: "once"` sent without `interval` clears the
+    interval, and sent without `end` sets `end.type` to `"never"`.
   - Send `schedule: null` to clear the schedule and drop the node back to
     draft (forces `is_active=false`, sets all schedule fields to `null`,
     `timezone` resets to `"UTC"`).
@@ -422,7 +430,8 @@ weekday.
 }
 ```
 
-The day-of-month and the H:M are taken from `start_date_time`.
+The day-of-month and the H:M are taken from `start_date_time`. A month
+without that day fires on its last day.
 
 ### 7.8 Every 3 days, anchored
 
@@ -443,33 +452,34 @@ the start (08:00 every 3rd day from 2026-04-09).
 
 ## 8. Error responses
 
-Standard DRF / `CustomAPIExeption` error shapes. The two paths render
-slightly differently:
+Every error uses the API's shared envelope, one item per problem:
 
-- **Activation gate** and DRF field validation errors render with a list
-  under each field key:
-  ```json
-  { "is_active": ["Cannot activate: schedule is not fully configured."] }
-  ```
-  ```json
-  { "schedule": { "end": { "date_time": ["Required for end_type=\"on_date\"."] } } }
-  ```
-- **`ScheduleTriggerValidator` errors** (timezone / cross-field schedule
-  rules) render with a string under the field key:
-  ```json
-  { "timezone": "Unknown IANA timezone: 'Mars/Olympus'." }
-  ```
-  ```json
-  { "end_date_time": "Must be later than start_date_time." }
-  ```
-- Non-field-level error:
-  ```json
-  { "non_field_errors": ["..."] }
-  ```
-- Model-level conflicts (unique, FK) follow DRF defaults.
+```json
+{
+  "type": "client_error",
+  "errors": [
+    {
+      "code": "schedule_trigger_validation_error",
+      "detail": "Cannot activate: schedule is not fully configured.",
+      "attr": "is_active",
+      "context": null
+    }
+  ]
+}
+```
 
-Frontends should accept either string or `[string]` under a field key when
-parsing this endpoint's errors.
+- **Activation gate** and **cross-field schedule rules** (§2.3) use the code
+  `schedule_trigger_validation_error`, and `attr` names the flat field:
+  `is_active`, `timezone`, `every`, `unit`, `weekdays`, `end_type`,
+  `end_date_time`, `max_runs`. Example: `Must be later than
+  start_date_time.` on `end_date_time`. An unknown timezone sent together with
+  a datetime is reported on that datetime instead, for example
+  `schedule.start_date_time`.
+- **Shape errors inside `schedule`** use the dotted request path, for example
+  `schedule.interval.every` or `schedule.end.date_time`, and DRF's own code
+  (`invalid_choice`, `min_value`, …). A datetime that cannot be parsed keeps
+  `schedule_trigger_validation_error`.
+- A stale `content_hash` on PUT/PATCH is a `409`.
 
 ---
 

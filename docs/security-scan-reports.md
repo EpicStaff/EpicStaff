@@ -26,8 +26,7 @@ stored. The findings go to Drive. Trivy is configured with `output:`, which keep
 the table out of the job log as well.
 
 > This is the one part of the vulnerability-disclosure work that is deliberately
-> **not** public. `SECURITY.md` and `/.well-known/security.txt` are meant to be
-> found; this report is not.
+> **not** public. `SECURITY.md` is meant to be found; this report is not.
 
 ---
 
@@ -149,7 +148,7 @@ security-critical packages. No service's own dependency resolver enforces a
 floor shared across other services' independently-resolved lockfiles, and
 most of these packages are transitive, so the floor is not consumed by any
 resolver -- `.github/scripts/check_dependency_floor.py` enforces it by
-reading every `src/*/uv.lock` and failing the build when a service resolves
+reading every `src/**/uv.lock` and failing the build when a service resolves
 below it.
 
 Floors are set to a version **already shipped somewhere in this repository**, so
@@ -194,8 +193,9 @@ is currently green, and a failure means a specific fix did not land everywhere.
 
 ## Pull requests
 
-Pull request runs (to `main` or `developer`, fork or not) scan and run the
-dependency-floor check, but skip the Drive upload, and the run summary says so.
+Pull request runs (to `main` or `developer`, fork or not) scan only the part (`src/` or
+`frontend/`) whose dependency files changed, and run the dependency-floor check only when
+those of `src/`, or the files of the check itself, changed. They skip the Drive upload, and the run summary says so.
 One report per push would bury the weekly baseline in near-duplicates. The upload
 deliberately does **not** fall back to publishing the report — that would turn any
 PR into a disclosure.
@@ -207,7 +207,7 @@ report sooner, run the workflow manually from the Actions tab.
 
 ## Reading a report
 
-The workflow is **report-only** — it does not fail a pull request on findings
-(see the comments in `.github/workflows/dependency-scan.yml` for how to change
-that). To review the current state without waiting for a PR, run the workflow
+The advisory scan is **report-only** — it does not fail a pull request on findings
+(`exit-code: '0'` on each scan step in `.github/workflows/dependency-scan.yml`).
+To review the current state without waiting for a PR, run the workflow
 manually from the Actions tab and read the newest file in Drive.

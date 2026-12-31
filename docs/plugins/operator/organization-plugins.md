@@ -56,7 +56,7 @@ organization** filter keeps the plugins in your organization's Apps list.
 
 A plugin is shown with these buttons only on the listing of the source it is installed from. On
 the listing of any other source with the same plugin id, the page says `Installed from <source>.`,
-with the link **Open its page to add it to your organization** ([The same plugin in two
+with the link **Open that listing** to add or request it there ([The same plugin in two
 sources](add-a-market-source.md#the-same-plugin-in-two-sources)).
 
 ### The version on its way
@@ -246,8 +246,10 @@ in the plugin's Grants table. The API still serves those admins for such a plugi
 The Store's buttons call these endpoints. Each needs a person signed in (a session; API keys
 are refused with `403 permission_denied`) and `X-Organization-Id` naming the organization they act
 in (`400 org_context_required` without it, `403 org_membership_required` for an organization the
-caller is not a member of or that is deactivated, SuperAdmins included). A grant is never named by its id: the endpoints act on the plugin's
-grant in that organization. None takes a body.
+caller is not a member of, `403 organization_deactivated` for a deactivated one the caller is a
+member of). A SuperAdmin needs no membership, but gets `403 organization_deactivated` for a
+deactivated organization and `404` for one that does not exist. A grant is never named by its id:
+the endpoints act on the plugin's grant in that organization. None takes a body.
 
 | Method and path | Who | Answer |
 |---|---|---|

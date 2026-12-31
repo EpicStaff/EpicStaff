@@ -16,6 +16,10 @@ Anonymous → 401. Authenticated without the required permission → 403
 | GET | `/api/admin/organizations/` | `ORGANIZATIONS.READ` in ≥1 org (superadmin → all) | List organizations |
 | GET | `/api/admin/organizations/{id}/` | `ORGANIZATIONS.READ` in that org, or superadmin | Read one org's settings |
 | PATCH | `/api/admin/organizations/{id}/` | `ORGANIZATIONS.UPDATE` in that org, or superadmin | Rename / settings |
+| PATCH | `/api/admin/organizations/settings/` | `ORGANIZATIONS.UPDATE` in the active org (`X-Organization-Id`), JWT only | Change `audit_retention_days` of the active org |
+| GET, PATCH | `/api/admin/organizations/{id}/retention/` | `ORGANIZATIONS.READ` / `UPDATE` in that org, or superadmin | Data retention settings |
+| GET, PATCH | `/api/admin/organizations/{id}/model-policy/` | `ORGANIZATIONS.READ` / `UPDATE` in that org, or superadmin | Which models the org may use |
+| GET | `/api/admin/organizations/{id}/model-policy/models/` | `ORGANIZATIONS.READ` in that org, or superadmin | Models the policy can list |
 | POST | `/api/admin/organizations/` | **superadmin** | Create an organization |
 | POST | `/api/admin/organizations/{id}/deactivate/` | **superadmin** | Soft-deactivate |
 | POST | `/api/admin/organizations/{id}/reactivate/` | **superadmin** | Re-activate |
@@ -34,13 +38,23 @@ from membership and needs no permission. The built-in **Org Admin** role holds
 {
   "id": 7, "name": "Acme Inc", "is_active": true,
   "member_count": 12,
+  "config": {
+    "audit_retention_days": 30,
+    "sessions_effective_days": 90, "conversations_effective_days": 90, "audit_effective_days": 180,
+    "retention_timezone": null
+  },
   "created_at": "…", "updated_at": "…",
   "admins": [{"id": 4, "email": "boss@acme.com", "display_name": "Acme Boss", "avatar_url": null}]
 }
 ```
 
+In `config`, `audit_retention_days` is how far back members may see audit events (`0` =
+unlimited; superadmins and Org Admins always see everything). It deletes nothing. The
+`*_effective_days` values are how long the data is actually stored, in days (`0` = forever);
+they are set through `/retention/`.
+
 `admins[]` (list endpoint only) is the users holding the built-in **Org Admin**
-role in that org, ordered by `joined_at, id`. When an org has zero Org Admins,
+role in that org, ordered by `joined_at, user_id`. When an org has zero Org Admins,
 **superadmin** viewers see a fallback of the oldest active superadmin (so the
 column is never empty for them); delegated admins never see that fallback. The
 single-org endpoints (retrieve / create / rename / deactivate / reactivate) omit
@@ -71,8 +85,8 @@ existence leak) — both an org you don't belong to and one where you hold no
 ## PATCH `/api/admin/organizations/{id}/`
 
 Rename / edit settings. Requires `ORGANIZATIONS.UPDATE` in that org (or
-superadmin). Body: `{"name": "Acme International"}` (only `name` today; the
-payload is shaped to accept future settings). No-op if the name is unchanged.
+superadmin). Body: `name` and `audit_retention_days` (0–36500, `0` = unlimited), at
+least one of them, e.g. `{"name": "Acme International"}`. No-op if nothing changes.
 An org you cannot see → **404** (no existence leak): one you're not a member of,
 or one where you hold neither `ORGANIZATIONS.READ` nor `ORGANIZATIONS.UPDATE`. A
 member who can see the org (holds `ORGANIZATIONS.READ`) but lacks
@@ -80,11 +94,12 @@ member who can see the org (holds `ORGANIZATIONS.READ`) but lacks
 show you.
 
 - `400 organization_name_conflict` — case-insensitive duplicate.
-- `400 invalid` — empty / whitespace-only / wrong type.
+- `400 invalid` — empty / whitespace-only / wrong type, a value out of range, or neither field sent.
 
 ## POST `/api/admin/organizations/` (superadmin)
 
-Body `{"name": "Acme Inc"}` (trimmed; ≤255; non-blank). **201** → the org
+Body `{"name": "Acme Inc"}` (trimmed; ≤255; non-blank), optionally with
+`audit_retention_days` (default `0`). **201** → the org
 (`member_count: 0`). `400 organization_name_conflict` on a case-insensitive
 duplicate.
 
@@ -115,7 +130,7 @@ not the caller's access to the org.
 
 Permanently removes an organization **and everything it owns**. Irreversible,
 and far larger in blast radius than `deactivate` — every flow, session,
-agent, crew, tool, LLM and embedding config, secret, knowledge collection,
+agent, tool, LLM and embedding config, secret, knowledge collection,
 storage entry, custom role and membership in that organization is destroyed,
 along with its files in object storage. Nothing is transferable to another
 organization.
@@ -123,7 +138,8 @@ organization.
 Superadmin only, and **JWT only**: API keys are refused (403).
 
 **Query params:** `dry_run` (`true`/`1` → preview and delete nothing;
-anything else, including absent, → perform the delete).
+absent or `false` → perform the delete; a value that is not a boolean, is blank
+or is repeated → **400 `invalid`**, nothing is deleted).
 
 **Request body (real delete only):**
 
@@ -157,20 +173,28 @@ nonzero resources appear. The organization row itself is not listed — it
 is identified by `organization_id`. Most of the report is built from
 Django's own deletion collector, which counts exactly what the real call
 removes for every model it can reach by walking foreign keys from the
-organization. Four kinds of rows sit outside that walk and are swept
+organization. Some data sits outside that walk and is swept
 separately, before the cascade runs: knowledge collection content
 (`SourceCollection`, its documents, and any `DocumentContent` left
 unreferenced elsewhere — the collector can see the first two but never the
-content, since that FK points the other way) and deprecated, non-org-scoped
-`RealtimeAgentChat` rows currently linked to the
-organization (rather than left behind with their FKs nulled, which is what
+content, since that FK points the other way) and the non-org-scoped
+`RealtimeAgentChat` rows linked to the
+organization through their voice configs (rather than left behind with their FKs nulled, which is what
 the collector alone would do). Their counts are folded into
 `affected_resources` identically whether `dry_run` is `true` or `false`, so
 for the resources these sweeps cover, a preview and the real delete always
 agree. `storage_files` is a single
 combined count: the MinIO objects under the organization's storage prefix,
 plus the `ConversationRecording` audio files orphaned by the swept
-`RealtimeAgentChat` rows.
+`RealtimeAgentChat` rows. Two more counts come from outside the database rows:
+`plugin_data` (plugins that will be asked to delete the organization's data) and
+`chat_conversations` (chat service conversations, only with `CHAT_ENABLED`).
+
+The organization's stored files and voice recordings are deleted inside the delete's
+transaction: if that fails, the delete is refused with **503
+`organization_storage_not_purged`** and can be repeated. Its venvs, custom libraries, chat
+conversations and export/import archives are removed after the delete commits; a failure
+there is only logged.
 
 Running sessions in the organization are asked to stop via the same
 best-effort, fire-and-forget mechanism used elsewhere in the platform (Redis
@@ -181,18 +205,16 @@ verify that sessions actually stopped, and there is no need to deactivate
 the organization first.
 
 - `400 default_organization_not_deletable` — the org carries the
-  `is_default` flag. Promote another organization to default first.
+  `is_default` flag. No endpoint changes that flag.
 - `400 last_organization` — would leave the platform with no active organizations.
 - `400 invalid_verification_phrase` — real delete only: `verification_phrase`
   is missing or does not match the organization's current name. Nothing is deleted.
-- `400 invalid` — real delete only: the body is not a JSON object, or
+- `400 invalid` — a bad `dry_run`; on the real delete also when the body is not a JSON object, or
   `verification_phrase` is not a string.
 - `404 organization_not_found` — unknown id.
 
-Platform-wide default configs are global, not org-scoped. If a superadmin
-pointed a default (agent LLM, memory embedding, voice model, …) at a config
-owned by this organization, that default is reset to null and must be set
-again.
+Default models are one row per organization, so the organization's own row is deleted
+with it and other organizations' defaults are not affected.
 
 Blockers apply in **both** modes, so `dry_run=true` is a safe pre-flight
 check. The verification phrase is the exception: it is checked only on the

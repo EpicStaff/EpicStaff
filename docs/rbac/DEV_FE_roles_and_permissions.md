@@ -11,19 +11,19 @@ This guide walks through everything the FE needs to wire up to make the new perm
 
 ### What landed on the BE
 
-- **Permission framework.** Every authenticated user has a role per organization with a permission bitmask covering the resource types that `GET /api/permissions/catalog/` lists and the actions applicable to each resource (Create / Read / Update / Delete / Export, plus Use on Secrets, Flows (running) and Conversations — the catalog's `applicable_actions` is the source of truth).
+- **Permission framework.** Every authenticated user has a role per organization with a permission bitmask covering 21 resource types (Organizations, Memberships, Roles, Flows, Agents, Tools, Secrets and others; the catalog has the full list) and the actions applicable to each resource (Create / Read / Update / Delete / Export, plus Use on Secrets, Flows (running) and Conversations — the catalog's `applicable_actions` is the source of truth).
 - **Active-org header.** Endpoints that need to know which workspace the caller is operating in read it from an `X-Organization-Id` request header. Missing → 400. Wrong → 403.
-- **5 new endpoints.** Permission catalog, "what can I do here", role list (active-context + target-context variants), role detail.
+- **New endpoints.** Permission catalog, "what can I do here", "what can I do in each of my orgs" (`/api/permissions/me/orgs/`), role list, role detail.
 - **Profile extended.** `GET /api/profile/` now echoes `active_organization_id` and `active_permissions` when the header is set — single round-trip workspace bootstrap.
 
 ### What the FE has to do
 
-1. Wire an HTTP interceptor that attaches `X-Organization-Id` to every outgoing request.
+1. Wire an HTTP interceptor that attaches `X-Organization-Id` to every active-context request.
 2. Bootstrap the active org on login from `/api/profile/`.`memberships[]`.
 3. Cache `active_permissions` in a service (signal-based recommended) and expose a `can()` helper for UI gating.
 4. Build the org switcher dropdown in the profile menu.
 5. Build the Role Information modal (renders the catalog × role matrix).
-6. Handle mid-session 403 `org_membership_required` (the user was removed) by clearing state and prompting org re-pick, and 403 `organization_deactivated` (the org was deactivated) by switching to another available org.
+6. Handle mid-session 403 `org_membership_required` (the user was removed) and 403 `organization_deactivated` (the org was deactivated) by switching to another available org.
 7. Render the "no orgs yet" empty state for new users with zero memberships.
 
 ---
@@ -36,9 +36,9 @@ There are **two** ways the BE accepts an org context:
 
 | | Active org | Target org |
 |---|---|---|
-| Where it lives | `X-Organization-Id` HTTP header | URL path: `/api/admin/organizations/{org_id}/...` |
+| Where it lives | `X-Organization-Id` HTTP header | URL path: `/api/admin/organizations/{id}/...` |
 | What it means | "The workspace I'm currently working in" | "The specific org I'm administering right now" |
-| When used | Resource lists, my permissions, role pickers, profile | Admin operations on a specific org (often from cross-org admin views) |
+| When used | Resource lists, my permissions, profile | Admin operations on a specific org (often from cross-org admin views) |
 | FE responsibility | Set once via HTTP interceptor; update on org switch | Just construct the URL — header is ignored on these endpoints |
 
 You will **almost always** be in the "active org" case. Target-org endpoints exist so a superadmin can administer org #5 while their active workspace is org #1 — they don't have to "switch" workspaces just to rename an org.
@@ -48,12 +48,12 @@ You will **almost always** be in the "active org" case. Target-org endpoints exi
 `is_superadmin=True` users skip every permission check on the BE. The `/api/permissions/me/` response for a superadmin is:
 
 ```json
-{ "is_superadmin": true, "role": null, "permissions": "*" }
+{ "org_id": 1, "is_superadmin": true, "role": null, "permissions": "*" }
 ```
 
 Notice `permissions: "*"` — a literal string, not an object. Your `can()` helper has to handle both `"*"` (allow everything) and the per-resource dict shape (check the action list). See § "Permission state service" below.
 
-Superadmins can set `X-Organization-Id` to **any** existing org id and the BE accepts it — no membership check. This is how the admin panel lets a superadmin "look into" any org.
+Superadmins can set `X-Organization-Id` to **any** active org id and the BE accepts it — no membership check. This is how the admin panel lets a superadmin "look into" any org.
 
 ### 3. Zero-membership users have a valid profile
 
@@ -80,17 +80,17 @@ Recommend tackling these in sequence; each one unblocks the next.
 - [ ] **2.** `ActiveOrgService` (or extend the existing auth service) holds `activeOrgId` as a signal. Reads / writes go through a single setter that persists to localStorage.
 - [ ] **3.** Bootstrap flow: on app boot, call `/api/profile/` (no header). If `memberships[]` is empty → empty-state page. Otherwise: pick last-active from localStorage if still a member, else first membership. Set `activeOrgId`. Refetch `/api/profile/` (now with header).
 - [ ] **4.** `PermissionsService` caches `active_permissions` from the second `/api/profile/` call. Exposes `can(resourceType, action) → boolean`.
-- [ ] **5.** Wire `*ngIf="permissions.can('flows', 'create')"` (or a `[hasPermission]` structural directive) on every UI element that creates/edits/deletes resources.
-- [ ] **6.** Org switcher dropdown component in the profile menu. On change, update `activeOrgId`, refetch profile, replace cached permissions, redirect to workspace home (or refresh the current route's data).
-- [ ] **7.** Global HTTP error interceptor: on `403 org_membership_required`, clear `activeOrgId`, redirect to org-picker; on `403 organization_deactivated`, reload the profile and the org list, switch to another available org and show one toast: "Organization <name> has been deactivated. You have been switched to <other>." When no org remains, the second sentence is left out and the user lands on the unassigned page; on `403 permission_denied`, show "you don't have access to this action" toast.
+- [ ] **5.** Wire `*ngIf="permissions.can('flows', 'create')"` (or the `*appHasPermission` structural directive) on every UI element that creates/edits/deletes resources.
+- [ ] **6.** Org switcher dropdown component in the profile menu. On change, update `activeOrgId`, refetch profile, replace cached permissions, re-enter the current page so its data follows the new org.
+- [ ] **7.** Global HTTP error interceptor: on `403 org_membership_required`, reload the profile and switch to another available org; on `403 organization_deactivated`, reload the profile and the org list, switch to another available org and show one toast: "Organization <name> has been deactivated. You have been switched to <other>." When no org remains, the second sentence is left out and the user lands on the unassigned page; on `403 permission_denied`, show "you don't have access to this action" toast.
 - [ ] **8.** Role Information modal: fetch `GET /api/permissions/catalog/` once at app boot (cache forever), fetch `GET /api/admin/roles/{id}/` when modal opens, render the matrix.
-- [ ] **9.** Optional now / required later: superadmin "all orgs" view in the admin panel uses target-context endpoints (URL kwarg) instead of the active-org header.
+- [ ] **9.** Optional now / required later: superadmin "all orgs" view in the admin panel uses the cross-org `/api/admin/...` endpoints instead of the active-org header.
 
 ---
 
 ## Section 1 — HTTP interceptor for `X-Organization-Id`
 
-Angular 19 functional interceptor (preferred over class-based for new code):
+Angular 22 functional interceptor (preferred over class-based for new code):
 
 ```typescript
 // active-org.interceptor.ts
@@ -102,8 +102,10 @@ export const activeOrgInterceptor: HttpInterceptorFn = (req, next) => {
   const activeOrg = inject(ActiveOrgService);
   const orgId = activeOrg.activeOrgId();
 
-  // Don't attach to /auth/, /first-setup/, /password-reset/* — they pre-date workspace.
-  // Don't attach to /admin/organizations/{org_id}/... — those use URL kwarg.
+  // Don't attach to /api/auth/* — these endpoints never use an active org.
+  // Don't attach to /admin/* — cross-org: the org is in the path, query or body.
+  // (PATCH /api/admin/organizations/settings/ needs the header; the app doesn't call it.)
+  // Don't attach to /permissions/me/orgs/ — it covers every org of the caller.
   // For everything else, attach if we have a value.
   if (orgId && !shouldSkip(req.url)) {
     req = req.clone({
@@ -116,7 +118,8 @@ export const activeOrgInterceptor: HttpInterceptorFn = (req, next) => {
 function shouldSkip(url: string): boolean {
   return (
     url.includes('/api/auth/') ||
-    /\/admin\/organizations\/\d+\//.test(url)
+    url.includes('/admin/') ||
+    url.endsWith('/permissions/me/orgs/')
   );
 }
 ```
@@ -133,7 +136,7 @@ provideHttpClient(withInterceptors([activeOrgInterceptor, /* others */])),
 
 ## Section 2 — `ActiveOrgService`
 
-Single source of truth for the active org id. Signal-based for modern Angular 19:
+Single source of truth for the active org id. Signal-based for modern Angular 22:
 
 ```typescript
 // active-org.service.ts
@@ -221,9 +224,11 @@ export type ActionCode =
   | 'use';  // secrets, flows (running, trigger nodes), chats (operator actions)
 
 export type ResourceCode =
-  | 'organizations' | 'users' | 'roles'
-  | 'flows' | 'agents' | 'tools' | 'knowledge_sources'
-  | 'files' | 'llm_configs' | 'secrets';
+  | 'organizations' | 'memberships' | 'roles' | 'api_keys'
+  | 'audit' | 'user_audit' | 'dashboard'
+  | 'flows' | 'agents' | 'tools' | 'surfaces' | 'knowledge_sources'
+  | 'files' | 'key_value_tables' | 'venvs' | 'custom_libraries' | 'chats'
+  | 'llm_configs' | 'secrets' | 'voice' | 'webhooks';
 
 export interface ActivePermissions {
   is_superadmin: boolean;
@@ -281,13 +286,13 @@ export class PermissionsService {
 ### A structural directive (optional, syntactic sugar)
 
 ```typescript
-@Directive({ selector: '[hasPermission]', standalone: true })
+@Directive({ selector: '[appHasPermission]' })
 export class HasPermissionDirective {
   private readonly tpl = inject(TemplateRef<unknown>);
   private readonly vcr = inject(ViewContainerRef);
   private readonly perms = inject(PermissionsService);
 
-  @Input() set hasPermission(value: [ResourceCode, ActionCode]) {
+  @Input() set appHasPermission(value: [ResourceCode, ActionCode]) {
     this.vcr.clear();
     if (this.perms.can(value[0], value[1])) {
       this.vcr.createEmbeddedView(this.tpl);
@@ -299,7 +304,7 @@ export class HasPermissionDirective {
 Template:
 
 ```html
-<button *hasPermission="['flows', 'create']">+ New flow</button>
+<button *appHasPermission="['flows', 'create']">+ New flow</button>
 ```
 
 **Hide vs disable** — rule of thumb:
@@ -322,9 +327,8 @@ async switchOrg(newOrgId: number): Promise<void> {
     this.http.get<ProfileResponse>('/api/profile/')
   );
   this.permissions.setActivePermissions(profile.active_permissions);
-  // Either reload the current route's data or navigate to workspace home.
-  // Reload is simpler if you have a lot of resource lists.
-  this.router.navigate(['/workspace'], { skipLocationChange: false });
+  // Re-enter the current page, so its guards and data follow the new org.
+  this.orgSwitchNavigation.reenterAfterOrgSwitch();
 }
 ```
 
@@ -370,39 +374,31 @@ The new error envelope codes you need to handle:
 | Code | Status | When | UI response |
 |---|---|---|---|
 | `org_context_required` | 400 | `X-Organization-Id` missing or non-integer on a header-required endpoint | Should not happen — your interceptor sets it. If it does, you have a bug (calling a gated endpoint before bootstrap completes). Log + crash to surface fast. |
-| `org_membership_required` | 403 | Active org is one the user is no longer a member of (admin removed them) | Clear `activeOrgId`, force `bootstrap()` to re-pick from current memberships. Toast: "Your access to this workspace was revoked." |
+| `org_membership_required` | 403 | Active org is one the user is no longer a member of (admin removed them) | Show the server's message as a toast, reload the profile and switch to another available org: "You have been switched to <other>.", or "You no longer belong to any organization." when none remains. |
 | `organization_deactivated` | 403 | The organization the request names (the active org in `X-Organization-Id`, or an `org_id` in the body) was deactivated; the user is still a member of it (or is superadmin). A non-member gets `org_membership_required` instead | Reload the profile and the org list, switch to another available org. One toast: "Organization <name> has been deactivated. You have been switched to <other>." Without the second sentence, and to the unassigned page, when no org remains. |
-| `permission_denied` | 403 | User lacks the permission for the action they attempted | Toast: "You don't have permission to do that." Plus your UI should have hidden/disabled the action — this 403 indicates a UI-gating bug you should track. |
+| `permission_denied` | 403 | User lacks the permission for the action they attempted | Show the server's message as a toast, reload the user's permissions and re-enter the current page. Plus your UI should have hidden/disabled the action — this 403 indicates a UI-gating bug you should track. |
 | `trigger_nodes_require_use_permission` | 403 | A caller without `flows:use` creates or changes a trigger node (Webhook / Telegram / Schedule): a bulk save (`POST graphs/{id}/save/`) that creates or updates one, or the trigger node endpoints; or updates a webhook trigger (`PUT` / `PATCH webhook-triggers/{id}/`) that a live webhook or Telegram trigger node is attached to. Deleting a trigger node needs only `flows:update`. Nothing is saved. | Treated like any other 403: `forbiddenInterceptor` refreshes permissions, since `flows:use` may have just been revoked. The editor already keeps such users from creating or changing trigger nodes, so this should only follow a mid-session permission change. |
 | `flow_with_trigger_nodes_requires_use_permission` | 403 | A caller without `flows:use` copies (`POST graphs/{id}/copy/`), imports (`POST graphs/import/`, including `replace_existing`), partially imports (`POST graphs/{id}/partial-import/`), restores a version of (`POST graph-versions/{id}/restore/`) or creates a new flow from a version of (`POST graph-versions/{id}/create-graph/`) a flow whose source contains trigger nodes. Nothing is created or restored. | A business rule, not stale permissions: the code is in `forbiddenInterceptor`'s business-rule list, so no permission refresh and no toast. `UsePermissionRefusalService` shows an OK-only warning dialog with its own text per operation ("This flow contains trigger nodes (Webhook, Telegram, Schedule).", with "Copying it requires the Use permission on flows." as the caution) and the operation ends silently (no success or error toast, no navigation). Unpacking a subflow in the editor follows the same rule without a backend round trip: for a user without `flows:use`, a subflow with trigger nodes is refused with the same OK-only dialog before anything is asked or changed. |
 | `built_in_role_immutable` | 403 | Tried to edit/delete a built-in role (Superadmin, Org Admin, Member, Viewer) | The role-detail modal should never offer edit/delete for `is_built_in=true` rows. If you see this, fix the modal. |
 | `not_authenticated` | 401 | Token expired / missing | Existing auth-refresh logic. |
 
-**Editing a webhook trigger without `flows:use`.** The Edit button on the Webhook Triggers settings page stays visible to anyone with `webhooks:update`. When a user without `flows:use` presses it, `WebhookTriggerEditPermissionService` first asks `GET webhook-triggers/{id}/flows/` (`flow_count` plus up to 50 flow names, the names empty when the caller lacks `flows:read`). If any flow uses the trigger, the edit dialog does not open; instead the same OK-only "Use permission required" warning as the copy/import refusals names up to five flows (HTML-escaped; the rest are counted), or gives only the count when the names are hidden, with "You can't edit it because you don't have the Use permission on flows." as the caution. If no flow uses it, the dialog opens as before. If the check fails: on a 403 nothing opens (`forbiddenInterceptor` has already shown its toast and refreshes permissions); on a 404 nothing opens and the trigger list reloads, since the trigger is gone; on a network error or any other status the dialog opens, and the backend still refuses the save with `trigger_nodes_require_use_permission`. A user with `flows:use` opens the dialog straight away, without the check.
+**Editing a webhook trigger without `flows:use`.** The Edit button on the Webhook Triggers settings page stays visible to anyone with `webhooks:update`. When a user without `flows:use` presses it, `WebhookTriggerEditPermissionService` first asks `GET webhook-triggers/{id}/flows/` (`flow_count` plus up to 50 flow names, the names empty when the caller lacks `flows:read`). If any flow uses the trigger, the dialog opens read-only, with "You can't edit it because you don't have the Use permission on flows." at the top and no save button. If no flow uses it, the dialog opens as before. If the check fails: on a 403 nothing opens (`forbiddenInterceptor` has already shown its toast and refreshes permissions); on a 404 nothing opens and the trigger list reloads, since the trigger is gone; on a network error or any other status the dialog opens, and the backend still refuses the save with `trigger_nodes_require_use_permission`. A user with `flows:use` opens the dialog straight away, without the check.
 
 
-Global HTTP interceptor sketch:
+Global HTTP interceptor sketch (the real one is `core/interceptors/forbidden.interceptor.ts`, with `CurrentUserRefreshService` doing the work):
 
 ```typescript
 export const errorInterceptor: HttpInterceptorFn = (req, next) => {
-  const activeOrg = inject(ActiveOrgService);
-  const permissions = inject(PermissionsService);
-  const router = inject(Router);
-  const toast = inject(ToastService);
-
   return next(req).pipe(
     catchError((err: HttpErrorResponse) => {
       // The code of the first `{code, detail, attr, context}` item of the error envelope.
       const code = extractErrorCode(err);
       if (err.status === 403 && code === 'org_membership_required') {
-        activeOrg.set(null);
-        permissions.setActivePermissions(null);
-        toast.warn('Your access to this workspace was revoked.');
-        router.navigate(['/select-workspace']);
+        // Show the server's message, reload the profile, switch to another available org.
       } else if (err.status === 403 && code === 'organization_deactivated') {
         // Reload the profile, switch to another available org, one toast naming both.
       } else if (err.status === 403 && code === 'permission_denied') {
-        toast.warn("You don't have permission to do that.");
+        // Show the server's message, reload the permissions, re-enter the page.
       } else if (err.status === 400 && code === 'org_context_required') {
         // Bug: a gated call slipped through before bootstrap.
         console.error('Missing X-Organization-Id on', req.url);
@@ -434,18 +430,16 @@ Full payload shapes in [`roles_and_permissions.md`](./roles_and_permissions.md).
 ### `GET /api/admin/roles/`
 
 - **When to call:** when populating a role-picker dropdown (e.g., "assign role" UI) for the active workspace.
-- **Header required:** `X-Organization-Id`.
-- **Returns:** built-in roles always + (once custom roles ship) that org's custom roles.
+- **No header required.** Name the organizations in the query, as comma-separated ids:
+  - `?org_ids=1,2` — custom roles of these organizations only. Without it, custom roles of every organization where the caller can read roles.
+  - `?assignable_org_ids=1,2` — the same scope, and only the roles the caller may assign there. Use this one for a role picker. It replaces `?org_ids=` when both are sent.
+  - An organization where the caller cannot read roles → `403` for the whole request.
+- **Returns:** the built-in roles, plus the custom roles of those organizations. With `?assignable_org_ids=` both lists hold only roles the caller may assign; send one id, because a built-in role assignable in any one of several is returned. A superadmin gets no such filtering.
 
 ### `GET /api/admin/roles/{id}/`
 
 - **When to call:** when the Role Information modal opens.
 - **No header required** — the role row carries `org_id` and the BE self-resolves access.
-
-### `GET /api/admin/organizations/{org_id}/roles/`
-
-- **When to call:** rare — only superadmin "audit another org" flows in the admin panel. Most code uses `/api/admin/roles/` with the header instead.
-- **Auth:** caller needs `READ` on `roles` in `{org_id}` (Superadmin and Org Admin pass by default).
 
 ### `GET /api/profile/` (extended)
 
@@ -471,7 +465,7 @@ Full payload shapes in [`roles_and_permissions.md`](./roles_and_permissions.md).
 | Calling `/api/permissions/me/` without setting the header | 400 `org_context_required`. Easy to miss in test envs. | Always go through `bootstrap()` first. The interceptor is the single point that knows the header. |
 | Setting `X-Organization-Id` in component code | Bypasses the interceptor — sets it once on one request, then loses it. Inconsistent state. | Only `ActiveOrgService.set()` writes the active org. Never `headers.set('X-Organization-Id', ...)` by hand. |
 | Treating `permissions: '*'` as a dict | `for (const k in permissions.permissions)` iterates string characters. Crash. | Check `permissions === '*'` (or `is_superadmin === true`) **before** indexing. The `can()` helper already does this. |
-| Hiding admin endpoints by checking role name (`role.name === 'Org Admin'`) | Custom roles (future) will have different names but the same permissions. Breaks the gate. | Check the permission, not the role name. `permissions.can('users', 'update')` not `roleName === 'Org Admin'`. |
+| Hiding admin endpoints by checking role name (`role.name === 'Org Admin'`) | Custom roles have different names but can hold the same permissions. Breaks the gate. | Check the permission, not the role name. `permissions.can('memberships', 'update')` not `roleName === 'Org Admin'`. |
 | Caching active permissions across org switches without resetting | User switches from Org Admin context to Member context but UI still shows admin buttons. | Always call `permissions.setActivePermissions(...)` with the fresh value (or `null`) after every org switch. |
 | Showing the org switcher dropdown to single-membership users | Looks busy / confusing. | If `memberships.length === 1`, render the name as static text. |
 | Not handling the zero-membership user | A logged-in user with no org gets a broken workspace screen. | Detect `memberships.length === 0` after the first `/api/profile/` call and render the empty state. |
@@ -489,10 +483,10 @@ A typical session, start to finish:
 4. **Profile returns with `memberships[]`.** Let's say the user has 2 memberships: `[{org: Acme, role: Org Admin}, {org: Beta, role: Member}]`. localStorage has `activeOrgId=5` (Beta's id) from last session. Still valid → set to 5.
 5. **Refetch profile with header.** Interceptor now attaches `X-Organization-Id: 5`. Response includes `active_organization_id: 5`, `active_permissions: {role: {name: "Member"}, permissions: {...}}`.
 6. **Permissions service caches the matrix.** UI gating signals fire — `can('flows', 'create')` returns true (Member can create flows).
-7. **Router navigates to `/workspace`.** Workspace lists flows. The `GET /api/flows/` call (when that endpoint becomes org-scoped) will attach `X-Organization-Id: 5` automatically and return Beta's flows.
-8. **User clicks org switcher, selects Acme.** `switchOrg(acmeId)` updates `activeOrgId`, refetches profile, replaces cached permissions (now Org Admin → can do more). Router refreshes the workspace route.
+7. **Router navigates to the first page the user can open.** On the flows page, the interceptor attaches `X-Organization-Id: 5` to `GET /api/graphs/`, which returns Beta's flows.
+8. **User clicks org switcher, selects Acme.** `switchOrg(acmeId)` updates `activeOrgId`, refetches profile, replaces cached permissions (now Org Admin → can do more). Router re-enters the current page.
 9. **An admin (in another tab) deactivates Acme.** Next gated request returns `403 organization_deactivated`. The app reloads the profile, switches to Beta and shows "Organization Acme has been deactivated. You have been switched to Beta."
-10. **User picks Beta again.** Cycle repeats.
+10. **User keeps working in Beta.** Acme is no longer in the org switcher.
 
 ---
 
@@ -507,9 +501,11 @@ export type ActionCode =
   | 'use';  // secrets, flows (running, trigger nodes), chats (operator actions)
 
 export type ResourceCode =
-  | 'organizations' | 'users' | 'roles'
-  | 'flows' | 'agents' | 'tools' | 'knowledge_sources'
-  | 'files' | 'llm_configs' | 'secrets';
+  | 'organizations' | 'memberships' | 'roles' | 'api_keys'
+  | 'audit' | 'user_audit' | 'dashboard'
+  | 'flows' | 'agents' | 'tools' | 'surfaces' | 'knowledge_sources'
+  | 'files' | 'key_value_tables' | 'venvs' | 'custom_libraries' | 'chats'
+  | 'llm_configs' | 'secrets' | 'voice' | 'webhooks';
 
 export interface CatalogResponse {
   actions: { code: ActionCode; label: string; bit: number }[];
@@ -519,6 +515,8 @@ export interface CatalogResponse {
     group: 'admin' | 'workspace' | 'config';
     description: string;
     applicable_actions: ActionCode[];
+    platform_actions: ActionCode[];   // superadmin-only, never grantable; [] for most resources
+    recommended_with: Record<string, { resource_type: ResourceCode; action: ActionCode }[]>;
   }[];
 }
 
@@ -545,8 +543,9 @@ export interface RoleResponse {
   name: string;
   description: string | null;
   is_built_in: boolean;
-  scope: 'global' | 'org' | string;   // "org-{id}" for custom roles
+  scope: 'global' | 'org';   // 'global' for Superadmin only
   org_id: number | null;
+  org: { id: number; name: string } | null;   // null for built-in roles
   assigned_count: number;
   assigned_by_org: RoleAssignmentByOrg[];
   permissions: {
@@ -556,10 +555,10 @@ export interface RoleResponse {
 }
 
 export interface MembershipNested {
-  id: number;
+  id: number | null;          // null for a superadmin, who has no membership rows
   organization: { id: number; name: string; is_active: boolean };
   role: { id: number; name: string };
-  joined_at: string;
+  joined_at: string | null;   // null for a superadmin
 }
 
 export interface ProfileResponse {
@@ -569,11 +568,15 @@ export interface ProfileResponse {
   avatar_url: string | null;
   is_superadmin: boolean;
   is_active: boolean;
+  last_login: string | null;
   created_at: string;
   updated_at: string;
   memberships: MembershipNested[];
   active_organization_id: number | null;
   active_permissions: ActivePermissions | null;
+  completed_tours: string[];
+  custom_shortcuts: object;   // { custom, overrides }
+  preferences: object;        // one object per preference section, see user_profile.md
 }
 ```
 
@@ -582,9 +585,9 @@ export interface ProfileResponse {
 ## Glossary
 
 - **Active org** — the workspace the user is currently working in. Lives in `X-Organization-Id` header. One value at a time.
-- **Target org** — the org being administered, may differ from active org. Lives in URL path (`/api/admin/organizations/{org_id}/...`).
+- **Target org** — the org being administered, may differ from active org. Lives in URL path (`/api/admin/organizations/{id}/...`).
 - **Built-in role** — Superadmin / Org Admin / Member / Viewer. Immutable (cannot be edited or deleted via API). `is_built_in=true` in role responses.
-- **Custom role** — future feature. Org-scoped, editable. Coexists with built-ins in `/api/admin/roles/` once it lands.
+- **Custom role** — org-scoped, editable. Listed next to the built-ins in `/api/admin/roles/`.
 - **Permission bitmask** — internal storage. Each action is a bit (create=1, read=2, update=4, delete=8, ...). FE never sees the integer; only action-code arrays.
 - **Catalog** — the static taxonomy of resource types × applicable actions. Source of truth for "which cells of the matrix are valid".
 - **Effective permissions** — the resolved set of permissions for a (user, org) pair after applying role bitmasks. Returned as either `"*"` (superadmin) or a `Record<ResourceCode, ActionCode[]>` (everyone else).

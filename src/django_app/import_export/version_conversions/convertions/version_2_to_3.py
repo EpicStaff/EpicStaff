@@ -24,6 +24,9 @@ _KEPT_FIELDS = {
             "connection",
             "context_window",
             "api_key_secret",
+            # Newer than v3, but a node file without a version is converted from v1 whatever
+            # release wrote it, and must keep the name of the secret it links.
+            "api_key_secret_name",
             "extra_headers",
             "timeout",
             "input_cost_per_token",
@@ -49,6 +52,9 @@ _KEPT_FIELDS = {
             "parameters",
             "connection",
             "api_key_secret",
+            # Newer than v3, but a node file without a version is converted from v1 whatever
+            # release wrote it, and must keep the name of the secret it links.
+            "api_key_secret_name",
             "extra_headers",
             "is_visible",
             "created_at",
@@ -72,6 +78,9 @@ _KEPT_FIELDS = {
             "tool_name",
             "timeout",
             "auth_secret",
+            # Newer than v3, but a node file without a version is converted from v1 whatever
+            # release wrote it, and must keep the name of the secret it links.
+            "auth_secret_name",
             "init_timeout",
             "labels",
         }

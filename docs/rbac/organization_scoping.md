@@ -14,9 +14,10 @@ Every resource request carries the active organization in the `X-Organization-Id
 
 Every org-scoped resource is one of:
 
-- **Strict** — owned by exactly one org (an `org` foreign key). Examples: Graph, Agent, Crew, Task,
+- **Strict** — owned by exactly one org (an `org` foreign key). Examples: `Graph`, `AgentDefinition`, `Surface`,
   the config rows (`LLMConfig`, `EmbeddingConfig`, `OpenAIRealtimeConfig`,
-  `ElevenLabsRealtimeConfig`, `GeminiRealtimeConfig`), `McpTool`, `SourceCollection`, `Label`.
+  `ElevenLabsRealtimeConfig`, `GeminiRealtimeConfig`), `McpTool`, `SourceCollection`,
+  `Label` (built-in tool labels have no org and are visible to every org).
 - **Hybrid** — either a **shared built-in** (visible to every org, no owning org) **or** an org's own
   **custom** row (org-private). Examples: `LLMModel` / `EmbeddingModel` (built-ins have
   `is_custom = false`); `PythonCodeTool` (built-ins have `built_in = true`).
@@ -41,19 +42,23 @@ orphan row.
 
 This rule is applied uniformly wherever such references appear, including (non-exhaustive):
 
-- **Agent** — `llm_config`, `fcm_llm_config`, `knowledge_collection`, `rag`, `tool_ids`.
-- **Task** — `agent`, `crew`, `tool_ids`.
-- **Crew** — `manager_llm_config`, `memory_llm_config`, `planning_llm_config`, `embedding_config`, `agents`.
-- **Task** — context tasks must belong to the task's own crew (⇒ same org).
+- **AgentDefinition** — `llm_config`, `fallback_llm_config`, `labels`, and the `surface` of each
+  default surface.
+- **Surface** — `owner_agent`, `labels`, and each connection's `python_tool` (hybrid), `mcp_tool`
+  and `collection`. Exception: a `storage_file` that is not a live file of the active org is
+  dropped from the write without an error, so the caller can't tell whether it exists elsewhere.
+- **Agent and task nodes** — `agent_definition`, `surface_list`; an agent node's tasks also
+  `agent_node` and `context_tasks`.
 - **Graph** — `label_ids`.
-- **Every graph-child node's `graph` FK** (crew/python/file-extractor/audio/subgraph/edge/
-  start/end/decision-table/webhook-trigger/telegram-trigger/schedule-trigger/note) is
+- **Every graph-child node's `graph` FK** (python/file-extractor/audio/knowledge/task/agent/subgraph/edge/
+  start/end/decision-table/classification-decision-table/key-value/human-approval/webhook-trigger/
+  telegram-trigger/schedule-trigger/note) is
   scoped, so a node cannot be created under, or repointed (on update) to, another org's graph.
 - **Node-id references must live in the same graph** (⇒ same org): `Edge.start_node_id`/`end_node_id`,
   `DecisionTableNode.default_next_node_id`/`next_error_node_id`, and each decision-table condition
   group's `next_node_id`.
-- **init-realtime** (`POST /api/init-realtime/`) requires `AGENTS.READ` and an `agent_id` in the active
-  org.
+- **init-realtime** (`POST /api/init-realtime/`) requires `AGENTS.READ` and an `agent_definition_id` in the active
+  org. The `realtime` service's SYSTEM key is exempt: the org is then the agent's own.
 - **Configs → model** (hybrid targets — shared built-ins allowed, other orgs' custom rows rejected):
   `LLMConfig.model`, `EmbeddingConfig.model`.
 - **Tool connections** (hybrid target): `python_tool` of a surface's `python_tools`.
@@ -69,17 +74,18 @@ This rule is applied uniformly wherever such references appear, including (non-e
 
 ## Execution & platform endpoints
 
-Some endpoints expose execution artifacts or platform-wide infrastructure that has no org column.
-Their access rules:
+Some endpoints expose execution artifacts or platform-wide infrastructure. Their access rules:
 
-- **`GET /api/python-code-result/{execution_id}/`** — superadmin only (results hold another org's
-  stdout / `result_data`). The list endpoint `GET /api/python-code-result/` is removed (405).
-- **`/api/realtime-session-items/`** — superadmin only, read-only (items hold conversation payloads
-  including base64 audio, keyed by an opaque connection key with no org column).
-- **`POST /api/run-python-code/`** — requires `TOOLS` · `UPDATE`, and the `python_code_id` must be
-  visible to the active org (referenced by an org-owned tool — built-in tools are global — or by a
-  node/edge in one of the org's graphs). A code id outside the active org is rejected like a missing
-  one (`Invalid pk … - object does not exist.`, HTTP 400).
+- **`GET /api/python-code-result/{execution_id}/`** — scoped to the active org, requires `FLOWS` ·
+  `READ`. Another org's result is a 404. The list endpoint `GET /api/python-code-result/` is removed (405).
+- **`/api/realtime-session-items/`** — scoped to the active org, read-only, requires `VOICE` ·
+  `READ` (items hold conversation payloads including base64 audio). Another org's item is a 404.
+- **`POST /api/run-python-code/`** — requires `FLOWS` · `UPDATE`, and also `FLOWS` · `USE` when a
+  trigger node owns the code. The request names the code by exactly one of `python_code_id` and
+  `target` (a code slot of a node). The code must be visible to the active org (referenced by an
+  org-owned tool — built-in tools are global — or by a node in one of the org's graphs). Code
+  outside the active org is rejected like a missing one (`Invalid pk … - object does not exist.`,
+  HTTP 400).
 - **`GET /api/quickstart/`** — returns `last_config` (the org's most recent quickstart config) scoped
   to the active org; one org never sees another org's quickstart config.
 
@@ -93,7 +99,17 @@ X-Organization-Id: <A>
 { "name": "my-agent", "llm_config": 42 }
 
 HTTP 400 Bad Request
-{ "llm_config": ["Invalid pk \"42\" - object does not exist."] }
+{
+  "type": "client_error",
+  "errors": [
+    {
+      "code": "does_not_exist",
+      "detail": "Invalid pk \"42\" - object does not exist.",
+      "attr": "llm_config",
+      "context": null
+    }
+  ]
+}
 ```
 
 The same request with an org-A config id (or, for a hybrid target, a shared built-in id) succeeds.

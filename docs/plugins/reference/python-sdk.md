@@ -18,7 +18,7 @@ signs plugins is a separate package (`src/store_cli`) built on this one; a backe
 | `epicstaff_plugin.versions` | Comparing plugin versions in SemVer order, as EpicStaff does: an upgrade hook compares `previous_version` with it |
 | `epicstaff_plugin.testing` | Forged contexts, hook calls and runtime files for your tests |
 | `epicstaff_plugin.contracts` | The documents EpicStaff and plugins exchange, as Pydantic models |
-| `epicstaff-store` (command) | `validate`, `pack`, `keygen`, `sign`, `verify`, `schema` and `dev`; see the [command-line reference](cli.md) |
+| `epicstaff-store` (command) | `validate`, `pack`, `keygen`, `sign`, `verify`, `schema`, `dev`, `describe` and `market …`; see the [command-line reference](cli.md) |
 
 Until the package is published, a plugin's lock gets it from a wheel built from the repository;
 [Sign and package a plugin](../how-to/sign-and-package.md#a-plugin-with-a-backend) shows how.
@@ -284,7 +284,7 @@ The same functions are in `epicstaff_plugin.contracts.versions`.
 | `org.run_flow(graph_id, variables)` | Starts a run; returns its session id |
 | `org.session(session_id)`, `org.wait_for_session(session_id, *, timeout, poll_seconds=2)` | `FlowSession` (`id`, `status`, `finished`, `succeeded`, `variables`, `document`) |
 | `org.upload_file(folder, filename, content)` | Stores bytes in the organization's storage |
-| `EpicStaffApiError` | EpicStaff answered 400 or more: `status`; `code`, the first item's code; `message`, every item's `detail` (led by `attr: ` when it names a field) joined with `; `; `errors`, the [envelope](error-codes.md)'s items as they came. An answer in another shape gives `code` and `errors` as `None` and its text as `message` |
+| `EpicStaffApiError` | EpicStaff answered 400 or more: `status`; `code`, the first item's code; `message`, every item's `detail` (led by `attr: ` when it names a field) joined with `; `; `errors`, the [envelope](error-codes.md)'s items as they came. A body `{"status_code", "code", "message"}`, as EpicStaff's proxy answers, gives its `code` and `message`. An answer in any other shape gives `code` and `errors` as `None` and its text as `message` |
 | `ServiceAccountUnavailable` | The runtime file holds no key for the organization: `org_id` |
 
 The client never uses a proxy, never follows redirects, reads the organization's key from the

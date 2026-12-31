@@ -33,7 +33,7 @@ database, so keep its startup independent of any one organization.
 
 The hook needs a `backend`. It may take up to 15 minutes, the platform maximum; a shorter limit
 goes in `"timeouts_seconds": { "org_removed": 300 }`. The SuperAdmin's review lists "Hooks:
-install, organization removed".
+Install, Organization removed".
 
 Without `"org_removed": true`, EpicStaff deletes only what your plugin created in EpicStaff. What
 your backend keeps for the organization then stays until your plugin is deleted, and its

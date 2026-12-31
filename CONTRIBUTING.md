@@ -39,19 +39,16 @@ When you report a bug, our template will ask for the following information to he
 
 To help us review your contribution efficiently, our pull request template will ask you to provide:
 
-* **Type of change:** (e.g., bug fix, new feature, docs update).
-* **Related Issue:** The issue number that your PR addresses (e.g., `Affects #123`).
-* **Description:** A summary of the changes you have made.
-* **Checklist:** You will be asked to confirm that you have completed several steps, such as:
-    * [ ] Performed a self-review of your code.
-    * [ ] Commented your code, particularly in hard-to-understand areas.
-    * [ ] Added tests that prove your fix is effective or that your feature works.
-    * [ ] Made corresponding changes to the documentation.
-    * [ ] Ensured your changes generate no new warnings.
+* **Description:** What the PR changes and why.
+* **Checklist:** You will be asked to confirm that you:
+    * [ ] Signed the Contributor License Agreement (CLA).
+    * [ ] Followed the project's style and conventions.
+    * [ ] Tested your changes.
+    * [ ] Updated the documentation where needed.
 
 ### Local Development Setup
 
-These steps start the dev stack with Docker Compose directly. If you prefer `make` shortcuts, they are documented separately in **[docs/makefile_commands.md](docs/makefile_commands.md)**.
+These steps start the dev stack with Docker Compose directly. `make` does not manage the stack; its targets are documented in **[docs/makefile_commands.md](docs/makefile_commands.md)**.
 
 **Prerequisites:** Docker Desktop (running) and Git. Python 3 is optional — only needed for the env-file generator in step 4.
 
@@ -69,6 +66,7 @@ These steps start the dev stack with Docker Compose directly. If you prefer `mak
 
     - **With Python** (recommended) — generate it from `src/env.yaml`, the single source of truth, using the dev defaults:
       ```bash
+      pip install pyyaml==6.0.3
       python scripts/envtool.py --dev
       ```
       This writes `src/.env` with development values (e.g. `DJANGO_DEBUG=true`, `DJANGO_FIRST_SETUP_MODE=open`, `SANDBOX_MASK_SECRET=false`). Re-run it whenever `src/env.yaml` changes. Do not hand-edit the generated file.
@@ -84,7 +82,6 @@ These steps start the dev stack with Docker Compose directly. If you prefer `mak
     docker volume create sandbox_venvs
     docker volume create crew_pgdata
     docker volume create media_data
-    docker volume create graph_data
     docker volume create opensearch_data
     docker volume create storage_data
     docker network create mcp-network
@@ -94,11 +91,11 @@ These steps start the dev stack with Docker Compose directly. If you prefer `mak
     cd src
     docker compose -f docker-compose.yaml --env-file ./.env up -d
     ```
-7.  Open **http://localhost** in your browser. The Angular live-reload dev server is also directly accessible at **http://localhost:4200**.
+7.  Open **http://localhost** in your browser. For a frontend with live reload, also run `npm ci` and `npm start` in `frontend/` and open **http://localhost:4200**.
 8.  **Make your changes and run tests.**
 9.  **Commit and push your changes**, then **submit a Pull Request.**
 
-To tail logs, run (from `src/`) `docker compose -f docker-compose.yaml --env-file ./.env logs -f`. To stop the stack, replace `logs -f` with `down`. The repo-root `Makefile` covers local backend tests and Django commands only — see [docs/makefile_commands.md](docs/makefile_commands.md).
+To tail logs, run (from `src/`) `docker compose -f docker-compose.yaml --env-file ./.env logs -f`. To stop the stack, replace `logs -f` with `down`. The repo-root `Makefile` covers local backend tests, Django commands, uv lockfiles, `src/.env` updates and the end-to-end tests — see [docs/makefile_commands.md](docs/makefile_commands.md).
 
 ### Backend Error Responses
 

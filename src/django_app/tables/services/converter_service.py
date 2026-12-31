@@ -959,11 +959,16 @@ class ConverterService(metaclass=SingletonMeta):
         auth: WebhookTriggerAuth | None = getattr(trigger, "auth", None)
         if not auth or auth.header_name is None:
             return None
-        secret = secret_resolver.resolve_sealed(
-            secret_id=auth.secret_id,
-            org_id=trigger.org_id,
-            context="WebhookTriggerAuth.secret",
-        )
+        if auth.secret is not None and auth.secret.is_placeholder:
+            # Everyone knows the value an import gives a missing secret. Without a secret the
+            # webhook service answers 401 to every request until the real value is set.
+            secret = None
+        else:
+            secret = secret_resolver.resolve_sealed(
+                secret_id=auth.secret_id,
+                org_id=trigger.org_id,
+                context="WebhookTriggerAuth.secret",
+            )
         return WebhookTriggerAuthData(
             kind=auth.kind,
             header_name=auth.header_name,
