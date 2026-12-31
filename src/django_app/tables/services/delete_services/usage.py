@@ -19,7 +19,7 @@ from typing import ClassVar
 from django.db import models
 from rbac.access.entity_permissions.registry import kinds_of
 from rbac.access.entity_permissions.resolver import EntityPermissionResolver
-from rbac.models.enums import ResourceType
+from rbac.models.enums import Permission, ResourceType
 
 
 class SkipReason(models.TextChoices):
@@ -136,15 +136,21 @@ class BucketCollector:
 
         The caller sees a reference in full when they may View its item, by the
         item's own rule or their permissions for new items; any other is named only, and
-        blocks the delete. An item in the recycle bin (a source may still reach one)
+        blocks the delete. A type without per-item rules (LLM configs) is seen as a whole,
+        by the role's View on it. An item in the recycle bin (a source may still reach one)
         is judged as if restored, as the bin judges it. One query, whatever the
         number of references.
 
         Raises:
-            ValueError: `resource_type` has no per-item rules, or several kinds of
-                item, so a reference's id would not say which item it is.
+            ValueError: `resource_type` has several kinds of item, so a reference's id
+                would not say which item it is.
         """
         kinds = kinds_of(resource_type)
+        if not kinds:
+            may_view = entity_permissions.passes_resource_type_gate(
+                resource_type.value, Permission.READ
+            )
+            return cls(resource_type.value, visible=lambda ref_ids: ref_ids if may_view else set())
         if len(kinds) != 1:
             raise ValueError(f"No single kind of item has the resource type {resource_type}.")
         (kind,) = kinds
