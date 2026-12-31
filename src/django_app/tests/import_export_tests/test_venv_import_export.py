@@ -177,6 +177,24 @@ class TestImport:
         imported = PythonCodeTool.objects.get(org=target_org)
         assert imported.python_code.venv_id == new_binding_id
 
+    def test_the_default_mark_stays_with_the_organization_that_set_it(
+        self, default_org, target_org, sandbox, regular_user
+    ):
+        """The default is a setting of an organization, not part of the environment."""
+        source = upstream_venv(sandbox, default_org, venv_id=4711)
+        SandboxVenvBinding.objects.filter(pk=source.pk).update(is_default=True)
+        target_default = upstream_venv(sandbox, target_org, name="their-default", venv_id=4712)
+        SandboxVenvBinding.objects.filter(pk=target_default.pk).update(is_default=True)
+
+        export_data = export_tool(tool_in(default_org, source), default_org)
+        id_mapper, _ = import_into(export_data, target_org, user=regular_user)
+
+        assert "is_default" not in export_data[EntityType.VENV][0]
+        [new_binding_id] = id_mapper.get_created_ids(EntityType.VENV)
+        assert SandboxVenvBinding.objects.get(pk=new_binding_id).is_default is False
+        target_default.refresh_from_db()
+        assert target_default.is_default is True
+
     def test_an_identical_environment_of_the_org_is_reused_without_create_permission(
         self, default_org, target_org, sandbox, regular_user
     ):
