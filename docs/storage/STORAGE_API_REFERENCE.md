@@ -294,7 +294,7 @@ Downloads a single file as a binary stream. Requires `files:export`; to view a f
 
 **Response:** `200 OK`
 - Content-Type: `application/octet-stream`
-- Header: `Content-Disposition: attachment; filename="<name>"`
+- Header: `Content-Disposition: attachment; filename="<name>"`, or `filename*=utf-8''<percent-encoded name>` when the name is not ASCII
 - Header: `Content-Length` (the body is streamed, never held whole by the server)
 - Body: Binary file stream
 
@@ -321,7 +321,7 @@ Returns a single file's content for in-app viewing. Requires `files:read`. Same 
 
 **Response:** `200 OK` (whole file) or `206 Partial Content` (with `Range`)
 - Content-Type: `application/octet-stream`
-- Header: `Content-Disposition: inline; filename="<name>"`
+- Header: `Content-Disposition: inline; filename="<name>"`, or `filename*=utf-8''<percent-encoded name>` when the name is not ASCII
 - Header: `Content-Length` (the body is streamed)
 - Header: `Content-Range` (206 only)
 - Body: Binary file stream

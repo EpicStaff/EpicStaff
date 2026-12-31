@@ -18,6 +18,7 @@ from manager.application.registry import ExecutionRegistry
 from manager.application.venv_builds import RunningVenvBuilds
 from manager.domain.enums import VenvOrder
 from manager.presentation.rest import schemas
+from manager.presentation.rest.content_disposition import attachment_disposition
 from manager.presentation.rest.guards import reject_when_full
 
 ERROR_RESPONSES = {
@@ -628,7 +629,7 @@ class WheelController(Controller):
         return Response(
             content=content,
             media_type="application/octet-stream",
-            headers={"content-disposition": f'attachment; filename="{filename}"'},
+            headers={"content-disposition": attachment_disposition(filename)},
         )
 
     @post(
