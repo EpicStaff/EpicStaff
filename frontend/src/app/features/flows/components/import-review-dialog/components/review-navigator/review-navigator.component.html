@@ -1,6 +1,6 @@
 <div class="right-panel-header">
     <h3 class="right-panel-title">{{ store.currentReviewEntry()?.title ?? 'Nothing to review' }}</h3>
-    @if (store.currentReviewEntry()?.kind === 'code') {
+    @if (store.isCurrentEntryReviewable()) {
         <div class="right-panel-nav">
             <span class="right-panel-nav-label">Must be reviewed:</span>
             <button
@@ -49,10 +49,13 @@
                     class="mcp-transport-field"
                     [value]="entry.transport"
                 ></app-copy-field>
+                @if (entry.secretNames.length > 0) {
+                    <span class="mcp-field-label">Uses secrets:</span>
+                    <span class="mcp-field-value">{{ secretNamesText(entry) }}</span>
+                }
             </div>
-            <p class="mcp-warning-text">
-                After import, this tool sends your prompts and tool arguments to the address above. Import it only if
-                you trust that host.
+            <p [class]="entry.secretNames.length > 0 ? 'config-warning-text' : 'mcp-warning-text'">
+                {{ entry.warning }}
             </p>
         </div>
     } @else if (entry.kind === 'config') {
@@ -84,7 +87,7 @@
                             class="code-editor-tab"
                             [class.code-editor-tab--active]="tab.fieldKey === entry.fieldKey"
                             [attr.aria-pressed]="tab.fieldKey === entry.fieldKey"
-                            (click)="store.goToCodeTab(tab.fieldKey)"
+                            (click)="store.goToEntry(tab.fieldKey)"
                         >
                             {{ tab.label }}
                         </button>

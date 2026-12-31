@@ -33,6 +33,9 @@ export interface McpReviewableEntry {
     fieldKey: string;
     name: string;
     transport: string;
+    /** The org secrets the tool sends to its address, by name. */
+    secretNames: string[];
+    warning: string;
 }
 
 export interface ConfigField {

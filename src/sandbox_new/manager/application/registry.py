@@ -19,6 +19,8 @@ from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from typing import NamedTuple
 
+from common.result_recipients import ResultRecipient
+
 from manager.domain.enums import ExecutionStatus
 from manager.domain.errors import ExecutionNotFoundError
 
@@ -36,7 +38,7 @@ class LostJob(NamedTuple):
 
     execution_id: str
     session_id: int | None
-    reply_to_crew_channel: bool
+    reply_to: ResultRecipient
 
 
 @dataclass
@@ -173,7 +175,7 @@ class ExecutionRegistry:
         *,
         boot_id: str,
         session_id: int | None = None,
-        reply_to_crew_channel: bool = False,
+        reply_to: ResultRecipient,
     ) -> None:
         """Record that a worker took the execution; producers keep seeing QUEUED.
 
@@ -184,10 +186,10 @@ class ExecutionRegistry:
         Args:
             boot_id: The worker run that took it.
             session_id: Routing hint echoed on the failure result if the job is lost.
-            reply_to_crew_channel: Same; picks the channel the failure is published on.
+            reply_to: Same; picks the channel the failure is published on.
         """
         self._queued.discard(execution_id)
-        lost = LostJob(execution_id, session_id, reply_to_crew_channel)
+        lost = LostJob(execution_id, session_id, reply_to)
         self._assigned[execution_id] = _Assignment(boot_id, self._clock(), lost)
 
     def assignment_age(self, execution_id: str) -> float | None:

@@ -22,7 +22,6 @@ import { DEFAULT_SUBGRAPH_NODE_PORTS } from '../rules/subgraph-ports/subgraph-no
 import { DEFAULT_TABLE_NODE_PORTS } from '../rules/table-ports/table-ports';
 import { DEFAULT_TASK_NODE_PORTS } from '../rules/task-ports/task-node-defaults-ports';
 import { DEFAULT_TELEGRAM_TRIGGER_NODE_PORTS } from '../rules/telegram-trigger-ports/telegram-trigger-default-ports';
-import { DEFAULT_TOOL_NODE_PORTS } from '../rules/tool-ports/tool-node-default-ports';
 import { DEFAULT_WEBHOOK_TRIGGER_NODE_PORTS } from '../rules/webhook-trigger-ports/webhook-trigger-default-ports';
 
 export const isDecisionPortRole = (role: string) =>
@@ -58,8 +57,6 @@ export function getPortsForType(nodeType: NodeType): BasePort[] {
             return DEFAULT_TASK_NODE_PORTS;
         case NodeType.AGENT:
             return DEFAULT_AGENT_NODE_PORTS;
-        case NodeType.TOOL:
-            return DEFAULT_TOOL_NODE_PORTS;
         case NodeType.PYTHON:
             return DEFAULT_PYTHON_NODE_PORTS;
         case NodeType.START:

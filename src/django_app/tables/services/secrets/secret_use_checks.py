@@ -259,31 +259,6 @@ def check_python_code_tool_write(actor: SecretActor | None, instance, data: dict
     )
 
 
-def check_python_code_tool_config_write(actor: SecretActor | None, instance, data: dict) -> None:
-    """Gate a PythonCodeToolConfig's `configuration` while its tool's code declares a secret.
-
-    The configuration is merged over the tool code's globals at run time, so it is gated
-    like the code (reported under `configuration`). Every new config counts, since unset
-    variables are stored as null and a null overrides the default; moving a config to
-    another tool counts too. Deleting a config needs nothing.
-    """
-    tool = data.get("tool", _persisted_value(instance, "tool"))
-    configuration = data.get("configuration", _persisted_value(instance, "configuration"))
-    current = (instance.tool_id, instance.configuration) if instance is not None else None
-    incoming = (tool.pk, configuration)
-    if current == incoming:
-        return
-    secret_ids = _declared_secret_ids(tool.python_code)
-    secret_use_service.check_code(
-        actor,
-        field_path=("configuration",),
-        declares_secret=bool(secret_ids),
-        current=current,
-        incoming=incoming,
-        secret_ids=secret_ids,
-    )
-
-
 def check_surface_write(actor: SecretActor | None, instance, data: dict) -> None:
     """Gate a Surface write: the settings of its python tool connections.
 
@@ -334,9 +309,9 @@ def _check_connection_settings(
     """Gate the settings of python tool connections, each against its persisted row.
 
     A connection is matched to its row by `id`; a new one, or an id of another surface,
-    starts from empty settings. Two gates apply, as for the headers of a model config and
-    the configuration of a tool config:
-    - a secret marker a connection's settings gain is a new secret reference;
+    starts from empty settings. Two gates apply:
+    - a secret marker a connection's settings gain is a new secret reference, as in the
+      headers of a model config;
     - changed settings of a tool whose code declares a secret are gated like that code,
       since they override the code's globals at run time.
     """
@@ -634,11 +609,10 @@ def _refuse_model_url_change_by_principal(
     """Keep a pinned-org principal from setting, changing or clearing the URL a model name routes to.
 
     A model name holding a URL acts as an endpoint field, so a plugin is held to
-    `_refuse_endpoint_change_by_principal` for it. Picking another vendor stays allowed,
+    `refuse_destination_change_by_principal` for it. Picking another vendor stays allowed,
     as picking a provider does.
     """
-    if principal_of(actor) is not None and current[1] != incoming[1]:
-        raise ModelEndpointNotSettableError(fields=(field_name,))
+    refuse_destination_change_by_principal(actor, {field_name: (current[1], incoming[1])})
 
 
 def _lock_models_and_read_names(
@@ -741,18 +715,37 @@ def _check_endpoints(
 def _refuse_endpoint_change_by_principal(
     actor: SecretActor | None, endpoint_names: list[str], current: dict, incoming: dict
 ) -> None:
+    """Apply `refuse_destination_change_by_principal` to the endpoint fields of a `connection`."""
+    refuse_destination_change_by_principal(
+        actor,
+        {f"connection.{name}": (current.get(name), incoming.get(name)) for name in endpoint_names},
+    )
+
+
+def refuse_destination_change_by_principal(
+    actor: SecretActor | None, destinations: dict[str, tuple[object, object]]
+) -> None:
     """Keep a pinned-org principal (a plugin's service account) from setting where a config sends requests.
 
     People in the organization may add their own keys to a config a plugin wrote, so a
-    plugin never sets, changes or clears an endpoint field, on create or on update.
-    Only a value that differs from the stored one counts; empty and missing are the same.
+    plugin never sets, changes or clears a destination, on create or on update, whether
+    or not the config carries a secret yet. People are never refused here.
+
+    Args:
+        destinations: Each destination's (current, incoming) values by its API field name.
+            Only a value that differs from the stored one counts; empty and missing are
+            the same.
+
+    Raises:
+        ModelEndpointNotSettableError: `actor` is a pinned-org principal and a
+            destination changes; it names every field that does.
     """
     if principal_of(actor) is None:
         return
     changed = tuple(
-        f"connection.{name}"
-        for name in endpoint_names
-        if (incoming.get(name) or None) != (current.get(name) or None)
+        field_name
+        for field_name, (current, incoming) in destinations.items()
+        if (incoming or None) != (current or None)
     )
     if changed:
         raise ModelEndpointNotSettableError(fields=changed)

@@ -39,7 +39,7 @@ export class EntityGroupComponent {
     public readonly highlighted = input<boolean>(false);
     public readonly nodeTypeLabels = input.required<Partial<Record<NodeType, string>>>();
 
-    /** Whether this group lists the secrets the reviewed code reads, each row with what the import will do with it. */
+    /** Whether this group lists the secrets the file names, each row with what the import will do with it. */
     protected readonly isSecretGroup = computed(() => this.entityType() === SECRET_ENTITY_TYPE);
 
     protected readonly getEntityTypeLabel = getEntityTypeLabel;

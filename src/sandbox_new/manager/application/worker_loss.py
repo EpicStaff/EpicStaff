@@ -20,5 +20,5 @@ async def fail_lost_jobs(lost_jobs: list[LostJob], failure_sink: AbstractJobFail
             job.execution_id,
             SandboxFailureCode.WORKER_LOST,
             session_id=job.session_id,
-            reply_to_crew_channel=job.reply_to_crew_channel,
+            reply_to=job.reply_to,
         )

@@ -3,7 +3,6 @@ from rbac.models.last_edit import LastEditTrackedModel
 from rbac.models.org_scoped import OrgScopedModel
 from tables.models.base_models import (
     ActiveManager,
-    SoftDeleteFields,
     SoftDeleteMixin,
     TimestampMixin,
     soft_delete_consistency_constraint,
@@ -83,24 +82,3 @@ class PythonCodeTool(
     def system_venv(self) -> str | None:
         """The sandbox's own venv this tool runs in; None for a tool that is not built in."""
         return BUILTIN_TOOLS_SYSTEM_VENV if self.built_in else None
-
-
-class PythonCodeToolConfig(OrgScopedModel, SoftDeleteFields):
-    name = models.CharField(blank=False, null=False, max_length=255)
-    tool = models.ForeignKey("PythonCodeTool", on_delete=models.CASCADE)
-    configuration = models.JSONField(default=dict)
-
-    class Meta(OrgScopedModel.Meta):
-        db_table = "tables_pythoncodetoolconfig"
-        default_manager_name = "objects"
-        base_manager_name = "all_objects"
-        constraints = [
-            soft_delete_consistency_constraint(
-                "tables_pythoncodetoolconfig_soft_delete_consistency"
-            )
-        ]
-        unique_together = (
-            "org",
-            "tool",
-            "name",
-        )

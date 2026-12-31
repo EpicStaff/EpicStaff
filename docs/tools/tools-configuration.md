@@ -1,6 +1,6 @@
 # Tool Variables Configuration
 
-Python code tools use a unified **`variables`** field to define every input a tool accepts. A single list replaces the old two-table system (`args_schema` + `PythonCodeToolConfigField`) and controls, per-variable, whether the LLM sees it, the user configures it, or both. A user sets values on the connection of the tool to a surface.
+Python code tools use a unified **`variables`** field to define every input a tool accepts. The list controls, per variable, whether the LLM sees it, the user configures it, or both. A user sets values on the connection of the tool to a surface.
 
 ---
 
@@ -107,11 +107,11 @@ Note the separation:
 
 ## `input_type` — the routing field
 
-| `input_type`  | In LLM args schema | How the code receives it | Required in schema |
-|---------------|--------------------|---------------------|--------------------|
-| `agent_input` | Yes | `kwargs`, from the agent call | Yes, if `required: true` |
-| `user_input`  | No  | Module global, via `global_kwargs` (default or connection setting) | Never |
-| `mixed`       | Yes | `kwargs` when the agent passes it; the default or connection setting is a module global | Yes, if `required: true` (the UI has no Required box for it) |
+| `input_type`  | In LLM args schema | How the code gets it | Required in schema |
+|---------------|--------------------|----------------------|--------------------|
+| `agent_input` | Yes | In `kwargs`, from the agent call | Yes, if `required: true` |
+| `user_input`  | No  | As a module global, from `global_kwargs` (tool connection or default) | Never |
+| `mixed`       | Yes | In `kwargs` when the agent passes it; otherwise as a module global, like `user_input` | Yes, if `required: true` (the UI has no Required box for it) |
 
 A `user_input` variable with `required: true` and no `default_value` must be set on every surface connection of the tool.
 
@@ -130,7 +130,7 @@ Tool definition (variables list)
     │                                               │
     │  builds global_kwargs                         │
     │    ← user_input + mixed default_values        │
-    │    ← connection `settings` override on top    │
+    │    ← tool connection settings on top          │
     └──────────────────────────────────────────────┘
            │                       │
            ▼                       ▼
@@ -144,10 +144,20 @@ Tool definition (variables list)
              main(**agent_kwargs)
 ```
 
-`global_kwargs` never arrive in `main`'s `kwargs`. Read them with `resolve_setting(globals(), "<name>", <default>)` from `epicstaff_common`: it returns the default for a blank value and fills in `epicstaff_secret(<name>)` markers.
+The values of `global_kwargs` are module globals of the tool's code, not arguments of `main()`. Read them with `resolve_setting`, which also replaces a secret reference with the value of the secret. For a blank or missing value it returns its own `default` argument (`None` if omitted), not the variable's `default_value`:
 
-**Override priority (highest wins):**
-connection `settings` > the code's own `global_kwargs` > variable `default_value`. For a `mixed` variable, the code itself must prefer the value in `kwargs` (see use case 4).
+```python
+from epicstaff_common import resolve_setting
+
+api_key = resolve_setting(globals(), "api_key")
+```
+
+**Override priority of a setting (highest wins):**
+tool connection `settings` > the tool's own `python_code.global_kwargs` > variable `default_value`
+
+A blank value set on the connection still replaces the `default_value`. Leave the key out of `settings` to use the default.
+
+For a `mixed` variable the code itself prefers the value the agent passes (see use case 4).
 
 ---
 
@@ -175,6 +185,8 @@ def main(**kwargs):
 ```
 
 For nested `object`-in-`array` or `array`-in-`object` structures, the wrapping is applied recursively.
+
+Only the values the agent passes are wrapped. A setting read from the module globals is a plain `dict` or `list`.
 
 ---
 
@@ -229,7 +241,7 @@ def main(**kwargs):
 
 ### 2. user_input with default — injected silently
 
-The variable is invisible to the LLM. The `default_value` is set automatically as a module global.
+The variable is invisible to the LLM. The `default_value` is injected automatically. The tool connection does not have to set it.
 
 ```json
 {
@@ -254,7 +266,7 @@ The variable is invisible to the LLM. The `default_value` is set automatically a
 }
 ```
 
-The LLM only sees `item`. At runtime, `suffix="_done"` arrives as a module global:
+The LLM only sees `item`. At runtime, `suffix="_done"` is a module global:
 
 ```python
 from epicstaff_common import resolve_setting
@@ -269,9 +281,11 @@ def main(**kwargs):
 
 ---
 
-### 3. user_input set on the surface connection — per-connection values and secrets
+### 3. user_input set on the tool connection — a value per connection
 
 Use this when the variable has no safe default (e.g., an API key) or when different agents need different values.
+
+A **tool connection** links a Python tool to a surface: a row of `python_tools` on a surface of an agent, or on the inline surface of a flow node. It has its own `name`, `description` and `settings`. A surface can connect the same tool several times, each time with other settings.
 
 **Step 1 — Define the tool:**
 ```json
@@ -297,7 +311,7 @@ Use this when the variable has no safe default (e.g., an API key) or when differ
 }
 ```
 
-**Step 2 — Set the value on the tool's connection to a surface:**
+**Step 2 — Connect the tool to a surface and set the value:**
 ```http
 PATCH /api/surfaces/{id}/
 {
@@ -307,20 +321,37 @@ PATCH /api/surfaces/{id}/
       "mode": "allow",
       "name": "production_search",
       "description": "",
-      "settings": { "api_key": "epicstaff_secret(SEARCH_API_KEY)" }
+      "settings": {
+        "api_key": "epicstaff_secret(SEARCH_API_KEY)"
+      }
     }
   ]
 }
 ```
 
-`python_tools` replaces the surface's whole list. `epicstaff_secret(<name>)` refers to a secret of the organization, so the value itself is never stored on the connection. A tool can be connected several times, each time with its own `name`, `description` and `settings`.
+`python_tools` is the whole list: a connection left out of the request is removed. Send the `id` of a connection the surface already has to keep it.
 
-At runtime the code reads the value with `resolve_setting(globals(), "api_key")`; the LLM never sees it.
+An empty `name` or `description` falls back to the tool's own. `epicstaff_secret(<name>)` refers to a secret of the organization. The connection stores only the reference, never the value.
 
-Validation rules for `settings`:
-- Only `user_input` and `mixed` variables may appear → otherwise HTTP 400
-- A required `user_input` variable with no default must be set → otherwise HTTP 400
-- A secret marker may only be in a top-level string value → otherwise HTTP 400
+At runtime, `api_key` is a module global that holds the reference; `resolve_setting` returns the value of the secret. The LLM never sees either:
+
+```python
+from epicstaff_common import resolve_setting
+
+
+def main(**kwargs):
+    return search(kwargs["query"], api_key=resolve_setting(globals(), "api_key"))
+```
+
+A connection is refused with HTTP 400 when:
+- A key of `settings` is not a `user_input` or `mixed` variable of the tool
+- A required `user_input` variable that has no default is not set
+- A secret reference is nested in an object or a list; only a top-level string setting can hold one
+- The agent would see the same tool name for two allowed connections of the surface
+- The surface both connects and denies the same tool
+- A denied tool has a `name`, a `description` or `settings`
+
+The value of a setting is not checked against the variable's `type`.
 
 ---
 
@@ -356,7 +387,7 @@ LLM schema for `count`:
 "count": { "type": "number", "description": "How many times to repeat (default: 3)", "default": 3 }
 ```
 
-The variable is not in `required`. If the agent omits it, `kwargs` has no `count` and the global `count` is 3. If the agent passes `count=7`, it arrives in `kwargs`.
+The variable is not in `required`. If the agent passes `count=7`, it arrives in `kwargs`. If the agent omits it, the code falls back to the module global, `3`.
 
 ```python
 from epicstaff_common import resolve_setting
@@ -397,38 +428,15 @@ Minimal create body:
 }
 ```
 
-### `/api/python-code-tool-configs/`
+### Tool connections
 
-Stored tool configurations. They are exported with the tool, but no run reads them: an agent run takes its values from the surface connection.
+An agent has no tool list of its own. It gets the tools connected (`mode: "allow"`) on its surfaces.
 
-| Method | Path | Description |
-|--------|------|-------------|
-| `GET` | `/api/python-code-tool-configs/` | List all configs |
-| `POST` | `/api/python-code-tool-configs/` | Create config; validated against tool's variables |
-| `GET` | `/api/python-code-tool-configs/{id}/` | Retrieve config |
-| `PUT` | `/api/python-code-tool-configs/{id}/` | Full update (re-validates) |
-| `PATCH` | `/api/python-code-tool-configs/{id}/` | Update (re-validates). Send `name`, `tool` and the full `configuration`: without `name` or `tool` it is a 400, and a missing `configuration` counts as empty, so the stored values are replaced with nulls (or a 400 if a variable is required) |
-| `DELETE` | `/api/python-code-tool-configs/{id}/` | Delete |
+A connection has no endpoint of its own. It is written with the surface that holds it:
 
-### Referencing a tool from an Agent
+| Where the tool is connected | Field |
+|--------|------|
+| A surface of an agent | `python_tools` of `/api/surfaces/{id}/` |
+| A flow node | `inline_surface.python_tools` of the task node or agent node |
 
-An agent has no tool list of its own. It gets the tools connected (`mode: "allow"`) on its surfaces; see [../agents/surfaces.md](../agents/surfaces.md).
-
----
-
-## Migration from the old system
-
-Previously, tools used two separate mechanisms:
-
-| Old | New |
-|-----|-----|
-| `PythonCodeTool.args_schema` (JSON Schema) | Variables with `input_type: "agent_input"` |
-| `PythonCodeToolConfigField` records | Variables with `input_type: "user_input"` |
-| `PythonCodeToolConfigField.default_value` | Variable's `default_value` |
-
-Migration `0170_pythoncodetool_variables_drop_args_schema` converted all existing data automatically:
-- Each `args_schema.properties` entry → `agent_input` variable
-- Each `PythonCodeToolConfigField` row → `user_input` variable
-- `args_schema` column and `PythonCodeToolConfigField` table were removed
-
-Built-in tools are re-uploaded on every `upload_models` run and receive their variables from their bundled metadata.
+See [surfaces.md](../agents/surfaces.md) for the full surface contract.

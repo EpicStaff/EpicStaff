@@ -50,7 +50,6 @@ from tables.services.secrets.secret_code_inspector import (
 )
 from tables.services.secrets.secret_use_checks import (
     check_mcp_tool_write,
-    check_python_code_tool_config_write,
     check_python_code_tool_write,
 )
 from tables.services.tools_usage_service import (
@@ -82,16 +81,8 @@ from tables.views.secret_use import (
 from user_audit.context import mark_request_handled
 from user_audit.read_only import reads_only
 
-from tools.models import (
-    McpTool,
-    PythonCodeTool,
-    PythonCodeToolConfig,
-)
-from tools.serializers import (
-    McpToolSerializer,
-    PythonCodeToolConfigSerializer,
-    PythonCodeToolSerializer,
-)
+from tools.models import McpTool, PythonCodeTool
+from tools.serializers import McpToolSerializer, PythonCodeToolSerializer
 from tools.services.copy_services import McpToolCopyService, PythonCodeToolCopyService
 from tools.views.mixins import ToolImportActionMixin
 
@@ -247,21 +238,6 @@ class PythonCodeToolViewSet(
     @action(detail=True, methods=["get"], url_path="usage-detail")
     def usage_detail(self, request, pk=None):
         return self._usage_detail_response(pk, get_python_code_tool_usage_detail, "PythonCodeTool")
-
-
-class PythonCodeToolConfigViewSet(
-    SecretUseCheckedViewSetMixin, OrgScopedViewSetMixin, viewsets.ModelViewSet
-):
-    permission_classes = [IsAuthenticated, HasOrgPermission]
-    rbac_resource_type = ResourceType.TOOLS
-    rbac_action_map = {**DEFAULT_ACTION_MAP}
-    queryset = PythonCodeToolConfig.objects.select_related("tool").prefetch_related(
-        *authorship_prefetches(last_edit=False)
-    )
-    serializer_class = PythonCodeToolConfigSerializer
-    secret_use_check = check_python_code_tool_config_write
-    filter_backends = [DjangoFilterBackend]
-    filterset_fields = ["tool", "name"]
 
 
 @extend_schema_view(

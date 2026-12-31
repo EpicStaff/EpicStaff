@@ -10,12 +10,14 @@ from loguru import logger
 from pydantic import ValidationError
 from src.shared.models import (
     CodeResultData,
+    CodeResultRecipient,
     CodeTaskData,
     ExecutionRequest,
     PythonCodeData,
     StorageCredentials,
     sandbox_scope,
 )
+from src.shared.redis_keys import code_result_channel
 from src.shared.sandbox_errors import SandboxError
 from utils.singleton_meta import SingletonMeta
 
@@ -26,6 +28,36 @@ class PythonCodeExecutorService(IPythonCodeExecutorService, metaclass=SingletonM
     def __init__(self, redis_service: IRedisMessagingService, sandbox_client: SandboxClient):
         self.redis_service = redis_service
         self.sandbox_client = sandbox_client
+        self._result_channel = code_result_channel(
+            config.CODE_RESULT_CHANNEL, CodeResultRecipient.REALTIME
+        )
+        self._pending: dict[str, asyncio.Future[dict]] = {}
+
+    async def listen_for_results(self) -> None:
+        """Hand each result on realtime's own channel to the execution waiting for it.
+
+        One subscription serves every execution of this process. Runs until the
+        subscription breaks; the caller restarts it. Executions waiting meanwhile keep
+        waiting, bounded by the sandbox status checks and the result backstop.
+        """
+        pubsub = await self.redis_service.async_subscribe(self._result_channel)
+        try:
+            async for message in pubsub.listen():
+                if message["type"] == "message":
+                    self._resolve(message["data"])
+        finally:
+            await pubsub.aclose()
+
+    def _resolve(self, data: str) -> None:
+        try:
+            result = CodeResultData.model_validate_json(data)
+        except ValidationError:
+            # Never the error itself: it quotes the payload, the code's output included.
+            logger.warning("Dropped a code result that does not parse")
+            return
+        future = self._pending.get(result.execution_id)
+        if future is not None and not future.done():
+            future.set_result(result.model_dump())
 
     async def run_code(
         self,
@@ -79,16 +111,14 @@ class PythonCodeExecutorService(IPythonCodeExecutorService, metaclass=SingletonM
                 detail="Invalid storage scope for code execution.",
             )
 
-        # Subscribe before submitting so a fast result is never missed. Every exit
-        # closes it: one subscription per execution would otherwise outlive the call.
-        pubsub = await self.redis_service.async_subscribe(config.CODE_RESULT_CHANNEL)
+        # Registered before submitting, so a result that arrives at once is not missed.
+        result: asyncio.Future[dict] = asyncio.get_running_loop().create_future()
+        self._pending[unique_task_id] = result
         try:
             await self.sandbox_client.submit(_execution_request(code_task_data))
             logger.info("Waiting for code_results")
             return await self.sandbox_client.wait_for_result(
-                unique_task_id,
-                _read_result(pubsub, unique_task_id),
-                backstop=config.REALTIME_CODE_RESULT_TIMEOUT,
+                unique_task_id, result, backstop=config.REALTIME_CODE_RESULT_TIMEOUT
             )
         except (SandboxError, ClientError) as error:
             # The class name only: the message is for the user, who gets it as the error's detail.
@@ -103,7 +133,7 @@ class PythonCodeExecutorService(IPythonCodeExecutorService, metaclass=SingletonM
                 detail=str(error),
             )
         finally:
-            await pubsub.aclose()
+            self._pending.pop(unique_task_id, None)
 
 
 def _failed_result(execution_id: str, *, code: str, detail: str) -> dict:
@@ -115,16 +145,6 @@ def _failed_result(execution_id: str, *, code: str, detail: str) -> dict:
         returncode=1,
         error={"code": code, "detail": detail},
     ).model_dump()
-
-
-async def _read_result(pubsub, execution_id: str) -> dict:
-    while True:
-        message = await pubsub.get_message(ignore_subscribe_messages=True, timeout=1.0)
-        if message:
-            code_result_data = CodeResultData.model_validate_json(message["data"])
-            if code_result_data.execution_id == execution_id:
-                return code_result_data.model_dump()
-        await asyncio.sleep(0.1)
 
 
 def _execution_request(code_task_data: CodeTaskData) -> ExecutionRequest:
@@ -146,5 +166,6 @@ def _execution_request(code_task_data: CodeTaskData) -> ExecutionRequest:
             storage_credentials.model_dump() if storage_credentials is not None else None
         ),
         timeout=code_task_data.execution_timeout,
+        reply_to=CodeResultRecipient.REALTIME,
         scope=sandbox_scope(code_task_data.org_id),
     )

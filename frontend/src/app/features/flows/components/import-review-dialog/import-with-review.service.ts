@@ -66,9 +66,9 @@ export class ImportWithReviewService {
 
     /**
      * Imports the file, after the review dialog when it carries code to review, and emits the import's result. A
-     * refusal over what the file brings in (code that reads secrets, trigger nodes) is explained in a dialog and
-     * emits nothing. The entries the import left out are told in a warning toast, and the secrets it created or left
-     * unbound in another, once the cached secrets list holds the created ones.
+     * refusal over what the file brings in (code or settings that use secrets, trigger nodes) is explained in a dialog
+     * and emits nothing. The entries the import left out are told in a warning toast, and the secrets it created or
+     * left unbound in another, once the cached secrets list holds the created ones.
      */
     public importFile(file: File, config: ImportWithReviewConfig): Observable<unknown> {
         return from(readExportEnvelope(file)).pipe(

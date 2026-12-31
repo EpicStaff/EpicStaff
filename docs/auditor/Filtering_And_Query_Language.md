@@ -52,6 +52,8 @@ The `user_actions` domain (`/api/audit/user_actions/...`, catalog in
 `copy` for a fallback record. A delete is one of two: `moved_to_recycle_bin` (the user
 can restore it) and `deleted` (gone for good: at once, or purged from the recycle bin). A
 purge is told apart by the earlier `moved_to_recycle_bin` record of the same target.
+A storage write that purges bin entries to fit the quota records each one as `deleted` by
+the user who made the write.
 `number` is the short record number from one deployment-wide sequence: increasing, with
 gaps. Records stored before it existed have none: `equals`, `in` and the range ops never
 match them, `not_equal` and `not_in` always do.

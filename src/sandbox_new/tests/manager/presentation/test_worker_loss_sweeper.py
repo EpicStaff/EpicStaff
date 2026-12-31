@@ -13,6 +13,7 @@ import pytest
 
 from common.contracts import ExecutionJobMessage
 from common.failure_codes import SandboxFailureCode
+from common.result_recipients import ResultRecipient
 from manager.application.registry import ExecutionRegistry
 from manager.application.worker_contact import WorkerContact
 from manager.presentation.worker_loss_sweeper import HEARTBEAT_SILENCE_SECONDS, WorkerLossSweeper
@@ -23,7 +24,7 @@ QUEUED_JOB = ExecutionJobMessage(
     code="def main():\n    return 1",
     entrypoint="main",
     session_id=9,
-    reply_to_crew_channel=True,
+    reply_to=ResultRecipient.CREW,
 )
 
 
@@ -49,7 +50,7 @@ def contact(clock) -> WorkerContact:
 def assign(registry: ExecutionRegistry, execution_id: str) -> None:
     registry.reserve(execution_id)
     registry.mark_queued(execution_id)
-    registry.mark_assigned(execution_id, boot_id="boot-1", session_id=7, reply_to_crew_channel=True)
+    registry.mark_assigned(execution_id, boot_id="boot-1", session_id=7, reply_to=ResultRecipient.CREW)
 
 
 async def test_a_silent_workers_job_is_failed_with_the_worker_lost_result(
@@ -68,7 +69,7 @@ async def test_a_silent_workers_job_is_failed_with_the_worker_lost_result(
     assert failure.execution_id == "exec-1"
     assert failure.session_id == 7
     assert failure.failure is SandboxFailureCode.WORKER_LOST
-    assert failure.reply_to_crew_channel is True
+    assert failure.reply_to == ResultRecipient.CREW
 
 
 async def test_with_no_live_worker_the_backlog_is_drained_and_failed(
@@ -87,7 +88,7 @@ async def test_with_no_live_worker_the_backlog_is_drained_and_failed(
     assert failure.execution_id == "exec-queued"
     assert failure.session_id == 9
     assert failure.failure is SandboxFailureCode.WORKER_LOST
-    assert failure.reply_to_crew_channel is True
+    assert failure.reply_to == ResultRecipient.CREW
     assert job_queue.qsize() == 0
 
 
@@ -192,6 +193,6 @@ async def test_a_queued_job_past_its_deadline_is_failed_as_overloaded(
     assert failure.execution_id == "exec-queued"
     assert failure.failure is SandboxFailureCode.OVERLOADED
     assert failure.session_id == 9
-    assert failure.reply_to_crew_channel is True
+    assert failure.reply_to == ResultRecipient.CREW
     assert job_queue.get_nowait().execution_id == "exec-fresh"
     assert job_queue.get_nowait().execution_id == "exec-fresher"

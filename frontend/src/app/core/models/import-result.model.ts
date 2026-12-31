@@ -62,13 +62,19 @@ export interface SkippedImportEntry {
     provider_name?: string | null;
 }
 
-/** Why the import could not bind a secret name the imported code reads. */
-export type MissingImportSecretReason = 'not_found' | 'invalid_name' | 'not_referenceable';
+/**
+ * Why the import left a name the file holds, in its code or settings, without a secret. `unsuitable_value`: the secret
+ * exists, but its value cannot authenticate the webhook trigger naming it.
+ */
+export type MissingImportSecretReason = 'not_found' | 'invalid_name' | 'not_referenceable' | 'unsuitable_value';
 
-/** A secret name the imported code reads that the import left unbound. */
+/** A secret name the file holds, in its code or settings, that the import left without a secret. */
 export interface MissingImportSecret {
     entity_type: string;
-    /** The name of the node or tool whose code reads the secret; the file is untrusted, so it may be missing. */
+    /**
+     * The name of the node, tool, config or surface naming the secret, or the path of the webhook trigger; the file is
+     * untrusted, so it may be missing.
+     */
     name: string | null;
     field: string;
     secret_name: string;
@@ -82,8 +88,8 @@ export interface ImportResult {
     PythonCodeTool?: EntityTypeResult<PythonCodeToolImportResultItem>;
     MCPTool?: EntityTypeResult<MCPToolImportResultItem>;
     /**
-     * The secrets the imported code reads: `created` the ones the import created with a placeholder value, `reused`
-     * the live ones it bound. Absent when the import neither created nor bound a secret.
+     * The secrets the file names: `created` the ones the import created with a placeholder value, `reused` the live
+     * ones it found. Absent when there are neither.
      */
     Secret?: EntityTypeResult;
     /** Not an entity type: read the entity types through {@link importEntityResults} / {@link importEntityResult}. */

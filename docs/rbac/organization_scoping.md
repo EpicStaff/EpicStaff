@@ -16,7 +16,7 @@ Every org-scoped resource is one of:
 
 - **Strict** — owned by exactly one org (an `org` foreign key). Examples: `Graph`, `AgentDefinition`, `Surface`,
   the config rows (`LLMConfig`, `EmbeddingConfig`, `OpenAIRealtimeConfig`,
-  `ElevenLabsRealtimeConfig`, `GeminiRealtimeConfig`), `McpTool`, `PythonCodeToolConfig`, `SourceCollection`,
+  `ElevenLabsRealtimeConfig`, `GeminiRealtimeConfig`), `McpTool`, `SourceCollection`,
   `Label` (built-in tool labels have no org and are visible to every org).
 - **Hybrid** — either a **shared built-in** (visible to every org, no owning org) **or** an org's own
   **custom** row (org-private). Examples: `LLMModel` / `EmbeddingModel` (built-ins have
@@ -61,7 +61,7 @@ This rule is applied uniformly wherever such references appear, including (non-e
   org. The `realtime` service's SYSTEM key is exempt: the org is then the agent's own.
 - **Configs → model** (hybrid targets — shared built-ins allowed, other orgs' custom rows rejected):
   `LLMConfig.model`, `EmbeddingConfig.model`.
-- **Tool configs** (hybrid target): `PythonCodeToolConfig.tool`.
+- **Tool connections** (hybrid target): `python_tool` of a surface's `python_tools`.
 - **Graph nodes**: `SubGraphNode.subgraph`.
 - **Label** — `parent`.
 - **Bulk save** (`POST /api/graphs/{pk}/save/`) enforces the same on every referenced entity — see

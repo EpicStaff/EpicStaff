@@ -51,7 +51,7 @@ class QueueJobDispatcher(AbstractJobDispatcher):
             ),
             session_id=job.session_id,
             timeout=job.timeout,
-            reply_to_crew_channel=job.reply_to_crew_channel,
+            reply_to=job.reply_to,
             queued_at=job.queued_at,
         )
         await self._queue.put(message)

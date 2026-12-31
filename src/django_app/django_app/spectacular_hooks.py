@@ -58,7 +58,6 @@ TAG_MAP = [
     ("api/tools", "Tools & Code"),
     ("api/tool-list", "Tools & Code"),
     ("api/mcp-tools", "Tools & Code"),
-    ("api/python-code-tool-configs", "Tools & Code"),
     ("api/python-code-tool", "Tools & Code"),
     ("api/python-code-result", "Tools & Code"),
     ("api/run-python-code", "Tools & Code"),

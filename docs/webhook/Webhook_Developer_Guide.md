@@ -423,7 +423,10 @@ routes (`/webhooks/{public_id}/{path}`, and `/webhooks/{path}` while it has the 
   registered at the old `<WEBHOOK_PUBLIC_BASE_URL>/webhooks/<path>/` keeps receiving through the
   legacy route; the node's webhook info then reports `is_match: false`, and
   registering it again, or stopping the old URL, moves it to the new URL. Nothing re-registers bots on
-  upgrade by itself.
+  upgrade by itself. While the bot key or this secret holds the placeholder value an
+  import gave it, the node is not registered and reports the blocker `secret_needs_value`;
+  the published config then carries the trigger's auth without a secret, so the `webhook`
+  service answers 401. Setting the real value registers the node.
 
 Twilio voice channels use no webhook trigger and no trigger auth: their calls go to
 `/voice/` on the realtime service, which verifies the `X-Twilio-Signature` header against

@@ -550,11 +550,14 @@ class GraphViewSet(
                     "out. Its `Secret` entry "
                     "(`total`, `created`, `reused`, items `{id, name}`) lists the placeholder "
                     "secrets created for secret names the organization lacked and the "
-                    "existing secrets the imported code was bound to; it is absent when "
-                    "neither happened. Beside it, `missing_secrets` (`{entity_type, "
-                    "name, field, secret_name, reason}` per name left unbound; reason "
-                    "`not_found`, `invalid_name` or `not_referenceable`; without "
-                    "secrets:READ, `not_referenceable` is reported as `not_found`)."
+                    "existing secrets the file names, in its code, as an API key, auth or bot key, "
+                    "or in an `epicstaff_secret(<name>)` marker of a model config or a Python "
+                    "tool connection; it is absent when neither happened. Beside it, "
+                    "`missing_secrets` (`{entity_type, name, field, secret_name, reason}` per "
+                    "name left without a secret; reason "
+                    "`not_found`, `invalid_name`, `not_referenceable` or `unsuitable_value` (the "
+                    "secret's value cannot authenticate the webhook trigger); without "
+                    "secrets:READ, the last two are reported as `not_found`)."
                 )
             ),
             403: FLOW_WITH_TRIGGER_NODES_OR_SECRET_CODE_403_RESPONSE,

@@ -10,7 +10,6 @@ from datetime import time
 
 from common.settings import *
 from common.settings import BASE_DIR, VENVS_DIR, env
-from src.shared.redis_keys import crew_code_result_channel
 
 DEBUG = env.bool("SANDBOX_DEBUG", False)
 
@@ -84,10 +83,8 @@ DB_NAME = env.str("DB_NAME")
 # Postgres schema the sandbox role owns; all sandbox tables + Piccolo migrations live here.
 DB_SCHEMA = env.str("SANDBOX_DB_SCHEMA", "sandbox")
 
+# The base of every producer's own result channel (see `code_result_channel`).
 JOB_RESULT_CHANNEL = env.str("CODE_RESULT_CHANNEL")
-# Crew reads only this channel, so it never parses results meant for django_app, agent or
-# realtime. Derived from our own CODE_RESULT_CHANNEL, never from a submission payload.
-CREW_JOB_RESULT_CHANNEL = crew_code_result_channel(JOB_RESULT_CHANNEL)
 STORAGE_MUTATION_CHANNEL = env.str("STORAGE_MUTATION_CHANNEL")
 
 REDIS_HOST = env.str("REDIS_HOST")

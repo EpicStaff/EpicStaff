@@ -601,6 +601,47 @@ def tracked_files(*pathspecs: str) -> list[str]:
     ).stdout.splitlines()
 
 
+DATA_FILES_HEADING = "## Model and data files in the Docker images\n"
+
+
+def data_file_entry(document: str, name: str) -> str:
+    """The one `### ...` data file entry whose heading contains `name`, up to the next heading."""
+    entries = re.findall(
+        rf"^### [^\n]*{re.escape(name)}[^\n]*\n(.*?)(?=^#{{2,3}} |^<!-- |\Z)",
+        document,
+        re.MULTILINE | re.DOTALL,
+    )
+    assert len(entries) == 1, f"expected one data file entry for {name}, found {len(entries)}"
+    return entries[0]
+
+
+def data_file_field(entry: str, label: str) -> str:
+    match = re.search(rf"(?m)^- \*\*{re.escape(label)}:\*\* (.+)$", entry)
+    assert match, f"the data file entry has no {label} line"
+    return match.group(1)
+
+
+def dockerfile_text(relative: str) -> str:
+    return (REAL_REPO_ROOT / relative).read_text(encoding="utf-8")
+
+
+def dockerfile_arg(dockerfile: str, name: str) -> str:
+    match = re.search(rf"(?m)^ARG {name}=(\w+)$", dockerfile)
+    assert match, f"no `ARG {name}=` with a value; update this test and the notices"
+    return match.group(1)
+
+
+# The encoding tiktoken picks for each model name a Dockerfile passes to encoding_for_model.
+TIKTOKEN_MODEL_ENCODINGS = {"gpt-4o": "o200k_base"}
+
+
+def tiktoken_encodings(dockerfile: str) -> set[str]:
+    """The encodings the image's build downloads into its tiktoken cache."""
+    models = re.findall(r"tiktoken\.encoding_for_model\('([^']+)'\)", dockerfile)
+    encodings = re.findall(r"tiktoken\.get_encoding\('([^']+)'\)", dockerfile)
+    return {*encodings, *(TIKTOKEN_MODEL_ENCODINGS[model] for model in models)}
+
+
 class RealRepositoryCoverageTest(unittest.TestCase):
     """Guards against drift between the generator, the CI trigger and the real tree."""
 
@@ -627,6 +668,88 @@ class RealRepositoryCoverageTest(unittest.TestCase):
         ):
             with self.subTest(path=path):
                 self.assertRegex(path, be_deps)
+
+    def test_data_file_entries_match_what_the_dockerfiles_download(self):
+        document = (REAL_REPO_ROOT / "THIRD-PARTY-NOTICES.md").read_text(encoding="utf-8")
+        worker = dockerfile_text("src/sandbox_new/Dockerfile.worker")
+        knowledge = dockerfile_text("src/knowledge_new/Dockerfile")
+        realtime = dockerfile_text("src/realtime/Dockerfile.realtime")
+        whisper_revision = dockerfile_arg(worker, "WHISPER_MODEL_REVISION")
+        nltk_commit = dockerfile_arg(knowledge, "NLTK_DATA_COMMIT")
+        nltk_sha256 = dockerfile_arg(knowledge, "NLTK_STOPWORDS_SHA256")
+
+        for name, revision, pins in [
+            ("Whisper", whisper_revision, [whisper_revision]),
+            ("NLTK stop words", nltk_commit, [nltk_commit, nltk_sha256]),
+        ]:
+            with self.subTest(data_file=name):
+                entry = data_file_entry(document, name)
+                self.assertEqual(re.findall(r"`(\w+)`", data_file_field(entry, "Pinned to")), pins)
+                self.assertIn(f"/{revision}", data_file_field(entry, "Source"))
+
+        fetched = {
+            (encoding, image)
+            for image, dockerfile in [("knowledge_new", knowledge), ("realtime", realtime)]
+            for encoding in tiktoken_encodings(dockerfile)
+        }
+        listed = {
+            (encoding, image)
+            for encoding in re.findall(r"(?m)^### tiktoken encoding (\w+)$", document)
+            for image in re.findall(
+                r"`(\w+)`", data_file_field(data_file_entry(document, encoding), "Docker images")
+            )
+        }
+        self.assertEqual(listed, fetched)
+
+
+class DataFilesTest(GeneratorHarness):
+    """The model and data files our images download are noticed next to the packages."""
+
+    def setUp(self):
+        self.build_repo(
+            [FakePackage("requests", "2.32.3")], services={"svc_alpha": [("requests", "2.32.3")]}
+        )
+
+    def test_regenerating_keeps_one_entry_per_data_file_with_its_licence(self):
+        self.generate_ok()
+        self.generate_ok()
+
+        document = self.notices.read_text(encoding="utf-8")
+        whisper = data_file_entry(document, "Whisper")
+        for licence_phrase in [
+            "Copyright (c) 2023 SYSTRAN",
+            "Permission is hereby granted, free of charge, to any person obtaining a copy",
+            "TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION",
+            "END OF TERMS AND CONDITIONS",
+        ]:
+            with self.subTest(licence_phrase=licence_phrase):
+                self.assertIn(licence_phrase, whisper)
+        for name in ["o200k_base", "cl100k_base", "NLTK stop words"]:
+            with self.subTest(data_file=name):
+                self.assertIn(
+                    "no clear licence", data_file_field(data_file_entry(document, name), "License")
+                )
+
+    def test_check_fails_when_the_data_files_section_is_edited_or_removed(self):
+        self.generate_ok()
+        self.assertEqual(self.check(), 0)
+        generated = self.notices.read_text(encoding="utf-8")
+        before, section = generated.split(DATA_FILES_HEADING)
+        end_marker = "<!-- END GENERATED: backend -->"
+        tail = section[section.index(end_marker) :]
+
+        for change, document in [
+            ("removed", before + tail),
+            ("pin edited", re.sub(r"(?m)^(- \*\*Pinned to:\*\*) .+$", r"\1 nothing", generated)),
+            (
+                "entry of a file no longer listed",
+                generated.replace(end_marker, f"\n### Dropped file\n\n{end_marker}"),
+            ),
+        ]:
+            with self.subTest(change=change):
+                self.assertNotEqual(document, generated)
+                self.notices.write_text(document, encoding="utf-8")
+                self.assertEqual(self.check(), 1)
 
 
 class FirstPartyAndVendoredTest(GeneratorHarness):

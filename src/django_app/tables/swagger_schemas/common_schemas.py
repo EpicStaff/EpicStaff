@@ -147,6 +147,17 @@ _CODE_WITH_SECRETS_403_EXAMPLE = OpenApiExample(
     status_codes=["403"],
 )
 
+_IMPORT_NAMING_SECRETS_403_EXAMPLE = OpenApiExample(
+    "Importing a file that names secrets requires Use on secrets",
+    value=error_example(
+        CodeWithSecretsRequiresSecretsUsePermissionError.default_code,
+        CodeWithSecretsRequiresSecretsUsePermissionError.import_detail,
+        status_code=403,
+    ),
+    response_only=True,
+    status_codes=["403"],
+)
+
 CODE_WITH_SECRETS_403_RESPONSE = OpenApiResponse(
     response=OpenApiTypes.OBJECT,
     description=(
@@ -161,10 +172,17 @@ FLOW_WITH_TRIGGER_NODES_OR_SECRET_CODE_403_RESPONSE = OpenApiResponse(
     response=OpenApiTypes.OBJECT,
     description=(
         "The flow, file or snapshot holds a trigger node (webhook, Telegram, schedule) and "
-        "the caller lacks USE on flows, or its code declares a secret (existing or not; in "
-        "a file, any `python_code.secret_names`) and the caller lacks USE on secrets; "
-        "nothing was written. Also returned as the standard `permission_denied` 403 when "
-        "the caller lacks the endpoint's own permission."
+        "the caller lacks USE on flows, or its code declares a secret (existing or not) and "
+        "the caller lacks USE on secrets; nothing was written. A file is also refused for "
+        "want of USE on secrets when it names the secret of a config's API key, an MCP tool's "
+        "or webhook trigger's auth or a Telegram node's bot key, or when a model config's "
+        "`extra_headers` or `connection`, or the `settings` of a surface's Python tool connection, holds an "
+        "`epicstaff_secret(<name>)` marker. Also returned as the standard `permission_denied` "
+        "403 when the caller lacks the endpoint's own permission."
     ),
-    examples=[*FLOW_WITH_TRIGGER_NODES_403_RESPONSE.examples, _CODE_WITH_SECRETS_403_EXAMPLE],
+    examples=[
+        *FLOW_WITH_TRIGGER_NODES_403_RESPONSE.examples,
+        _CODE_WITH_SECRETS_403_EXAMPLE,
+        _IMPORT_NAMING_SECRETS_403_EXAMPLE,
+    ],
 )

@@ -18,8 +18,6 @@ import {
     SessionTrigger,
 } from '../../../../features/flows/services/flows-sessions.service';
 import { PermissionsService } from '../../../../services/auth/permissions.service';
-import { RunGraphPageService } from '../../services/run-graph-page.service';
-import { MemoryService } from '../memory-sidebar/service/memory.service';
 import { RunningGraphHeaderComponent } from './run-graph-header.component';
 
 // The trigger shows through the real status badge, so its label and link render; the header's other children stay stubs.
@@ -54,8 +52,6 @@ describe('RunningGraphHeaderComponent stop button', () => {
                 provideHttpClient(),
                 provideHttpClientTesting(),
                 { provide: Dialog, useValue: {} },
-                { provide: MemoryService, useValue: {} },
-                { provide: RunGraphPageService, useValue: { getMemories: () => [] } },
                 {
                     provide: GraphSessionService,
                     useValue: { getSessionsByGraphId: () => of({ results: [] }), getSessionLightById: () => EMPTY },
@@ -125,8 +121,6 @@ describe('RunningGraphHeaderComponent dispatched trigger', () => {
                 provideHttpClient(),
                 provideHttpClientTesting(),
                 { provide: Dialog, useValue: {} },
-                { provide: MemoryService, useValue: {} },
-                { provide: RunGraphPageService, useValue: { getMemories: () => [] } },
                 {
                     provide: GraphSessionService,
                     useValue: {
@@ -207,8 +201,6 @@ describe('RunningGraphHeaderComponent session outside the loaded list', () => {
                 provideHttpClient(),
                 provideHttpClientTesting(),
                 { provide: Dialog, useValue: {} },
-                { provide: MemoryService, useValue: {} },
-                { provide: RunGraphPageService, useValue: { getMemories: () => [] } },
                 {
                     provide: GraphSessionService,
                     useValue: {

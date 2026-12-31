@@ -87,7 +87,7 @@ function connectWithAutoReconnect(sessionId, accessToken) {
         setTimeout(connect, delay);
       };
 
-      // hook your own handlers for message/status/memory/fatal-error
+      // hook your own handlers for message/status/fatal-error
     } catch (err) {
       setTimeout(connect, backoffMs);
       backoffMs = Math.min(backoffMs * 2, 30_000);

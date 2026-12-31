@@ -524,7 +524,8 @@ class StorageRecycleBinService:
         rollback then leaves every binned row with its objects, and an object delete that
         fails after the commit leaves only trash nothing points at, which is logged.
         Each purged entry is logged once the transaction commits, with `actor` (who caused
-        the write) as the manual purge logs it.
+        the write) as the manual purge logs it, and recorded as a user action of the
+        request that made the write; a rollback leaves neither.
 
         Raises:
             StorageQuotaExceeded: the whole bin, minus the entries kept, frees less than
@@ -577,6 +578,8 @@ class StorageRecycleBinService:
         ]
         trash += [(batch, None) for batch in emptied]
 
+        for root, _ in entries:
+            record_user_action(action=UserAction.DELETED, org_id=org_id, target=root)
         collector.delete()
         transaction.on_commit(lambda: self._finish_quota_purge(org_id, purged, trash, actor))
         return purged

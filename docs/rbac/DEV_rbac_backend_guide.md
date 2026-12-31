@@ -575,7 +575,7 @@ on every save, usable without `USE`.
    `connection`.
 4. **Code change** — what runs with a declared secret changes: the `code`, `entrypoint`,
    `venv_id` or `global_kwargs` of a PythonCode that declares one; a Python code tool's
-   `variables`; a tool config's `configuration`; the `settings` of a surface's python tool
+   `variables`; the `settings` of a surface's python tool
    connection; or the `libs` of a venv such code runs in.
 
 An Azure `api_version` chooses between API versions, not a host, so it is not a
@@ -604,6 +604,10 @@ principal implementing `PinnedOrgPrincipal` is held to the rules in
   endpoint fields and a model name that routes to a URL are refused too.
   `ModelEndpointNotSettableError` renders as a 400 keyed by
   each field (`connection.base_url`); the import strategies re-raise it as a `ValidationError`.
+  The same holds for an `OpenAIRealtimeConfig`'s `base_url`, whether or not the config has a key
+  (`check_openai_realtime_config_write`, reported as `base_url`). Every such check calls
+  `refuse_destination_change_by_principal`. `McpTool.transport` is not covered: it is mandatory,
+  and a plugin may set it.
 - A run or indexing job it starts is refused with `409 secret_marker_not_referenceable` when a
   marker it would resolve names a secret it may not reference (`assert_may_resolve_markers`,
   called by the plugin run guard and `process-rag-indexing/`).
@@ -625,12 +629,12 @@ check and the save in one `transaction.atomic()`.
 
 | Write point | How |
 |---|---|
-| Model viewsets (LLM / embedding configs and models, decision configs, realtime configs, Twilio channel, MCP tool, Python code tool and its configs, surface, Python / webhook-trigger / Telegram-trigger / task / agent node, webhook trigger) | `SecretUseCheckedViewSetMixin` (`tables/views/secret_use.py`) with `secret_use_check = check_<entity>_write`; place it **before** the `OrgScoped*` mixin, whose `perform_create` does not call `super()` |
+| Model viewsets (LLM / embedding configs and models, decision configs, realtime configs, Twilio channel, MCP tool, Python code tool, surface, Python / webhook-trigger / Telegram-trigger / task / agent node, webhook trigger) | `SecretUseCheckedViewSetMixin` (`tables/views/secret_use.py`) with `secret_use_check = check_<entity>_write`; place it **before** the `OrgScoped*` mixin, whose `perform_create` does not call `super()` |
 | Paths that bypass `perform_create` / `perform_update` (Twilio channel upsert in `create`, `WebhookTriggerViewSet`'s own overrides) | `self.run_secret_use_check(instance, data)` |
 | Graph bulk save | `NodeTypeConfig.secret_use_check` in `tables/services/graph_bulk_save_service/registry.py`; run per node after its serializer validates |
 | Classification decision table node | `ClassificationDecisionTableNodeService.create_or_update` calls `check_cdt_node_write` |
 | Quickstart | `QuickstartView.post` calls `check_quickstart` before `quickstart_service.quickstart` |
-| Config and model import | `SecretUseCheckedStrategy` (`ai_models/import_export/strategies/secret_use_checked.py`) runs the strategy's `secret_use_check`, the same check as the API, on every row it creates; actor from the importing user |
+| Config and model import | `SecretUseCheckedStrategy` (`ai_models/import_export/strategies/secret_use_checked.py`) runs the strategy's `secret_use_check`, the same check as the API (`check_openai_realtime_config_write` for an OpenAI voice config), on every row it creates; actor from the importing user |
 | Copied or imported surface connections | `check_new_connection_settings` |
 | Venv libraries | the venv viewset (`proxies/sandbox/views.py`) calls `check_venv_write` |
 
@@ -678,7 +682,8 @@ validation, a shape error (an undeclared `get_secret`) wins over a `USE` denial.
 
 **Copy, import and restore of code.** Copying or importing a flow or Python tool, restoring a
 flow version, creating a flow from one, and a recycle-bin restore need `USE` when the code they
-bring in declares a secret. The refusal is a 403
+bring in declares a secret. An import also needs it when anything else in the file names a secret:
+a marker, or a secret linked to a config, MCP tool or trigger. The refusal is a 403
 `code_with_secrets_requires_secrets_use_permission`, not a field error
 (`SecretCodeAccess`, `tables/services/secrets/secret_code_inspector.py`).
 
@@ -714,7 +719,7 @@ Queryset scoping protects reads; **FK references in writes** are protected by de
 fields (`rbac/scoping/fields.py`):
 
 - `OrgScopedPrimaryKeyRelatedField(queryset=..., org_lookup="org_id")` — strict targets
-  (AgentDefinition, Graph, LLMConfig, OpenAIRealtimeConfig, McpTool, PythonCodeToolConfig…).
+  (AgentDefinition, Graph, LLMConfig, OpenAIRealtimeConfig, McpTool…).
   `org_lookup` accepts paths like `"graph__org_id"`.
 - `OrgVisiblePrimaryKeyRelatedField(queryset=...)` — hybrid targets (LLMModel,
   EmbeddingModel, PythonCodeTool): built-ins (`built_in=True` /

@@ -342,7 +342,13 @@ would trust with that network access.
 
 Tools `create` or `update` has a second effect: the plugin can point an agent at an MCP server
 that is not one of its outbound hosts. The agent, not the plugin's backend, connects to it, so
-the outbound hosts do not apply there either.
+the outbound hosts do not apply there either. If a person later adds a key to an MCP tool the
+plugin created or changed, the agent sends that key to the server the plugin set. Check the
+tool's server address before you add a key to it.
+
+A plugin cannot set the `base_url` of an OpenAI voice configuration, but versions of EpicStaff
+before this rule let it do so on a configuration without a key, and an upgrade does not clear that
+value. Check the `base_url` of a voice configuration that has no key before you add one to it.
 
 ## A plugin host name belongs to whoever controls its DNS
 

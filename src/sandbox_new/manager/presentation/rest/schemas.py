@@ -5,6 +5,7 @@ from datetime import datetime
 from pathlib import PurePosixPath
 from typing import Annotated, Any, Literal, Self
 
+from common.result_recipients import ResultRecipient
 from foundation.schemas import Schema
 from litestar.datastructures import UploadFile
 from pydantic import ConfigDict, Field, field_validator, model_validator
@@ -180,8 +181,8 @@ class ExecutionSubmitSchema(Schema):
     storage_org_prefix: str | None = None
     storage_credentials: StorageCredentialsSchema | None = Field(default=None, repr=False)
     timeout: float | None = None
-    # Asks for the result on crew's private result channel instead of the shared one.
-    reply_to_crew_channel: bool = False
+    # The producer itself; the result goes to that service's own channel.
+    reply_to: ResultRecipient
     # The organization the run belongs to, set by the producer. Intake caps what one
     # organization has accepted by it and the job queue serves organizations in turn by
     # it; absent leaves the run to the global caps and one shared queue lane.

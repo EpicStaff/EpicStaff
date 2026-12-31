@@ -2,40 +2,10 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from .ai_providers import EmbedderData, LLMData
+from .ai_providers import LLMData
 from .knowledge import RagSearchConfig
 from .storage_scope import StorageCredentials
 from .tools import BaseToolData
-
-
-class AgentData(BaseModel):
-    id: int
-    role: str
-    goal: str
-    backstory: str
-    tool_id_list: list[int] = []
-    tool_unique_name_list: list[str] = []
-    python_code_tool_id_list: list[int] = []
-    max_iter: int
-    max_rpm: int
-    max_execution_time: int
-    memory: bool
-    allow_delegation: bool
-    cache: bool
-    allow_code_execution: bool
-    max_retry_limit: int
-    llm: LLMData | None = None
-    embedder: EmbedderData | None = None
-    knowledge_collection_id: int | None
-
-    rag_type_id: str | None = None
-    rag_search_config: RagSearchConfig | None = None
-    rag_embedder_api_key: str | None = None
-    rag_embedder_api_key_secret_id: int | None = Field(default=None, exclude=True)
-    rag_llm_api_key: str | None = None
-    rag_llm_api_key_secret_id: int | None = Field(default=None, exclude=True)
-
-    model_config = ConfigDict(from_attributes=True)
 
 
 class RealtimeAgentChatData(BaseModel):

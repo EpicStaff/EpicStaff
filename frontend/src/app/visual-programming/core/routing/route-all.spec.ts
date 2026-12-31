@@ -25,20 +25,20 @@ function verticalXs(points: IPoint[]): number[] {
 
 describe('routeAll', () => {
     it('skips stale connections and connections on top/bottom ports without throwing', () => {
-        const tool = makeNode('tool', NodeType.TOOL, {
+        const topPortNode = makeNode('c', NodeType.PYTHON, {
             height: 60,
             position: { x: 0, y: 300 },
-            ports: [port('tool', 'tool-top', 'top')],
+            ports: [port('c', 'c-top', 'top')],
         });
         const nodes = [
             ...withPorts([python('a', 0, 0), python('b', 600, 0)], [connect('ok', 'a', 'out', 'b', 'in')]),
-            tool,
+            topPortNode,
         ];
         const connections = [
             connect('ok', 'a', 'out', 'b', 'in'),
             connect('missing-node', 'a', 'out', 'ghost', 'in'),
             connect('missing-port', 'a', 'nowhere', 'b', 'in'),
-            connect('top-port', 'a', 'out', 'tool', 'tool-top'),
+            connect('top-port', 'a', 'out', 'c', 'c-top'),
         ];
 
         expect([...routeAll(nodes, connections).keys()]).toEqual(['ok']);
