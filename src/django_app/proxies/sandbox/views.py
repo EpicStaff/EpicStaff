@@ -167,6 +167,7 @@ class SandboxVenvBindingViewSet(
         **TRANSFER_ACTION_MAP,
         **FAVORITE_ACTION_MAP,
         **RECYCLE_BIN_ACTION_MAP,
+        "default": Permission.UPDATE,
     }
     recycle_bin_resource_key = VENV_BIN
     export_job_main_entity = TransferJob.MainEntity.VENV
@@ -261,6 +262,32 @@ class SandboxVenvBindingViewSet(
         self.service_class().delete(self._get_binding_or_404(pk), request.user)
         return Response(status=status.HTTP_204_NO_CONTENT)
 
+    @action(detail=True, methods=["post", "delete"], url_path="default")
+    def default(self, request: Request, pk: str) -> Response:
+        """Make this venv the organization's default (POST), or take the mark off (DELETE).
+
+        Idempotent both ways, like `favorite/`. Only a change of the mark is recorded.
+
+        Raises:
+            Http404: No venv with this id in the active org.
+            FailedVenvCannotBeDefaultError: POST on a venv whose build failed. Rendered as 409.
+        """
+        binding = self._get_binding_or_404(pk)
+        service = self.service_class()
+        if request.method == "POST":
+            changed = service.set_default(binding)
+        else:
+            changed = service.clear_default(binding)
+        if changed:
+            _record_binding_action(
+                UserAction.UPDATED,
+                SandboxVenvBinding,
+                binding.org_id,
+                binding.pk,
+                service.name(binding),
+            )
+        return Response(status=status.HTTP_200_OK)
+
     def _get_binding_or_404(self, pk: str) -> SandboxVenvBinding:
         return get_object_or_404(self.get_queryset().select_related("created_by"), pk=pk)
 
@@ -291,6 +318,7 @@ class SandboxVenvBindingViewSet(
         item["id"] = binding.pk
         item["owner"] = serialize_owner(binding)
         item["is_favorite"] = bool(getattr(binding, "is_favorite", False))
+        item["is_default"] = binding.is_default
         item["libs_lock"] = libs_lock
         return item
 
