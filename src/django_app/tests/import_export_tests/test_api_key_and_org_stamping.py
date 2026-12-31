@@ -44,13 +44,13 @@ def _build_identity_mapper(export_data):
 
 @pytest.mark.django_db
 class TestImportedLLMConfigApiKeyNotLeaked:
-    def test_create_entity_does_not_copy_api_key_from_existing_config(
+    def test_a_config_whose_file_names_no_key_does_not_take_an_existing_config_s_key(
         self, rich_seeded_db, exportable_agent_definition, export_service, default_org
     ):
         """
         Another LLMConfig with a credential attached for the same provider exists
-        in DB. Calling create_entity must produce a config with no Secret
-        attached — no leaking.
+        in DB. A key comes only from the secret the file names; a file naming none must
+        produce a config with no Secret attached — no leaking.
         """
         existing_config = rich_seeded_db["llm_config"]
         existing_config.api_key_secret = secret_service.create(
@@ -69,6 +69,7 @@ class TestImportedLLMConfigApiKeyNotLeaked:
         mapper = _build_identity_mapper(export_data)
         strategy = entity_registry.get_strategy(EntityType.LLM_CONFIG)
         config_data = deepcopy(export_data[EntityType.LLM_CONFIG][0])
+        config_data["api_key_secret_name"] = None
 
         new_config = strategy.create_entity(config_data, mapper, org_id=default_org.id)
 

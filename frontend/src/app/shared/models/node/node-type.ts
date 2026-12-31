@@ -1,7 +1,6 @@
 export enum NodeType {
     AGENT = 'agent',
     TASK = 'task',
-    TOOL = 'tool',
     PYTHON = 'python',
     START = 'start',
     TABLE = 'table',

@@ -333,11 +333,10 @@ class BindingWithSecretOutput(BindingOutput):
 
 
 class TelegramConnectInput(BaseSchema):
-    # The format is checked after the desk is found (TelegramConnector.connect), so an unknown
-    # desk answers 404 whatever the token; the length cap only bounds what is read.
-    bot_token: NulFreeStr = Field(
-        max_length=256,
-        description="The bot's token from @BotFather. Stored encrypted and never shown again.",
+    secret_id: int = Field(
+        ge=1,
+        description="The organization's secret that holds the bot's token from @BotFather. The "
+        "desk stores its own encrypted copy of the token, which is never shown.",
     )
     replace_webhook: bool = Field(
         default=False,

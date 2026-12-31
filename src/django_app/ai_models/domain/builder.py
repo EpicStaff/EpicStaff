@@ -88,6 +88,7 @@ class CatalogBuilder:
             parameters=parameters,
             providers=providers,
             models=models,
+            voice_models=self._registry.voice_models,
         )
 
     def _with_default_thinking(self, model: ModelSpec) -> ModelSpec:

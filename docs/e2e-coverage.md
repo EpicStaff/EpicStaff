@@ -47,7 +47,7 @@ What the end-to-end suite in `tests/e2e/` covers, by behaviour.
 | 3.1 | Agent definition CRUD on an LLM config | ✅ test_agent, test_ui_agents |
 | 3.2 | Surface exposes a collection (RAG tool) | ✅ test_agent |
 | 3.3 | Surface with python tool → agent calls it → sandbox runs it | ✅ test_python_tools (agent calls the tool through a surface connection; the sandbox's result reaches the answer) |
-| 3.4 | Custom python tools CRUD + configs | ✅ test_python_tool_crud, test_python_tools, test_ui_tools (create, edit code, settings and secrets per connection, delete) |
+| 3.4 | Custom python tools CRUD | ✅ test_python_tool_crud, test_python_tools, test_ui_tools (create, edit code, settings and secrets per connection, delete) |
 | 3.5 | MCP tools: add server, describe (sanitized), agent call | ✅ test_mcp_tools (stub MCP server; the description reaches the model cleaned; agent call; auth secret) — there is no describe endpoint; the SSE transport is not tested |
 | 3.6 | Tool / agent / surface labels, flow filter presets | ✅ test_labels, test_ui_labels, test_ui_agents (four label trees, flow filter presets; in the browser tool and agent labels, not surface labels) |
 | 3.7 | Copy agent (re-link vs clone, `#N` names) | ✅ test_agent_copy, test_ui_agents (re-linked vs cloned, `#2`/`#3` names) |

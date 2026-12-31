@@ -55,6 +55,10 @@ def _import_setup(id_mapper, context):
     return None
 
 
+def _import_opening_step(id_mapper, export_data):
+    return None
+
+
 def _export_post_processor(export_data, *, policy):
     return export_data
 
@@ -73,6 +77,7 @@ def _review_section(data, *, org_id, user, effective_permissions):
         ("register_import_guard", _import_guard),
         ("register_import_pre_transform", _import_pre_transform),
         ("register_import_setup", _import_setup),
+        ("register_import_opening_step", _import_opening_step),
         ("register_export_post_processor", _export_post_processor),
         ("register_export_exclusion", _export_exclusion),
     ],

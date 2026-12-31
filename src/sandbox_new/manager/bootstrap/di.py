@@ -12,6 +12,7 @@ from manager.application.ports import (
     AbstractUnitOfWork,
 )
 from manager.application.registry import ExecutionRegistry
+from manager.application.venv_builds import RunningVenvBuilds
 from manager.application.worker_contact import WorkerContact
 from manager.infrastructure.database.unit_of_work import PiccoloUnitOfWork
 
@@ -51,6 +52,12 @@ async def job_orchestrator(
 async def execution_registry(state: State) -> ExecutionRegistry:
     """Return the runtime's single execution registry, published on startup."""
     return state.execution_registry
+
+
+@di.register
+async def running_venv_builds(state: State) -> RunningVenvBuilds:
+    """Return the record of venv builds in progress, published on startup."""
+    return state.running_venv_builds
 
 
 @di.register

@@ -1,3 +1,5 @@
+import json
+
 import pytest
 from rest_framework.exceptions import APIException, ValidationError
 
@@ -12,12 +14,12 @@ from tables.models.graph_models import (
 )
 from tables.services.secrets import secret_service
 from tests.ai_models_tests.factories import make_connection_field, patch_connection_field
-from tests.helpers import UNRESTRICTED_EXPORT_POLICY
+from tests.helpers import UNRESTRICTED_EXPORT_POLICY, id_mapper_without_secret_binding
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 
 
 @pytest.mark.django_db
-def test_round_trip_never_carries_the_secret(acme):
+def test_round_trip_carries_the_name_of_the_secret_and_never_its_value(acme):
     secret = secret_service.create(text="oa-key", org=acme, name="OA")
     config = DecisionConfig.objects.create(
         custom_name="luna", provider="openai", model_name="gpt-6-luna", api_key_secret=secret, org=acme
@@ -25,11 +27,26 @@ def test_round_trip_never_carries_the_secret(acme):
 
     data = DecisionConfigStrategy().export_entity(config)
 
+    assert data["api_key_secret_name"] == "OA"
     assert "api_key_secret" not in data and "api_key_secret_id" not in data
+    assert "oa-key" not in json.dumps(data, default=str)
     data["custom_name"] = "luna-copy"
-    created = DecisionConfigStrategy().create_entity(data, IDMapper(), org_id=acme.id)
+    # With no secret binding, as a version restore imports.
+    created = DecisionConfigStrategy().create_entity(
+        data, id_mapper_without_secret_binding(), org_id=acme.id
+    )
     assert (created.provider, created.model_name) == ("openai", "gpt-6-luna")
     assert created.api_key_secret_id is None
+
+
+@pytest.mark.django_db
+def test_a_named_secret_nobody_chose_how_to_bind_is_refused_and_saves_nothing(acme):
+    entry = {**_entry("openai", "gpt-6-luna"), "api_key_secret_name": "OA"}
+
+    with pytest.raises(RuntimeError):
+        DecisionConfigStrategy().create_entity(entry, IDMapper(), org_id=acme.id)
+
+    assert not DecisionConfig.objects.filter(org=acme).exists()
 
 
 @pytest.mark.django_db

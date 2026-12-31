@@ -331,10 +331,14 @@ export class SelectComponent implements ControlValueAccessor, AfterViewInit {
 
     ngAfterViewInit(): void {
         if (this.autofocus()) {
-            queueMicrotask(() =>
-                this.searchesInTrigger() ? this.focusTriggerSearch() : this.triggerBtn()?.nativeElement.focus()
-            );
+            queueMicrotask(() => this.focus());
         }
+    }
+
+    /** Puts the focus on the trigger (the field with `searchInTrigger`), without opening the panel. */
+    focus(): void {
+        if (this.searchesInTrigger()) this.focusTriggerSearch();
+        else this.triggerBtn()?.nativeElement.focus();
     }
 
     toggle() {

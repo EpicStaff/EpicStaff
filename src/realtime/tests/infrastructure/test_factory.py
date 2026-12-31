@@ -125,7 +125,7 @@ def test_elevenlabs_gets_its_agent_definition_and_default_llm():
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("transcript_model_name", "expected_model"),
-    [("gpt-4o-transcribe", "gpt-4o-transcribe"), (None, "gpt-4o-mini-transcribe")],
+    [("gpt-4o-transcribe", "gpt-4o-transcribe"), (None, "gpt-transcribe")],
     ids=["configured", "unset"],
 )
 async def test_openai_session_transcribes_with_the_configurations_transcription_model(

@@ -3,7 +3,6 @@ import { NodeType } from './node-type';
 export const NODE_ICONS: Record<NodeType, string> = {
     [NodeType.AGENT]: 'ti ti-robot',
     [NodeType.TASK]: 'ti ti-circle-check',
-    [NodeType.TOOL]: 'ti ti-tools',
     [NodeType.PYTHON]: 'ti ti-brand-python',
     [NodeType.START]: 'ti ti-filled ti-player-play',
     [NodeType.TABLE]: 'ti ti-table',
@@ -24,7 +23,6 @@ export const NODE_ICONS: Record<NodeType, string> = {
 export const NODE_COLORS: Record<NodeType, string> = {
     [NodeType.AGENT]: '#685fff',
     [NodeType.TASK]: '#2aba6b',
-    [NodeType.TOOL]: '#9f6a00',
     [NodeType.PYTHON]: '#ffcf3f',
     [NodeType.START]: '#d3d3d3',
     [NodeType.TABLE]: '#00aaff',

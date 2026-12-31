@@ -39,6 +39,9 @@
 #   azure_ai/<name>-fast), the longest name first; a dated snapshot (<name>-20260101)
 #   needs its own entry. build_model_catalog --check fails on a model of a listed provider
 #   that LiteLLM flags supports_adaptive_thinking and no entry covers.
+# voice_models.<voice provider>:  models (<name>: <shutdown date or null>) and
+#   default_model are required; transcription_models and default_transcription_model are
+#   for a provider whose voice config names one. A default must be in its list.
 
 parameters:
   temperature:
@@ -1020,3 +1023,46 @@ default_thinking:
   claude-opus-4-6: {thinks_by_default: false}
   claude-opus-4-6-20260205: {thinks_by_default: false}
   claude-sonnet-4-6: {thinks_by_default: false}
+
+# The models a voice configuration can use, in the order shown to users. From the
+# providers' documentation, not LiteLLM, which lacks most ElevenLabs models. The value is
+# the shutdown date, or null: a model is offered up to and including that date.
+voice_models:
+  openai:
+    models:
+      gpt-realtime-2.1: null
+      gpt-realtime-2.1-mini: null
+      gpt-realtime-1.5: null
+      gpt-realtime-2: 2027-06-01
+      gpt-realtime: 2027-01-20
+      gpt-realtime-2025-08-28: 2027-01-20
+      gpt-realtime-mini: 2027-01-20
+      gpt-realtime-mini-2025-12-15: 2027-01-20
+    default_model: gpt-realtime-1.5
+    # Only models a voice session's input transcription takes: OpenAI rejects the whole
+    # session.update (instructions, tools and voice with it) for any other.
+    transcription_models:
+      gpt-transcribe: null
+      whisper-1: 2027-02-26
+      gpt-4o-transcribe: 2027-02-26
+      gpt-4o-mini-transcribe: 2027-02-26
+    default_transcription_model: gpt-transcribe
+  elevenlabs:
+    models:
+      eleven_v4_turbo: null
+      eleven_v4: null
+      eleven_v3_conversational: null
+      eleven_multilingual_v2: null
+      eleven_flash_v2_5: null
+      eleven_flash_v2: null
+      eleven_turbo_v2_5: null
+      eleven_turbo_v2: null
+    default_model: eleven_turbo_v2_5
+  gemini:
+    models:
+      gemini-live-1: null
+      gemini-4-live: null
+      gemini-3.8-live: null
+      gemini-3.8-live-extended-thinking: null
+      gemini-3.1-flash-live-preview: null
+    default_model: gemini-3.1-flash-live-preview

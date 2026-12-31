@@ -10,6 +10,7 @@ from worker.application.orchestrator import ExecutionOrchestrator
 from worker.application.pipeline import Pipeline
 from worker.application.steps import ConfigureStorageStep
 from common.failure_codes import SandboxFailureCode
+from common.result_recipients import ResultRecipient
 from worker.domain.models import StorageCredentials, StorageMutations
 from tests.builders import make_worker_job
 
@@ -281,7 +282,7 @@ async def test_failing_a_job_sends_a_failed_result_without_running_it(result_sin
     orchestrator = build(Pipeline().register(step), result_sink)
 
     await orchestrator.fail(
-        "exec-1", SandboxFailureCode.SERVER_ERROR, session_id=7, reply_to_crew_channel=True
+        "exec-1", SandboxFailureCode.SERVER_ERROR, session_id=7, reply_to=ResultRecipient.CREW
     )
 
     [(result, mutations)] = result_sink.sent
@@ -291,7 +292,7 @@ async def test_failing_a_job_sends_a_failed_result_without_running_it(result_sin
     assert result.stderr == ""
     assert result.returncode == 1
     assert result.ran is False
-    assert result.reply_to_crew_channel is True
+    assert result.reply_to == ResultRecipient.CREW
     assert result.session_id == 7
     assert mutations is None
 
@@ -300,7 +301,7 @@ async def test_failing_a_job_sends_a_failed_result_without_running_it(result_sin
 async def test_a_failed_job_carries_the_failure_it_was_failed_with(result_sink, failure):
     orchestrator = build(Pipeline(), result_sink)
 
-    await orchestrator.fail("exec-1", failure, session_id=7, reply_to_crew_channel=False)
+    await orchestrator.fail("exec-1", failure, session_id=7, reply_to=ResultRecipient.AGENT)
 
     [(result, _)] = result_sink.sent
     assert result.failure is failure

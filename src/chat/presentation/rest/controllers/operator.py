@@ -189,10 +189,13 @@ class OperatorController(Controller):
         path="/bindings/{binding_id:uuid}/telegram",
         status_code=status_codes.HTTP_200_OK,
         opt={"chats_action": "update"},
-        summary="Connect the desk to a Telegram bot",
+        summary="Connect the desk to the Telegram bot whose token a secret holds",
+        description="Also needs `secrets:use` in the organization. The desk keeps its own "
+        "encrypted copy of the token: after the secret's value changes, connect again.",
     )
     async def connect_telegram(
         self,
+        request: Request,
         binding_id: UUID,
         data: schemas.TelegramConnectInput,
         operator: Operator,
@@ -201,9 +204,8 @@ class OperatorController(Controller):
     ) -> schemas.BindingOutput:
         binding = await telegram_connector.connect(
             binding_id,
-            operator.org_id,
-            operator.user_id,
-            data.bot_token,
+            _caller(request, operator),
+            data.secret_id,
             replace_webhook=data.replace_webhook,
         )
         return _desk_output(bindings, binding)

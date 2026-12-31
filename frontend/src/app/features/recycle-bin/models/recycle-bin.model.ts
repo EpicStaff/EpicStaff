@@ -7,6 +7,7 @@ export type RecycleBinTabKey =
     | 'agents'
     | 'surfaces'
     | 'tools'
+    | 'virtual-environments'
     | 'files'
     | 'knowledge-sources'
     | 'key-value-tables'
@@ -22,6 +23,7 @@ export type RecycleBinSourceKey =
     | 'surface'
     | 'python_tool'
     | 'mcp_tool'
+    | 'venv'
     | 'collection'
     | 'key_value_table'
     | 'secret'
@@ -158,6 +160,8 @@ export interface GetRecycleBinEntryResponse {
     owner_in_bin: boolean;
     /** The owner's id (a version's flow, a surface's agent); null for items without one. */
     owner_id: number | null;
+    /** Virtual environments only: the custom libraries it installs that were deleted since; absent elsewhere. */
+    missing_custom_libraries?: string[];
 }
 
 /** Content kinds of the non-flow sources. */
@@ -230,6 +234,8 @@ export interface RecycleBinItem {
     ownerInBin: boolean;
     /** The owner's id (a version's flow, a surface's agent); null for items without one. */
     ownerId: number | null;
+    /** Virtual environments only: custom libraries deleted since; a restore brings it back without them. */
+    missingCustomLibraries: string[];
 }
 
 /** A detail with its value already in the type its format needs; the table formats it for display. */

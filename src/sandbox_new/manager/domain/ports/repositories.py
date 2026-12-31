@@ -63,6 +63,11 @@ class AbstractVenvRepository(abc.ABC):
         pass
 
     @abc.abstractmethod
+    async def update_build_state(self, obj: Venv) -> Venv:
+        """Save what a build records (status, error, hash, libraries), never the name or
+        the scope: a client may change those while the build runs from its own copy."""
+
+    @abc.abstractmethod
     async def retrieve_for_update(self, id: int) -> Venv | None:
         """Return the venv and lock its row until the unit of work ends.
 

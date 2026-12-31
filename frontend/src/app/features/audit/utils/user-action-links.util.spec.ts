@@ -157,6 +157,7 @@ describe('userActionTargetUrl of a target moved to the recycle bin', () => {
         ['storage file', 'reports/Q1 summary.pdf', '/recycle-bin/files?search=Q1%20summary.pdf'],
         ['storage folder', 'reports/archive/', '/recycle-bin/files?search=archive'],
         ['flow version', 'Before launch', '/recycle-bin/flow-versions?search=Before%20launch'],
+        ['venv', 'data', '/recycle-bin/virtual-environments?search=data'],
         ['flow', null, '/recycle-bin/flows'],
     ])('links a binned %s named %s to its tab', (type, name, expected) => {
         expect(userActionTargetUrl(binned(type, name), openEverything)).toBe(expected);

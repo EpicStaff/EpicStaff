@@ -2,7 +2,7 @@ import re
 
 from import_export.enums import EntityType
 
-IMPORT_VERSION = 8
+IMPORT_VERSION = 9
 # The first version an export can be a zip archive; an import job takes nothing older.
 ARCHIVE_IMPORT_VERSION = 6
 

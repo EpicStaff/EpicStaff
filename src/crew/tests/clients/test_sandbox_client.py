@@ -6,7 +6,11 @@ import httpx
 import pytest
 import pytest_asyncio
 from loguru import logger
-from src.shared.models.sandbox_execution import ExecutionRequest, ExecutionStorageCredentials
+from src.shared.models.sandbox_execution import (
+    CodeResultRecipient,
+    ExecutionRequest,
+    ExecutionStorageCredentials,
+)
 from src.shared.sandbox_errors import (
     SANDBOX_SERVER_ERROR_MESSAGE,
     SandboxError,
@@ -99,6 +103,7 @@ def make_request() -> ExecutionRequest:
         use_storage=True,
         storage_org_prefix="org-1",
         storage_credentials=ExecutionStorageCredentials(access_key="access", secret_key=SECRET),
+        reply_to=CodeResultRecipient.CREW,
     )
 
 

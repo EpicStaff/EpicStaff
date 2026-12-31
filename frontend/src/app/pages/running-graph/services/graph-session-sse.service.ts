@@ -4,7 +4,6 @@ import { Subscription } from 'rxjs';
 
 import { SseTicketService } from '../../../services/auth/sse-ticket.service';
 import { ConfigService } from '../../../services/config';
-import { Memory } from '../components/memory-sidebar/models/memory.model';
 import { GraphMessage } from '../models/graph-session-message.model';
 
 @Injectable({
@@ -23,7 +22,6 @@ export class RunSessionSSEService {
     // Signals
     private messagesSignal = signal<GraphMessage[]>([]);
     private statusSignal = signal<GraphSessionStatus>(GraphSessionStatus.RUNNING);
-    private memoriesSignal = signal<Memory[]>([]);
     private streamOpen = signal(false);
     private connectionStatusSignal = signal<
         'connected' | 'connecting' | 'disconnected' | 'reconnecting' | 'manually_disconnected'
@@ -33,7 +31,6 @@ export class RunSessionSSEService {
     public readonly isStreaming = this.streamOpen.asReadonly();
     public readonly messages = this.messagesSignal.asReadonly();
     public readonly status = this.statusSignal.asReadonly();
-    public readonly memories = this.memoriesSignal.asReadonly();
     public readonly connectionStatus = this.connectionStatusSignal.asReadonly();
 
     private readonly TERMINAL_STATUSES: ReadonlySet<GraphSessionStatus> = new Set([
@@ -95,7 +92,7 @@ export class RunSessionSSEService {
     }
 
     /**
-     * Full reset of the stream and its buffered messages/memories. Used when the displayed
+     * Full reset of the stream and its buffered messages. Used when the displayed
      * session changes: stopStream() alone leaves currentSessionId and the signals populated
      * from the previous session. The status signal is deliberately preserved —
      * loadData() sets the incoming session's real status, and forcing RUNNING here would
@@ -187,36 +184,6 @@ export class RunSessionSSEService {
             if (streamSessionId !== this.currentSessionId) return;
             const statusData = JSON.parse(event.data);
             this.setStatus(statusData.status as GraphSessionStatus);
-        });
-
-        this.eventSource.addEventListener('memory', (event: MessageEvent) => {
-            if (streamSessionId !== this.currentSessionId) return;
-            const memory = JSON.parse(event.data) as Memory;
-            const memoriesList = this.memories();
-            const existingIndex = memoriesList.findIndex((m) => m.id === memory.id);
-
-            if (existingIndex !== -1) {
-                // Update existing memory
-                memoriesList[existingIndex] = memory;
-            } else {
-                // Add new memory
-                memoriesList.push(memory);
-            }
-
-            this.memoriesSignal.set([...memoriesList]);
-        });
-
-        this.eventSource.addEventListener('memory-delete', (event: MessageEvent) => {
-            if (streamSessionId !== this.currentSessionId) return;
-            const memory = JSON.parse(event.data);
-            const memoriesList = this.memories();
-            const existingIndex = memoriesList.findIndex((m) => m.id === memory);
-
-            if (existingIndex !== -1) {
-                // Delete existing memory
-                memoriesList.splice(existingIndex, 1);
-                this.memoriesSignal.set([...memoriesList]);
-            }
         });
 
         this.eventSource.addEventListener('fatal-error', () => {
@@ -324,7 +291,6 @@ export class RunSessionSSEService {
         this.isManualDisconnect = false;
 
         this.messagesSignal.set([]);
-        this.memoriesSignal.set([]);
         if (resetStatus) {
             this.statusSignal.set(GraphSessionStatus.RUNNING);
         }

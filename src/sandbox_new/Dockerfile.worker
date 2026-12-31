@@ -74,7 +74,7 @@ RUN useradd --system --no-create-home --uid 1000 sandboxuser
 # To update: pick the commit, take each file's sha256 from
 # https://huggingface.co/api/models/Systran/faster-whisper-small/tree/<commit> (the
 # lfs.oid for model.bin; download and hash the others), and change the revision and
-# the sums together.
+# the sums together. Then update DATA_FILES in scripts/generate-python-notices.py.
 ARG WHISPER_MODEL_REPOSITORY=Systran/faster-whisper-small
 ARG WHISPER_MODEL_REVISION=536b0662742c02347bc0e980a01041f333bce120
 RUN mkdir -p /usr/share/epicstaff/models/faster-whisper-small \

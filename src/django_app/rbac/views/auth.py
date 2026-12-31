@@ -13,7 +13,7 @@ from rest_framework.parsers import JSONParser
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
-from rest_framework_simplejwt.exceptions import InvalidToken, TokenError
+from rest_framework_simplejwt.exceptions import TokenError
 from rest_framework_simplejwt.tokens import RefreshToken
 from rest_framework_simplejwt.views import TokenObtainPairView
 from src.shared.models import UserAction
@@ -33,7 +33,11 @@ from rbac.exceptions import (
     RefreshTokenMissingError,
     RefreshTokenRejectedError,
 )
-from rbac.identity.authentication import ApiKeyAuthentication, JwtAuthentication
+from rbac.identity.authentication import (
+    ApiKeyAuthentication,
+    JwtAuthentication,
+    authenticate_access_token,
+)
 from rbac.identity.first_setup import FirstSetupService
 from rbac.identity.first_setup_mode import FirstSetupMode
 from rbac.identity.passwords.failure_description import describe_failure
@@ -332,16 +336,11 @@ class TokenIntrospectView(APIView):
 
         serializer = TokenIntrospectRequestSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        token = serializer.validated_data["token"]
 
-        # The same rule as Bearer authentication: signature, expiry, token
-        # type, user exists and is active, and the password binding.
-        jwt_authentication = JwtAuthentication()
-        try:
-            access = jwt_authentication.get_validated_token(token)
-            user = jwt_authentication.get_user(access)
-        except (InvalidToken, AuthenticationFailed, TokenError):
+        authenticated = authenticate_access_token(serializer.validated_data["token"])
+        if authenticated is None:
             return Response({"active": False}, status=status.HTTP_200_OK)
+        user, access = authenticated
 
         # A deactivated organization grants its members nothing, so realtime,
         # which admits a connection only to a listed org, must not see it.

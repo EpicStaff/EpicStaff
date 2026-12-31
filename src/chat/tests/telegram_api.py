@@ -11,15 +11,13 @@ import time
 from collections.abc import Callable
 from uuid import UUID
 
+import fakeredis.aioredis
 import httpx
-from application.orchestrators.telegram import TelegramConnector
-from infrastructure.crypto.cipher import FernetCipher
-from infrastructure.django.client import DjangoClient
-from infrastructure.telegram.client import HttpTelegramApi
+from bootstrap import di
 from litestar.testing import AsyncTestClient
 from main import create_app
 from sqlalchemy import text
-from tests.bot_api import KEY_HOLDER, add_bot_desk, finish_run
+from tests.bot_api import KEY_HOLDER, KEY_HOLDER_PERMISSIONS, add_bot_desk, finish_run
 from tests.errors import first_error
 
 OPERATOR = "/chat/operator/v1"
@@ -136,29 +134,25 @@ def telegram_app(settings, django, redis_client, telegram: FakeTelegram, base_ur
 
 
 @contextlib.asynccontextmanager
-async def telegram_connector(settings, uow_factory, django, telegram: FakeTelegram):
-    """A TelegramConnector as the app builds one, calling `telegram` for the Bot API, for an
-    orchestrator built outside the app."""
-    api = HttpTelegramApi(timeout_seconds=5, transport=telegram.transport)
-    user_actions = DjangoClient(settings, transport=django.transport)
-    try:
-        yield TelegramConnector(uow_factory, api=api, cipher=FernetCipher(settings.CHAT_ENCRYPTION_KEY), user_actions=user_actions, public_base_url=PUBLIC_BASE_URL)
-    finally:
-        await api.aclose()
-        await user_actions.aclose()
+async def telegram_connector(settings, django, telegram: FakeTelegram):
+    """The app's own TelegramConnector, calling `telegram` for the Bot API, for an orchestrator
+    built outside the app."""
+    async with fakeredis.aioredis.FakeRedis() as redis_client, telegram_app(settings, django, redis_client, telegram) as client:
+        yield di.telegram_connector(client.app.state)
 
 
 def owner_headers(django, org_id: int = 1) -> dict:
-    """An operator with chats:update in `org_id`: the desk's owner who connects it."""
+    """An operator with chats:update and secrets:use in `org_id`: the desk's owner who connects it."""
     holder = django.users.setdefault(KEY_HOLDER, {"active": True, "user_id": 90, "email": "keys@x", "scopes": [], "org_ids": [1, 2], "is_superadmin": False})
     if org_id not in holder["org_ids"]:
         holder["org_ids"].append(org_id)
-    django.permissions.setdefault((KEY_HOLDER, org_id), {"chats": ["read", "update"]})
+    django.permissions.setdefault((KEY_HOLDER, org_id), KEY_HOLDER_PERMISSIONS)
     return {"Authorization": f"Bearer {KEY_HOLDER}", "X-Organization-Id": str(org_id)}
 
 
 async def connect(client, django, binding, token: str = BOT_TOKEN, *, replace_webhook: bool | None = None, headers: dict | None = None):
-    body = {"bot_token": token}
+    """Connect the desk by the secret of its org that holds `token` (created when it has none)."""
+    body = {"secret_id": django.add_secret(token, binding.org_id)}
     if replace_webhook is not None:
         body["replace_webhook"] = replace_webhook
     return await client.post(f"{OPERATOR}/bindings/{binding.id}/telegram", json=body, headers=headers or owner_headers(django, binding.org_id))

@@ -166,7 +166,18 @@ The desk's Telegram connection is described in [telegram.md](telegram.md).
   /chat/operator/v1/bindings/{id}/telegram/webhook` ([telegram.md](telegram.md#checking-the-webhook-and-reconnecting)).
 - **Checking the webhook or Reconnect answers `telegram_token_rejected`.** The stored token was
   revoked or regenerated in @BotFather, or no configured `CHAT_ENCRYPTION_KEY` decrypts it (the
-  chat log says so). Connect again with the bot's token.
+  chat log says so). Put the bot's current token in its secret, then press **Change token** and
+  select the secret again.
+- **The secret was changed, but the desk still uses the old token.** The desk keeps its own copy.
+  Press **Change token** and select the secret again.
+- **The secret cannot be selected, or Connect answers `secret_use_forbidden`.** Connecting Telegram
+  needs **Read** and **Use** on Secrets. Ask an organization admin to grant them.
+- **Connect answers `upstream_unavailable`.** Read the chat log:
+  - "No configured SECRETS_TRANSPORT_KEY opens secret …": give `chat` and `django_app` the same key
+    and restart both.
+  - "HTTP 500 from /api/internal/secrets/sealed-value/": Django could not read the secret, for
+    example because `SECRETS_ENCRYPTION_KEY` was replaced; the `django_app` log says why.
+  - Otherwise Django was unreachable or timed out.
 - **The bot does not answer at all.** Ask Telegram what it sees, with the bot's token:
   `curl https://api.telegram.org/bot<token>/getWebhookInfo` (the **Integration** tab shows the
   same).
@@ -197,8 +208,8 @@ The desk's Telegram connection is described in [telegram.md](telegram.md).
   again in N s." The chat log has `Telegram update for desk … from chat … not taken: <code>`.
   Group chats are never answered.
 - **The Integration tab shows "Telegram rejected the bot token".** The token was revoked or
-  regenerated in @BotFather. Connect again with the new token, without disconnecting first: the
-  replies still waiting then go out with it (a disconnect drops them). Replies wait for 24 hours
-  and are then dropped.
+  regenerated in @BotFather. Put the new token in the secret and select it again with **Change
+  token**, without disconnecting first: the replies still waiting then go out with it (a
+  disconnect drops them). Replies wait for 24 hours and are then dropped.
 - **Buttons answer "This button is no longer active."** Only the latest bot reply's buttons
   work, and none while an operator has the conversation.

@@ -114,10 +114,11 @@ export class ChatApiService {
     }
 
     /**
-     * Connects the desk to a Telegram bot and answers the desk. 409 `telegram_webhook_conflict` (with
-     * `context.current_url`) while the bot sends its updates elsewhere and `replace_webhook` is false; 409
-     * `bot_api_enabled`, `telegram_bot_in_use`, `telegram_needs_https`; 400 `telegram_token_rejected`; 502
-     * `telegram_unavailable`.
+     * Connects the desk to a Telegram bot, with the token a secret holds, and answers the desk. 409
+     * `telegram_webhook_conflict` (with `context.current_url`) while the bot sends its updates elsewhere and
+     * `replace_webhook` is false; 409 `bot_api_enabled`, `telegram_bot_in_use`, `telegram_needs_https`; 400
+     * `validation_error` on `secret_id` (the secret holds no bot token), `unknown_secret`, `telegram_token_rejected`;
+     * 403 `secret_use_forbidden`; 502 `telegram_unavailable`; 503 `upstream_unavailable` (the secret could not be read).
      */
     connectTelegram(id: string, body: ChatTelegramConnectInput): Observable<ChatBinding> {
         return this.http.post<ChatBinding>(`${this.operatorUrl}bindings/${id}/telegram`, body);

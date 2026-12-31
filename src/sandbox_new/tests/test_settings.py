@@ -84,15 +84,6 @@ def test_no_maximum_accepts_a_bounded_default(reload_settings_with_env):
     assert (reloaded.MAX_EXECUTION_TIMEOUT, reloaded.DEFAULT_EXECUTION_TIMEOUT) == (None, 300)
 
 
-def test_the_crew_result_channel_is_derived_from_the_services_own_channel(
-    reload_settings_with_env,
-):
-    """Crew's channel name comes from CODE_RESULT_CHANNEL, never from a submission."""
-    reloaded = reload_settings_with_env("manager", CODE_RESULT_CHANNEL="somewhere:else")
-
-    assert reloaded.CREW_JOB_RESULT_CHANNEL == "somewhere:else:crew"
-
-
 @pytest.mark.parametrize("max_result_size", ["0", "-1", "none"])
 def test_a_max_result_size_that_is_not_positive_refuses_startup(
     reload_settings_with_env, max_result_size

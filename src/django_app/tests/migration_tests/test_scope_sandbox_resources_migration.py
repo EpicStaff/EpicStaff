@@ -12,7 +12,6 @@ import pytest
 from django.db import connection
 from django.db.migrations.executor import MigrationExecutor
 from foundation.transport.http.errors import ClientNotFoundError
-from proxies.sandbox.models import SandboxCustomLibraryBinding, SandboxVenvBinding
 from rbac.models import Organization
 
 migration = import_module("proxies.migrations.0004_scope_sandbox_resources")
@@ -45,7 +44,9 @@ class RecordingClient:
 
 
 def _migrate(targets):
+    """Migrate to `targets` and return the models as they are there, not as they are now."""
     MigrationExecutor(connection).migrate(targets)
+    return MigrationExecutor(connection).loader.project_state(targets).apps
 
 
 def _migrate_to_leaf():
@@ -59,14 +60,16 @@ def test_every_bound_row_gets_its_organizations_scope():
     libraries = RecordingClient()
     clients = (("SandboxVenvBinding", venvs), ("SandboxCustomLibraryBinding", libraries))
     try:
-        _migrate(BEFORE)
+        old_apps = _migrate(BEFORE)
+        venv_binding_model = old_apps.get_model("proxies", "SandboxVenvBinding")
+        library_binding_model = old_apps.get_model("proxies", "SandboxCustomLibraryBinding")
         first = Organization.objects.create(name="Org scope backfill one")
         second = Organization.objects.create(name="Org scope backfill two")
-        SandboxVenvBinding.objects.create(org_id=first.id, resource_id="11")
-        SandboxVenvBinding.objects.create(org_id=second.id, resource_id="12")
-        SandboxVenvBinding.objects.create(org_id=second.id, resource_id="13")
-        SandboxVenvBinding.objects.create(org_id=None, resource_id="14")
-        SandboxCustomLibraryBinding.objects.create(org_id=first.id, resource_id="21")
+        venv_binding_model.objects.create(org_id=first.id, resource_id="11")
+        venv_binding_model.objects.create(org_id=second.id, resource_id="12")
+        venv_binding_model.objects.create(org_id=second.id, resource_id="13")
+        venv_binding_model.objects.create(org_id=None, resource_id="14")
+        library_binding_model.objects.create(org_id=first.id, resource_id="21")
 
         with patch.object(migration, "BINDING_CLIENTS", clients):
             _migrate(AFTER)

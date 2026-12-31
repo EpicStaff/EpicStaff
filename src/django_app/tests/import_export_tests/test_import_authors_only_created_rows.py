@@ -56,7 +56,7 @@ from realtime.models import (
 )
 from tests.helpers import UNRESTRICTED_EXPORT_POLICY
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
-from tools.models import McpTool, PythonCodeTool, PythonCodeToolConfig
+from tools.models import McpTool, PythonCodeTool
 
 NODE_ENTITY_TYPES = frozenset(NODE_TYPE_TO_ENTITY_TYPE.values())
 # A knowledge collection imports only from an archive, which these round trips do not
@@ -136,17 +136,13 @@ def _decision_config(org, author, provider):
 
 def _python_code_tool(org, author, provider):
     python_code = PythonCode.objects.create(code="def main(): return 1", entrypoint="main")
-    tool = PythonCodeTool.objects.create(
+    return PythonCodeTool.objects.create(
         name="imported-python-tool",
         description="tool",
         python_code=python_code,
         org=org,
         created_by=author,
     )
-    PythonCodeToolConfig.objects.create(
-        name="imported-tool-config", tool=tool, configuration={}, org=org, created_by=author
-    )
-    return tool
 
 
 def _mcp_tool(org, author, provider):
@@ -291,30 +287,6 @@ def test_fresh_import_authors_the_created_rows_with_the_importing_user(
     imported_authors = set(model.objects.filter(org=acme).values_list("created_by_id", flat=True))
     assert imported_authors == {admin_acme.id}
     assert model.objects.get(pk=source.pk).created_by_id == beta_author.id
-
-
-@pytest.mark.django_db
-def test_import_authors_python_tool_configs_with_the_importing_user(
-    acme, beta, admin_acme, beta_author, openai_provider
-):
-    source = _python_code_tool(beta, beta_author, openai_provider)
-    # Tool configs are only exported org-scoped: an unscoped export cannot tell whose they are.
-    export_data = (
-        ExportService(entity_registry)
-        .export_entities(
-            EntityType.PYTHON_CODE_TOOL,
-            [source.id],
-            org_id=beta.id,
-            policy=UNRESTRICTED_EXPORT_POLICY,
-        )
-        .data
-    )
-
-    _import(export_data, EntityType.PYTHON_CODE_TOOL, acme, admin_acme)
-
-    imported_configs = PythonCodeToolConfig.objects.filter(org=acme)
-    assert list(imported_configs.values_list("name", flat=True)) == ["imported-tool-config"]
-    assert set(imported_configs.values_list("created_by_id", flat=True)) == {admin_acme.id}
 
 
 @pytest.mark.django_db

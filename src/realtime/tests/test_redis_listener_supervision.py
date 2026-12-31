@@ -25,7 +25,15 @@ def stubbed_startup(monkeypatch):
     monkeypatch.setattr(main.knowledge_client, "start", AsyncMock())
     monkeypatch.setattr(main.knowledge_client, "stop", AsyncMock())
     monkeypatch.setattr(main, "redis_listener", fake_redis_listener)
+    monkeypatch.setattr(main.redis_service, "connect", AsyncMock())
+    monkeypatch.setattr(
+        main.python_code_executor_service, "listen_for_results", _wait_forever
+    )
     return main, started
+
+
+async def _wait_forever():
+    await asyncio.Event().wait()
 
 
 @pytest.mark.asyncio
@@ -43,8 +51,9 @@ async def test_startup_keeps_listener_task_alive_across_garbage_collection(stubb
         await asyncio.wait_for(started.wait(), timeout=1.0)
         gc.collect()
 
-        # The Redis listener, the pending-connection sweeper and the monitoring server.
-        assert len(task_refs) == 3
+        # The Redis listener, the pending-connection sweeper, the code-result listener
+        # and the monitoring server.
+        assert len(task_refs) == 4
         for task_ref in task_refs:
             assert task_ref() is not None
             assert not task_ref().done()
@@ -57,7 +66,11 @@ async def test_shutdown_cancels_and_awaits_listener_task(stubbed_startup):
     main, started = stubbed_startup
 
     await main.startup_event()
-    tasks = (main.app.state.redis_listener_task, main.app.state.pending_connection_sweeper_task)
+    tasks = (
+        main.app.state.redis_listener_task,
+        main.app.state.pending_connection_sweeper_task,
+        main.app.state.code_result_listener_task,
+    )
     await asyncio.wait_for(started.wait(), timeout=1.0)
 
     await main.shutdown_event()

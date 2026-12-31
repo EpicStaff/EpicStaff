@@ -34,7 +34,7 @@ These are intentionally separate actions so you can review what was created befo
 
 | Provider | LLM Model | Embedding Model | Voice (realtime / transcription) | Decision model |
 |----------|-----------|-----------------|----------------------------------|------------|
-| `openai` | gpt-6-luna | text-embedding-3-small | gpt-realtime-1.5 / whisper-1 | gpt-6-luna |
+| `openai` | gpt-6-luna | text-embedding-3-small | gpt-realtime-1.5 / gpt-transcribe | gpt-6-luna |
 | `gemini` | gemini-3.8-flash | gemini-embedding-001 | gemini-3.1-flash-live-preview / — | — |
 | `cohere` | command-a-03-2025 | embed-english-v3.0 | — | — |
 | `mistral` | mistral-large-latest | mistral-embed | — | — |
@@ -52,7 +52,7 @@ For each run, quickstart creates the following configs in the database:
 
 - **LLMConfig** — fills the agent, Flow Assistant and Classification Decision Table defaults
 - **EmbeddingConfig** — fills the embedding default
-- **OpenAIRealtimeConfig** — voice, with whisper-1 for transcription (OpenAI only)
+- **OpenAIRealtimeConfig** — voice, with gpt-transcribe for transcription (OpenAI only)
 - **GeminiRealtimeConfig** — voice (Gemini only)
 - **DecisionConfig** — decision model (OpenAI only), on the first recommended OpenAI decision model of the model catalog. Left out when the organization does not allow that model
 

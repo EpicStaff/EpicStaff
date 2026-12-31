@@ -13,9 +13,15 @@ from services.graph.events import StopEvent, until_stopped
 from services.graph.exceptions import PublicError
 from services.redis_service import AsyncPubsubSubscriber, RedisService
 from src.shared.bench_log import BENCH_LEVEL
-from src.shared.models import CodeResultData, ExecutionRequest, PythonCodeData, sandbox_scope
+from src.shared.models import (
+    CodeResultData,
+    CodeResultRecipient,
+    ExecutionRequest,
+    PythonCodeData,
+    sandbox_scope,
+)
 from src.shared.models.storage_scope import StorageCredentials
-from src.shared.redis_keys import crew_code_result_channel
+from src.shared.redis_keys import code_result_channel
 from src.shared.sandbox_answers import stderr_with_failure
 from src.shared.sandbox_errors import (
     SandboxError,
@@ -45,7 +51,9 @@ class RunPythonCodeService(metaclass=SingletonMeta):
     def __init__(self, redis_service: RedisService, sandbox_client: SandboxClient | None = None):
         self.redis_service = redis_service
         self.sandbox_client = sandbox_client
-        self._result_channel = crew_code_result_channel(settings.CODE_RESULT_CHUNNEL)
+        self._result_channel = code_result_channel(
+            settings.CODE_RESULT_CHUNNEL, CodeResultRecipient.CREW
+        )
         self._pending_results: dict[str, asyncio.Future[dict[str, Any]]] = {}
 
     async def subscribe_to_results(self) -> None:
@@ -70,7 +78,7 @@ class RunPythonCodeService(metaclass=SingletonMeta):
         """Submit the code to the sandbox and wait for its result on crew's result channel.
 
         The submission goes over HTTP; the sandbox publishes the result to
-        `crew_code_result_channel`, which only crew reads, and the one subscription made
+        crew's own result channel, which only crew reads, and the one subscription made
         by `subscribe_to_results` hands each result to the execution waiting for it.
         Every way the execution can fail without a result -- the sandbox stayed full,
         refused it, lost it, or became unreachable -- returns a synthesized
@@ -114,7 +122,7 @@ class RunPythonCodeService(metaclass=SingletonMeta):
                 storage_credentials.model_dump() if storage_credentials is not None else None
             ),
             timeout=python_code_data.execution_timeout,
-            reply_to_crew_channel=True,
+            reply_to=CodeResultRecipient.CREW,
             # From the org id crew got from Django, never from the code's globals.
             scope=sandbox_scope(python_code_data.org_id),
         )

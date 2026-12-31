@@ -3,8 +3,10 @@ import { provideHttpClient } from '@angular/common/http';
 import { provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
+import { ActionCode, ActivePermissions, ResourceCode } from '@shared/models';
 
 import { ImportResult, SkippedImportEntry } from '../../../../core/models/import-result.model';
+import { PermissionsService } from '../../../../services/auth/permissions.service';
 import { provideFakeDialogRef } from '../../../../shared/components/dialog-shell/testing/fake-dialog-ref';
 import { ImportResultDialogComponent } from './import-result-dialog.component';
 
@@ -25,7 +27,7 @@ const VOICE_CONFIG_LEFT_OUT: SkippedImportEntry = {
     reason: 'disabled',
 };
 
-function render(importResult: ImportResult): HTMLElement {
+function render(importResult: ImportResult, secretActions: ActionCode[] = []): HTMLElement {
     TestBed.configureTestingModule({
         imports: [ImportResultDialogComponent],
         providers: [
@@ -35,6 +37,12 @@ function render(importResult: ImportResult): HTMLElement {
             provideFakeDialogRef(),
             { provide: DIALOG_DATA, useValue: { importResult } },
         ],
+    });
+    TestBed.inject(PermissionsService).setActivePermissions({
+        org_id: 1,
+        is_superadmin: false,
+        role: null,
+        permissions: { [ResourceCode.Secrets]: secretActions } as ActivePermissions['permissions'],
     });
     const fixture = TestBed.createComponent(ImportResultDialogComponent);
     fixture.detectChanges();
@@ -192,6 +200,63 @@ describe('ImportResultDialogComponent', () => {
             { name: 'JIRA_TOKEN', status: 'Reused' },
         ]);
     });
+
+    /** The "Open in Secrets" links shown, each with the text of the list row it stands in. */
+    function secretLinks(host: HTMLElement): { row: string; href: string | null; target: string | null }[] {
+        return Array.from(host.querySelectorAll('a'))
+            .filter((link) => (link.getAttribute('aria-label') ?? normalizedText(link)) === 'Open in Secrets')
+            .map((link) => {
+                let row: Element = link;
+                while (normalizedText(row).replace('Open in Secrets', '').trim() === '') row = row.parentElement!;
+                return {
+                    row: normalizedText(row),
+                    href: link.getAttribute('href'),
+                    target: link.getAttribute('target'),
+                };
+            });
+    }
+
+    it.each([
+        {
+            role: 'who can read and update secrets',
+            secretActions: [ActionCode.Read, ActionCode.Update],
+            links: [
+                {
+                    row: expect.stringContaining('OPENAI_KEY'),
+                    href: '/settings/secrets?search=OPENAI_KEY',
+                    target: '_blank',
+                },
+                {
+                    row: expect.stringContaining('my key&x'),
+                    href: '/settings/secrets?search=my%20key%26x',
+                    target: '_blank',
+                },
+            ],
+        },
+        { role: 'who can only read secrets', secretActions: [ActionCode.Read, ActionCode.Use], links: [] },
+        { role: 'who can only update secrets', secretActions: [ActionCode.Update], links: [] },
+    ])(
+        'links each created secret, and nothing else, to its row in Secrets for a user $role',
+        ({ secretActions, links }) => {
+            const secrets: ImportResult = {
+                Secret: {
+                    total: 3,
+                    created: {
+                        count: 2,
+                        items: [
+                            { id: 11, name: 'OPENAI_KEY' },
+                            { id: 12, name: 'my key&x' },
+                        ],
+                    },
+                    reused: { count: 1, items: [{ id: 5, name: 'GITHUB_TOKEN' }] },
+                },
+            };
+
+            const host = render({ ...importedFlowsAndTools(), ...secrets }, secretActions);
+
+            expect(secretLinks(host)).toEqual(links);
+        }
+    );
 
     it.each([
         {

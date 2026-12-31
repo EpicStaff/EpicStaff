@@ -13,7 +13,7 @@ from ai_models.models import EmbeddingConfig, LLMConfig
 from tables.models.python_models import PythonCode
 from rbac.models import Organization, OrganizationUser, Role
 from rbac.models.enums import BuiltInRole
-from tools.models import McpTool, PythonCodeTool, PythonCodeToolConfig
+from tools.models import McpTool, PythonCodeTool
 
 pytestmark = pytest.mark.django_db
 
@@ -49,17 +49,12 @@ def _py_payload(name):
     return {"name": name, "description": "d", "python_code": {"code": "x", "entrypoint": "main", "libraries": []}}
 
 
-def _tool_config(org):
-    return PythonCodeToolConfig.objects.create(name="cfg", tool=_tool(org=org, name=f"t-{org.id}"), org=org)
-
-
 # resource: create url, make an existing row named "dup" in org, the POST body for "dup" in org_a
 NAMED = {
     "llm-config": ("/api/llm-configs/", lambda org: LLMConfig.objects.create(custom_name="dup", org=org), lambda existing: {"custom_name": "dup"}),
     "embedding-config": ("/api/embedding-configs/", lambda org: EmbeddingConfig.objects.create(custom_name="dup", org=org), lambda existing: {"custom_name": "dup"}),
     "mcp-tool": ("/api/mcp-tools/", lambda org: McpTool.objects.create(name="dup", org=org), lambda existing: {"name": "dup"}),
     "python-code-tool": ("/api/python-code-tool/", lambda org: _tool(org=org, name="dup"), lambda existing: _py_payload("dup")),
-    "python-code-tool-config": ("/api/python-code-tool-configs/", _tool_config, lambda existing: {"name": "cfg", "tool": existing.tool_id, "configuration": {}}),
     "graph": ("/api/graphs/", lambda org: Graph.objects.create(name="dup", metadata={"nodes": [], "edges": []}, org=org), lambda existing: {"name": "dup", "save_version": 1}),
 }
 
@@ -69,7 +64,6 @@ NAME_FIELD = {
     "embedding-config": "custom_name",
     "mcp-tool": "name",
     "python-code-tool": "name",
-    "python-code-tool-config": "name",
     "graph": "name",
 }
 

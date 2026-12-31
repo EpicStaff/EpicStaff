@@ -217,14 +217,41 @@ async def test_a_library_a_venv_uses_cannot_be_removed(uow):
     assert (await orchestrator.retrieve(library.id))[0].name == "acme-core"
 
 
-async def test_the_refusal_says_how_many_environments_are_in_the_way(uow):
+def declare_named(uow, venv_name: str, library_name: str, *, scope: str | None = None):
+    """A venv called `venv_name` that installs the stored library `library_name`."""
+    return uow.venv_repo.seed(
+        Venv(
+            name=venv_name,
+            scope=scope,
+            libs=[Library(name=library_name, specification=">=1", is_custom=True)],
+        )
+    )
+
+
+async def test_the_refusal_names_the_library_and_the_environments_in_the_way(uow):
     orchestrator = CustomLibraryCRUDOrchestrator(uow)
     library = await orchestrator.create("acme-core")
-    declare(uow, "acme-core")
-    declare(uow, "acme-core")
+    for venv_name in ["g", "f", "e", "d", "c", "b", "a"]:
+        declare_named(uow, venv_name, "acme-core")
 
-    with pytest.raises(CustomLibraryInUseError, match="2"):
+    with pytest.raises(CustomLibraryInUseError) as refusal:
         await orchestrator.remove(library.id)
+
+    assert str(refusal.value) == (
+        f"CustomLibrary(id={library.id}) 'acme-core' is used by the virtual environments "
+        "a, b, c, d, e and 2 more."
+    )
+
+
+async def test_a_venv_of_another_scope_does_not_block_removal(uow):
+    """A venv in the recycle bin waits in a scope of its own: the library's scope has no user."""
+    orchestrator = CustomLibraryCRUDOrchestrator(uow)
+    library = await orchestrator.create("acme-core")
+    declare_named(uow, "binned", "acme-core", scope="recycle-bin:7")
+
+    await orchestrator.remove(library.id)
+
+    assert [row.name for row in await uow.custom_library_repo.list_deleted()] == ["acme-core"]
 
 
 async def test_an_ordinary_package_of_the_same_name_does_not_block_removal(uow):

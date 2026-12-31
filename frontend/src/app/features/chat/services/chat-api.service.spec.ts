@@ -1,12 +1,15 @@
-import { provideHttpClient } from '@angular/common/http';
+import { HttpErrorResponse, provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
 
+import { wasHandledByForbiddenInterceptor } from '../../../core/interceptors/forbidden-interceptor-handled.util';
 import { SKIP_AUTH_HEADER_OVERRIDE } from '../../../core/interceptors/skip-auth-header-override.context';
 import { SKIP_FORBIDDEN_RELOAD } from '../../../core/interceptors/skip-forbidden-reload.context';
 import { ConfigService } from '../../../services/config';
-import { ChatBinding } from '../models/chat.model';
+import { ChatBinding, ChatTelegramConnectInput } from '../models/chat.model';
 import { ChatApiService, ConversationListParams } from './chat-api.service';
+
+const CONNECT_INPUT: ChatTelegramConnectInput = { secret_id: 7, replace_webhook: true };
 
 describe('ChatApiService', () => {
     let service: ChatApiService;
@@ -106,7 +109,7 @@ describe('ChatApiService', () => {
         expect(removed).toBe(true);
     });
 
-    it('connects a desk to Telegram with the token and the replace flag, answering the desk, and disconnects it', () => {
+    it('connects a desk to Telegram with the secret and the replace flag, answering the desk, and disconnects it', () => {
         const url = '/chat/operator/v1/bindings/b-1/telegram';
         const telegram = {
             bot_username: 'desk_bot',
@@ -114,11 +117,9 @@ describe('ChatApiService', () => {
             connected_at: '2026-12-22T10:00:00+00:00',
         };
         let connected: ChatBinding | undefined;
-        service
-            .connectTelegram('b-1', { bot_token: '111:token', replace_webhook: true })
-            .subscribe((answer) => (connected = answer));
+        service.connectTelegram('b-1', CONNECT_INPUT).subscribe((answer) => (connected = answer));
         const request = httpMock.expectOne({ method: 'POST', url });
-        expect(request.request.body).toEqual({ bot_token: '111:token', replace_webhook: true });
+        expect(request.request.body).toEqual({ secret_id: 7, replace_webhook: true });
         request.flush({ id: 'b-1', telegram });
         expect(connected?.telegram).toEqual(telegram);
 
@@ -126,6 +127,24 @@ describe('ChatApiService', () => {
         service.disconnectTelegram('b-1').subscribe(() => (disconnected = true));
         httpMock.expectOne({ method: 'DELETE', url }).flush(null, { status: 204, statusText: 'No Content' });
         expect(disconnected).toBe(true);
+    });
+
+    // Otherwise the page is entered again: the settings close and the refusal under the field is never seen.
+    it('leaves a connect refused for the missing Use on Secrets to the settings, without a session refresh', () => {
+        let refusal: unknown;
+        service.connectTelegram('b-1', CONNECT_INPUT).subscribe({ error: (error: unknown) => (refusal = error) });
+
+        const request = httpMock.expectOne({ method: 'POST', url: '/chat/operator/v1/bindings/b-1/telegram' });
+        request.flush(
+            {
+                type: 'client_error',
+                errors: [{ code: 'secret_use_forbidden', detail: 'Forbidden.', attr: 'secret_id', context: null }],
+            },
+            { status: 403, statusText: 'Forbidden' }
+        );
+
+        expect(refusal).toBeInstanceOf(HttpErrorResponse);
+        expect(wasHandledByForbiddenInterceptor(refusal, request.request.context)).toBe(false);
     });
 
     it("reads where the desk's bot sends its updates, and points them at the desk again, answering the desk", () => {

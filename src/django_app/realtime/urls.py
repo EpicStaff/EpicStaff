@@ -10,6 +10,7 @@ from realtime.views import (
     RealtimeAgentChatViewSet,
     RealtimeAgentDefinitionViewSet,
     RealtimeChannelViewSet,
+    RealtimeModelsView,
     RealtimeSessionItemViewSet,
     RealtimeVoicesView,
     TwilioChannelViewSet,
@@ -30,6 +31,7 @@ router.register(r"conversation-recordings", ConversationRecordingViewSet)
 urlpatterns = [
     path("", include(router.urls)),
     path("init-realtime/", InitRealtimeAPIView.as_view(), name="init-realtime"),
+    path("realtime-models/", RealtimeModelsView.as_view(), name="realtime-models"),
     path("realtime-voices/", RealtimeVoicesView.as_view(), name="realtime-voices"),
     path(
         "twilio/configure-webhook/",

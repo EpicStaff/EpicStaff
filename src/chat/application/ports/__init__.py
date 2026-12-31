@@ -11,6 +11,7 @@ from .identity import (
 )
 from .push_transport import AbstractPushTransport, PushOutcome
 from .rate_limiter import AbstractRateLimiter
+from .secret_source import AbstractSecretSource
 from .telegram_api import AbstractTelegramApi, TelegramApiResult
 from .tickets import AbstractTickets
 from .unit_of_work import AbstractUnitOfWork
@@ -27,6 +28,7 @@ __all__ = [
     "AbstractIdentityProvider",
     "AbstractPushTransport",
     "AbstractRateLimiter",
+    "AbstractSecretSource",
     "AbstractTelegramApi",
     "AbstractTickets",
     "AbstractUnitOfWork",

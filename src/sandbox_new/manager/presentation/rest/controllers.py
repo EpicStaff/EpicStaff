@@ -15,8 +15,10 @@ from manager.application.orchestrators import (
 )
 from manager.application.ports import AbstractFileStorage, AbstractUnitOfWork
 from manager.application.registry import ExecutionRegistry
+from manager.application.venv_builds import RunningVenvBuilds
 from manager.domain.enums import VenvOrder
 from manager.presentation.rest import schemas
+from manager.presentation.rest.content_disposition import attachment_disposition
 from manager.presentation.rest.guards import reject_when_full
 
 ERROR_RESPONSES = {
@@ -186,10 +188,12 @@ class VenvController(Controller):
         summary="Change a virtual environment",
         description=(
             "Applies the fields present in the body and leaves the rest untouched. "
-            "Sending `libs` replaces the whole library list -- it is not merged -- and "
-            "returns the venv to `declared` status, which has the background builder "
-            "rebuild it. Omitting `libs` keeps both the libraries and the build state, "
-            "so renaming a built venv does not rebuild it."
+            "Sending `libs` replaces the whole library list -- it is not merged. When "
+            "the requirements change, or the last build failed or was stopped, the venv "
+            "returns to `declared` status, which has the background builder rebuild it, "
+            "and a build in progress is called off. The same requirements sent back keep "
+            "the build state, as does omitting `libs`, so renaming a built venv does not "
+            "rebuild it."
         ),
         response_description="The venv as stored after the change.",
         responses=error_responses(
@@ -198,7 +202,11 @@ class VenvController(Controller):
         ),
     )
     async def update(
-        self, id: int, data: schemas.VenvUpdateSchema, uow: AbstractUnitOfWork
+        self,
+        id: int,
+        data: schemas.VenvUpdateSchema,
+        uow: AbstractUnitOfWork,
+        running_venv_builds: RunningVenvBuilds,
     ) -> schemas.VenvRetrieveSchema:
         """Apply a partial change to a venv.
 
@@ -207,18 +215,49 @@ class VenvController(Controller):
             SystemVenvProtectedError: The venv is built by the sandbox itself, rendered
                 as 409.
         """
-        orchestrator = VenvCRUDOrchestrator(uow)
+        orchestrator = VenvCRUDOrchestrator(uow, running_venv_builds)
         libs = None if data.libs is None else [lib.to_domain() for lib in data.libs]
         obj = await orchestrator.update(id, data.name, libs, data.scope)
+        return schemas.VenvRetrieveSchema.from_domain(obj)
+
+    @post(
+        path="/{id:int}/stop-build",
+        summary="Stop building a virtual environment",
+        description=(
+            "Calls off the build of a venv: one that waits to be built or waits for a "
+            "custom library is marked `stopped` and the background builder no longer picks "
+            "it up; one being built has its build cancelled and is marked `stopped` once "
+            "the build has ended. Setting its `libs` again declares it anew. A built, "
+            "failed or already stopped venv is returned unchanged."
+        ),
+        response_description="The venv as stored after the call.",
+        status_code=200,
+        responses=error_responses(
+            not_found="No venv with this id.",
+            conflict="The venv is built by the sandbox itself.",
+        ),
+    )
+    async def stop_build(
+        self, id: int, uow: AbstractUnitOfWork, running_venv_builds: RunningVenvBuilds
+    ) -> schemas.VenvRetrieveSchema:
+        """Stop the build of a venv, before it starts or while it runs.
+
+        Raises:
+            VenvNotFoundError: No venv with this id, rendered as 404.
+            SystemVenvProtectedError: The venv is built by the sandbox itself, rendered
+                as 409.
+        """
+        obj = await VenvCRUDOrchestrator(uow, running_venv_builds).stop_build(id)
         return schemas.VenvRetrieveSchema.from_domain(obj)
 
     @delete(
         path="/{id:int}",
         summary="Delete a virtual environment",
         description=(
-            "Removes the venv. The built environment on disk outlives the call: a "
-            "housekeeping task deletes directories no venv refers to any more, so the "
-            "space comes back a little later."
+            "Removes the venv, calling off its build first if one is running. The built "
+            "environment on disk outlives the call: a housekeeping task deletes "
+            "directories no venv refers to any more, so the space comes back a little "
+            "later."
         ),
         response_description="The venv was deleted.",
         responses=error_responses(
@@ -226,7 +265,9 @@ class VenvController(Controller):
             conflict="The venv is built by the sandbox itself.",
         ),
     )
-    async def remove(self, id: int, uow: AbstractUnitOfWork) -> None:
+    async def remove(
+        self, id: int, uow: AbstractUnitOfWork, running_venv_builds: RunningVenvBuilds
+    ) -> None:
         """Delete a venv, leaving its directory for the housekeeping task.
 
         Raises:
@@ -234,7 +275,7 @@ class VenvController(Controller):
             SystemVenvProtectedError: The venv is built by the sandbox itself, rendered
                 as 409.
         """
-        orchestrator = VenvCRUDOrchestrator(uow)
+        orchestrator = VenvCRUDOrchestrator(uow, running_venv_builds)
         await orchestrator.remove(id)
 
 
@@ -307,7 +348,7 @@ class ExecutionController(Controller):
                 None if data.storage_credentials is None else data.storage_credentials.to_domain()
             ),
             timeout=data.timeout,
-            reply_to_crew_channel=data.reply_to_crew_channel,
+            reply_to=data.reply_to,
             scope=data.scope,
         )
         return schemas.ExecutionAcceptedSchema(execution_id=data.execution_id, status=status)
@@ -588,7 +629,7 @@ class WheelController(Controller):
         return Response(
             content=content,
             media_type="application/octet-stream",
-            headers={"content-disposition": f'attachment; filename="{filename}"'},
+            headers={"content-disposition": attachment_disposition(filename)},
         )
 
     @post(

@@ -86,6 +86,7 @@ ImportGuard = Callable[[ImportGuardContext], None]
 ImportPreTransform = Callable[..., dict]
 ImportExclusion = Callable[[dict], tuple[dict, list[dict]]]
 ImportSetup = Callable[[IDMapper, ImportSetupContext], None]
+ImportOpeningStep = Callable[[IDMapper, dict], None]
 ExportPostProcessor = Callable[..., dict]
 ExportExclusion = Callable[..., str | None]
 
@@ -93,6 +94,7 @@ _IMPORT_GUARDS: list[ImportGuard] = []
 _IMPORT_PRE_TRANSFORMS: list[ImportPreTransform] = []
 _IMPORT_EXCLUSIONS: list[ImportExclusion] = []
 _IMPORT_SETUPS: list[ImportSetup] = []
+_IMPORT_OPENING_STEPS: list[ImportOpeningStep] = []
 _EXPORT_POST_PROCESSORS: list[ExportPostProcessor] = []
 _EXPORT_EXCLUSIONS: list[ExportExclusion] = []
 _COMPOSITE_MAIN_ENTITIES: dict[str, CompositeMainEntity] = {}
@@ -146,8 +148,9 @@ def register_import_exclusion(exclude: ImportExclusion) -> None:
     `exclude(export_data) -> (kept, skipped)` returns the prepared file without those
     entries, and one skipped entry per entry left out (see `preparation.skipped_entries`),
     and leaves its input unmodified. It runs after `leave_out_skipped_entities` and before
-    anything is written. The import review does not run it: the review lists the file's
-    entries by position, which removing some would shift.
+    anything is written (see `preparation.leave_out_entries_not_imported`). The import
+    review's item list does not run it: it lists the file's entries by position, which
+    removing some would shift.
     """
     _append_once(_IMPORT_EXCLUSIONS, exclude, "an import exclusion")
 
@@ -175,6 +178,23 @@ def run_import_setups(id_mapper: IDMapper, context: ImportSetupContext) -> None:
     """Run every import setup on the import's `id_mapper`, in registration order."""
     for setup in _IMPORT_SETUPS:
         setup(id_mapper, context)
+
+
+def register_import_opening_step(step: ImportOpeningStep) -> None:
+    """Make both import services call `step(id_mapper, export_data)` first in their transaction.
+
+    For what an owner app writes for the file as a whole, before any strategy runs. It is
+    rolled back with the import, and it may use what an import setup left on `id_mapper`.
+    `export_data` holds only the entries the import takes: no skipped ones, and for a paste
+    its nodes and their dependencies.
+    """
+    _append_once(_IMPORT_OPENING_STEPS, step, "an import opening step")
+
+
+def run_import_opening_steps(id_mapper: IDMapper, export_data: dict) -> None:
+    """Run every import opening step on the import's file, in registration order."""
+    for step in _IMPORT_OPENING_STEPS:
+        step(id_mapper, export_data)
 
 
 def register_export_post_processor(processor: ExportPostProcessor) -> None:

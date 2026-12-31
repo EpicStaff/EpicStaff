@@ -32,7 +32,7 @@ class InspectActionMixin:
     """Adds a ``inspect_import`` action to an import-capable ViewSet.
 
     The review is the caller's: besides `review_items` it tells what an import by the
-    caller into the active org would do with the secret names the file's code declares
+    caller into the active org would do with the secret names the file gives
     (see `ViewSetImportExportService.inspect_entity`). It needs no permission beyond the
     action's own, and never refuses for a missing secrets right; the import does.
     """

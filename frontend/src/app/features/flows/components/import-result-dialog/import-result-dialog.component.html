@@ -279,6 +279,17 @@
                                                                     class="created"
                                                                 ></app-icon>
                                                             </app-status-badge>
+                                                            @if (createdSecretUrl(entityType, item); as secretUrl) {
+                                                                <app-go-to-button
+                                                                    class="item-go-to"
+                                                                    variant="icon"
+                                                                    tone="accent"
+                                                                    label="Open in Secrets"
+                                                                    target="_blank"
+                                                                    [href]="secretUrl"
+                                                                    (click)="$event.stopPropagation()"
+                                                                />
+                                                            }
                                                             @if (isNavigable(entityType)) {
                                                                 <button
                                                                     type="button"

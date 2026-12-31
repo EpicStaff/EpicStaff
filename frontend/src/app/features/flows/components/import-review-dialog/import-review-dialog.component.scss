@@ -56,7 +56,9 @@
 
     // Drawn as the review's notes and warnings are: the MCP tool note and the config warning of the navigator.
     // The names come from the imported file: a long one must not overflow the dialog.
+    // In this scrolling column a text of several lines must keep its height, or it spills out of its box.
     .secrets-general-note {
+        flex-shrink: 0;
         margin: 0;
         overflow-wrap: anywhere;
         font-size: var(--text-body-size);
@@ -66,6 +68,7 @@
 
     .secrets-placeholder-warning {
         @include validation-message.item;
+        flex-shrink: 0;
         margin: 0;
         padding: 0.5rem;
         overflow-wrap: anywhere;

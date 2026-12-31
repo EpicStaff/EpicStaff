@@ -29,6 +29,7 @@ from tables.services.storage_service.upload.file_upload import _undo_file_row, _
 from tables.views import storage_views
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 from tests.storage_tests.in_memory_backend import InMemoryStorageBackend, seed_file
+from tests.user_audit_tests.conftest import sent_events  # noqa: F401  -- fixture
 
 pytestmark = pytest.mark.django_db
 
@@ -493,6 +494,54 @@ class TestCopyApi:
         assert response.json()["recycle_bin_purged"] == []
         assert _binned_paths(acme) == {"old.txt"}
 
+    def test_a_purged_folder_is_recorded_once_as_deleted_by_the_caller(
+        self, api_manager, client_in_acme, admin_acme, acme, quota, sent_events,
+        django_capture_on_commit_callbacks,
+    ):
+        quota(100)
+        seed_file(api_manager._backend, acme.id, "docs/a.txt", b"x" * 4)
+        seed_file(api_manager._backend, acme.id, "docs/sub/b.txt", b"x" * 6)
+        _delete(api_manager, acme, "docs", days_ago=9)
+        folder_id = StorageFile.deleted_objects.get(org=acme, path="docs/").pk
+        quota(30)
+
+        # 30 stored + a 10-byte copy is 10 over: the older docs/ goes, old.txt stays.
+        with django_capture_on_commit_callbacks(execute=True):
+            response = _copy(client_in_acme(admin_acme))
+
+        assert response.status_code == 200, response.content
+        assert _binned_paths(acme) == {"old.txt"}
+        assert [
+            (event.action, event.target_type, event.target_name, event.org_id, event.actor_user_id)
+            for event in sent_events
+        ] == [
+            ("deleted", "storage folder", "docs/", acme.id, admin_acme.id),
+            ("copied", "storage file", "a (1).txt", acme.id, admin_acme.id),
+        ]
+        assert sent_events[0].target_id == str(folder_id)
+
+    @pytest.mark.parametrize("failure", ["whole_bin_too_small", "row_write_fails_after_the_purge"])
+    def test_a_failed_copy_purges_nothing_and_records_nothing(
+        self, client_in_acme, admin_acme, acme, quota, monkeypatch, sent_events, failure,
+        django_capture_on_commit_callbacks,
+    ):
+        if failure == "whole_bin_too_small":
+            quota(15)
+        else:
+
+            def _failing_row_write(*_args, **_kwargs):
+                raise StorageQuotaExceeded()
+
+            monkeypatch.setattr(StorageFileSync, "on_bulk_upload", staticmethod(_failing_row_write))
+
+        with django_capture_on_commit_callbacks(execute=True):
+            response = _copy(client_in_acme(admin_acme))
+
+        assert response.status_code == 413, response.content
+        assert _binned_paths(acme) == {"old.txt"}
+        assert sent_events == []
+
+
 class TestCrossOrgApi:
     @pytest.fixture(autouse=True)
     def beta_full_but_for_its_bin(self, api_manager, acme, beta, quota):
@@ -501,21 +550,28 @@ class TestCrossOrgApi:
         quota(15)
 
     @pytest.mark.parametrize("operation", ["copy", "move"])
-    def test_a_superadmin_session_purges_the_destination_bin(
-        self, superadmin_in_acme, acme, beta, operation
+    def test_a_superadmin_session_purges_the_destination_bin_and_records_it_there(
+        self, superadmin_in_acme, superadmin, acme, beta, operation, sent_events,
+        django_capture_on_commit_callbacks,
     ):
-        response = superadmin_in_acme.post(
-            f"/api/storage/{operation}/",
-            {
-                "from_path": "a.txt",
-                "to_path": "/",
-                "source_org_id": acme.id,
-                "destination_org_id": beta.id,
-            },
-            format="json",
-        )
+        with django_capture_on_commit_callbacks(execute=True):
+            response = superadmin_in_acme.post(
+                f"/api/storage/{operation}/",
+                {
+                    "from_path": "a.txt",
+                    "to_path": "/",
+                    "source_org_id": acme.id,
+                    "destination_org_id": beta.id,
+                },
+                format="json",
+            )
 
         assert response.status_code == 200, response.content
         assert response.json()["recycle_bin_purged"] == [{"name": "old.txt", "size": 10}]
         assert _binned_paths(beta) == set()
         assert "a.txt" in _live_paths(beta)
+        assert [
+            (event.target_name, event.org_id, event.actor_user_id)
+            for event in sent_events
+            if event.action == "deleted"
+        ] == [("old.txt", beta.id, superadmin.id)]

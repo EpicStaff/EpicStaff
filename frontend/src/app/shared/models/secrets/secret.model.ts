@@ -14,6 +14,8 @@ export interface Secret extends AuthorFields {
     created_at: string;
     updated_at: string;
     usage_count: SecretUsageCount;
+    /** An import created the secret with a placeholder value, and nobody has changed the value since. */
+    is_placeholder: boolean;
 }
 
 /** A secret in the recycle bin, as its bin list names it. Its links stay until it's purged. */

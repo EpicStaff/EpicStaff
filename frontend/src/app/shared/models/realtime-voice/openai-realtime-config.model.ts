@@ -11,6 +11,10 @@ export interface OpenAIRealtimeConfig extends AuthorshipFields {
     voice_recognition_prompt: string | null;
     /** Read-only ISO 8601 creation time; null for configs created before it was recorded. Never sent back. */
     created_at: string | null;
+    /** Read-only: a model of the config is not available any more. Never sent back. */
+    needs_review: boolean;
+    /** Read-only: why `needs_review` is set. Never sent back. */
+    review_reasons: string[];
 }
 
 export interface CreateOpenAIRealtimeConfigRequest {

@@ -115,6 +115,12 @@ class RecycleBinEntrySerializer(serializers.Serializer):
         "bulk restore can tell apart two binned flows of the same name. Null for an item "
         "without an owner (every storage entry) or whose owner link is empty",
     )
+    missing_custom_libraries = serializers.ListField(
+        child=serializers.CharField(),
+        default=list,
+        help_text="Virtual environments only: the custom libraries the environment installs that "
+        "were deleted since. A restore brings it back without them. Empty for every other item",
+    )
 
 
 class RecycleBinPageSerializer(serializers.Serializer):

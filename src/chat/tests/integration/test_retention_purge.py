@@ -298,7 +298,7 @@ async def test_purge_deletes_every_batch(settings, uow_factory, session_factory,
     recent = _closed(last_message_at=RECENT)
     await _store(uow_factory, *old, recent)
 
-    async with telegram_connector(settings, uow_factory, django, FakeTelegram()) as telegram:
+    async with telegram_connector(settings, django, FakeTelegram()) as telegram:
         deleted = await RetentionOrchestrator(uow_factory, telegram=telegram, batch_size=2).purge_conversations(1, CUTOFF)
 
     assert deleted == 5
@@ -318,7 +318,7 @@ async def test_purge_keeps_the_batches_committed_before_one_failed(settings, uow
             uow.commit = lost_connection
         return uow
 
-    async with telegram_connector(settings, uow_factory, django, FakeTelegram()) as telegram:
+    async with telegram_connector(settings, django, FakeTelegram()) as telegram:
         with pytest.raises(ConnectionError):
             await RetentionOrchestrator(second_batch_fails, telegram=telegram, batch_size=2).purge_conversations(1, CUTOFF)
 

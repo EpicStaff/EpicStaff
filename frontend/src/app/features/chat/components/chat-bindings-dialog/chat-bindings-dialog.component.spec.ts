@@ -1,12 +1,14 @@
 import { Clipboard } from '@angular/cdk/clipboard';
 import { DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
-import { HttpErrorResponse } from '@angular/common/http';
+import { HttpErrorResponse, provideHttpClient } from '@angular/common/http';
+import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { ConfirmationDialogService } from '@shared/components';
 import { ActionCode, ResourceCode } from '@shared/models';
 import { of, Subject, throwError } from 'rxjs';
 
 import { PermissionsService } from '../../../../services/auth/permissions.service';
+import { ConfigService } from '../../../../services/config';
 import { ToastService } from '../../../../services/notifications';
 import {
     clickBackdrop,
@@ -33,6 +35,8 @@ class ResizeObserverStub {
     unobserve(): void {}
     disconnect(): void {}
 }
+
+const API_URL = 'http://api/';
 
 const binding = (overrides: Partial<ChatBinding>): ChatBinding => ({
     id: 'b-1',
@@ -128,9 +132,9 @@ describe('ChatBindingsDialogComponent', () => {
     };
     const clipboard = { copy: vi.fn<(text: string) => boolean>(() => true) };
     const permissions: { can: (resource: ResourceCode, action?: ActionCode) => boolean } = {
-        can: (resource) => resource === ResourceCode.Chats,
+        can: (resource) => resource === ResourceCode.Chats || resource === ResourceCode.Secrets,
     };
-    const everyChatsAction = permissions.can;
+    const everyChatsAndSecretsAction = permissions.can;
 
     const dialogData: ChatBindingsDialogData = { binding: null };
 
@@ -235,6 +239,9 @@ describe('ChatBindingsDialogComponent', () => {
         TestBed.configureTestingModule({
             imports: [ChatBindingsDialogComponent],
             providers: [
+                provideHttpClient(),
+                provideHttpClientTesting(),
+                { provide: ConfigService, useValue: { apiUrl: API_URL } },
                 { provide: ChatApiService, useValue: chatApi },
                 { provide: FlowsApiService, useValue: { getGraphsLight: () => of([{ id: 5, name: 'Support flow' }]) } },
                 {
@@ -255,7 +262,7 @@ describe('ChatBindingsDialogComponent', () => {
 
     afterEach(() => {
         vi.unstubAllGlobals();
-        permissions.can = everyChatsAction;
+        permissions.can = everyChatsAndSecretsAction;
     });
 
     it('sends the origin rows as a list, trimmed and without the empty ones, and leaves unchanged ones out', () => {
@@ -863,14 +870,37 @@ describe('ChatBindingsDialogComponent', () => {
             return vi.mocked(TestBed.inject(ConfirmationDialogService).confirm);
         }
 
-        const TOKEN = '111:AAH9f8Kq2c7XvYbN4pLmR1sT6uW0zEjDdQo';
+        const BOT_SECRET = { id: 7, name: 'Support bot token', tail: 'DdQo' };
 
-        /** Types a bot token into the Telegram tab's token field. */
-        function typeToken(token = TOKEN): void {
-            const field = openArea().querySelector<HTMLInputElement>('app-custom-input input');
-            if (!field) throw new Error('No bot token field');
-            field.value = token;
-            field.dispatchEvent(new Event('input'));
+        /** Answers what the dialog asked of the secrets API so far: one live secret, none in the recycle bin. */
+        function answerSecretsLoad(): void {
+            const http = TestBed.inject(HttpTestingController);
+            for (const request of http.match((candidate) => candidate.url === `${API_URL}secrets/`)) {
+                request.flush({ count: 1, results: [BOT_SECRET] });
+            }
+            for (const request of http.match((candidate) => candidate.url === `${API_URL}secrets/recycle-bin/`)) {
+                request.flush({ count: 0, results: [] });
+            }
+            fixture.detectChanges();
+        }
+
+        /** Selects the secret holding the bot token in the Telegram tab's select, the only list the tab opens. */
+        function selectBotSecret(): void {
+            const field = (): HTMLButtonElement => {
+                const select = openArea().querySelector<HTMLButtonElement>('button[aria-expanded]');
+                if (!select) throw new Error('No secret select for the bot token');
+                return select;
+            };
+            answerSecretsLoad();
+            field().click();
+            fixture.detectChanges();
+            answerSecretsLoad();
+            const list = document.getElementById(field().getAttribute('aria-controls') ?? '');
+            const option = Array.from(list?.querySelectorAll('button') ?? []).find((candidate) =>
+                candidate.textContent?.includes(BOT_SECRET.name)
+            );
+            if (!option) throw new Error(`${BOT_SECRET.name} is not offered`);
+            option.click();
             fixture.detectChanges();
         }
 
@@ -985,12 +1015,8 @@ describe('ChatBindingsDialogComponent', () => {
                 expect(chatApi.deleteBotKey).toHaveBeenCalledExactlyOnceWith('b-1');
                 expect(pickedMode()).toBe('Telegram');
                 expect(shownMode()).toBe('Telegram');
-                // A desk with a bot key cannot connect Telegram: with the key gone, Connect takes a typed token.
-                const token = openArea().querySelector<HTMLInputElement>('app-custom-input input');
-                if (!token) throw new Error('No bot token field');
-                token.value = '111:AAH9f8Kq2c7XvYbN4pLmR1sT6uW0zEjDdQo';
-                token.dispatchEvent(new Event('input'));
-                fixture.detectChanges();
+                // A desk with a bot key cannot connect Telegram: with the key gone, Connect takes a selected secret.
+                selectBotSecret();
                 expect(tabButton('Connect')?.disabled).toBe(false);
                 expect(closedWith()).toEqual(expect.objectContaining({ id: 'b-1', bot_api_enabled: false }));
             });
@@ -1414,7 +1440,7 @@ describe('ChatBindingsDialogComponent', () => {
                     open: () => openIntegration(binding({})),
                     start: (reply$: Subject<unknown>) => {
                         chatApi.connectTelegram.mockReturnValue(reply$);
-                        typeToken();
+                        selectBotSecret();
                         clickInTab('Connect');
                     },
                     answer: binding({ telegram: CONNECTION }),
@@ -1681,7 +1707,7 @@ describe('ChatBindingsDialogComponent', () => {
                         chatApi.connectTelegram.mockReturnValue(
                             of(binding({ ...CHANGED_ELSEWHERE, telegram: NEW_CONNECTION }))
                         );
-                        typeToken();
+                        selectBotSecret();
                         clickInTab('Connect');
                     },
                     shows: '@new_desk_bot',
@@ -1700,7 +1726,7 @@ describe('ChatBindingsDialogComponent', () => {
                             of(binding({ ...CHANGED_ELSEWHERE, telegram: NEW_CONNECTION }))
                         );
                         clickInTab('Change token');
-                        typeToken();
+                        selectBotSecret();
                         clickInTab('Save token');
                     },
                     shows: '@new_desk_bot',
@@ -1785,7 +1811,7 @@ describe('ChatBindingsDialogComponent', () => {
                     desk: () => binding({}),
                     start: (reply$: Subject<unknown>) => {
                         chatApi.connectTelegram.mockReturnValue(reply$);
-                        typeToken(TOKEN);
+                        selectBotSecret();
                         clickInTab('Connect');
                     },
                     answer: binding({ telegram: CONNECTION }),
@@ -1814,7 +1840,7 @@ describe('ChatBindingsDialogComponent', () => {
                             )
                         );
                         chatApi.connectTelegram.mockReturnValue(reply$);
-                        typeToken(TOKEN);
+                        selectBotSecret();
                         clickInTab('Connect');
                         expect(switchDisabled()).toEqual([false, false]);
                         clickInTab('Replace');

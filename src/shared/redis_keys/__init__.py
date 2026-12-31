@@ -1,4 +1,4 @@
-from .code_result_channels import crew_code_result_channel
+from .code_result_channels import code_result_channel
 from .org_spend import (
     ORG_SPEND_BY_SOURCE_TTL_SECONDS,
     ORG_SPEND_PERIOD_TTL_SECONDS,
@@ -32,7 +32,7 @@ __all__ = [
     "SESSION_STATUS_CHANNEL_PATTERN",
     "SESSION_TOKEN_USAGE_TTL_SECONDS",
     "SPEND_PERIODS",
-    "crew_code_result_channel",
+    "code_result_channel",
     "org_spend_by_source_key",
     "org_spend_limits_key",
     "org_spend_period_key",

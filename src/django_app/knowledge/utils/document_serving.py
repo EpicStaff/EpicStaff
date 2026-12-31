@@ -3,6 +3,7 @@ import mimetypes
 import zipfile
 
 from django.http import HttpResponse
+from utils.content_disposition import file_disposition
 
 from knowledge.constants import PREVIEW_CONTENT_TYPES
 from knowledge.models import DocumentMetadata
@@ -26,11 +27,12 @@ def file_response(
     content: bytes,
     content_type: str,
     filename: str,
-    disposition: str = "attachment",
+    *,
+    as_attachment: bool = True,
 ) -> HttpResponse:
     """Serve raw bytes with the given content type and Content-Disposition."""
     response = HttpResponse(content, content_type=content_type)
-    response["Content-Disposition"] = f'{disposition}; filename="{filename}"'
+    response["Content-Disposition"] = file_disposition(filename, as_attachment=as_attachment)
     return response
 
 
@@ -47,7 +49,9 @@ def build_preview_response(document: DocumentMetadata) -> HttpResponse:
         or mimetypes.guess_type(document.file_name)[0]
         or "application/octet-stream"
     )
-    return file_response(document_bytes(document), content_type, document.file_name, "inline")
+    return file_response(
+        document_bytes(document), content_type, document.file_name, as_attachment=False
+    )
 
 
 def build_archive_response(documents: list, archive_name: str = "documents.zip") -> HttpResponse:

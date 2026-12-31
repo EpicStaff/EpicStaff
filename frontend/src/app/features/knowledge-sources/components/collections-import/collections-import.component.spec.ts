@@ -187,7 +187,7 @@ describe('CollectionsImportComponent', () => {
     }
 
     const ENVELOPE = { main_entity: 'SourceCollection', version: 6 };
-    const CODE_TO_REVIEW: ReviewItem = { kind: 'mcp_tool', name: 'Search', transport: 'stdio' };
+    const CODE_TO_REVIEW: ReviewItem = { kind: 'mcp_tool', name: 'Search', transport: 'stdio', secret_names: [] };
 
     function archiveToImport(): File {
         return storedZip('collections.zip', {

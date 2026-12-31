@@ -58,6 +58,8 @@ export interface McpToolReviewItem {
     kind: 'mcp_tool';
     name: string;
     transport: string;
+    /** The org secrets the import links to the tool, by name, sorted; empty when it names none. */
+    secret_names: string[];
 }
 
 export interface FlowNodeReviewItem {
@@ -80,12 +82,18 @@ export interface FlowNodeReviewItem {
 }
 
 /**
- * An LLM or embedding config that sends its requests, and the org secrets it names, somewhere the file decides.
+ * A config that sends its requests, and the org secrets it names, somewhere the file decides. An ElevenLabs or Gemini
+ * realtime config always calls its provider, so it has no connection values and is listed for its secrets only.
  * `file_index` is the config's position in the file's list of its entity type; the backend lists only configs with
  * a destination or secrets, so rows are matched by it, never by order.
  */
 export interface ModelConfigReviewItem {
-    kind: 'llm_config' | 'embedding_config';
+    kind:
+        | 'llm_config'
+        | 'embedding_config'
+        | 'decision_config'
+        | 'elevenlabs_realtime_config'
+        | 'gemini_realtime_config';
     file_index: number;
     name: string | null;
     provider_name: string | null;
@@ -97,54 +105,72 @@ export interface ModelConfigReviewItem {
     secret_names: string[];
 }
 
-/** An OpenAI realtime config whose `base_url` gets any API key attached to it after import. */
+/** An OpenAI realtime config whose `base_url` gets the secrets it names and any API key attached to it after import. */
 export interface OpenAIRealtimeConfigReviewItem {
     kind: 'openai_realtime_config';
     file_index: number;
     name: string | null;
     model_name: string | null;
-    base_url: string;
+    /** `null` when the config calls OpenAI's own service. */
+    base_url: string | null;
+    secret_names: string[];
 }
 
-export type ReviewItem =
-    | PythonCodeToolReviewItem
-    | McpToolReviewItem
-    | FlowNodeReviewItem
-    | ModelConfigReviewItem
-    | OpenAIRealtimeConfigReviewItem;
+export type ConfigReviewItem = ModelConfigReviewItem | OpenAIRealtimeConfigReviewItem;
+
+export type ReviewItem = PythonCodeToolReviewItem | McpToolReviewItem | FlowNodeReviewItem | ConfigReviewItem;
+
+/** Keyed by kind, so that a config kind added to the union cannot be left out of the review. */
+const CONFIG_REVIEW_KINDS: Record<ConfigReviewItem['kind'], true> = {
+    llm_config: true,
+    embedding_config: true,
+    decision_config: true,
+    openai_realtime_config: true,
+    elevenlabs_realtime_config: true,
+    gemini_realtime_config: true,
+};
+
+export function isConfigReviewItem(item: ReviewItem): item is ConfigReviewItem {
+    return Object.hasOwn(CONFIG_REVIEW_KINDS, item.kind);
+}
 
 /**
- * What an import by the caller would do right now with a secret name the file's code declares: bind the live secret,
- * create a placeholder for it, or leave it unbound for one of the reasons the import reports.
+ * What an import by the caller would do right now with a secret name the file holds, in its code or its settings: use
+ * the live secret, create a placeholder for it, or leave the name without a secret for one of the reasons the import
+ * reports. `bound` says only that the secret exists: a webhook trigger may still refuse its value.
  */
-export type SecretOutcome = 'bound' | 'created' | 'not_found' | 'in_recycle_bin' | 'invalid_name' | 'not_referenceable';
+export type SecretOutcome = 'bound' | 'created' | 'not_found' | 'invalid_name' | 'not_referenceable';
 
 /**
- * Each secret name the file's code declares, with its {@link SecretOutcome}; a string, as a newer server may send an
- * outcome this frontend does not know yet.
+ * Each secret name the file's code or settings hold, with its {@link SecretOutcome}; a string, as a newer server may
+ * send an outcome this frontend does not know yet.
  */
 export type SecretOutcomes = Record<string, string>;
 
 export interface InspectResult {
     review_items: ReviewItem[];
+    /** Every secret name the file holds, read from the file alone, so it comes whatever the caller may see. */
+    secret_names?: string[];
     /**
-     * Every secret name the file's code declares, with what the import would do with it; `null` when the caller may
-     * not learn which secrets exist (no Read or no Use on Secrets).
+     * Every secret name the import would decide, from the file's code and settings, with what it would do with it;
+     * `null` when the caller may not learn which secrets exist (no Read or no Use on Secrets).
      */
     secret_outcomes?: SecretOutcomes | null;
-    /** Whether the import would create a placeholder for a declared name that has no secret. */
+    /** Whether the import would create a placeholder for a name that has no secret. */
     creates_missing_secrets?: boolean;
 }
 
-/** What the inspection told about the secrets the file's code declares, as the review dialog takes it. */
+/** What the inspection told about the secrets the file names, as the review dialog takes it. */
 export interface InspectedSecrets {
+    secretNames: string[];
     secretOutcomes: SecretOutcomes | null;
     createsMissingSecrets: boolean;
 }
 
-/** An inspection without the secrets keys tells nothing: no outcomes, and no placeholders promised. */
+/** An inspection without the secrets keys tells nothing: no names, no outcomes, and no placeholders promised. */
 export function inspectedSecrets(inspection: InspectResult): InspectedSecrets {
     return {
+        secretNames: inspection.secret_names ?? [],
         secretOutcomes: inspection.secret_outcomes ?? null,
         createsMissingSecrets: inspection.creates_missing_secrets ?? false,
     };

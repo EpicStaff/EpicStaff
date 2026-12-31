@@ -64,6 +64,7 @@ export class RealtimeConfigDialogComponent implements OnInit {
     private readonly destroyRef = inject(DestroyRef);
 
     ngOnInit(): void {
+        this.isIssuesPanelOpen.set(this.data.config?.needs_review ?? false);
         this.dialogRef.keydownEvents.pipe(takeUntilDestroyed(this.destroyRef)).subscribe((event: KeyboardEvent) => {
             if ((event.ctrlKey || event.metaKey) && event.code === 'KeyS') {
                 event.preventDefault();

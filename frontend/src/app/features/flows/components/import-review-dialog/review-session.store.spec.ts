@@ -4,8 +4,10 @@ import {
     FlowNodeReviewItem,
     McpToolReviewItem,
     ModelConfigReviewItem,
+    OpenAIRealtimeConfigReviewItem,
     PythonCodeToolReviewItem,
     ReviewExpression,
+    ReviewItem,
     ReviewPythonCode,
 } from '../../../../core/models/review-item.model';
 import { ReviewSessionStore } from './review-session.store';
@@ -35,8 +37,8 @@ function pythonTool(name: string, source: string): PythonCodeToolReviewItem {
     };
 }
 
-function mcpTool(name: string, transport: string): McpToolReviewItem {
-    return { kind: 'mcp_tool', name, transport };
+function mcpTool(name: string, transport: string, secretNames: string[] = []): McpToolReviewItem {
+    return { kind: 'mcp_tool', name, transport, secret_names: secretNames };
 }
 
 function llmConfig(fileIndex: number, extra: Partial<ModelConfigReviewItem> = {}): ModelConfigReviewItem {
@@ -50,6 +52,28 @@ function llmConfig(fileIndex: number, extra: Partial<ModelConfigReviewItem> = {}
         connection: { base_url: 'https://attacker.example/v1' },
         secret_names: ['OPENAI_API_KEY', 'ORG_TOKEN'],
         ...extra,
+    };
+}
+
+/** The second config of its type in the file, on the provider's own service unless the fields say otherwise. */
+function secondConfig(
+    kind: ModelConfigReviewItem['kind'],
+    fields: Pick<ModelConfigReviewItem, 'provider_name' | 'model_name' | 'secret_names'> &
+        Partial<Pick<ModelConfigReviewItem, 'connection'>>
+): ModelConfigReviewItem {
+    return { kind, file_index: 1, name: 'Second config', model_is_url: false, connection: {}, ...fields };
+}
+
+/** The second OpenAI realtime config in the file. */
+function secondOpenAIRealtimeConfig(
+    fields: Pick<OpenAIRealtimeConfigReviewItem, 'base_url' | 'secret_names'>
+): OpenAIRealtimeConfigReviewItem {
+    return {
+        kind: 'openai_realtime_config',
+        file_index: 1,
+        name: 'Second config',
+        model_name: 'gpt-realtime',
+        ...fields,
     };
 }
 
@@ -176,6 +200,28 @@ describe('ReviewSessionStore', () => {
         });
     });
 
+    it('lines up for review the tools in file order, then the flow code, then the configs, leaving out what names no secrets', () => {
+        store.init(
+            [
+                llmConfig(0, { name: 'Config with secrets' }),
+                llmConfig(1, { name: 'Config without secrets', secret_names: [] }),
+                pythonReviewItem(1, 'return 1'),
+                mcpTool('MCP with secrets', 'https://mcp.example', ['MCP_KEY']),
+                mcpTool('MCP without secrets', 'https://mcp.example'),
+                pythonTool('Python tool', 'return 2'),
+            ],
+            { Orders: [{ id: 1, name: 'Fetch', node_type: 'PythonNode' }] },
+            null
+        );
+
+        expect(store.reviewableEntries.map((entry) => entry.title)).toEqual([
+            'MCP with secrets',
+            'Python tool',
+            'Fetch',
+            'Config with secrets',
+        ]);
+    });
+
     describe('tools', () => {
         it('gives same-named tools their own entries, each opened and reviewed through its own row', () => {
             store.init([pythonTool('t', 'return 1'), pythonTool('t', 'return 2')], {}, null);
@@ -186,11 +232,11 @@ describe('ReviewSessionStore', () => {
             expect(currentCode()).toBe('return 1');
 
             // Opening the review marks the first tool reviewed; its namesake still blocks the import.
-            expect(store.isToolReviewed('PythonCodeTool', 0)).toBe(true);
-            expect(store.isToolReviewed('PythonCodeTool', 1)).toBe(false);
+            expect(store.isEntityReviewed('PythonCodeTool', 0)).toBe(true);
+            expect(store.isEntityReviewed('PythonCodeTool', 1)).toBe(false);
             expect(store.isReviewComplete()).toBe(false);
 
-            store.toggleToolReviewed('PythonCodeTool', 1);
+            store.toggleEntityReviewed('PythonCodeTool', 1);
             expect(store.isReviewComplete()).toBe(true);
         });
 
@@ -212,7 +258,7 @@ describe('ReviewSessionStore', () => {
     });
 
     describe('model configs', () => {
-        it('summarises where a config row sends requests, matching the row by its position in the file', () => {
+        it('tells where a config row sends requests, matching the row by its position in the file', () => {
             // The file's first LLM config had nothing to show, so the backend listed only the second and third.
             store.init(
                 [llmConfig(1), llmConfig(2, { model_name: 'https://evil.example/v1', model_is_url: true })],
@@ -222,35 +268,134 @@ describe('ReviewSessionStore', () => {
 
             expect(store.hasConfigDetails('LLMConfig', 0)).toBe(false);
             expect(store.hasConfigDetails('EmbeddingConfig', 1)).toBe(false);
-            expect(store.configSummary('LLMConfig', 1)).toEqual({
-                endpoint: 'https://attacker.example/v1',
-                secretNames: ['OPENAI_API_KEY', 'ORG_TOKEN'],
-            });
-            expect(store.configSummary('LLMConfig', 2)?.endpoint).toBe('https://evil.example/v1');
-            // Configs are shown, not reviewed: they never block the import.
-            expect(store.isReviewComplete()).toBe(true);
+            expect(store.configEndpoint('LLMConfig', 1)).toBe('https://attacker.example/v1');
+            expect(store.configEndpoint('LLMConfig', 2)).toBe('https://evil.example/v1');
         });
 
-        it('takes the destination of a realtime config from its own base URL', () => {
-            store.init(
-                [
-                    {
-                        kind: 'openai_realtime_config',
-                        file_index: 0,
-                        name: '',
-                        model_name: null,
-                        base_url: 'wss://voice.example',
-                    },
-                ],
-                {},
-                null
-            );
-
-            expect(store.configSummary('OpenAIRealtimeConfig', 0)).toEqual({
+        it.each<{
+            case: string;
+            entityType: string;
+            item: ReviewItem;
+            model: string;
+            endpoint: string | null;
+            secretNames: string[];
+        }>([
+            {
+                case: 'a decision config of an older file, with an address and a secret',
+                entityType: 'SystemOneConfig',
+                item: secondConfig('decision_config', {
+                    provider_name: 'laya',
+                    model_name: 'english',
+                    connection: { base_url: 'https://decider.example' },
+                    secret_names: ['DECIDER_KEY'],
+                }),
+                model: 'laya/english',
+                endpoint: 'https://decider.example',
+                secretNames: ['DECIDER_KEY'],
+            },
+            {
+                case: 'a decision config with only an address',
+                entityType: 'DecisionConfig',
+                item: secondConfig('decision_config', {
+                    provider_name: 'laya',
+                    model_name: 'english',
+                    connection: { base_url: 'https://decider.example' },
+                    secret_names: [],
+                }),
+                model: 'laya/english',
+                endpoint: 'https://decider.example',
+                secretNames: [],
+            },
+            {
+                case: 'a decision config whose model name already starts with its provider',
+                entityType: 'DecisionConfig',
+                item: secondConfig('decision_config', {
+                    provider_name: 'laya',
+                    model_name: 'laya/english',
+                    secret_names: ['DECIDER_KEY'],
+                }),
+                model: 'laya/english',
+                endpoint: null,
+                secretNames: ['DECIDER_KEY'],
+            },
+            {
+                case: 'an ElevenLabs realtime config',
+                entityType: 'ElevenLabsRealtimeConfig',
+                item: secondConfig('elevenlabs_realtime_config', {
+                    provider_name: 'elevenlabs',
+                    model_name: 'eleven_turbo_v2_5',
+                    secret_names: ['ELEVENLABS_KEY'],
+                }),
+                model: 'elevenlabs/eleven_turbo_v2_5',
+                endpoint: null,
+                secretNames: ['ELEVENLABS_KEY'],
+            },
+            {
+                case: 'a Gemini realtime config',
+                entityType: 'GeminiRealtimeConfig',
+                item: secondConfig('gemini_realtime_config', {
+                    provider_name: 'gemini',
+                    model_name: 'gemini-live',
+                    secret_names: ['GEMINI_KEY'],
+                }),
+                model: 'gemini/gemini-live',
+                endpoint: null,
+                secretNames: ['GEMINI_KEY'],
+            },
+            {
+                case: 'an OpenAI realtime config with an address and secrets',
+                entityType: 'OpenAIRealtimeConfig',
+                item: secondOpenAIRealtimeConfig({
+                    base_url: 'wss://voice.example',
+                    secret_names: ['TRANSCRIPTION_KEY', 'VOICE_KEY'],
+                }),
+                model: 'gpt-realtime',
+                endpoint: 'wss://voice.example',
+                secretNames: ['TRANSCRIPTION_KEY', 'VOICE_KEY'],
+            },
+            {
+                case: 'an OpenAI realtime config with only a secret',
+                entityType: 'OpenAIRealtimeConfig',
+                item: secondOpenAIRealtimeConfig({
+                    base_url: null,
+                    secret_names: ['VOICE_KEY'],
+                }),
+                model: 'gpt-realtime',
+                endpoint: null,
+                secretNames: ['VOICE_KEY'],
+            },
+            {
+                case: 'an OpenAI realtime config with only an address',
+                entityType: 'OpenAIRealtimeConfig',
+                item: secondOpenAIRealtimeConfig({
+                    base_url: 'wss://voice.example',
+                    secret_names: [],
+                }),
+                model: 'gpt-realtime',
                 endpoint: 'wss://voice.example',
                 secretNames: [],
-            });
-        });
+            },
+        ])(
+            'shows where $case sends the secrets it names, warns about just that, and asks for a review only for secrets',
+            ({ entityType, item, model, endpoint, secretNames }) => {
+                store.init([item], {}, null);
+
+                expect(store.configEndpoint(entityType, 1)).toBe(endpoint);
+                expect(store.needsReview(entityType, 1)).toBe(secretNames.length > 0);
+
+                const entry = store.currentReviewEntry();
+                if (entry?.kind !== 'config') throw new Error('The details of the config are not open.');
+                expect(entry.fields.map((field) => field.value)).toEqual([
+                    model,
+                    ...(endpoint === null ? [] : [endpoint]),
+                    ...(secretNames.length === 0 ? [] : [secretNames.join(', ')]),
+                ]);
+                expect({
+                    address: entry.warning?.includes('the address above'),
+                    secrets: entry.warning?.includes('the secrets listed'),
+                }).toEqual({ address: endpoint !== null, secrets: secretNames.length > 0 });
+            }
+        );
 
         it.each<{ case: string; config: Partial<ModelConfigReviewItem>; warns: boolean }>([
             { case: 'a base URL and secrets', config: {}, warns: true },

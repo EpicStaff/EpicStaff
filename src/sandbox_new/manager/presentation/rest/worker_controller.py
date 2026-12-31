@@ -96,7 +96,7 @@ class WorkerController(Controller):
             job.execution_id,
             boot_id=boot_id,
             session_id=job.session_id,
-            reply_to_crew_channel=job.reply_to_crew_channel,
+            reply_to=job.reply_to,
         )
         if job.queued_at is not None:
             # Wall clock, the one `queued_at` is stamped with; never negative after a clock step.

@@ -1,7 +1,6 @@
 import { CustomPythonCode, NodeType } from '@shared/models';
 
 import { GetGraphLightRequest } from '../../../features/flows/models/graph.model';
-import { ToolConfig } from '../../../features/tools/models/tool-config.model';
 import { AgentNodeData } from './agent-node.model';
 import { CdtExplanations, ClassificationDecisionTableData } from './classification-decision-table.model';
 import { DecisionTableNode } from './decision-table.model';
@@ -65,10 +64,6 @@ export interface TaskNodeModel extends BaseNodeModel {
 export interface AgentNodeModel extends BaseNodeModel {
     type: NodeType.AGENT;
     data: AgentNodeData;
-}
-export interface ToolNodeModel extends BaseNodeModel {
-    type: NodeType.TOOL;
-    data: ToolConfig;
 }
 
 export interface DecisionTableNodeModel extends BaseNodeModel {
@@ -185,7 +180,6 @@ export interface HumanApprovalNodeModel extends BaseNodeModel {
 export type NodeModel =
     | AgentNodeModel
     | TaskNodeModel
-    | ToolNodeModel
     | PythonNodeModel
     | StartNodeModel
     | DecisionTableNodeModel

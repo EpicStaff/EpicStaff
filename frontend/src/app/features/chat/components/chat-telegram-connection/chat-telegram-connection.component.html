@@ -159,14 +159,22 @@
         <app-hint-message tone="warning">{{ message }}</app-hint-message>
     }
     <div class="telegram-connection__field">
-        <!-- Not a password field: the browser would fill in the user's login or offer to save the token. -->
-        <app-custom-input
-            #tokenInput
+        <app-tooltip
             [label]="isChangingToken() ? 'New bot token' : 'Bot token'"
-            type="secret"
-            autocomplete="off"
-            [formControl]="tokenControl"
+            [labelId]="elementIds.tokenLabel"
+        />
+        <app-select
+            #secretSelect
+            placeholder="Select a secret"
+            searchPlaceholder="Search a secret..."
+            variant="boxed"
+            [showSearch]="true"
+            [formControl]="secretControl"
+            [items]="secretItems()"
+            [loading]="isLoadingSecrets()"
+            [locked]="!canSelectSecret() || isBusy()"
             [invalid]="tokenError() !== null"
+            [ariaLabelledby]="elementIds.tokenLabel"
             [ariaDescribedby]="tokenDescribedBy()"
         />
         @if (tokenError(); as message) {
@@ -177,13 +185,22 @@
                 {{ message }}
             </p>
         }
+        <!-- Focusable from code only while the field is disabled: the focus has nowhere else to go. -->
         <p
+            #tokenHint
             class="telegram-connection__hint text-body-small"
             [id]="elementIds.tokenHint"
+            [attr.tabindex]="canSelectSecret() ? null : -1"
         >
-            From &#64;BotFather. Stored encrypted and never shown again.
-            @if (isChangingToken()) {
-                Replies waiting to be sent are kept for the same bot; another bot drops them.
+            @if (canSelectSecret()) {
+                Choose the secret that holds the token from &#64;BotFather. The desk keeps its own copy: if you change
+                the secret later, select it here again.
+                @if (isChangingToken()) {
+                    Replies waiting to be sent are kept for the same bot; another bot drops them.
+                }
+            } @else {
+                Connecting Telegram needs the "Read" and "Use" permissions on Secrets. Ask an organization admin to
+                grant them.
             }
         </p>
     </div>
@@ -221,6 +238,7 @@
             >
             @if (isChangingToken()) {
                 <app-button
+                    #cancelTokenChangeButton
                     type="outline-primary"
                     [disabled]="isBusy()"
                     (click)="cancelTokenChange()"

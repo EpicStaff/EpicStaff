@@ -15,6 +15,7 @@ import asyncio
 import pytest
 
 from common.contracts import ExecutionJobMessage
+from common.result_recipients import ResultRecipient
 from manager.application.registry import ExecutionRegistry
 from manager.infrastructure.transport.scope_fair_job_queue import ScopeFairJobQueue
 
@@ -37,7 +38,11 @@ def put(job_queue: ScopeFairJobQueue, registry: ExecutionRegistry, execution_id:
 
 def job(execution_id: str) -> ExecutionJobMessage:
     return ExecutionJobMessage(
-        execution_id=execution_id, venv_hash="1abc", code="", entrypoint="main"
+        execution_id=execution_id,
+        venv_hash="1abc",
+        code="",
+        entrypoint="main",
+        reply_to=ResultRecipient.AGENT,
     )
 
 

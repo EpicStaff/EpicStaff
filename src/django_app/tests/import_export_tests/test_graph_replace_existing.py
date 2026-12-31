@@ -50,6 +50,16 @@ def _export(graph):
     )
 
 
+def _export_naming_no_bot_key(graph):
+    """An export whose Telegram nodes name no bot key, as when they had none or an earlier
+    release wrote it: only then does a replace carry over the keys of the old nodes."""
+    export_data = _export(graph)
+    for node_data in export_data[EntityType.GRAPH][0]["nodes"]:
+        if node_data["node_type"] == NodeType.TELEGRAM_TRIGGER_NODE:
+            node_data["telegram_bot_api_key_secret_name"] = None
+    return export_data
+
+
 def _flow_edited_after_export(org, name="My Flow"):
     """A flow plus an export of it, taken before the flow was edited further.
 
@@ -369,7 +379,7 @@ class TestReplaceKeepsTriggerSetup:
     ):
         holder, triggers, bot_keys = _flow_with_telegram_bots(acme, ("Telegram Bot #7", "acme-bot"))
         trigger, bot_key = triggers["acme-bot"], bot_keys["Telegram Bot #7"]
-        export_data = _export(holder)
+        export_data = _export_naming_no_bot_key(holder)
         # A new name in the file proves the key follows the trigger, not the node name.
         for node_data in export_data[EntityType.GRAPH][0]["nodes"]:
             if node_data["node_type"] == NodeType.TELEGRAM_TRIGGER_NODE:
@@ -402,7 +412,7 @@ class TestReplaceKeepsTriggerSetup:
         )
         old_node_ids = set(holder.telegram_trigger_node_list.values_list("id", flat=True))
 
-        response = _import(client_as(admin_acme), acme, _export(holder), replace_existing=True)
+        response = _import(client_as(admin_acme), acme, _export_naming_no_bot_key(holder), replace_existing=True)
 
         assert response.status_code == 200
         new_node_ids = set(holder.telegram_trigger_node_list.values_list("id", flat=True))
@@ -419,7 +429,7 @@ class TestReplaceKeepsTriggerSetup:
             acme, ("Telegram Bot #1", "shared-bot"), ("Telegram Bot #2", "shared-bot")
         )
 
-        response = _import(client_as(admin_acme), acme, _export(holder), replace_existing=True)
+        response = _import(client_as(admin_acme), acme, _export_naming_no_bot_key(holder), replace_existing=True)
 
         assert response.status_code == 200
         assert list(
@@ -454,7 +464,7 @@ class TestReplaceKeepsTriggerSetup:
         holder, _, bot_keys = _flow_with_telegram_bots(
             acme, ("Telegram Bot #1", "shared-bot"), ("Telegram Bot #2", "shared-bot")
         )
-        response = _import(client_as(admin_acme), acme, _export(holder), replace_existing=True)
+        response = _import(client_as(admin_acme), acme, _export_naming_no_bot_key(holder), replace_existing=True)
         assert response.status_code == 200
         holder.refresh_from_db()
 

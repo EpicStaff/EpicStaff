@@ -19,6 +19,8 @@ from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from typing import NamedTuple
 
+from common.result_recipients import ResultRecipient
+
 from manager.domain.enums import ExecutionStatus
 from manager.domain.errors import ExecutionNotFoundError
 
@@ -36,7 +38,7 @@ class LostJob(NamedTuple):
 
     execution_id: str
     session_id: int | None
-    reply_to_crew_channel: bool
+    reply_to: ResultRecipient
 
 
 @dataclass
@@ -81,6 +83,9 @@ class ExecutionRegistry:
         # Execution id -> the scope it was submitted under, for every accepted id that
         # had one, until it finishes or is forgotten. An unscoped execution has no entry.
         self._scopes: dict[str, str] = {}
+        # Execution id -> the hash of the built venv it runs in, from the moment it is
+        # queued until it finishes or is forgotten: that venv's folder must stay.
+        self._venv_hashes: dict[str, str] = {}
         # Execution id -> moment its tombstone expires. Every tombstone lives equally
         # long, so insertion order is expiry order and eviction only looks at the front.
         self._done: dict[str, float] = {}
@@ -143,7 +148,15 @@ class ExecutionRegistry:
         self._reserved.discard(execution_id)
         self._held.add(execution_id)
 
-    def mark_queued(self, execution_id: str) -> None:
+    def mark_queued(self, execution_id: str, *, venv_hash: str | None = None) -> None:
+        """Record that the execution waits for a worker, and the venv it will run in.
+
+        Args:
+            venv_hash: The built venv's hash; its folder is kept until the execution
+                finishes (`venv_hashes_in_use`).
+        """
+        if venv_hash is not None:
+            self._venv_hashes[execution_id] = venv_hash
         self._reserved.discard(execution_id)
         self._held.discard(execution_id)
         if self._idle_since is not None:
@@ -162,7 +175,7 @@ class ExecutionRegistry:
         *,
         boot_id: str,
         session_id: int | None = None,
-        reply_to_crew_channel: bool = False,
+        reply_to: ResultRecipient,
     ) -> None:
         """Record that a worker took the execution; producers keep seeing QUEUED.
 
@@ -173,10 +186,10 @@ class ExecutionRegistry:
         Args:
             boot_id: The worker run that took it.
             session_id: Routing hint echoed on the failure result if the job is lost.
-            reply_to_crew_channel: Same; picks the channel the failure is published on.
+            reply_to: Same; picks the channel the failure is published on.
         """
         self._queued.discard(execution_id)
-        lost = LostJob(execution_id, session_id, reply_to_crew_channel)
+        lost = LostJob(execution_id, session_id, reply_to)
         self._assigned[execution_id] = _Assignment(boot_id, self._clock(), lost)
 
     def assignment_age(self, execution_id: str) -> float | None:
@@ -269,6 +282,7 @@ class ExecutionRegistry:
         self._queued.discard(execution_id)
         self._assigned.pop(execution_id, None)
         self._scopes.pop(execution_id, None)
+        self._venv_hashes.pop(execution_id, None)
         self._done.pop(execution_id, None)
         if not self._queued and not self._assigned and self._idle_since is None:
             self._idle_since = self._clock()
@@ -286,6 +300,10 @@ class ExecutionRegistry:
         self._evict_expired_tombstones()
         if ran:
             self._completions.append(now)
+
+    def venv_hashes_in_use(self) -> set[str]:
+        """The hashes of the venvs queued or running executions run in; their folders stay."""
+        return set(self._venv_hashes.values())
 
     @property
     def active_count(self) -> int:

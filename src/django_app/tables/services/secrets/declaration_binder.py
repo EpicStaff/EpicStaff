@@ -1,15 +1,21 @@
-"""Bind imported Python code to the target organization's secrets, by the names the file gives.
+"""Decide the secret names an import file gives in the organization imported into.
 
-An export carries a code's secret bindings as names only (`python_code.secret_names`):
-ids mean nothing in another organization and values never leave it. An import binds
-each name to the target organization's live secret of that name. A name the
-organization lacks gets a placeholder secret when the importer may create secrets; every
-name left unbound is reported with the reason, so the importer knows which secrets to
-set before the code runs. The import result lists the secrets the import created or
-bound under the `Secret` entity type, like every other entity type of the summary.
+A file carries secrets as names only: ids mean nothing in another organization and values
+never leave it. Python code declares them (`python_code.secret_names`), and the import
+binds the saved code to the target organization's live secrets of those names. A model
+config or a python tool connection names them in the text of its values, as
+`epicstaff_secret(<name>)` markers; that text is stored as it is and looked up when it is
+used, so the import only makes sure that the secret exists. An entity that links a secret by
+foreign key (a config's API key, a trigger's auth) gives its name, and the import links the
+secret of that name to the entity it creates.
+
+A name the organization lacks gets a placeholder secret when the importer may create
+secrets; every other name is reported with the reason, so the importer knows which secrets
+to set before the first run. The import result lists the secrets the import created or
+found under the `Secret` entity type, like every other entity type of the summary.
 """
 
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from enum import StrEnum
 
@@ -20,7 +26,6 @@ from rbac.authorship.last_edit import record_last_edit
 from rbac.models.enums import Permission, ResourceType
 from src.shared.models import UserAction
 from tables.models import PythonCode, Secret
-from tables.models.base_models import without_internal_rows
 from tables.services.secrets.pinned_principal_rules import pinned_principal_of_user
 from tables.services.secrets.secret_service import secret_service
 from tables.validators.secret_name_validator import validate_secret_name
@@ -28,42 +33,43 @@ from user_audit.actor import Actor
 from user_audit.recorder import record_user_action
 
 # The value of a secret an import creates for a name the organization lacked. Not a
-# working credential: the code fails visibly until someone sets the real value.
-PLACEHOLDER_SECRET_VALUE = "replace-me"
+# working credential: what uses it fails visibly until someone sets the real value.
+PLACEHOLDER_SECRET_VALUE = "placeholder-EDIT"
 
 _MAX_SECRET_NAME_LENGTH = Secret._meta.get_field("name").max_length
 
-# The import result's key for the secrets an import bound, beside the entity types of
+# The import result's key for the secrets an import created or found, beside the entity types of
 # `IDMapper.get_detailed_summary`.
 SECRET_SUMMARY_KEY = "Secret"
 
 
 class MissingSecretReason(StrEnum):
-    """Why a name the file gives was left unbound."""
+    """Why a name the file gives has no secret this import may use."""
 
     NOT_FOUND = "not_found"
-    IN_RECYCLE_BIN = "in_recycle_bin"
     INVALID_NAME = "invalid_name"
     NOT_REFERENCEABLE = "not_referenceable"
+    UNSUITABLE_VALUE = "unsuitable_value"
 
 
 class SecretOutcome(StrEnum):
     """What an import would do with one name, as `SecretDeclarationBinder.preview` tells it.
 
-    A name left unbound takes the value of its MissingSecretReason, so the review and
-    the import's `missing_secrets` give one reason the same value.
+    A name with no usable secret takes the value of its MissingSecretReason, so the review and
+    the import's `missing_secrets` give one reason the same value. There is none for
+    UNSUITABLE_VALUE: an outcome is given per name, and whether a secret's value can be used
+    depends on what would link it. Such a name reads `bound` here.
     """
 
     BOUND = "bound"
     CREATED = "created"
     NOT_FOUND = MissingSecretReason.NOT_FOUND.value
-    IN_RECYCLE_BIN = MissingSecretReason.IN_RECYCLE_BIN.value
     INVALID_NAME = MissingSecretReason.INVALID_NAME.value
     NOT_REFERENCEABLE = MissingSecretReason.NOT_REFERENCEABLE.value
 
 
 class _PlaceholderDue:
-    """No secret holds the name and the importer may create one: a placeholder is due."""
+    """No live secret holds the name and the importer may create one: a placeholder is due."""
 
 
 _PLACEHOLDER_DUE = _PlaceholderDue()
@@ -73,12 +79,15 @@ _Decision = Secret | MissingSecretReason | _PlaceholderDue
 
 @dataclass(frozen=True)
 class SecretBindingOwner:
-    """The node or tool whose code is bound, as `missing_secrets` names it.
+    """The entity whose field names secrets, as `missing_secrets` names it.
 
     Attributes:
         entity_type: The owner's EntityType value.
-        name: The owner's node name, or the tool's name.
-        field: The owner's PythonCode field (`python_code`, `pre_python_code`, ...).
+        name: The owner's name in the file: a node's name, a tool's, a config's, a surface's.
+        field: The field naming them: a PythonCode field (`python_code`,
+            `pre_python_code`, ...), the one whose text holds the markers
+            (`extra_headers`, `connection`, `settings`), or the foreign key linking the
+            secret (`api_key_secret`, `auth_secret`, ...).
     """
 
     entity_type: str
@@ -87,22 +96,25 @@ class SecretBindingOwner:
 
 
 class SecretDeclarationBinder:
-    """Resolve secret names in one organization and bind imported code to them.
+    """Decide secret names in one organization and bind imported code to them.
 
     One binder serves one import, so a name is resolved (and its placeholder created)
-    once however many codes name it, and `outcome()` lists every secret created or reused
-    and every name left unbound across the whole import.
+    once however many codes and markers name it, and `outcome()` lists every secret created
+    or reused and every name left without one across the whole import. `bind` links a code
+    object to its names; `link` finds the secret for an entity's foreign key; `require`
+    decides the names markers give, which link nothing.
 
-    A name is bound only to a live, non-system secret of the target organization. A name
-    held only by a secret in the recycle bin creates nothing: a restore of that secret
-    would collide with the placeholder's name. A pinned-org principal (a plugin's service
-    account) never creates a secret here and binds only secrets it may reference.
+    A name counts only as a live, non-system secret of the target organization. A secret
+    in the recycle bin does not count: a name only it holds is decided like a name nobody
+    holds, and a restore renames it when its name is taken by then. A pinned-org principal
+    (a plugin's service account) never creates a secret here and binds only secrets it may
+    reference.
 
     An importer who may not read secrets learns from `missing_secrets` only what it could
-    learn by saving the code through the API: every unbound name it gives is `not_found`,
-    never `in_recycle_bin` or `not_referenceable`. Otherwise guessed names in a file would
-    tell it which secrets sit in the recycle bin (a list that needs secrets:READ) or which
-    live secrets a plugin did not create.
+    learn by saving the code through the API: a live secret it may not reference, or whose
+    value cannot be used, is `not_found`, never `not_referenceable` or `unsuitable_value`.
+    Otherwise guessed names in a file would tell a plugin which live secrets it did not
+    create, and anyone what values they hold.
 
     A placeholder is created inside the import's transaction, so another request creating
     a secret of the same name waits until the import commits or rolls back. When another
@@ -129,8 +141,8 @@ class SecretDeclarationBinder:
             may_create: Whether the importer may create secrets. Ignored for a pinned-org
                 principal, which never creates one.
             may_read: Whether the importer may read secrets. Without it, a name held by
-                a secret the importer cannot bind is reported as `not_found`, so the
-                report does not reveal that the secret exists.
+                a secret the importer may not reference or link is reported as `not_found`,
+                so the report does not reveal that the secret exists.
             actor: Who the placeholders' `created` user-action records name; None names
                 the caller of the request being served (see `record_user_action`).
         """
@@ -141,7 +153,7 @@ class SecretDeclarationBinder:
         self._may_read = may_read
         self._actor = actor
         self._resolved: dict[str, Secret | MissingSecretReason] = {}
-        # Keyed by pk, so a secret bound by many codes is listed once.
+        # Keyed by pk, so a secret named in many places is listed once.
         self._created_secrets: dict[int, Secret] = {}
         self._reused_secrets: dict[int, Secret] = {}
         self._missing_secrets: list[dict] = []
@@ -152,8 +164,8 @@ class SecretDeclarationBinder:
     ) -> "SecretDeclarationBinder":
         """Return the binder of an import run with `effective_permissions`.
 
-        `effective_permissions=None` is a trusted internal caller: it binds the names
-        that resolve, creates nothing and is told every precise reason.
+        `effective_permissions=None` is a trusted internal caller: it uses the secrets
+        that exist, creates nothing and is told every precise reason.
         """
         may_create = effective_permissions is not None and effective_permissions.can(
             ResourceType.SECRETS, Permission.CREATE
@@ -165,15 +177,15 @@ class SecretDeclarationBinder:
 
     @property
     def creates_missing_secrets(self) -> bool:
-        """Whether a name no secret holds gets a placeholder (see `__init__`'s `may_create`)."""
+        """Whether a name no live secret holds gets a placeholder (see `__init__`'s `may_create`)."""
         return self._may_create
 
     def resolve(self, names: Iterable[str]) -> None:
         """Decide every name not decided yet, creating a placeholder where one is due.
 
-        `bind` resolves on its own. Call this first only to create the placeholders
-        earlier than the binding: a copy-paste binds inside a block it rolls back, and a
-        placeholder created there would be rolled back with it.
+        `bind`, `link` and `require` resolve on their own. Call this first only to create the
+        placeholders earlier than the binding: a copy-paste binds inside a block it rolls
+        back, and a placeholder created there would be rolled back with it.
 
         One query for any number of new names, plus one insert per placeholder. For a
         pinned-org principal, also one query per live secret it has not been confirmed
@@ -189,10 +201,11 @@ class SecretDeclarationBinder:
     def preview(self, names: Iterable[str]) -> dict[str, SecretOutcome]:
         """Tell what an import would do with each of `names` right now, writing nothing.
 
-        Decided by the same rules as `bind`, in the same organization. Each name maps to
-        `bound` (a live secret holds it and would be bound), `created` (none does; a
-        placeholder would be created) or the reason it would be left unbound for, masked
-        for an importer who may not read secrets as `missing_secrets` is.
+        Decided by the same rules as in the import, in the same organization. Each
+        name maps to `bound` (a live secret holds it and would be used), `created` (none
+        does; a placeholder would be created) or the reason `missing_secrets` would give,
+        masked in the same way for an importer who may not read secrets. A name is `bound`
+        whatever the secret's value: only the import checks the value, per entity linking it.
 
         One query for any number of names; for a pinned-org principal, also one query
         per live secret it has not been confirmed to own yet (`may_reference_secrets`).
@@ -220,27 +233,15 @@ class SecretDeclarationBinder:
                 valid_names.append(name)
             else:
                 decisions[name] = MissingSecretReason.INVALID_NAME
-        if not valid_names:
-            return decisions
 
-        live: dict[str, Secret] = {}
-        binned: set[str] = set()
-        # Scoped to the target organization: a name held only by another organization
-        # counts as not found. Never a system secret, even on a name match.
-        candidates = without_internal_rows(
-            Secret.all_objects.filter(org_id=self._org_id, name__in=valid_names)
-        )
-        for secret in candidates:
-            if secret.active:
-                live[secret.name] = secret
-            else:
-                binned.add(secret.name)
-
+        # `objects`: live secrets only, and never a system secret, even on a name match.
+        live_secrets = {
+            secret.name: secret
+            for secret in Secret.objects.filter(org_id=self._org_id, name__in=valid_names)
+        }
         for name in valid_names:
-            if name in live:
-                decisions[name] = self._referenceable_or_reason(live[name])
-            elif name in binned:
-                decisions[name] = self._reason_seen_by_importer(MissingSecretReason.IN_RECYCLE_BIN)
+            if name in live_secrets:
+                decisions[name] = self._referenceable_or_reason(live_secrets[name])
             elif self._may_create:
                 decisions[name] = _PLACEHOLDER_DUE
             else:
@@ -255,45 +256,99 @@ class SecretDeclarationBinder:
         """
         if not names:
             return
-        unique_names = list(dict.fromkeys(names))
-        self.resolve(unique_names)
-        bound = []
-        for name in unique_names:
+        self.resolve(names)
+        python_code.secrets.set(self._record_resolved(names, owner=owner))
+
+    def link(
+        self,
+        name: str,
+        *,
+        owner: SecretBindingOwner,
+        is_suitable: Callable[[Secret], bool] | None = None,
+    ) -> Secret | None:
+        """Return the secret `name` resolves to for `owner` to link, or None, recorded as missing.
+
+        Args:
+            is_suitable: Whether an existing secret's value can serve the link. One that
+                cannot is not linked and not counted as reused: its reason is
+                `unsuitable_value`. A placeholder is not asked about, as its value is
+                there to be replaced.
+        """
+        self.resolve([name])
+        outcome = self._resolved[name]
+        if (
+            isinstance(outcome, Secret)
+            and is_suitable is not None
+            and not outcome.is_placeholder
+            and not is_suitable(outcome)
+        ):
+            self._record_missing(
+                name, self._reason_shown(MissingSecretReason.UNSUITABLE_VALUE), owner=owner
+            )
+            return None
+        return next(iter(self._record_resolved([name], owner=owner)), None)
+
+    def require(self, named_secrets: Iterable[tuple[SecretBindingOwner, list[str]]]) -> None:
+        """Make sure the secrets that stored text refers to by name exist, linking nothing.
+
+        Each name is decided and reported as `bind` does it: a placeholder is created where
+        one is due, a secret that already existed counts as reused, and a name left without
+        one is listed in `missing_secrets` under its owner.
+
+        Call it inside the import's transaction, before anything is imported: whether an
+        entity is created or reused, it holds the same text, so its names count alike. One
+        query for any number of names, besides what `resolve` tells.
+        """
+        named_secrets = list(named_secrets)
+        self.resolve(name for _, names in named_secrets for name in names)
+        for owner, names in named_secrets:
+            self._record_resolved(names, owner=owner)
+
+    def _record_resolved(self, names: list[str], *, owner: SecretBindingOwner) -> list[Secret]:
+        """Return the secrets of the resolved `names`, recording what is reused or missing."""
+        secrets = []
+        for name in dict.fromkeys(names):
             outcome = self._resolved[name]
             if isinstance(outcome, Secret):
-                bound.append(outcome)
+                secrets.append(outcome)
                 if outcome.pk not in self._created_secrets:
                     self._reused_secrets.setdefault(outcome.pk, outcome)
             else:
-                self._missing_secrets.append(
-                    {
-                        "entity_type": owner.entity_type,
-                        "name": owner.name,
-                        "field": owner.field,
-                        "secret_name": name,
-                        "reason": outcome.value,
-                    }
-                )
-        python_code.secrets.set(bound)
+                self._record_missing(name, outcome, owner=owner)
+        return secrets
+
+    def _record_missing(
+        self, name: str, reason: MissingSecretReason, *, owner: SecretBindingOwner
+    ) -> None:
+        self._missing_secrets.append(
+            {
+                "entity_type": owner.entity_type,
+                "name": owner.name,
+                "field": owner.field,
+                "secret_name": name,
+                "reason": reason.value,
+            }
+        )
 
     def outcome(self) -> dict:
         """Return the import result's secret keys: `missing_secrets` and `summary_entry()`."""
         return {"missing_secrets": self.missing_secrets(), **self.summary_entry()}
 
     def missing_secrets(self) -> list[dict]:
-        """Return one `{"entity_type", "name", "field", "secret_name", "reason"}` per name left unbound.
+        """Return one entry per name left without a secret, in the order the names were given.
 
-        In the order the codes were bound.
+        Each is `{"entity_type", "name", "field", "secret_name", "reason"}`.
         """
         return list(self._missing_secrets)
 
     def summary_entry(self) -> dict:
-        """Return the import summary's `Secret` entry, or `{}` when no secret was created or bound.
+        """Return the import summary's `Secret` entry, or `{}` when no secret was created or found.
 
         In the shape of an entity type of `IDMapper.get_detailed_summary`: `created`
         lists the placeholders this import created, in creation order; `reused` the
-        distinct secrets that already existed and that some imported code was bound to,
-        sorted by name. A secret is in one list only, and an item is only `{"id", "name"}`.
+        distinct secrets that already existed and that imported code was bound to, an
+        imported entity links or a marker names, sorted by name. A secret is in one list
+        only, and an item is only `{"id", "name"}`.
         """
         if not (self._created_secrets or self._reused_secrets):
             return {}
@@ -326,11 +381,13 @@ class SecretDeclarationBinder:
     def _referenceable_or_reason(self, secret: Secret) -> Secret | MissingSecretReason:
         if self._principal is None or self._principal.may_reference_secrets(frozenset({secret.pk})):
             return secret
-        return self._reason_seen_by_importer(MissingSecretReason.NOT_REFERENCEABLE)
+        return self._reason_shown(MissingSecretReason.NOT_REFERENCEABLE)
 
-    def _reason_seen_by_importer(self, reason: MissingSecretReason) -> MissingSecretReason:
-        # `reason` names an existing secret the importer cannot bind; only an importer
-        # who may read secrets is told it exists (see the class docstring).
+    def _reason_shown(self, reason: MissingSecretReason) -> MissingSecretReason:
+        """Return `reason`, which tells that a live secret exists, or `not_found` in its place.
+
+        Only an importer who may read secrets is told (see the class docstring).
+        """
         return reason if self._may_read else MissingSecretReason.NOT_FOUND
 
     def _create_placeholder(self, name: str) -> Secret:
@@ -342,12 +399,13 @@ class SecretDeclarationBinder:
                     text=PLACEHOLDER_SECRET_VALUE,
                     org_id=self._org_id,
                     name=name,
+                    is_placeholder=True,
                     created_by=resolve_author(self._user),
                 )
         except IntegrityError:
             # Another request created a live secret of this name after `resolve` looked.
             # It may itself be another import's placeholder: the import that created it
-            # lists it as created; this one, once it binds it, as reused.
+            # lists it as created; this one, once it uses it, as reused.
             concurrent_secret = Secret.objects.filter(org_id=self._org_id, name=name).first()
             if concurrent_secret is None:
                 raise
@@ -365,11 +423,11 @@ def _summary_items(secrets: list[Secret]) -> list[dict]:
 
 
 class NoSecretBinding:
-    """The secret binder of a caller that re-links the code's secrets itself.
+    """The secret binder of a caller that re-links the secrets itself.
 
     Set as `IDMapper.secret_binder` by a version restore and by a flow created from a
-    version: they rebuild the code from their own snapshot and restore its recorded
-    secrets afterwards, so the snapshot's names are not bound and nothing is created.
+    version: they rebuild the flow from their own snapshot and restore its recorded
+    secrets afterwards, so the snapshot's names decide nothing and nothing is created.
     """
 
     def resolve(self, names: Iterable[str]) -> None:
@@ -378,12 +436,24 @@ class NoSecretBinding:
     def bind(self, python_code: PythonCode, names: list[str], *, owner: SecretBindingOwner) -> None:
         """Bind nothing."""
 
+    def link(
+        self,
+        name: str,
+        *,
+        owner: SecretBindingOwner,
+        is_suitable: Callable[[Secret], bool] | None = None,
+    ) -> None:
+        """Link nothing."""
+
+    def require(self, named_secrets: Iterable[tuple[SecretBindingOwner, list[str]]]) -> None:
+        """Create and report nothing."""
+
     def outcome(self) -> dict:
-        """Return the import result's secret keys: no name left unbound, no `Secret` entry."""
+        """Return the import result's secret keys: no missing name, no `Secret` entry."""
         return {"missing_secrets": []}
 
     def missing_secrets(self) -> list[dict]:
-        """Return no name left unbound."""
+        """Return no missing name."""
         return []
 
     def summary_entry(self) -> dict:

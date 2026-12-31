@@ -73,6 +73,7 @@ Every secret in the active org. Includes `usage_count` per row.
     "id": 12,
     "name": "STRIPE_KEY",
     "tail": "ab12",
+    "is_placeholder": false,
     "metadata": {},
     "org": 1,
     "created_by": 3,
@@ -84,7 +85,8 @@ Every secret in the active org. Includes `usage_count` per row.
 ```
 
 `value` is **never** in a response — it is `write_only`. `tail` is the last 4 plaintext
-characters, or `""` for values shorter than 9 characters.
+characters, or `""` for values shorter than 9 characters. `is_placeholder` is read-only: true
+for a secret an import created with a placeholder value, until its value is changed.
 
 `usage_count` is an **object, not an integer**, and it is filtered by the caller's
 permissions:
@@ -261,6 +263,26 @@ how visibility is resolved per source are documented in
 Swagger (`tables/swagger_schemas/secret_schemas.py`).
 
 404 for another org's secret, same as retrieve.
+
+## `POST /api/internal/secrets/sealed-value/`
+
+System API key only. The chat service reads a secret for one of its users through it:
+
+```json
+{ "token": "<the user's access JWT>", "org_id": 1, "secret_id": 12 }
+```
+
+The answer is `{"value": "<ciphertext>"}`, sealed with `SECRETS_TRANSPORT_KEY`; the plaintext
+is never in an answer, an error or a log line. Checked in this order:
+
+| Failure | Status |
+|---|---|
+| Malformed body | 400 |
+| Token invalid, expired or revoked, or its user inactive | 401 |
+| The user may not act in the org, or the org is inactive or unknown | 404 |
+| The user lacks `secrets:USE` in the org | 403 |
+| Secret missing, in another org, in the recycle bin, or a system secret | 404 |
+| The stored value cannot be decrypted | 500 |
 
 ---
 

@@ -17,6 +17,7 @@ from tables.services.copy_services.helpers import (
 )
 from tables.services.recycle_bin.registry import BinResource, bin_resource_for, bin_resources
 from tables.services.recycle_bin.restoring import mark_restoring
+from tables.services.recycle_bin.venv_access import assert_code_venvs_live
 from user_audit.recorder import record_user_action
 
 _RESTORED_FIELDS = ["active", "soft_deleted_at", "soft_delete_batch"]
@@ -34,6 +35,9 @@ class RestoreResult:
     object: models.Model
     renamed_from: str | None
     created_owner: models.Model | None = None
+    # The name it came back under, for a resource whose names live outside this
+    # database (`BinResource.free_names`); None otherwise.
+    name: str | None = None
 
 
 @cache
@@ -77,6 +81,7 @@ class RestoreService:
         Raises:
             NotInRecycleBinError: The root isn't binned, or was binned before
                 batches existed (restoring it would match every such row).
+            VenvInRecycleBinError: Code the restore brings back runs in a binned venv.
         """
         resource = bin_resource_for(type(root))
         # A copy, so an owner made by a restore that rolls back is never reused.
@@ -104,7 +109,11 @@ class RestoreService:
                     stored.refresh_from_db()
 
             batch = stored.soft_delete_batch
-            renamed_from = cls._free_names(stored, resource, batch)
+            assert_code_venvs_live(stored, batch)
+            restored_name = None
+            renamed_from = None
+            if resource.free_names is None:
+                renamed_from = cls._free_names(stored, resource, batch)
             if resource.before_restore is not None:
                 resource.before_restore(stored, batch)
             try:
@@ -113,6 +122,9 @@ class RestoreService:
                 # A live-only unique value (a phone number, a webhook path) was
                 # taken after the restore checked it: nothing is restored.
                 raise RestoreConflictError() from error
+            if resource.free_names is not None:
+                # Last: it changes what lives outside this database.
+                restored_name, renamed_from = resource.free_names(stored, batch)
             stored.refresh_from_db()
             record_user_action(
                 action=UserAction.RESTORED,
@@ -131,7 +143,12 @@ class RestoreService:
             pk=stored.pk,
             batch=batch,
         )
-        return RestoreResult(object=stored, renamed_from=renamed_from, created_owner=created_owner)
+        return RestoreResult(
+            object=stored,
+            renamed_from=renamed_from,
+            created_owner=created_owner,
+            name=restored_name,
+        )
 
     @staticmethod
     def _lock_owner(owned: models.Model, resource: BinResource) -> None:

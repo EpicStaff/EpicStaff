@@ -23,6 +23,7 @@ function binItem(source: RecycleBinSourceKey, id: number): RecycleBinItem {
         contentsTotal: 0,
         ownerInBin: false,
         ownerId: null,
+        missingCustomLibraries: [],
         hiddenContentsCount: 0,
         contentsCounts: [],
     };

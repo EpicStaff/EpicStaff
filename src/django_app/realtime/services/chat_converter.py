@@ -1,5 +1,6 @@
 """Turn a realtime chat into the session data the `realtime` service runs it on."""
 
+from ai_models.repository import CatalogRepository
 from ai_models.services.config_parameters import llm_config_parameters
 from ai_models.services.org_default_model_resolver import OrgDefaultModelResolver
 from ai_models.utils.litellm_model_info import realtime_model_prices
@@ -17,7 +18,6 @@ from realtime.models import (
     RealtimeAgentChat,
 )
 from realtime.services.realtime_surface_service import RealtimeSurfaceService
-from realtime.services.realtime_transcription_models import OPENAI_REALTIME_TRANSCRIPTION_MODELS
 
 
 class RealtimeChatConverter:
@@ -65,7 +65,7 @@ class RealtimeChatConverter:
             rt_api_key_secret_id = cfg.api_key_secret_id
             rt_base_url = cfg.base_url
             transcript_model_name = cfg.transcription_model_name
-            # A row saved before the allowed set was enforced, or imported, may hold a model
+            # A row saved before its model was shut down, or imported, may hold a model
             # OpenAI refuses for a voice session, which would make it reject the whole
             # session.update. Such a session transcribes with the realtime service's default.
             # A config with its own base_url talks to an OpenAI-compatible server that may
@@ -73,11 +73,12 @@ class RealtimeChatConverter:
             if (
                 not rt_base_url
                 and transcript_model_name
-                and transcript_model_name not in OPENAI_REALTIME_TRANSCRIPTION_MODELS
+                and transcript_model_name
+                not in CatalogRepository.default().voice_models("openai").transcription_model_names
             ):
                 logger.warning(
-                    "OpenAI realtime config {} holds transcription model {!r}, which a voice "
-                    "session does not support; the session uses the default model",
+                    "OpenAI realtime config {} holds transcription model {!r}, which is not "
+                    "available for a voice session; the session uses the default model",
                     cfg.pk,
                     transcript_model_name,
                 )

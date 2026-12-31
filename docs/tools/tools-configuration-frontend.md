@@ -1,16 +1,6 @@
 # Tool Variables — Frontend Integration Guide
 
-This guide describes what the frontend needs to render and submit for the new `variables`-based Python code tool system.
-
----
-
-## What changed
-
-| Area | Old UI | New UI |
-|------|--------|--------|
-| Tool form | Separate "Args Schema" editor + "Config Fields" panel | Single **Variables** list |
-| Config form | Generic key-value form validated against Config Fields | Dynamic form rendered from tool's `variables` |
-| `PythonCodeToolConfigField` endpoint | `/python-code-tool-config-fields/` (removed) | Gone — all metadata lives in `variables` |
+This guide describes what the frontend needs to render and submit for the variables of a Python code tool.
 
 ---
 
@@ -45,7 +35,7 @@ input_type === "agent_input"
 
 input_type === "user_input"
   → show default_value
-  → required checkbox is active (required user_input must be provided via config)
+  → required checkbox is active (a required user_input without a default must be set on the tool connection)
 
 input_type === "mixed"
   → show default_value
@@ -82,7 +72,7 @@ Content-Type: application/json
   "name": "search_api_tool",
   "description": "Call a search API with user query. Use when asked to search for information.",
   "python_code": {
-    "code": "def main(**kwargs):\n    return f\"{kwargs['query']} via {kwargs['api_key']}\"",
+    "code": "from epicstaff_common import resolve_setting\n\n\ndef main(**kwargs):\n    return search(kwargs[\"query\"], resolve_setting(globals(), \"api_key\"))",
     "entrypoint": "main",
     "libraries": [],
     "global_kwargs": {}
@@ -118,98 +108,65 @@ Content-Type: application/json
 
 ---
 
-## 2. Tool Configuration form (`PythonCodeToolConfig`)
+## 2. Tool connection form
 
-This form lets users provide runtime values for `user_input` and `mixed` variables — per environment, per customer, etc.
+A tool connection links a Python tool to a surface. This form lets users set the values of the `user_input` and `mixed` variables for one connection. A surface can hold several connections of the same tool, each with its own values.
 
 ### Rendering the form
 
 1. Fetch the tool: `GET /api/python-code-tool/{id}/`
 2. From the response, read `variables`.
 3. Filter: show only variables where `input_type === "user_input"` or `input_type === "mixed"`.
-4. For each variable, render an input control matching its `type`:
+4. Show a `name` and a `description` field. When they are empty, the agent sees the tool's own name and description.
+5. For each variable, render an input control matching its `type`. A text setting can also hold a reference to a secret of the organization.
+6. Mark the variable as required if `input_type === "user_input"`, `required === true` and it has no `default_value`.
+7. For an existing connection: pre-fill from its `settings`.
 
-| `type` | Control |
-|--------|---------|
-| `string` | Text input |
-| `number` | Number input |
-| `boolean` | Toggle / checkbox |
-| `object` | JSON textarea |
-| `array` | JSON textarea |
-
-5. Mark with asterisk (`*`) if `input_type === "user_input"` and `required === true`.
-6. Pre-fill with `default_value` if present (as placeholder or actual value).
-7. For editing an existing config: pre-fill from `GET /api/python-code-tool-configs/{id}/` → `configuration` dict.
+The editor is `ToolConnectionEditorComponent` (`features/agent-definitions/.../surface-card/tool-connection-editor/`).
 
 ### Submit
 
+A connection is saved with its surface, in `python_tools` (or in `inline_surface.python_tools` of a flow node):
+
 ```http
-POST /api/python-code-tool-configs/
+PATCH /api/surfaces/{id}/
 Content-Type: application/json
 
 {
-  "name": "production",
-  "tool": 42,
-  "configuration": {
-    "api_key": "sk-prod-...",
-    "max_results": 20
-  }
-}
-```
-
-Only keys that correspond to `user_input` or `mixed` variables should be sent. The server rejects `agent_input` keys with HTTP 400.
-
-### Update
-
-```http
-PATCH /api/python-code-tool-configs/{id}/
-{ "configuration": { "api_key": "sk-new-..." } }
-```
-
-### Server validation errors (HTTP 400)
-
-| Scenario | Error message |
-|----------|--------------|
-| `agent_input` key in `configuration` | `"Field '<name>' is set by the agent and cannot be configured by the user"` |
-| Required `user_input` variable missing | `"Field '<name>' is required"` |
-| Type mismatch (primitive) | `"Error casting value '<value>' into '<type>'"` |
-| Type mismatch (object) | `"Expected an object, got '<actual_type>'"` |
-| Type mismatch (array) | `"Expected an array, got '<actual_type>'"` |
-
----
-
-## 3. Agent form — Wiring tool references
-
-An agent's `tool_ids` array takes strings in one of two formats:
-
-| Format | Meaning |
-|--------|---------|
-| `"python-code-tool:<id>"` | Use the tool with its own `default_value` fallbacks |
-| `"python-code-tool-config:<config_id>"` | Use a `PythonCodeToolConfig` (overrides defaults) |
-
-### Suggested UX flow
-
-1. Show a list of available tools: `GET /api/python-code-tool/`
-2. When the user picks a tool, query its configs: `GET /api/python-code-tool-configs/?tool=<id>`
-3. If configs exist, show a "Select configuration (optional)" dropdown.
-   - No selection → submit `"python-code-tool:<id>"`
-   - Config selected → submit `"python-code-tool-config:<config_id>"`
-4. If no configs exist (or the tool has no `user_input`/`mixed` variables), skip the dropdown.
-
-```jsonc
-// Example agent payload
-{
-  "role": "Researcher",
-  "tool_ids": [
-    "python-code-tool:5",           // tool with no config needed (only agent_input vars)
-    "python-code-tool-config:12"    // tool with user_input vars, using config #12
+  "python_tools": [
+    {
+      "id": 7,
+      "python_tool": 42,
+      "mode": "allow",
+      "name": "production_search",
+      "description": "",
+      "settings": {
+        "api_key": "epicstaff_secret(SEARCH_API_KEY)",
+        "max_results": 20
+      }
+    }
   ]
 }
 ```
 
+Send the whole list: a connection left out is removed. Send `id` for a connection the surface already has and leave it out for a new one. A denied tool (`"mode": "deny"`) has no `name`, `description` or `settings`.
+
+### Server validation errors (HTTP 400)
+
+Errors are keyed by the index of the connection in the list and by its field.
+
+| Scenario | Error message |
+|----------|--------------|
+| Key in `settings` that is not a `user_input` or `mixed` variable | `"Not user-set variables of the tool: ['<name>']."` |
+| Required `user_input` variable without a default not set | `"Required and not set: ['<name>']."` |
+| Secret reference nested in an object or a list | `"A secret may only be used in a top-level string setting, not nested in: ['<name>']."` |
+| The surface both connects and denies the same tool | `"The surface both connects and denies this tool."` |
+| `name`, `description` or `settings` on a denied tool | `"A denied tool has no connection to configure."` |
+| Two allowed connections with the same name for the agent | `"The agent would see the same tool name '<name>' as connection <index>; give the connection its own name."` |
+
 ---
 
-## 4. Tool detail / read-only view
+## 3. Tool detail / read-only view
 
 When displaying a tool's variables (e.g., on a detail page or tooltip), suggest this layout per variable:
 
@@ -221,16 +178,16 @@ When displaying a tool's variables (e.g., on a detail page or tooltip), suggest 
 
 Badge colours (suggestion):
 - `AGENT` → blue (LLM-controlled)
-- `USER` → amber (admin-configured)
+- `USER` → amber (set on the tool connection)
 - `MIXED` → green (LLM-optional, server fallback)
 
 ---
 
-## 5. Import / Export
+## 4. Import / Export
 
 The `variables` field is included in tool export payloads by default. No special handling is needed — it serializes as a plain JSON array alongside the other tool fields.
 
-Old exports that contain `args_schema` or reference `python-code-tool-config-fields` are from before the migration and are no longer valid.
+Files from older releases are converted during the import.
 
 ---
 
@@ -240,11 +197,7 @@ Old exports that contain `args_schema` or reference `python-code-tool-config-fie
 |----------|----------|
 | `GET /api/python-code-tool/` | List tools for picker |
 | `POST /api/python-code-tool/` | Create tool |
-| `GET /api/python-code-tool/{id}/` | Read variables to build config form |
+| `GET /api/python-code-tool/{id}/` | Read variables to build the connection form |
 | `PUT/PATCH /api/python-code-tool/{id}/` | Update tool variables |
 | `POST /api/python-code-tool/{id}/copy/` | Duplicate tool |
-| `GET /api/python-code-tool-configs/` | List configs (optionally filter by `?tool=<id>`) |
-| `POST /api/python-code-tool-configs/` | Create config |
-| `GET /api/python-code-tool-configs/{id}/` | Load existing config values |
-| `PUT/PATCH /api/python-code-tool-configs/{id}/` | Update config |
-| `DELETE /api/python-code-tool-configs/{id}/` | Delete config |
+| `PATCH /api/surfaces/{id}/` | Save the tool connections of a surface |

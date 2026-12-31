@@ -125,9 +125,9 @@ describe('describeMissingSecret', () => {
                 name: 'Route',
                 field: 'pre_python_code',
                 secret_name: 'OLD_KEY',
-                reason: 'in_recycle_bin' as const,
+                reason: 'not_found' as const,
             },
-            expected: 'Route (pre-computation code) — OLD_KEY: the secret is in the recycle bin',
+            expected: 'Route (pre-computation code) — OLD_KEY: no secret with this name',
         },
         {
             owner: "a Classification Decision Table's post-computation code",
@@ -139,6 +139,17 @@ describe('describeMissingSecret', () => {
                 reason: 'invalid_name' as const,
             },
             expected: 'Route (post-computation code) — BAD"NAME: the name is not allowed',
+        },
+        {
+            owner: 'a webhook trigger whose existing secret cannot authenticate it',
+            entry: {
+                entity_type: 'WebhookTrigger',
+                name: 'orders',
+                field: 'auth_secret',
+                secret_name: 'SHORT_KEY',
+                reason: 'unsuitable_value' as const,
+            },
+            expected: 'orders — SHORT_KEY: its value cannot be used for this webhook trigger',
         },
         // A newer server may send a reason this frontend does not know yet.
         {

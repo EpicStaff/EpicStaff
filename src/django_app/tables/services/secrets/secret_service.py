@@ -41,8 +41,8 @@ class SecretService:
         value from its next run. The integrations that hold the value between runs get
         it after commit: the post_save signal re-pushes the trigger registry, then
         `push_changed_value` re-registers Telegram webhooks and runs the registered
-        value-change listeners. Records one UPDATED user action and the last edit;
-        neither carries the value or its tail.
+        value-change listeners. An import's placeholder stops being one. Records one
+        UPDATED user action and the last edit; neither carries the value or its tail.
 
         Args:
             secret: Already resolved in the caller's active organization.
@@ -56,7 +56,8 @@ class SecretService:
         secret_use_service.check_value_change(actor, secret_id=secret.pk)
         self._validate_for_trigger_auths(secret=secret, text=text)
         secret_encryption.encrypt(text=text).write_to(secret)
-        secret.save(update_fields=["value", "tail", "updated_at"])
+        secret.is_placeholder = False
+        secret.save(update_fields=["value", "tail", "is_placeholder", "updated_at"])
         forget_telegram_registrations(secret.pk)
         # Registered after save, so it runs after the signal's trigger registry re-push.
         # robust: the change has committed, so a failing push must not turn it into a 500.

@@ -16,6 +16,7 @@ pytestmark = pytest.mark.django_db
 VOICE_ROUTES = [
     "/api/init-realtime/",
     "/api/realtime-voices/",
+    "/api/realtime-models/",
     "/api/twilio/configure-webhook/",
     "/api/realtime-agent-definitions/",
     "/api/realtime-agent-definitions/1/",
