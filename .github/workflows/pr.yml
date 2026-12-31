@@ -1207,6 +1207,7 @@ jobs:
         run: |
           files=$(cd src/django_app && git ls-files 'tests/**/test_*.py' 'tests/test_*.py' 'tests/**/*_test.py' 'tests/*_test.py' \
             | sort -u | awk -v shard="$SHARD" 'NR % 12 == shard' | tr '\n' ' ')
+          mkdir -p src/django_app/tests/tmp
           set +e
           make django-tests ARGS="-q -p no:cacheprovider --tb=short -rfE $files" > /tmp/pytest.log 2>&1
           code=$?
