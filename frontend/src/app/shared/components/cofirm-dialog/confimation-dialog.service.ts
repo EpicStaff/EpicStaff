@@ -66,7 +66,9 @@ export class ConfirmationDialogService {
     confirmMoveToRecycleBin(
         itemName: string,
         retentionDays: number | null,
-        maxLength: number = 50
+        maxLength: number = 50,
+        // Plain text for the dialog's caution block: what else the delete changes.
+        caution?: string
     ): Observable<ConfirmationResult> {
         // Truncate first: escaping first could cut an entity like &amp; in half.
         const truncatedName = itemName.length > maxLength ? `${itemName.substring(0, maxLength)}...` : itemName;
@@ -74,6 +76,7 @@ export class ConfirmationDialogService {
         return this.confirm({
             title: 'Confirm Deletion',
             message: `Are you sure you want to delete <strong>${escapeHtml(truncatedName)}</strong>? ${recycleBinNotice(retentionDays)}`,
+            caution: caution === undefined ? undefined : escapeHtml(caution),
             confirmText: 'Delete',
             cancelText: 'Cancel',
             type: 'danger',
