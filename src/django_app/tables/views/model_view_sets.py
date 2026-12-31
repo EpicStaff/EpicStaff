@@ -228,6 +228,7 @@ from tables.services.delete_services import (
 )
 from tables.services.graph_bulk_save_service import GraphBulkSaveService
 from tables.services.graph_bulk_save_service.registry import TRIGGER_NODE_LIST_KEYS
+from tables.services.graph_content_write_service import GraphContentWriteService
 from tables.services.key_value_table_service import KeyValueTableService
 from tables.services.recycle_bin.sources import RecycleBinSource
 from tables.services.redis_service import RedisService
@@ -288,6 +289,7 @@ from tables.swagger_schemas.webhook_schemas import (
 )
 from tables.utils.helpers import natural_sort_key
 from tables.validators.knowledge_node_validator import KnowledgeNodeValidator
+from tables.views.graph_content_writes import GraphContentWriteViewSetMixin
 from tables.views.mixins import (
     BulkDeleteActionMixin,
     CopyActionMixin,
@@ -550,11 +552,14 @@ class GraphViewSet(
                     "out. Its `Secret` entry "
                     "(`total`, `created`, `reused`, items `{id, name}`) lists the placeholder "
                     "secrets created for secret names the organization lacked and the "
-                    "existing secrets the imported code was bound to; it is absent when "
-                    "neither happened. Beside it, `missing_secrets` (`{entity_type, "
-                    "name, field, secret_name, reason}` per name left unbound; reason "
-                    "`not_found`, `invalid_name` or `not_referenceable`; without "
-                    "secrets:READ, `not_referenceable` is reported as `not_found`)."
+                    "existing secrets the file names, in its code, as an API key, auth or bot key, "
+                    "or in an `epicstaff_secret(<name>)` marker of a model config or a Python "
+                    "tool connection; it is absent when neither happened. Beside it, "
+                    "`missing_secrets` (`{entity_type, name, field, secret_name, reason}` per "
+                    "name left without a secret; reason "
+                    "`not_found`, `invalid_name`, `not_referenceable` or `unsuitable_value` (the "
+                    "secret's value cannot authenticate the webhook trigger); without "
+                    "secrets:READ, the last two are reported as `not_found`)."
                 )
             ),
             403: FLOW_WITH_TRIGGER_NODES_OR_SECRET_CODE_403_RESPONSE,
@@ -1036,6 +1041,7 @@ class GraphVersionViewSet(
 
 
 class PythonNodeViewSet(
+    GraphContentWriteViewSetMixin,
     SecretUseCheckedViewSetMixin,
     StorageGrantCheckedViewSetMixin,
     OrgScopedChildViewSetMixin,
@@ -1053,6 +1059,7 @@ class PythonNodeViewSet(
 
 
 class FileExtractorNodeViewSet(
+    GraphContentWriteViewSetMixin,
     StorageGrantCheckedViewSetMixin,
     OrgScopedChildViewSetMixin,
     LastEditDestroyViewSetMixin,
@@ -1068,6 +1075,7 @@ class FileExtractorNodeViewSet(
 
 
 class KnowledgeNodeViewSet(
+    GraphContentWriteViewSetMixin,
     OrgScopedChildViewSetMixin,
     LastEditDestroyViewSetMixin,
     ContentHashPreconditionMixin,
@@ -1101,6 +1109,7 @@ class KnowledgeNodeViewSet(
 
 
 class AudioTranscriptionNodeViewSet(
+    GraphContentWriteViewSetMixin,
     StorageGrantCheckedViewSetMixin,
     OrgScopedChildViewSetMixin,
     LastEditDestroyViewSetMixin,
@@ -1116,6 +1125,7 @@ class AudioTranscriptionNodeViewSet(
 
 
 class TaskNodeViewSet(
+    GraphContentWriteViewSetMixin,
     SecretUseCheckedViewSetMixin,
     OrgScopedChildViewSetMixin,
     LastEditDestroyViewSetMixin,
@@ -1164,6 +1174,7 @@ class TaskNodeViewSet(
 
 
 class AgentNodeViewSet(
+    GraphContentWriteViewSetMixin,
     SecretUseCheckedViewSetMixin,
     OrgScopedChildViewSetMixin,
     LastEditDestroyViewSetMixin,
@@ -1213,7 +1224,9 @@ class AgentNodeViewSet(
         return Response(combined, status=status.HTTP_200_OK)
 
 
-class AgentNodeTaskViewSet(OrgScopedChildViewSetMixin, viewsets.ModelViewSet):
+class AgentNodeTaskViewSet(
+    GraphContentWriteViewSetMixin, OrgScopedChildViewSetMixin, viewsets.ModelViewSet
+):
     permission_classes = [IsAuthenticated, HasOrgPermission]
     rbac_resource_type = ResourceType.FLOWS
     rbac_action_map = FLOW_CONTENT_ACTION_MAP
@@ -1229,36 +1242,33 @@ class AgentNodeTaskViewSet(OrgScopedChildViewSetMixin, viewsets.ModelViewSet):
 
     filterset_class = AgentNodeTaskFilter
 
-    def _clean_and_save(self, serializer):
-        instance = serializer.save()
+    def get_target_graph(self, validated_data: dict) -> Graph | None:
+        agent_node = validated_data.get("agent_node")
+        return agent_node.graph if agent_node is not None else None
+
+    # One transaction with the write: a task that fails the model's own validation is undone.
+    @transaction.atomic
+    def perform_create(self, serializer):
+        super().perform_create(serializer)
+        self._assert_clean(serializer.instance)
+
+    @transaction.atomic
+    def perform_update(self, serializer):
+        super().perform_update(serializer)
+        self._assert_clean(serializer.instance)
+
+    @staticmethod
+    def _assert_clean(task: AgentNodeTask) -> None:
         try:
-            instance.full_clean()
+            task.full_clean()
         except ValidationError as error:
             raise serializers.ValidationError(
                 error.message_dict if hasattr(error, "message_dict") else error.messages
             ) from error
 
-    @transaction.atomic
-    def perform_create(self, serializer):
-        # Parent org lives on agent_node.graph, so the mixin's default assert
-        # (which reads parent.org_id) does not apply — check explicitly.
-        agent_node = serializer.validated_data.get("agent_node")
-        if agent_node is not None and (agent_node.graph.org_id != self.get_active_org_id()):
-            raise NotFound()
-        self._clean_and_save(serializer)
-
-    @transaction.atomic
-    def perform_update(self, serializer):
-        # Parent org lives on agent_node.graph — same reasoning as
-        # perform_create: a PATCH could otherwise reassign agent_node to
-        # another org's parent.
-        agent_node = serializer.validated_data.get("agent_node")
-        if agent_node is not None and (agent_node.graph.org_id != self.get_active_org_id()):
-            raise NotFound()
-        self._clean_and_save(serializer)
-
 
 class EdgeViewSet(
+    GraphContentWriteViewSetMixin,
     OrgScopedChildViewSetMixin,
     LastEditDestroyViewSetMixin,
     ContentHashPreconditionMixin,
@@ -1301,6 +1311,7 @@ class GraphSessionMessageReadOnlyViewSet(OrgScopedChildViewSetMixin, ReadOnlyMod
 
 
 class StartNodeModelViewSet(
+    GraphContentWriteViewSetMixin,
     OrgScopedChildViewSetMixin,
     LastEditDestroyViewSetMixin,
     ContentHashPreconditionMixin,
@@ -1315,6 +1326,7 @@ class StartNodeModelViewSet(
 
 
 class EndNodeModelViewSet(
+    GraphContentWriteViewSetMixin,
     OrgScopedChildViewSetMixin,
     LastEditDestroyViewSetMixin,
     ContentHashPreconditionMixin,
@@ -1329,6 +1341,7 @@ class EndNodeModelViewSet(
 
 
 class SubGraphNodeModelViewSet(
+    GraphContentWriteViewSetMixin,
     OrgScopedChildViewSetMixin,
     LastEditDestroyViewSetMixin,
     ContentHashPreconditionMixin,
@@ -1347,6 +1360,7 @@ class SubGraphNodeModelViewSet(
 
 
 class DecisionTableNodeModelViewSet(
+    GraphContentWriteViewSetMixin,
     OrgScopedChildViewSetMixin,
     LastEditDestroyViewSetMixin,
     ContentHashPreconditionMixin,
@@ -1401,31 +1415,40 @@ class DecisionTableNodeModelViewSet(
             },
         )
         node_serializer.is_valid(raise_exception=True)
-        node = node_serializer.save()
+        # Saved here rather than through perform_create / perform_update, so the checks of
+        # GraphContentWriteViewSetMixin are repeated: the flow is the active org's, and its
+        # save_version is raised.
+        self._assert_parent_in_active_org(node_serializer)
+        with GraphContentWriteService().write(
+            self.request.user,
+            instance=instance,
+            target_graph=self.get_target_graph(node_serializer.validated_data),
+        ):
+            node = node_serializer.save()
 
-        # Org isolation: each condition group's next_node_id must reference a node
-        # in this decision table's own graph (⇒ same org). Condition groups are
-        # created here rather than by the serializer (they're popped from `data`
-        # before validation), so the same same-graph check the serializer applies
-        # to default_next_node_id / next_error_node_id is enforced here too. A
-        # cross-graph, cross-org, or non-existent id is rejected identically
-        # ("Invalid pk ..."), so existence never leaks
-        for group in condition_groups_data or []:
-            assert_node_ref_in_graph(
-                group.get("next_node_id"), node.graph, "condition_groups.next_node_id"
-            )
+            # Org isolation: each condition group's next_node_id must reference a node
+            # in this decision table's own graph (⇒ same org). Condition groups are
+            # created here rather than by the serializer (they're popped from `data`
+            # before validation), so the same same-graph check the serializer applies
+            # to default_next_node_id / next_error_node_id is enforced here too. A
+            # cross-graph, cross-org, or non-existent id is rejected identically
+            # ("Invalid pk ..."), so existence never leaks
+            for group in condition_groups_data or []:
+                assert_node_ref_in_graph(
+                    group.get("next_node_id"), node.graph, "condition_groups.next_node_id"
+                )
 
-        # If PATCH and no condition_groups provided, skip nested updates
-        if not (partial and condition_groups_data is None):
-            # Delete existing groups and conditions (for update)
-            if instance:
-                self._delete_existing_groups(node)
+            # If PATCH and no condition_groups provided, skip nested updates
+            if not (partial and condition_groups_data is None):
+                # Delete existing groups and conditions (for update)
+                if instance:
+                    self._delete_existing_groups(node)
 
-            # Create new groups and conditions
-            if condition_groups_data:
-                self._create_condition_groups(node, condition_groups_data)
+                # Create new groups and conditions
+                if condition_groups_data:
+                    self._create_condition_groups(node, condition_groups_data)
 
-        last_edit_tracker.finish()
+            last_edit_tracker.finish()
         return node, condition_groups_data
 
     def _delete_existing_groups(self, node: DecisionTableNode):
@@ -1462,6 +1485,7 @@ class DecisionTableNodeModelViewSet(
     export_jobs=extend_schema(request=ClassificationDecisionTableExportJobCreateSerializer),
 )
 class ClassificationDecisionTableNodeModelViewSet(
+    GraphContentWriteViewSetMixin,
     OrgScopedChildViewSetMixin,
     LastEditDestroyViewSetMixin,
     ExportJobActionMixin,
@@ -1600,6 +1624,7 @@ class GraphOrganizationUserViewSet(OrgScopedChildViewSetMixin, viewsets.ReadOnly
     partial_update=extend_schema(**WEBHOOK_TRIGGER_NODE_PARTIAL_UPDATE),
 )
 class WebhookTriggerNodeViewSet(
+    GraphContentWriteViewSetMixin,
     SecretUseCheckedViewSetMixin,
     StorageGrantCheckedViewSetMixin,
     OrgScopedChildViewSetMixin,
@@ -1741,6 +1766,7 @@ class WebhookTriggerViewSet(
     partial_update=extend_schema(**TELEGRAM_TRIGGER_NODE_WRITE),
 )
 class TelegramTriggerNodeViewSet(
+    GraphContentWriteViewSetMixin,
     SecretUseCheckedViewSetMixin,
     OrgScopedChildViewSetMixin,
     TriggerNodeUsePermissionMixin,
@@ -1789,6 +1815,7 @@ class TelegramTriggerNodeViewSet(
     partial_update=extend_schema(**SCHEDULE_TRIGGER_NODE_WRITE),
 )
 class ScheduleTriggerNodeViewSet(
+    GraphContentWriteViewSetMixin,
     OrgScopedChildViewSetMixin,
     TriggerNodeUsePermissionMixin,
     LastEditDestroyViewSetMixin,
@@ -1806,6 +1833,7 @@ class ScheduleTriggerNodeViewSet(
 
 
 class GraphNoteViewSet(
+    GraphContentWriteViewSetMixin,
     OrgScopedChildViewSetMixin,
     LastEditDestroyViewSetMixin,
     ContentHashPreconditionMixin,

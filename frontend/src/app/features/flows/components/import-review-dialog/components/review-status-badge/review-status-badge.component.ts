@@ -2,7 +2,7 @@ import { NgTemplateOutlet } from '@angular/common';
 import { ChangeDetectionStrategy, Component, computed, input, output } from '@angular/core';
 import { AppSvgIconComponent, StatusBadgeComponent, StatusBadgeTone } from '@shared/components';
 
-/** An imported tool's or node's code review state, as a status chip; a toggle when the code has been viewed. */
+/** The review state of an imported tool, config or node, as a status chip; a toggle once it has been viewed. */
 @Component({
     selector: 'app-review-status-badge',
     imports: [NgTemplateOutlet, AppSvgIconComponent, StatusBadgeComponent],

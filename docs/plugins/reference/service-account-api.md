@@ -86,25 +86,27 @@ X-EpicStaff-On-Behalf-Of: 17            (optional: see below)
   running one `flows: use`, storing a file `files: create`, and so on. Anything else gets
   `403 permission_denied`. See [Declare what your backend may do](../how-to/declare-access.md).
 - **What it may never do.** Endpoints that only people use refuse it with `403 permission_denied`
-  ("Plugin service accounts cannot use this endpoint."): personal audit filter presets,
-  favorites, the flow assistant, realtime voice sessions and outgoing notification mail. Account,
-  organization, role, membership and API-key management, the plugin administration, purging the
-  recycle bin and the WebSocket and SSE tickets never read a plugin key (`401`).
+  ("Plugin service accounts cannot use this endpoint."): personal filter presets,
+  favorites, a person's flow view settings, the flow assistant, realtime voice sessions, a flow's
+  approver candidates and purging the recycle bin. Account, organization, role, membership and
+  API-key management, the plugin administration and the WebSocket and SSE tickets never read a
+  plugin key (`401`).
 - **Secrets.** A service account with `secrets` access creates and lists secrets and refers to them
   (`use`), only to secrets it created itself: a configuration, tool, Python code or trigger that
   references any other secret of the organization is refused (`400 invalid`) on create and on
-  every update. A secret's value is never returned. There is no `update`: create a new secret and
-  delete the old one.
-- **Models.** A service account cannot set or change where a model sends requests (`base_url`,
-  `deployment_id`), on its own models or the organization's, and agent nodes always send to the
-  model's endpoint. The same holds for the `base_url` of an OpenAI voice configuration. An import
-  that carries a model endpoint or such a `base_url` is refused with `400`. The other fields of a
-  model or a voice configuration stay editable with `llm_configs: update`.
+  every update. A secret's value is never returned. With `secrets: update` it changes the value of
+  a secret it created, in place (`PUT /api/secrets/{id}/value/`).
+- **Models.** A service account cannot set or change where a model sends requests (the
+  endpoint fields of a configuration's `connection`, such as `base_url`), on its own models or the
+  organization's, and agent nodes always send to the model's endpoint. The same holds for the
+  `base_url` of an OpenAI voice configuration. An import that carries a model endpoint or such a
+  `base_url` is refused with `400`. The other fields of a model or a voice configuration stay
+  editable with `llm_configs: update`.
 - **Rate.** Each organization's service account may make `requests_per_minute` calls a minute,
   every endpoint counted; over it, `429 throttled` with `Retry-After` ([Limits](limits.md)).
-- **What it creates is the plugin's.** EpicStaff records every flow, secret, LLM, embedding or
-  realtime configuration, custom model, knowledge source, tool, key-value table, voice channel,
-  webhook trigger, agent, surface and stored file the service account creates as owned by the
+- **What it creates is the plugin's.** EpicStaff records every flow, secret, LLM, embedding,
+  decision or realtime configuration, custom model, knowledge source, tool, venv, custom library,
+  key-value table, voice channel, webhook trigger, agent, surface and stored file the service account creates as owned by the
   plugin, on behalf of a person or not. Folders are never owned: they hold the organization's own
   files too.
 

@@ -146,7 +146,7 @@ name and relays the challenge to this deployment's nginx (see
   suffix must not start with `--`;
 - is not the placeholder `{id}-app.example.invalid`, the production default.
 
-`python scripts/envtool.py` asks for it as **Plugin hosts**, pre-filled with
+`python scripts/envtool.py --setup` asks for it as **Plugin hosts**, pre-filled with
 `{id}-app.<the domain EpicStaff's host is in>` (`epicstaff.example.com` gives
 `{id}-app.example.com`): press Enter to take it, or type another template. It uses EpicStaff's
 whole host instead when that host has two labels (`acme.com`, `epicstaff.localhost`) or when
@@ -276,7 +276,7 @@ the node:
 
 ```bash
 cd src
-docker compose -f docker-compose.yaml --env-file ./.env up -d django_app epicstaff-nginx frontend
+docker compose -f docker-compose.yaml --env-file ./.env up -d django_app django_jobs epicstaff-nginx frontend
 docker compose -f docker-compose.yaml --env-file ./.env --profile plugins up -d plugins_db plugins_egress es_plugins
 ```
 
@@ -417,7 +417,7 @@ bash src/nginx/tests/service_account_smoke.sh
 ```
 
 It reads the plugin's key for that organization from its runtime file in the `es_plugins`
-container (as root, without printing it) and calls EpicStaff's API with it from a throwaway curl
+container (as the plugin's own user id, without printing it) and calls EpicStaff's API with it from a throwaway curl
 container on `plugins-network`, the way the backend does. It checks that the key works through
 nginx's internal listener and is refused on EpicStaff's public address, that the people endpoint
 answers for the member with View and not for the outsider, that the backend may act on behalf of
@@ -538,9 +538,9 @@ credentials included, are in its environment, which only its own user id can rea
 A plugin **cannot** read another plugin's settings, environment, code, data or Python
 environment, signal or trace its processes, or reach the node's launcher. A plugin **can** see
 the node's process list, with every process's command line, user id and memory, the ports
-the others listen on, and the identifiers of the installed plugins; it can open a connection to
-another plugin's port, where that plugin refuses any request without a context signed by
-EpicStaff. That is why no secret is ever put on a command line.
+the others listen on, and the identifiers of the installed plugins. It cannot connect to another
+plugin's port, nor to its own: the connection is refused at once. That is why no secret is ever
+put on a command line.
 
 A plugin cannot take another plugin's port either, nor one a plugin installed later will get.
 When it starts, the node binds every port of its range (20001–20999) and keeps them all; it hands
@@ -735,8 +735,9 @@ configurations its features need, to run flows, and to look up the people who us
   more, whatever the roles there. An organization's admin can add a plugin only when their own
   role holds everything it declares ([The access
   ceiling](organization-plugins.md#the-access-ceiling)). It never gets the administration of EpicStaff: organizations,
-  members, roles, API keys, the audit log and chats cannot be declared, and person-only features
-  (the flow assistant, notification mail, saved audit filters) refuse it.
+  members, roles, API keys, the audit logs (sessions and user actions), chats and the dashboard
+  cannot be declared, and person-only features
+  (the flow assistant, saved audit filters) refuse it.
 - **On behalf of a person.** When the backend acts for someone using the plugin, it names them.
   EpicStaff checks that this person may use the plugin in the organization (an active member
   whose role gives View on it) and records them with the request; it does not check what that
@@ -1087,7 +1088,7 @@ memory, the last error and, for a failed plugin, the end of its log.
 | `its disk use could not be measured 2 times in a row` | Two measurements in a row brought no result, as when the node was refused or ran out of time. Press Restart; if it repeats, the publisher must look at what slows the plugin's files. |
 | `its disk use cannot be measured: …` | The plugin hid part of its files from the node (an unreadable directory, more than 128 nested directories, a process that does not let the node see its open files). The publisher must fix the backend. |
 | `the node's disk has only … MB free, and installing needs 2048 MB` | The `es_plugins_data` volume is below its install reserve. Free space on it (or give it more), then press Restart. |
-| `the node's disk is almost full (…), and this plugin uses the most of it (…)` | The volume fell below its floor and this plugin used the most of it. The parenthesis ends "(N MB, its database and backups included)", or "(its disk use could not be measured)" when it was ranked first for that. Free space, then press Restart; consider a file system of its own for the volume. |
+| `the node's disk is almost full (…), and this plugin uses the most of it (…)` | The volume fell below its floor and this plugin used the most of it. The parenthesis ends "(N MB, its database and backups included)", "(N files)" when the volume ran short of free inodes, or "(its disk use could not be measured)" when it was ranked first for that. Free space, then press Restart; consider a file system of its own for the volume. |
 | Database: provisioning, with a connection error as the last error | The node cannot reach or log in to `plugins_db`, and tries again every 30 s. Check `docker compose ps plugins_db`; `PLUGINS_DB_ADMIN_PASSWORD` must be the value `plugins_db` was first started with (see [Plugin databases](#plugin-databases)). |
 | "plugins_db already has … that this plugin installation did not create" | A database or roles of that name are left from another EpicStaff database. See [Leftovers from another EpicStaff database](#leftovers-from-another-epicstaff-database). |
 | A migration's name with a line and an SQL error, or "… changed after it was applied" | A migration of the package failed and was rolled back, or differs from the one that ran. The publisher fixes the package ([Plugin database](../reference/database.md)). |
@@ -1198,12 +1199,12 @@ resuming issues none, so the developer downloads the file again. The file holds 
 stay outside the plugin's source, and `pack`, `validate` and the upload refuse a package that
 holds one.
 
-**Turning it off.** Set `PLUGINS_DEV_MODE=false`, then recreate django_app and epicstaff-nginx with
+**Turning it off.** Set `PLUGINS_DEV_MODE=false`, then recreate django_app, django_jobs and epicstaff-nginx with
 `docker-compose.yaml` alone:
 
 ```bash
 cd src
-docker compose -f docker-compose.yaml --env-file ./.env up -d django_app epicstaff-nginx
+docker compose -f docker-compose.yaml --env-file ./.env up -d django_app django_jobs epicstaff-nginx
 ```
 
 Stored development targets stay, but nothing is routed to them, development keys are refused, and
@@ -1229,7 +1230,7 @@ rebuild. `plugin_egress_policy` needs no backup.
 
 ## Turning plugins off
 
-Set `PLUGINS_ENABLED=false`, recreate django_app, epicstaff-nginx and frontend, and stop the node,
+Set `PLUGINS_ENABLED=false`, recreate django_app, django_jobs, epicstaff-nginx and frontend, and stop the node,
 the plugin databases and the egress proxy (`docker compose stop es_plugins plugins_db
 plugins_egress`, and remove `plugins` from `COMPOSE_PROFILES`). Plugin host
 names then reach EpicStaff's own pages, the plugin API answers 404, the plugins leave the left
@@ -1350,7 +1351,7 @@ and every plugin keeps its address. The `PLUGINS_BASE_DOMAIN` line is no longer 
 delete it. To move to the flat layout (`{id}-app.example.com`) later, follow
 [Changing the domain](#changing-the-domain): the plugins' addresses change then.
 
-**From earlier versions.** This version adds required variables: `PLUGINS_GATEWAY_SECRET`,
+**From earlier versions.** This version adds required variables, among them `PLUGINS_GATEWAY_SECRET`,
 `PLUGINS_NODE_NAME`, `PLUGINS_NODE_KEY`, `PLUGINS_NODE_UID_RANGE`, `PLUGINS_INTERNAL_API_URL`,
 `PLUGINS_NETWORK_SUBNET`, `PLUGINS_MAX_PROCESS_MEMORY_MB`, `PLUGINS_MAX_DB_CONNECTIONS`,
 `PLUGINS_MAX_STATEMENT_TIMEOUT_SECONDS`, `PLUGINS_MAX_REQUESTS_PER_MINUTE`,

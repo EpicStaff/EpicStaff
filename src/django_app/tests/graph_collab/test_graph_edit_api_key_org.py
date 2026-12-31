@@ -5,13 +5,12 @@ is a member of that org or a superadmin. A session ticket keeps the plain member
 
 import pytest
 from asgiref.sync import sync_to_async
-from channels.testing import WebsocketCommunicator
 
 from rbac.models import OrganizationUser
 from rbac.identity.tickets import ws_ticket_service
 from tables.graph_collab.ws_auth import TicketAuthMiddleware
 from tables.models import Graph
-from tests.graph_collab.conftest import application
+from tests.graph_collab.conftest import GraphEditCommunicator, application
 
 
 @pytest.fixture
@@ -30,7 +29,7 @@ def owner(request):
 async def _connect(user, org, api_key_org_id):
     graph = await sync_to_async(Graph.objects.create)(name=f"ws-ticket-org-{org.pk}", org=org)
     ticket, _ = await sync_to_async(ws_ticket_service.issue)(user, api_key_org_id=api_key_org_id)
-    communicator = WebsocketCommunicator(
+    communicator = GraphEditCommunicator(
         TicketAuthMiddleware(application), f"ws/graphs/{graph.pk}/edit/?ticket={ticket}"
     )
     connected, code = await communicator.connect()

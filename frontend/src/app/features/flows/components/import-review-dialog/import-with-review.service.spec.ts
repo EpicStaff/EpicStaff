@@ -17,7 +17,7 @@ import { storedZip } from '../../../../shared/utils/read-export-envelope.testing
 import { ImportWithReviewConfig, ImportWithReviewService } from './import-with-review.service';
 
 const ENVELOPE = JSON.stringify({ main_entity: 'AgentDefinition', version: 1 });
-const CODE_TO_REVIEW: ReviewItem = { kind: 'mcp_tool', name: 'Search', transport: 'stdio' };
+const CODE_TO_REVIEW: ReviewItem = { kind: 'mcp_tool', name: 'Search', transport: 'stdio', secret_names: [] };
 
 const jsonExport = (): File => new File([ENVELOPE], 'agents.json', { type: 'application/json' });
 const archiveExport = (): File => storedZip('agents.zip', { 'export.json': ENVELOPE });
@@ -25,12 +25,14 @@ const archiveExport = (): File => storedZip('agents.zip', { 'export.json': ENVEL
 /** Stands in for the review dialog: the user presses Import, and the dialog closes with what the import emitted. */
 class ReviewDialogThatImports {
     opened = 0;
+    secretNames: string[] = [];
 
     open(
         _component: unknown,
         config: { data: ImportReviewDialogData }
     ): { closed: Observable<ImportReviewDialogCloseResult> } {
         this.opened++;
+        this.secretNames = config.data.secretNames;
         return {
             closed: new Observable((subscriber) => {
                 config.data.importFn().subscribe((result) => {
@@ -72,12 +74,15 @@ describe('ImportWithReviewService', () => {
     function config(options: {
         archive: boolean;
         reviewItems?: ReviewItem[];
+        secrets?: Partial<InspectResult>;
         importFile?: () => Observable<unknown>;
     }): ImportWithReviewConfig {
         const inspection: InspectResult = {
             review_items: options.reviewItems ?? [],
+            secret_names: [],
             secret_outcomes: {},
             creates_missing_secrets: false,
+            ...options.secrets,
         };
         return {
             entityLabel: 'agent',
@@ -107,6 +112,14 @@ describe('ImportWithReviewService', () => {
 
         expect(reviewDialog.opened).toBe(1);
         expect(reviewed).toEqual(['import job']);
+    });
+
+    it("hands the review the file's secret names when the user may not learn their outcomes", async () => {
+        const secrets = { secret_names: ['BOT_KEY'], secret_outcomes: null };
+
+        await importedBy(jsonExport(), config({ archive: false, reviewItems: [CODE_TO_REVIEW], secrets }));
+
+        expect(reviewDialog.secretNames).toEqual(['BOT_KEY']);
     });
 
     describe('the secrets the import created or left unbound', () => {

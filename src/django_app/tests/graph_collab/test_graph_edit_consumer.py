@@ -43,14 +43,16 @@ async def test_graph_saved_pushed_via_notifier(test_graph, test_user, make_commu
 
 @pytest.mark.asyncio
 @pytest.mark.django_db(transaction=True)
-async def test_second_user_connect_first_receives_user_joined(
-    test_graph, test_user, second_user, make_communicator
+async def test_users_connected_to_different_workers_each_see_both_editors(
+    test_graph, test_user, second_user, make_worker
 ):
-    comm1 = make_communicator(test_graph.pk, test_user)
-    comm2 = make_communicator(test_graph.pk, second_user)
+    comm1 = make_worker()(test_graph.pk, test_user)
+    comm2 = make_worker()(test_graph.pk, second_user)
 
     await comm1.connect()
-    await comm1.receive_json_from()  # presence_state
+    msg = await comm1.receive_json_from()
+    assert msg["type"] == "presence_state"
+    assert [e["user_id"] for e in msg["editors"]] == [test_user.pk]
     await comm1.receive_json_from()  # user_joined (self)
 
     await comm2.connect()

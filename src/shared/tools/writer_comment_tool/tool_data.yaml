@@ -1,0 +1,7 @@
+tool-data:
+  name: "Writer Comment Tool"
+  description: "Add a comment to a piece of text in a LibreOffice Writer document (.odt) in storage, the way a reviewer does in LibreOffice. The document's text and formatting don't change. Params: file_path, text, comment (all required); author (default EpicStaff agent). text is the exact text to comment on. It must match the document exactly, occur exactly once in the body or a table, and stay inside one paragraph; if it occurs several times, add more surrounding text. Headers, footers, footnotes and text boxes can't be commented on. Files up to 10 MB, not digitally signed. Read the document with Writer Read Tool first; it also shows the existing comments. To change the text itself use Writer Edit Tool."
+  args-schema: "args_schema.json"
+  code-file: "main.py"
+  entrypoint: "main"
+  labels: ["Office/Writer", "Offline"]

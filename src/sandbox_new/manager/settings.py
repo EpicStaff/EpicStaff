@@ -10,7 +10,6 @@ from datetime import time
 
 from common.settings import *
 from common.settings import BASE_DIR, VENVS_DIR, env
-from src.shared.redis_keys import crew_code_result_channel
 
 DEBUG = env.bool("SANDBOX_DEBUG", False)
 
@@ -44,6 +43,19 @@ SYSTEM_WHEELHOUSE_DIR = BASE_DIR / "system_wheelhouse"
 HOLD_TIMEOUT = env.time("SANDBOX_HOLD_TIMEOUT")
 if HOLD_TIMEOUT is None or HOLD_TIMEOUT <= 0:
     raise ValueError("SANDBOX_HOLD_TIMEOUT must be a duration above zero, not none.")
+
+# Venv builds the manager runs at once, for all organizations together; one organization
+# never has more than one of them (see VenvBuildSlots).
+MAX_CONCURRENT_VENV_BUILDS = env.int("SANDBOX_MAX_CONCURRENT_VENV_BUILDS")
+if MAX_CONCURRENT_VENV_BUILDS is None or MAX_CONCURRENT_VENV_BUILDS < 1:
+    raise ValueError("SANDBOX_MAX_CONCURRENT_VENV_BUILDS must be at least 1.")
+
+# Seconds a venv build may take before it is killed and failed; None never cuts one short.
+# It frees a build that never ends without anyone stopping it; a build that really needs
+# longer fails, and the operator raises the limit.
+VENV_BUILD_TIMEOUT = env.time("SANDBOX_VENV_BUILD_TIMEOUT")
+if VENV_BUILD_TIMEOUT is not None and VENV_BUILD_TIMEOUT <= 0:
+    raise ValueError("SANDBOX_VENV_BUILD_TIMEOUT must be a duration above zero, or none.")
 
 # Executions accepted and not yet finished (queued or running) before intake answers 503.
 # Bounds the memory accepted jobs can hold. Held jobs are capped apart, below.
@@ -84,10 +96,8 @@ DB_NAME = env.str("DB_NAME")
 # Postgres schema the sandbox role owns; all sandbox tables + Piccolo migrations live here.
 DB_SCHEMA = env.str("SANDBOX_DB_SCHEMA", "sandbox")
 
+# The base of every producer's own result channel (see `code_result_channel`).
 JOB_RESULT_CHANNEL = env.str("CODE_RESULT_CHANNEL")
-# Crew reads only this channel, so it never parses results meant for django_app, agent or
-# realtime. Derived from our own CODE_RESULT_CHANNEL, never from a submission payload.
-CREW_JOB_RESULT_CHANNEL = crew_code_result_channel(JOB_RESULT_CHANNEL)
 STORAGE_MUTATION_CHANNEL = env.str("STORAGE_MUTATION_CHANNEL")
 
 REDIS_HOST = env.str("REDIS_HOST")

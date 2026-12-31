@@ -38,6 +38,9 @@ class ClassificationDecisionTableNodeData(BaseModel):
     prompts: dict[str, PromptConfigData] = {}  # prompt library keyed by id
     default_next_node: str | None = None
     next_error_node: str | None = None
+    fallback_llm_config_id: int | None = None
+    fallback_llm: LLMData | None = None  # answers a prompt whose own LLM failed
+    fallback_llm_warning: str | None = None  # set when the fallback was dropped
 ```
 
 > Note: there is no `route_variable_name`, `route_map`, or `expression_errors_as_false` — those were removed (migrations 0172/0174). Routing is purely `next_node`-based (below).
@@ -81,7 +84,7 @@ Empty/None expressions evaluate as `True` — a row with only field_expressions 
 
 Two consequences of that order, both easy to get wrong:
 
-- **An explicit route is terminal.** A matched row with a non-null `next_node` ends evaluation even with `continue_flag = True` — the flag is only reached on rows that capture no target. Covered by `test_explicit_route_is_terminal_continue_ignored`.
+- **An explicit route is terminal.** A matched row with a non-null `next_node` ends evaluation even with `continue_flag = True` — the flag is only reached on rows that capture no target. Covered by the `explicit-route-is-terminal-even-with-continue` case of `test_routing`.
 - **`continue_flag` is consulted only after a row matches.** A non-matching row always falls through to the next row regardless of the flag.
 
 ### Routing
@@ -109,7 +112,7 @@ So `continue_flag = True` only keeps evaluation going across rows that match **w
 
 ## Pre/Post Computation
 
-`pre_python_code` / `post_python_code` are `PythonCodeData` objects (`venv_name`, `code`, `entrypoint`, `libraries`). They run in the **same sandbox** as expressions/manipulations via `RunPythonCodeService` (not in-process `exec()`):
+`pre_python_code` / `post_python_code` are `PythonCodeData` objects (`code`, `entrypoint`, `venv_id`, …). They run in the **same sandbox** as expressions/manipulations via `RunPythonCodeService` (not in-process `exec()`):
 
 1. The input map is resolved into kwargs and passed to the entrypoint (`main`).
 2. The return value is stored via `set_output_variables` at `output_variable_path`.
@@ -129,7 +132,7 @@ The pre-computation, post-computation and decision model input maps are read wit
 - `Pre-computation input map entry '<name>' has no variable path.`
 - `Pre-computation input map entry '<name>': variable path '<path>' was not found and has no default (write '<path>|null' to allow a missing value).`
 - `Post-computation input map entry '<name>': variable path '<path>' reads a list index that its value does not have.`
-- `Prompt '<id>' input map entry '<name>': Variable path '<path>' is not allowed: path segments cannot start with '_'.` (a decision model entry, reported as `Error in condition '<group_name>': ...`)
+- `Prompt '<id>' input map entry '<name>': Variable path '<path>' is not allowed: path segments cannot start with '_'.` (a decision model entry)
 
 A regular node is more lenient: a missing path without a default becomes `None` (or `"not found"` in an end node's output map) and only logs a warning.
 
@@ -142,7 +145,6 @@ Row expressions and manipulations run in a sandboxed subprocess via `RunPythonCo
 - State variables are serialized into the sandbox as a dict and exposed as a `SimpleNamespace` (`variables`) for dot access; referencing a variable that isn't present raises `AttributeError`.
 - Expressions must return `bool`.
 - Manipulations modify `variables`; changes are written back to state.
-- The `shared` proxy is stripped before serialization (not available in the sandbox).
 
 ## LLM Prompts
 
@@ -156,16 +158,22 @@ class PromptConfigData(BaseModel):
     result_variable: str = "prompt_result"  # state variable to store the result
     variable_mappings: dict[str, str] = {}  # extract fields: state_var → result_field
     llm_data: LLMData | None = None  # resolved at runtime
+    kind: PromptKind = "llm"  # or "decision", see "Decision model entries"
+    decision_config: DecisionConfigData | None = None  # decision entries only
+    questions: dict[str, DecisionQuestion] = {}  # decision entries only
+    input_map: dict[str, str] = {}  # decision entries only
 ```
 
 An LLM prompt runs on its own `llm_config`, else on the node's Default LLM: the node's `default_llm_config`, or, while `use_default_llm_config` is on, the organization's current Classification Decision Table default (`DefaultModels.cdt_llm_config`). Django resolves it when the session is built (`ConverterService.convert_classification_decision_table_node_to_pydantic`), so `llm_id` is the id of the config that runs and changing the default changes the next run without saving the flow. A node on the default whose organization has none leaves the prompt without an LLM, which fails as before. Saving: a new node sent with neither `default_llm_config` nor `use_default_llm_config` uses the default when the flow's organization has one; `use_default_llm_config: true` without a default is a 400; sending both is a 400; a non-null `default_llm_config` turns the flag off and `use_default_llm_config: true` clears it.
+
+When the call fails with a provider-side error (`FALLBACK_TRIGGERS` in `src/shared/llm_fallback_triggers.py`), it is made once more on the node's `fallback_llm_config`, if one is set.
 
 The prompt is rendered by `src/shared/flow_templates.py` (the same rule applies to task and agent instructions and knowledge queries; its module docstring is the full rule). `{{` / `}}` are literal braces. Each placeholder becomes `str()` of a flow value:
 
 - `{var_name}` is the variable of exactly that name (`{user-id}` works too).
 - `{context[user_input]}` and `{context.user_input}` both read key `user_input` of the `context` value; `{items[0]}` reads an index of a list. Only plain JSON data is walked, by key or index; attributes are never read, because attribute access on a live value can reach the crew process environment.
 
-Two kinds of placeholder fail the node before the LLM is called, with a public error that names the placeholder, and route the table to its error node: a path segment starting with `_` (`{context._x}`, `{data[__class__]}`), and a conversion such as `{topic!r}`. A prompt that names a value that does not exist (a missing variable, key or index) is sent as written, with nothing substituted. So is a prompt holding a positional placeholder (`{}`, `{0}`), a format spec (`{topic:>10}`), a JSON example such as `{"label": "x"}` — even next to real placeholders — or a lone brace; write example braces as `{{` and `}}`. The rendered prompt is sent via `litellm.acompletion`. When `output_schema` is non-empty it is applied as a `response_format` of `{"type": "json_schema", "json_schema": {"name": ..., "schema": <output_schema>, "strict": True}}`; a string schema is JSON-parsed first. If `output_schema` is empty or invalid JSON, the request is sent without `response_format`. The response is parsed via `extract_first_json_object`, stored at `result_variable`, and `variable_mappings` extract individual fields into other state variables.
+Two kinds of placeholder fail the node before the LLM is called, with a public error that names the placeholder, and route the table to its error node: a path segment starting with `_` (`{context._x}`, `{data[__class__]}`), and a conversion such as `{topic!r}`. A prompt that names a value that does not exist (a missing variable, key or index) is sent as written, with nothing substituted. So is a prompt holding a positional placeholder (`{}`, `{0}`), a format spec (`{topic:>10}`), a JSON example such as `{"label": "x"}` — even next to real placeholders — or a lone brace; write example braces as `{{` and `}}`. The rendered prompt is sent via `litellm.acompletion`. When `output_schema` is non-empty it is applied as a `response_format` of `{"type": "json_schema", "json_schema": {"name": ..., "schema": <output_schema>, "strict": True}}` (DeepSeek gets `{"type": "json_object"}` and the schema in a system message); a string schema is JSON-parsed first. If `output_schema` is empty or invalid JSON, the request is sent without `response_format`. The response is parsed via `extract_first_json_object`, stored at `result_variable`, and `variable_mappings` extract individual fields into other state variables.
 
 The JSON-LLM helper (`run_json_llm`, `extract_first_json_object`) lives in `src/shared/decision_models/json_llm.py`.
 
@@ -181,7 +189,7 @@ A decision model entry is a prompt with `kind: "decision"` and a `decision_confi
 
 **Result.** Stored under the result variable as `{answers, provider, model_version}`.
 
-**Errors** (reported as `Error in condition '<group_name>': ...`, then `next_error_node`):
+**Errors** (reported as written here, then `next_error_node`):
 - `Prompt "<id>" has no decision model config.`
 - `Prompt "<id>" has no valid decision model questions.`
 - `Prompt "<id>" has no input values.`
@@ -223,8 +231,8 @@ The file is laid out as several labelled sections:
 
 | Section | Contents |
 |---|---|
-| `CLASSIFICATION DECISION TABLE` | Node-level summary: node name, default AI model, whether pre/post scripts exist, default next step, on-error step, rule count |
-| `AI MODELS USED` | One row per distinct LLM config the node or its rows run on, including the organization default a node on "Use Default" runs on — columns: Configuration Name, Model, Temperature, Max Tokens |
+| `CLASSIFICATION DECISION TABLE` | Node-level summary: node name, default AI model, fallback AI model, whether pre/post scripts exist, default next step, on-error step, rule count |
+| `AI MODELS USED` | One row per distinct LLM config the node or its rows run on, including the organization default a node on "Use Default" runs on and the fallback — columns: Configuration Name, Model, Temperature, Max Tokens |
 | `DECISION RULES` | One row per condition group |
 
 Each rule row in the `DECISION RULES` section has these columns:
@@ -239,10 +247,8 @@ Notes on formatting:
 - `Default AI Model` names a pinned config as `<config name> (<model>)`, or just the config name when the two match. A node on "Use Default" shows the flow organization's current Classification Decision Table default as the editor does, `Use Default · <model> (<config name>)`, or `Use Default (none set)` while the organization has none. The default is read when the CSV is built, so a later change of the default is not reflected in an exported file.
 - A rule whose LLM prompt has no own config shows the `Default AI Model` value in its `AI Model` column, since the prompt runs on the table's Default LLM.
 - Field-level mappings (`Field Conditions`, `Field Actions`) are rendered as newline-joined `key: value` pairs within a single cell.
-- Node references (`Next Step`, and the node-level next/error steps) are resolved to the target node's `node_name`, falling back to `node #<id>` when the name is unavailable.
+- Node references (`Next Step`, and the node-level next/error steps) are resolved to the target node's label (`<name> #<number>`), falling back to `node #<id>` when the name is unavailable.
 - `Continue After Match` is rendered as `Yes` / `No`.
-
-The filename is `CDT_<node_name>.csv`.
 
 ## DB Schema
 
@@ -254,30 +260,32 @@ ClassificationDecisionTableNode
 ├── pre_python_code, post_python_code (FK → PythonCode)
 ├── pre_input_map, pre_output_variable_path
 ├── post_input_map, post_output_variable_path
-├── default_next_node, next_error_node, default_llm_config
+├── default_next_node_id, next_error_node_id, default_llm_config
+├── fallback_llm_config      # retried once when a prompt's own LLM fails
 ├── use_default_llm_config  # Default LLM = the org's current CDT default; never with default_llm_config
 ├── condition_groups → ClassificationConditionGroup[]
 │   ├── group_name, order
 │   ├── expression, field_expressions (JSON)
-│   ├── prompt_id
+│   ├── prompt (FK → ClassificationDecisionTablePrompt)
 │   ├── manipulation, field_manipulations (JSON)
 │   ├── continue_flag
 │   ├── next_node_id        # routing target (the field the engine uses)
 │   ├── dock_visible        # enabled/disabled
 │   ├── route_code          # frontend port id (unused at runtime)
-│   └── section             # frontend visual grouping
+│   └── section             # FK → ClassificationConditionGroupSection, visual grouping
 └── prompt_configs → ClassificationDecisionTablePrompt[]
-    ├── prompt_key, prompt_text, llm_config (FK)
+    ├── prompt_key, kind, prompt_text, llm_config (FK)
+    ├── decision_config (FK), questions, input_map (JSON)  # decision model entries
     ├── output_schema (JSON)
     ├── result_variable, variable_mappings (JSON)
 ```
 
-API: `POST/GET/DELETE /api/classification-decision-table-node/`
+API: `POST/GET/PUT/PATCH/DELETE /api/classification-decision-table-node/`
 
 ## Error Handling
 
 - Pre-computation errors → `next_error_node` (or `END`); row evaluation is skipped.
-- Expression / manipulation / prompt errors during a row → `next_error_node` (or `END`); reported as `Error in condition '<group_name>': ...`.
+- Expression / manipulation / prompt errors during a row → `next_error_node` (or `END`); reported as `Condition "<group_name>": ...` or `Prompt "<id>": ...`, or as `Conditions "<first>" to "<last>": ...` when the shared run of several rows fails. An unexpected error shows `Node "<name>" failed.`
 - Post-computation errors → `next_error_node` (or `END`).
 
 ## Tests

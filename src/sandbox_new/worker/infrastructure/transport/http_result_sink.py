@@ -88,7 +88,7 @@ class HttpResultSink(AbstractResultSink):
                 failure_code=SandboxFailureCode.RESULT_UNDELIVERABLE.value,
                 ran=True,
                 session_id=result.session_id,
-                reply_to_crew_channel=result.reply_to_crew_channel,
+                reply_to=result.reply_to,
             )
             if await self._post(replacement.model_dump_json()) is None:
                 return

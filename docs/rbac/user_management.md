@@ -47,7 +47,7 @@ membership id the list won't show you.
 {
   "id": 55,
   "org": {"id": 10, "name": "Acme"},
-  "user": {"id": 42, "email": "bob@acme.com", "display_name": "Bob", "avatar_url": null, "is_active": true},
+  "user": {"id": 42, "email": "bob@acme.com", "display_name": "Bob", "avatar_url": null, "is_active": true, "last_login": null},
   "role": {"id": 3, "name": "Member"},
   "joined_at": "2026-08-13T10:00:00Z"
 }
@@ -197,8 +197,8 @@ members of an organization.
 ### GET `/api/admin/users/`
 
 Paginated (`count/next/previous/results`, page size 50, max 200). Returns
-`UserResponse` (id, email, display_name, avatar_url, is_superadmin, is_active,
-created_at, updated_at, `memberships[]`).
+`UserResponse` (id, email, display_name, avatar, avatar_url, is_superadmin, is_active,
+last_login, created_at, updated_at, `memberships[]`).
 
 **Query params:**
 
@@ -275,7 +275,8 @@ Permanently removes an account. **Irreversible** — this is not the soft
 so a leaked credential cannot erase accounts.
 
 **Query params:** `dry_run` (`true`/`1` → preview and delete nothing;
-anything else, including absent, → perform the delete).
+absent or `false` → perform the delete; a value that is not a boolean, is blank
+or is repeated → **400 `invalid`**, nothing is deleted).
 
 **Request body (real delete only):**
 
@@ -313,7 +314,9 @@ Flows, agents, tools and secrets they authored stay in their organization
 with `created_by` set to null — but since no rows are destroyed by this,
 it is not reported in `affected_resources` at all. What is destroyed, and
 does appear: memberships, API keys, password-reset tokens, LLM model
-favorites, and flow-assistant conversations. Their avatar file is deleted.
+favorites, flow-assistant conversations, and saved audit and flow filter
+presets. Guided-tour progress and per-flow view settings are destroyed too, but
+not reported. Their avatar file is deleted.
 Any refresh token they hold is blacklisted, so existing sessions cannot be
 renewed.
 
@@ -350,7 +353,7 @@ after the `404` and the blockers above.
 | Self-management | You cannot change or remove your own membership; another admin or a superadmin does it. |
 | Deactivated orgs | Drop out of a delegated admin's scope; only a superadmin manages members in an inactive org. |
 | 401 vs 403 | 401 = no/expired credential. 403 = valid credential but insufficient permission. |
-| Password redaction | Validation echoes the offending value back, except `password`, replaced with `***`. |
+| Submitted values | A validation error never echoes a submitted value back. |
 
 ## Error reference
 
@@ -370,5 +373,5 @@ after the `404` and the blockers above.
 | `cannot_delete_self` | 400 | You cannot permanently delete your own account |
 | `invalid_verification_phrase` | 400 | Permanent delete: `verification_phrase` is missing or is not exactly `delete-<email>` |
 | `permission_denied` | 403 | You can see the membership but lack the required `MEMBERSHIPS` action (one you cannot see is a 404 instead) |
-| `invalid` | 400 | Field validation, a bad list filter, or a malformed permanent-delete body (not a JSON object, or a non-string `verification_phrase`) |
+| `invalid` | 400 | Field validation, a bad list filter, a bad `dry_run`, or a malformed permanent-delete body (not a JSON object, or a non-string `verification_phrase`) |
 | `org_context_required` | 400 | A non-integer value in `?org_ids=` |

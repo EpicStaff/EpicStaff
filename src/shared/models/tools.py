@@ -2,24 +2,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from .ai_providers import EmbedderData, LLMData
 from .storage_scope import StorageCredentials, StorageScopedData
-
-
-class ToolConfigData(BaseModel):
-    id: int
-    llm: LLMData | None = None
-    embedder: EmbedderData | None = None
-    tool_init_configuration: dict[str, Any] | None = None
-
-    model_config = ConfigDict(from_attributes=True)
-
-
-class ConfiguredToolData(BaseModel):
-    name_alias: str
-    tool_config: ToolConfigData
-
-    model_config = ConfigDict(from_attributes=True)
 
 
 class McpToolData(BaseModel):
@@ -140,10 +123,7 @@ class BaseToolData(BaseModel):
             raise ValueError(
                 "Invalid unique_name. Unique name should be splited by `:`. \nFor example: python-code-tool:1"
             ) from e
-        if prefix in {
-            "python-code-tool",
-            "python-code-tool-config",
-        }:
+        if prefix == "python-code-tool":
             values["data"] = (
                 data if isinstance(data, PythonCodeToolData) else PythonCodeToolData(**data)
             )
@@ -202,11 +182,6 @@ class CodeTaskData(StorageScopedData):
     """{name: transport-sealed value} for the sandbox, which opens them at the
     point of use. NOT excluded: this message is never persisted, and excluding
     it would silently deliver no secrets."""
-
-    reply_to_crew_channel: bool = False
-    """Publish the result to `crew_code_result_channel(CODE_RESULT_CHANNEL)`
-    instead of the shared `CODE_RESULT_CHANNEL`. Only crew sets it; every other
-    caller keeps listening on the shared channel."""
 
     @model_validator(mode="after")
     def _validate_storage_scope(self) -> "CodeTaskData":

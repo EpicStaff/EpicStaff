@@ -14,6 +14,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 
 from common.failure_codes import SandboxFailureCode
+from common.result_recipients import ResultRecipient
 from foundation.cryptographer import AbstractCryptographer, CryptographerError
 from litestar.datastructures import UploadFile
 from loguru import logger
@@ -30,7 +31,7 @@ from manager.application.ports import (
     AbstractUnitOfWork,
     AbstractUVProvider,
 )
-from manager.application.ports.errors import EnvironmentBuildError
+from manager.application.ports.errors import EnvironmentBuildError, VenvBuildTimeoutError
 from manager.application.registry import ExecutionRegistry
 from manager.application.venv_builds import RunningVenvBuilds
 from manager.domain.enums import (
@@ -414,7 +415,7 @@ class VenvBuildOrchestrator:
             self.running_builds.attach(venv.id, build)
         resolved_versions = None
         try:
-            resolved_versions = await build
+            resolved_versions = await self._wait_for_build(build)
         except asyncio.CancelledError:
             current = asyncio.current_task()
             if not build.cancelled() or (current is not None and current.cancelling()):
@@ -433,6 +434,22 @@ class VenvBuildOrchestrator:
             logger.info("Venv {} built, hash {}", venv.id, venv.hash)
 
         await self._write_if_current(venv, requested, VenvStatus.PROCESSING, resolved_versions)
+
+    @staticmethod
+    async def _wait_for_build(build: asyncio.Task) -> dict[str, str]:
+        """Await the build, killing it once it runs past `VENV_BUILD_TIMEOUT` when one is set.
+
+        A build cut short raises `VenvBuildTimeoutError`, not `CancelledError`: the venv
+        is failed, while a cancelled build reads as one a client stopped. Either way, and
+        when the builder itself is cancelled, the build has ended (uv killed) on return.
+
+        Raises:
+            VenvBuildTimeoutError: The build ran past the timeout and was killed.
+        """
+        try:
+            return await asyncio.wait_for(build, timeout=settings.VENV_BUILD_TIMEOUT)
+        except TimeoutError as timeout:
+            raise VenvBuildTimeoutError() from timeout
 
     async def _record_stopped(self, venv: Venv, requested: list[Library]):
         """Mark a venv whose build was called off as stopped, and drop its half-built copy.
@@ -720,7 +737,7 @@ class JobOrchestrator:
         storage_org_prefix: str | None,
         storage_credentials: StorageCredentials | None,
         timeout: float | None,
-        reply_to_crew_channel: bool,
+        reply_to: ResultRecipient,
         scope: str | None,
         system_venv: str | None = None,
     ) -> ExecutionStatus:
@@ -784,7 +801,7 @@ class JobOrchestrator:
                 storage_org_prefix=storage_org_prefix,
                 storage_credentials=storage_credentials,
                 timeout=timeout,
-                reply_to_crew_channel=reply_to_crew_channel,
+                reply_to=reply_to,
                 error=None,
             )
         except BaseException:
@@ -884,7 +901,7 @@ class JobOrchestrator:
             job.execution_id,
             failure,
             session_id=job.session_id,
-            reply_to_crew_channel=job.reply_to_crew_channel,
+            reply_to=job.reply_to,
         )
 
     async def _resolve_venv(self, venv_id: int | None, system_venv: str | None) -> Venv:

@@ -72,8 +72,9 @@ jobs:
 
           # pyproject.toml too: adding or removing one adds or removes a service.
           # The sandbox's requirements lockfiles: their wheels ship in its image,
-          # so the generator scans them as well (REQUIREMENTS_LOCKS).
-          filter be_deps '^(src/[^/]+/uv\.lock$|src/[^/]+/pyproject\.toml$|src/sandbox_new/system-venv-requirements/[^/]+\.txt$|src/sandbox_new/predefined-requirements\.txt$|scripts/generate-python-notices\.py$)'
+          # so the generator scans them as well (REQUIREMENTS_LOCKS). The licence texts
+          # of the model and data files are part of the generated notices too.
+          filter be_deps '^(src/[^/]+/uv\.lock$|src/[^/]+/pyproject\.toml$|src/sandbox_new/system-venv-requirements/[^/]+\.txt$|src/sandbox_new/predefined-requirements\.txt$|scripts/generate-python-notices\.py$|scripts/data-file-licenses/)'
 
           # A dependency change always rewrites the notices (the two jobs above
           # fail when it does not), so the notices file stands in for every
@@ -461,7 +462,8 @@ jobs:
         run: python scripts/collect_builtin_tool_requirements.py --check
 
   # Backend half of the licence attribution guard: compares the uv.lock and sandbox
-  # requirements-lockfile hashes stamped in the notices header, so it needs neither venvs nor network.
+  # requirements-lockfile hashes stamped in the notices header, and the model and data files
+  # section with the generator's list, so it needs neither venvs nor network.
   check-backend-notices:
     needs: changes
     if: needs.changes.outputs.be_deps == 'true'

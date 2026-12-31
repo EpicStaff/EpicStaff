@@ -60,7 +60,7 @@ def main(template_path: str, output_path: str, values: list, overwrite: bool = F
     for sheet in template.workbook.worksheets:
         for cell in filled_cells(sheet):
             _fill_cell(cell, placeholders)
-    placeholders.require_some(template_path)
+    placeholders.check_names(template_path)
     content = template.to_bytes()
     notice = formula_notice(template.workbook)
     storage.write(output_path, content)

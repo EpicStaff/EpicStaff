@@ -13,6 +13,7 @@ import httpx
 import pytest
 
 from common.contracts import ExecutionJobMessage, ExecutionResultMessage
+from common.result_recipients import ResultRecipient
 from foundation.transport.http import AsyncClient
 from worker.application.ports import UndecodableJobError
 from worker.domain.models import ExecutionResult
@@ -27,6 +28,7 @@ JOB = ExecutionJobMessage(
     secrets={"TOKEN": "s3cret"},
     session_id=11,
     queued_at=1_800_000_000.0,
+    reply_to=ResultRecipient.AGENT,
 )
 
 
@@ -127,7 +129,7 @@ async def test_a_wire_job_that_does_not_decode_raises_undecodable():
         code="",
         entrypoint="main",
         secrets={"TOKEN": "s3cret"},
-        reply_to_crew_channel=True,
+        reply_to=ResultRecipient.CREW,
         session_id=11,
     )
     script = Script(httpx.Response(200, content=broken.model_dump_json()))
@@ -136,14 +138,33 @@ async def test_a_wire_job_that_does_not_decode_raises_undecodable():
         await HttpJobSource(client_for(script)).get()
 
     assert raised.value.execution_id == "exec-1"
+    assert raised.value.reply_to == ResultRecipient.CREW
     assert "s3cret" not in str(raised.value)
+
+
+async def test_a_wire_job_naming_no_known_service_is_dropped_and_polling_goes_on():
+    """Its failure could only go to a channel named from an unchecked value, so none is sent."""
+    broken = ExecutionJobMessage.model_construct(
+        execution_id="exec-1",
+        venv_hash="4abc",
+        code="",
+        entrypoint="main",
+        reply_to="code_results:elsewhere",
+    )
+    script = Script(httpx.Response(200, content=broken.model_dump_json()), job_response())
+
+    job = await HttpJobSource(client_for(script), retry_delay=0.001).get()
+
+    assert job.execution_id == "exec-9"
 
 
 async def test_a_result_is_posted_to_the_manager():
     script = Script(httpx.Response(202))
 
     await HttpResultSink(client_for(script)).send(
-        ExecutionResult(execution_id="exec-9", stdout="ok", ran=True)
+        ExecutionResult(
+            execution_id="exec-9", stdout="ok", ran=True, reply_to=ResultRecipient.AGENT
+        )
     )
 
     request = script.requests[0]
@@ -157,7 +178,7 @@ async def test_a_failed_delivery_is_retried():
     script = Script(httpx.ConnectError("refused"), httpx.Response(202))
 
     sink = HttpResultSink(client_for(script), retry_delay=0.001)
-    await sink.send(ExecutionResult(execution_id="exec-9", ran=True))
+    await sink.send(ExecutionResult(execution_id="exec-9", ran=True, reply_to=ResultRecipient.AGENT))
 
     assert len(script.requests) == 2
 
@@ -169,7 +190,7 @@ async def test_a_refused_body_is_replaced_with_a_fixed_failure_result():
     sink = HttpResultSink(client_for(script), retry_delay=0.001, stop=stop)
     await sink.send(
         ExecutionResult(
-            execution_id="exec-9", result="x" * 100, session_id=11, reply_to_crew_channel=True
+            execution_id="exec-9", result="x" * 100, session_id=11, reply_to=ResultRecipient.CREW
         )
     )
 
@@ -181,7 +202,7 @@ async def test_a_refused_body_is_replaced_with_a_fixed_failure_result():
     assert replacement.stderr == ""
     assert replacement.result is None
     assert replacement.session_id == 11
-    assert replacement.reply_to_crew_channel is True
+    assert replacement.reply_to == ResultRecipient.CREW
 
 
 async def test_a_refused_replacement_takes_the_process_down():
@@ -189,7 +210,7 @@ async def test_a_refused_replacement_takes_the_process_down():
     stop = RecordingStop()
 
     sink = HttpResultSink(client_for(script), retry_delay=0.001, stop=stop)
-    await sink.send(ExecutionResult(execution_id="exec-9", ran=True))
+    await sink.send(ExecutionResult(execution_id="exec-9", ran=True, reply_to=ResultRecipient.AGENT))
 
     assert stop.called is True
 
@@ -201,7 +222,7 @@ async def test_an_unreachable_manager_takes_the_process_down_after_the_retry_bud
     sink = HttpResultSink(
         client_for(script), retry_budget=0.005, retry_delay=0.001, stop=stop
     )
-    await sink.send(ExecutionResult(execution_id="exec-9", ran=True))
+    await sink.send(ExecutionResult(execution_id="exec-9", ran=True, reply_to=ResultRecipient.AGENT))
 
     assert len(script.requests) >= 2
     assert stop.called is True
@@ -212,7 +233,7 @@ async def test_a_refused_token_on_delivery_takes_the_process_down_without_a_repl
     stop = RecordingStop()
 
     sink = HttpResultSink(client_for(script), retry_delay=0.001, stop=stop)
-    await sink.send(ExecutionResult(execution_id="exec-9", ran=True))
+    await sink.send(ExecutionResult(execution_id="exec-9", ran=True, reply_to=ResultRecipient.AGENT))
 
     assert stop.called is True
     assert len(script.requests) == 1
@@ -223,7 +244,7 @@ async def test_a_server_error_is_retried_without_stopping_the_worker():
     stop = RecordingStop()
 
     sink = HttpResultSink(client_for(script), retry_delay=0.001, stop=stop)
-    await sink.send(ExecutionResult(execution_id="exec-9", ran=True))
+    await sink.send(ExecutionResult(execution_id="exec-9", ran=True, reply_to=ResultRecipient.AGENT))
 
     assert len(script.requests) == 2
     assert stop.called is False
@@ -234,7 +255,7 @@ async def test_a_server_error_then_a_refused_body_still_sends_the_replacement():
     stop = RecordingStop()
 
     sink = HttpResultSink(client_for(script), retry_delay=0.001, stop=stop)
-    await sink.send(ExecutionResult(execution_id="exec-9", session_id=11, ran=True))
+    await sink.send(ExecutionResult(execution_id="exec-9", session_id=11, ran=True, reply_to=ResultRecipient.AGENT))
 
     assert stop.called is False
     replacement = ExecutionResultMessage.model_validate_json(script.requests[2].content)

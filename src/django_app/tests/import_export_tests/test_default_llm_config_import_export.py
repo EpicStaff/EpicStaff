@@ -27,7 +27,7 @@ from tables.import_export.services.partial_export_service import (
     GraphPartialExportService,
     NodeRef,
 )
-from tables.models import Graph
+from tables.models import Graph, Secret
 from tables.models.graph_models import ClassificationDecisionTableNode
 from tests.helpers import UNRESTRICTED_EXPORT_POLICY, data_to_json_file
 from tests.rbac_cross_org_fixtures import (  # noqa: F401
@@ -438,6 +438,46 @@ def test_the_import_preview_leaves_out_a_carried_config_the_import_leaves_out(
         if item["kind"] == "llm_config"
     ]
     assert config_items == expected_items
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("target_has_default", "expected_names"),
+    [
+        pytest.param(True, ["FALLBACK_KEY"], id="target-has-a-default"),
+        pytest.param(False, ["CARRIED_KEY", "FALLBACK_KEY"], id="target-has-no-default"),
+    ],
+)
+def test_the_secret_a_carried_config_names_counts_only_when_the_import_keeps_the_config(
+    agent_on_the_default,
+    source_default,
+    export_service,
+    acme_client,
+    acme,
+    gpt_4o_llm,
+    target_has_default,
+    expected_names,
+):
+    """The preview tells which secrets the import will create, and the import creates those."""
+    for config, name in (
+        (source_default, "CARRIED_KEY"),
+        (agent_on_the_default.fallback_llm_config, "FALLBACK_KEY"),
+    ):
+        config.extra_headers = {"Authorization": f"Bearer epicstaff_secret({name})"}
+        config.save(update_fields=["extra_headers"])
+    if target_has_default:
+        _give_defaults(acme, gpt_4o_llm, "acme default")
+    data = _export(
+        export_service, EntityType.AGENT_DEFINITION, agent_on_the_default.id, agent_on_the_default.org
+    )
+
+    inspected = _import(acme_client, "agentdefinition-inspect-import", data)
+    _import_agent(acme_client, data)
+
+    assert inspected.status_code == status.HTTP_200_OK, inspected.content
+    assert inspected.json()["secret_outcomes"] == dict.fromkeys(expected_names, "created")
+    placeholders = Secret.objects.filter(org=acme, is_placeholder=True)
+    assert sorted(placeholders.values_list("name", flat=True)) == expected_names
 
 
 # ──────────────────────────────────────────

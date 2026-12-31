@@ -1,0 +1,7 @@
+tool-data:
+  name: "Calc Fill Template Tool"
+  description: "Fill the {{name}} placeholders in the cells of a LibreOffice Calc template (an .ods file) in storage and save the result as a new file. The template is not changed. Read the template with Calc Read Tool first to see its placeholders. Params: template_path, output_path, values (all required); overwrite (default false). A value never becomes a formula, and placeholders inside formulas are not filled. The answer lists placeholders without a value (they stay in the file) and names that are not in the template; when there are both, nothing is written. Rows are not repeated: for a list, use Calc Write Tool on the result. Everything else in the file stays as it is. A digitally signed template can't be filled."
+  args-schema: "args_schema.json"
+  code-file: "main.py"
+  entrypoint: "main"
+  labels: ["Office/Calc", "Offline"]

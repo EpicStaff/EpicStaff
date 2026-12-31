@@ -50,12 +50,31 @@ def _retire_webhook_after_commit(instance: TelegramTriggerNode) -> None:
     )
 
 
-def _register_restored_node(id_: int) -> None:
-    """Register a restored node's bot once the restore has committed, if it's still live."""
-    node = TelegramTriggerNode.objects.filter(pk=id_).first()
-    if node is None:
-        return
-    TelegramTriggerService().register_and_log(node)
+def _register_node_after_commit(instance: TelegramTriggerNode) -> None:
+    """Register the saved node's bot once the save has committed.
+
+    After commit, so the calls to Telegram (seconds when it does not answer) hold no
+    row locks, a rolled-back save registers nothing, and a failed query of the
+    registration cannot break the transaction of the save.
+
+    The node is read again then, and skipped when it is gone, binned, or saved with
+    another trigger or bot key since: that save registers it itself.
+    """
+    node_id = instance.pk
+    webhook_trigger_id = instance.webhook_trigger_id
+    bot_api_key_secret_id = instance.telegram_bot_api_key_secret_id
+
+    def register() -> None:
+        node = TelegramTriggerNode.objects.filter(
+            pk=node_id,
+            webhook_trigger_id=webhook_trigger_id,
+            telegram_bot_api_key_secret_id=bot_api_key_secret_id,
+        ).first()
+        if node is not None:
+            TelegramTriggerService().register_and_log(node)
+
+    # robust: a failed read must not turn an already-committed request into a 500.
+    transaction.on_commit(register, robust=True)
 
 
 @receiver(post_save, sender=TelegramTriggerNode)
@@ -65,8 +84,8 @@ def telegram_trigger_post_save_handler(sender, instance: TelegramTriggerNode, **
 
     if is_restoring(instance):
         # A restore only flips the soft-delete fields, so there's no old trigger to
-        # clean up: registering is all that's left, and it waits for the commit.
-        transaction.on_commit(lambda: _register_restored_node(id_))
+        # clean up: registering is all that's left.
+        _register_node_after_commit(instance)
         return
 
     if not instance.active:
@@ -90,7 +109,7 @@ def telegram_trigger_post_save_handler(sender, instance: TelegramTriggerNode, **
     if old_trigger_id is not None and old_trigger_id != new_trigger_id:
         _cleanup_orphaned_telegram_node_auth(old_trigger_id)
 
-    TelegramTriggerService().register_and_log(instance)
+    _register_node_after_commit(instance)
 
 
 @receiver(post_delete, sender=TelegramTriggerNode)

@@ -55,9 +55,10 @@ def _create_node_without_telegram_secret(org):
 
 @pytest.mark.django_db
 def test_missing_telegram_secret_logs_one_error_line_without_a_traceback(
-    default_org, captured_log_records
+    default_org, captured_log_records, django_capture_on_commit_callbacks
 ):
-    _create_node_without_telegram_secret(default_org)
+    with django_capture_on_commit_callbacks(execute=True):
+        _create_node_without_telegram_secret(default_org)
 
     assert any(level == "ERROR" for level, _text in captured_log_records)
     assert not any("Traceback" in text for _level, text in captured_log_records)

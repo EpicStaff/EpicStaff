@@ -52,6 +52,43 @@ def edit_zip(content: bytes, edits: dict[str, Callable[[str], str]]) -> bytes:
     return output.getvalue()
 
 
+def recode_part(content: bytes, name: str, encoding: str) -> bytes:
+    """Store an XML part in another encoding, and declare that one.
+
+    In UTF-7 it gets an entity declaration of which the bytes show no `<!`.
+    """
+    output = io.BytesIO()
+    with zipfile.ZipFile(io.BytesIO(content)) as source, zipfile.ZipFile(output, "w") as target:
+        for part in source.namelist():
+            data = source.read(part)
+            if part == name:
+                xml = re.sub(r"^<\?xml.*?\?>\s*", "", data.decode())
+                declaration = f'<?xml version="1.0" encoding="{encoding.removesuffix("-sig")}"?>'
+                if encoding == "utf-7":
+                    root = re.match(r"<([\w:]+)", xml)[1]
+                    entity = '+ADwAIQ-ENTITY name "text">'
+                    xml = f"+ADwAIQ-DOCTYPE {root} [{entity}]>{xml.replace('+', '+-')}"
+                    data = (declaration + xml).encode("ascii")
+                else:
+                    data = (declaration + xml).encode(encoding)
+            target.writestr(part, data)
+    return output.getvalue()
+
+
+def part_with_namespaces(count: int, elements: int) -> str:
+    """An XML part with this many elements and namespace declarations.
+
+    The word xmlns of the last declaration starts just before 64 KB, the size of the pieces in
+    which the tools read a part.
+    """
+    declarations = [f' xmlns:n{number}="urn:n"' for number in range(count)]
+    start = '<a filling="'
+    filling = 64 * 1024 - 3 - len(start) - 1 - len("".join(declarations[:-1]))
+    root = f'{start}{" " * filling}"{"".join(declarations)}>'
+    assert root.rindex(" xmlns") == 64 * 1024 - 3
+    return f"{root}{'<b/>' * (elements - 1)}</a>"
+
+
 # ---- Word ----
 
 

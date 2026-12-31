@@ -390,9 +390,6 @@
             &.Task-Node:not(.f-selected) {
                 fill: var(--task-node-accent-color);
             }
-            &.Tool-Node:not(.f-selected) {
-                fill: var(--tool-node-accent-color);
-            }
             &.Project-Node:not(.f-selected) {
                 fill: var(--project-node-accent-color);
             }

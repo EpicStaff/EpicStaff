@@ -1,14 +1,14 @@
-import re
 from collections.abc import Iterator
 from itertools import groupby
 
 from epicstaff_common.office import (
-    MAX_CONTENT_CHARACTERS,
     OfficeStorage,
     OfficeToolError,
     check_extension,
     headers_and_footers,
+    numbered_blocks,
     office_tool,
+    one_line,
     open_document,
     paragraph_text,
     paragraphs,
@@ -187,11 +187,7 @@ def _commented_texts(document) -> dict[str, str]:
             for open_id in open_ids:
                 if len(quotes[open_id]) <= _MAX_QUOTE_CHARACTERS:
                     quotes[open_id] += addition
-    return {comment_id: _one_line(quote) for comment_id, quote in quotes.items()}
-
-
-def _one_line(text: str) -> str:
-    return re.sub(r"\s+", " ", text).strip()
+    return {comment_id: one_line(quote) for comment_id, quote in quotes.items()}
 
 
 def _after_the_body(document) -> str:
@@ -199,7 +195,7 @@ def _after_the_body(document) -> str:
         text
         for root in headers_and_footers(document)
         for paragraph in paragraphs(root)
-        if (text := _one_line(paragraph_text(paragraph)))
+        if (text := one_line(paragraph_text(paragraph)))
     ]
     if lines:
         lines.insert(0, "\nHeaders and footers:")
@@ -211,29 +207,10 @@ def _after_the_body(document) -> str:
         if len(quote) > _MAX_QUOTE_CHARACTERS:
             quote = quote[:_MAX_QUOTE_CHARACTERS] + "..."
         place = f' on "{quote}"' if quote else ""
-        comments.append(f"- {comment.author}{place}: {_one_line(comment.text)}")
+        comments.append(f"- {comment.author}{place}: {one_line(comment.text)}")
     if comments:
         lines += ["\nComments:", *comments]
     return "\n".join(lines)
-
-
-def _page(blocks: list[str], offset: int, limit: int) -> tuple[list[str], int, list[str]]:
-    """Return the shown blocks, the number of the last one, and notices about what is cut."""
-    shown = []
-    notices = []
-    free_characters = MAX_CONTENT_CHARACTERS
-    number = offset - 1
-    for block in blocks[offset - 1 : offset - 1 + limit]:
-        text = f"[{number + 1}] {block}"
-        if len(text) + 1 > free_characters:
-            if shown:
-                break
-            text = text[: free_characters - 1]
-            notices.append(f"Block {offset} is too long to show whole and was cut.")
-        shown.append(text)
-        free_characters -= len(text) + 1
-        number += 1
-    return shown, number, notices
 
 
 @office_tool
@@ -244,29 +221,10 @@ def main(file_path: str, offset: int = 1, limit: int = 200) -> str:
             raise OfficeToolError(f"{name} must be >= 1, got {value}.")
 
     document = open_document(OfficeStorage(), file_path)
-    blocks = _blocks(document)
-    if blocks and offset > len(blocks):
-        raise OfficeToolError(
-            f"offset {offset} is out of range: '{file_path}' has {len(blocks)} blocks."
-        )
-
-    shown, last, notices = _page(blocks, offset, limit) if blocks else ([], 0, [])
-    if not blocks:
-        shown.append(f"'{file_path}' has no text in its body.")
-    if last < len(blocks):
-        notices.append(
-            f"Showing blocks {offset}-{last} of {len(blocks)}. Pass offset={last + 1} to read on."
-        )
-    else:
-        extra = _after_the_body(document)
-        free_characters = max(MAX_CONTENT_CHARACTERS - sum(len(text) + 1 for text in shown), 0)
-        if len(extra) > free_characters:
-            extra = extra[:free_characters]
-            notices.append("The headers, footers and comments did not fit and were cut.")
-            if offset < last:
-                notices.append(f"Pass offset={last} to see more of them.")
-        if extra:
-            shown.append(extra)
-    if notices:
-        shown.append("\n" + " ".join(notices))
-    return "\n".join(shown)
+    return numbered_blocks(
+        _blocks(document),
+        lambda: _after_the_body(document),
+        path=file_path,
+        offset=offset,
+        limit=limit,
+    )

@@ -11,7 +11,6 @@ from .agent_service import (
     ToolResult,
 )
 from .agents import (
-    AgentData,
     RealtimeAgentChatData,
 )
 from .ai_providers import (
@@ -104,6 +103,7 @@ from .knowledge_new import (
     SearchUsage,
 )
 from .sandbox_execution import (
+    CodeResultRecipient,
     ExecutionRequest,
     ExecutionStorageCredentials,
     sandbox_scope,
@@ -181,7 +181,6 @@ __all__ = [
     "CHECKPOINT_FORMAT",
     "TRIGGER_CONFIG_CHANNEL",
     # agents
-    "AgentData",
     "AgentDefinitionData",
     "AgentNodeData",
     "AgentNodeTaskData",
@@ -206,6 +205,7 @@ __all__ = [
     "ClassificationConditionGroupData",
     "ClassificationDecisionTableNodeData",
     "CodeResultData",
+    "CodeResultRecipient",
     "CodeTaskData",
     "CollectionSpec",
     "CombinedSurfaceData",

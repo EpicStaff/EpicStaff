@@ -9,6 +9,7 @@ from import_export.constants import (
     UNSUPPORTED_ENTITY_TYPES,
 )
 from import_export.enums import EntityType, ImportSkipReason
+from import_export.hooks import run_import_exclusions, run_import_pre_transforms
 from import_export.registry import EntityRegistry, entity_registry
 from import_export.utils import import_values
 from import_export.version_conversions.base import VersionConverter
@@ -63,6 +64,26 @@ def prepare_import_data(export_data: dict, *, organization_id: int | None) -> di
     for strategy in entity_registry.strategies():
         export_data = strategy.prepare(export_data, organization_id=organization_id)
     return export_data
+
+
+def leave_out_entries_not_imported(
+    export_data: dict, registry: EntityRegistry, *, organization_id: int | None
+) -> tuple[dict, list[dict]]:
+    """Split off every entry an import into `organization_id` does not take.
+
+    Runs the owner apps' pre-transforms, `leave_out_skipped_entities`, then the owner apps'
+    exclusions. Both import services run it on the prepared bundle. What tells, outside an
+    import, what an import would do runs it on a file that only passed the version and
+    shape checks. The input is not modified.
+
+    Returns:
+        The bundle to import, and the entries the last two steps left out, as
+        `leave_out_skipped_entities` returns them.
+    """
+    export_data = run_import_pre_transforms(export_data, organization_id=organization_id)
+    export_data, skipped = leave_out_skipped_entities(export_data, registry)
+    export_data, excluded = run_import_exclusions(export_data)
+    return export_data, [*skipped, *excluded]
 
 
 def leave_out_skipped_entities(

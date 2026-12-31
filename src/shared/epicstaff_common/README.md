@@ -27,10 +27,10 @@ they need.
 
 `resolve_setting(globals(), name, default)` / `require_setting(globals(), name)`
 read a tool's `args_schema.json` `user_input` config field, falling back to
-`default` (or raising `RuntimeError`) only on an actual `None` -- the sandbox
+`default` (or raising `RuntimeError`) only on `None` or an empty string -- the sandbox
 seeds these fields as module-level globals, and an unfilled, non-required
 field arrives as an explicit `None`, not a missing key, so `False`/`0` must
-stay real values. Pass `globals()` explicitly rather than relying on frame
+stay real values (`require_setting` still refuses them). Pass `globals()` explicitly rather than relying on frame
 inspection -- an extra token, no magic, IDE-resolvable.
 
 `safe_error_message(error)` returns `str(error)` for a `RuntimeError` the
@@ -50,4 +50,29 @@ save a workbook when `openpyxl` would drop content from it.
 
 It imports `python-docx` and `openpyxl` inside functions, because most sandbox
 venvs have neither. A tool that uses it pins them in its own `requirements.txt`.
+
+`epicstaff_common.markdown_tokens` parses the Markdown of the Word and Writer write
+tools, and decides which link addresses are safe. It needs `markdown-it-py`.
+
+## LibreOffice helpers
+
+`epicstaff_common.opendocument` holds what the LibreOffice tools share, on top of the
+limits, storage and placeholders in `office`. It needs `lxml`, also imported inside
+functions.
+
+- `Package` is the file, a zip of parts. `root(name)` returns the XML of a part. After a
+  change call `mark_changed(element)`: only marked parts are written anew, all others are
+  copied byte for byte. `open_package` refuses a signed file unless it is opened
+  `for_reading`.
+- `require_style` adds a named style that the file lacks, `automatic_style` adds one for a
+  single use under a name the file doesn't have.
+- `text_pieces`, `edit_paragraph` and `store_text` read and change the text of a Writer
+  paragraph. White space in the XML is collapsed, and tabs, line breaks and extra spaces are
+  elements, so never change `element.text` directly.
+
+For Calc, `opendocument_cells` finds and changes cells without expanding repeated rows, and
+`calc_formulas` turns a typed formula such as `=SUM(A1,B1)` into the stored
+`of:=SUM([.A1];[.B1])` and back. `spreadsheet` holds what the Excel and Calc tools share:
+cell ranges, the table in the answer and the checks that refuse a write (formulas without
+the flag, an unknown sheet, replaced cells).
 

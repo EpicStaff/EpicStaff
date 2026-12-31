@@ -26,6 +26,7 @@ from tables.exceptions import (
     TelegramWebhookInfoUnavailableError,
 )
 from tables.models.graph_models import TelegramTriggerNode
+from tables.models.secret_models import Secret
 from tables.models.webhook_models import (
     WebhookTrigger,
     WebhookTriggerAuth,
@@ -71,11 +72,12 @@ def _is_same_callback_url(registered_url: str, expected_url: str) -> bool:
 
 # Registration logs these and returns quietly instead of raising: a node saved
 # half-configured in the editor is normal, not an error, and so is a node on a trigger
-# switched offline on purpose.
+# switched offline on purpose, or an imported one whose secrets await their real value.
 _SILENT_REGISTRATION_BLOCKERS = frozenset(
     {
         TelegramRegistrationBlockerCode.NO_BOT_KEY,
         TelegramRegistrationBlockerCode.BOT_KEY_IN_RECYCLE_BIN,
+        TelegramRegistrationBlockerCode.SECRET_NEEDS_VALUE,
         TelegramRegistrationBlockerCode.NO_WEBHOOK_TRIGGER,
         TelegramRegistrationBlockerCode.WEBHOOK_TRIGGER_IN_RECYCLE_BIN,
         TelegramRegistrationBlockerCode.WEBHOOK_TRIGGER_OFFLINE,
@@ -92,6 +94,22 @@ class TelegramRegistrationBlocker:
 
     code: TelegramRegistrationBlockerCode
     message: str
+
+
+# An import's placeholder value is known to everyone and works nowhere. Setting the real value
+# registers the node (`push_changed_value`).
+_SECRET_NEEDS_VALUE_BLOCKER = TelegramRegistrationBlocker(
+    TelegramRegistrationBlockerCode.SECRET_NEEDS_VALUE,
+    "This node's bot key or its trigger's Telegram secret still has the placeholder value of "
+    "an import.",
+)
+# Telegram can't be asked, or would be asked in vain: `get_webhook_status` reports these alone.
+_BLOCKERS_REPORTED_ALONE = frozenset(
+    {
+        TelegramRegistrationBlockerCode.BOT_KEY_IN_RECYCLE_BIN,
+        TelegramRegistrationBlockerCode.SECRET_NEEDS_VALUE,
+    }
+)
 
 
 @dataclass(frozen=True)
@@ -139,6 +157,8 @@ def _resolve_registration_secret_or_blocker(
             TelegramRegistrationBlockerCode.BOT_KEY_IN_RECYCLE_BIN,
             "This node's bot key secret is in the recycle bin.",
         ), None
+    if telegram_trigger_node.telegram_bot_api_key_secret.is_placeholder:
+        return _SECRET_NEEDS_VALUE_BLOCKER, None
 
     webhook_trigger: WebhookTrigger | None = telegram_trigger_node.webhook_trigger
     if webhook_trigger is None:
@@ -179,6 +199,9 @@ def _resolve_registration_secret_or_blocker(
             "No Telegram secret configured for this webhook trigger. Set "
             "one via the trigger's `auth_secret_id` before registering.",
         ), None
+    # A binned placeholder is left to fail below: changing its value is not what helps it.
+    if trigger_auth.secret.active and trigger_auth.secret.is_placeholder:
+        return _SECRET_NEEDS_VALUE_BLOCKER, None
 
     secret_token = secret_resolver.resolve(
         secret_id=trigger_auth.secret_id,
@@ -381,8 +404,8 @@ class TelegramTriggerService(metaclass=SingletonMeta):
 
         Raises:
             TelegramRegistrationPreconditionError: A configuration blocker
-                other than a missing bot key, a missing, binned or offline
-                webhook trigger (400). Its message is safe to log.
+                other than those that skip the registration silently
+                (`_SILENT_REGISTRATION_BLOCKERS`) (400). Its message is safe to log.
             SecretResolutionError: The bot key secret cannot be read.
             RegisterTelegramTriggerError: `setWebhook` failed. Its detail can
                 contain the bot token: never log or return it.
@@ -498,8 +521,8 @@ class TelegramTriggerService(metaclass=SingletonMeta):
         Deferred to commit, so a rolled-back save or delete leaves Telegram as
         the database still describes it, and no Telegram call holds the
         transaction's locks. The URL the trigger was registered at is read now:
-        registering the node's new bot in the same transaction overwrites it.
-        Call this before that registration, and before queuing the trigger's
+        a registration of the node's new bot overwrites it.
+        Call this before queuing that registration, and before queuing the trigger's
         orphaned-auth cleanup, which deletes the record the retirement updates.
 
         Args:
@@ -567,6 +590,10 @@ class TelegramTriggerService(metaclass=SingletonMeta):
             telegram_bot_api_key_secret_id=bot_api_key_secret_id,
         ).exists()
         if bot_still_used_on_trigger:
+            return
+
+        if Secret.all_objects.filter(pk=bot_api_key_secret_id, is_placeholder=True).exists():
+            # A placeholder is no bot key: nothing was ever registered with it.
             return
 
         trigger_auth = (
@@ -740,7 +767,9 @@ class TelegramTriggerService(metaclass=SingletonMeta):
 
         `registration_blocker` comes from the DB alone, by the same rules
         `register_telegram_trigger` applies, and explains why registering this
-        node cannot work even when Telegram's own state looks fine.
+        node cannot work even when Telegram's own state looks fine. A bot key in the
+        recycle bin, or a secret that still holds an import's placeholder value, is
+        reported without asking Telegram.
 
         Args:
             telegram_trigger_node: A saved node; its graph's org scopes the
@@ -758,9 +787,8 @@ class TelegramTriggerService(metaclass=SingletonMeta):
         registration_blocker = _get_registration_blocker(telegram_trigger_node)
         if (
             registration_blocker is not None
-            and registration_blocker.code == TelegramRegistrationBlockerCode.BOT_KEY_IN_RECYCLE_BIN
+            and registration_blocker.code in _BLOCKERS_REPORTED_ALONE
         ):
-            # Telegram can't be asked without the key: report the blocker alone.
             return TelegramWebhookStatus(
                 registered_url=None,
                 expected_url=None,

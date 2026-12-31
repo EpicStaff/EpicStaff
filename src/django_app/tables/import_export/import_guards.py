@@ -1,8 +1,8 @@
 """The checks `tables` makes every import pass before it writes anything.
 
 Registered with `register_import_guard` from `TablesConfig.ready()`, in the order the
-imports have always run them: node lists outside a flow, trigger nodes, approvers, code
-naming secrets, then flows crew would refuse to run. Each guard runs at the check points
+imports have always run them: node lists outside a flow, trigger nodes, approvers, named
+secrets, then flows crew would refuse to run. Each guard runs at the check points
 listed below and returns early at every other one.
 
 - The synchronous full import (`sync_import`): the node-list check on the file as
@@ -21,11 +21,8 @@ job resolves the user's permissions only when the file needs them.
 
 from import_export.hooks import ImportGuardContext, register_import_guard
 
-from tables.import_export.secret_names import any_declares_secrets, export_entries
-from tables.import_export.services.partial_import_service import (
-    pasted_dependency_types,
-    pasted_node_entries,
-)
+from tables.import_export.secret_names import imported_data_naming_secrets, names_a_secret
+from tables.import_export.services.partial_import_service import pasted_data, pasted_node_entries
 from tables.services.approvals.approver_change_access import approver_change_access
 from tables.services.secrets.secret_code_inspector import secret_code_access
 from tables.services.trigger_nodes import TriggerNodeInspector, trigger_node_access
@@ -90,34 +87,31 @@ def refuse_approvers_without_change_access(context: ImportGuardContext) -> None:
         approver_change_access.assert_may_import(context.effective_permissions, context.export_data)
 
 
-def refuse_secret_code_without_use(context: ImportGuardContext) -> None:
-    """Refuse an import whose code names a secret when the caller lacks secrets:USE.
+def refuse_named_secrets_without_use(context: ImportGuardContext) -> None:
+    """Refuse an import whose file names a secret when the caller lacks secrets:USE.
 
-    Binding code to secrets hands it their values, so naming any secret needs the right,
-    whether or not the organization has a secret of that name.
+    Code bound to a secret, an entity linked to one, and a config or tool connection whose
+    text names one, get its value when they run. So naming any secret needs the right,
+    whether or not the organization has a secret of that name, and whether the import would
+    create the entity naming it or reuse it. Entries the import leaves out do not count.
     """
     if not _checks_file_to_write(context):
         return
     if context.site == "job_precheck":
-        if any_declares_secrets(export_entries(context.export_data)):
-            secret_code_access.assert_user_may_recreate(context.user, context.organization_id)
+        # Nobody has prepared the envelope or left anything out of it yet.
+        imported_data = imported_data_naming_secrets(
+            context.export_data, organization_id=context.organization_id
+        )
+        if names_a_secret(imported_data):
+            secret_code_access.assert_user_may_import(context.user, context.organization_id)
         return
     if context.effective_permissions is None:
         return
     # A paste imports only its nodes and their dependencies, so only they count.
-    entries = (
-        [
-            *pasted_node_entries(context.export_data),
-            *(
-                entry
-                for entity_type in pasted_dependency_types(context.export_data)
-                for entry in context.export_data[entity_type]
-            ),
-        ]
-        if context.site == "partial"
-        else export_entries(context.export_data)
+    imported_data = (
+        pasted_data(context.export_data) if context.site == "partial" else context.export_data
     )
-    if any_declares_secrets(entries):
+    if names_a_secret(imported_data):
         secret_code_access.assert_may_import(context.effective_permissions)
 
 
@@ -133,5 +127,5 @@ def register_tables_import_guards() -> None:
     register_import_guard(refuse_top_level_node_lists)
     register_import_guard(refuse_trigger_nodes_without_use)
     register_import_guard(refuse_approvers_without_change_access)
-    register_import_guard(refuse_secret_code_without_use)
+    register_import_guard(refuse_named_secrets_without_use)
     register_import_guard(refuse_run_refusals)

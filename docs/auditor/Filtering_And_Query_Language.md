@@ -1,13 +1,14 @@
 🔎 Filtering & Query Language Reference
 
-`POST /api/audit/sessions/search` (and the `POST` variant of
-`/api/audit/sessions/{session_id}/tree`) take a request body with exactly one
+`POST /api/audit/sessions/search` (and `POST /api/audit/sessions/export`) take a
+request body with at most one
 of `filters` (a `FilterNode` AST) or `query` (this text language) — never
 both. Both compile to the identical AST (`src/auditor/app/filtering/ast.py`),
 so anything expressible in one is expressible in the other, **except** the
 ops flagged "filters only" below, which have no query-language symbol.
 
-See the request body's own `openapi_examples` in `/docs` (Swagger UI) for
+See the request body's own `openapi_examples` in `/docs` (Swagger UI, served only with
+`AUDITOR_DEBUG=true`) for
 runnable examples — one pair (query + filters) per op below, plus nesting
 and `match_scope` examples. This doc is the reference; that's the
 copy-paste starting point.
@@ -18,29 +19,28 @@ copy-paste starting point.
 |---|---|
 | `kind` | `in`, `not_in`, `equals`, `not_equal` |
 | `id` | those + `gt`, `lt`, `gte`, `lte` |
-| `session_id` | `in`, `not_in`, `equals`, `not_equal` |
+| `session_id` (numeric) | those + `gt`, `lt`, `gte`, `lte` |
 | `session_message_id` | `in`, `not_in`, `equals`, `not_equal` |
 | `name` | `equals`, `not_equal`, `contains`, `not_contains`, `starts_with`, `ends_with`, `is_empty`, `is_not_empty` |
-| `flow_name` | `in`, `not_in`, `equals`, `not_equal` |
+| `flow_name` | same set as `name`, + `in`, `not_in` |
 | `node_type` | `in`, `not_in`, `equals`, `not_equal` |
-| `status` | `in`, `not_in`, `equals`, `not_equal` |
+| `status` | `in`, `not_in`, `equals`, `not_equal`; the only values are `completed` and `failed`, any other answers `400` |
 | `event_time` | `equals`, `gt`, `lt`, `gte`, `lte` |
-| `error` | same set as `name` (see `src/auditor/app/index_setup/README.md` for why `contains` must target `error.raw`, never analyzed `error`) |
+| `error` | same set as `name` (see `src/auditor/app/domains/sessions/mappings/README.md` for why `contains` must target `error.raw`, never analyzed `error`) |
 | `run_type` | `in`, `not_in`, `equals`, `not_equal` |
 | `duration` (computed - see below) | `gt`, `lt`, `gte`, `lte`, `equals`, `is_empty`, `is_not_empty` |
 | `agent` (deep filter alias -> `details.agent_id`) | `in`, `not_in`, `equals`, `not_equal` |
-| `tool` (-> `details.tool`) | `in`, `not_in`, `equals`, `not_equal` |
-| `task` (-> `details.description`) | same set as `name` |
-| `prompt` (-> `details.prompt_text`) | same set as `name` |
-| `message_text` (-> `details.text`) | same set as `name` |
-| `message_thought` (-> `details.thought`) | same set as `name` |
-| `input` / `output` / `details`, bare or dotted (e.g. `details.retry_count`) | `equals`, `contains`, `not_contains`, `starts_with`, `ends_with`, `key_exists`, `key_not_exists`, `key_equals_value`, `key_not_equals`, `lt`, `gt`, `lte`, `gte`, `null`, `not_null` |
+| `tool` (-> `details.data.name`) | `in`, `not_in`, `equals`, `not_equal` |
+| `task` (-> `details.data.task.name`) | same set as `name`, except `is_empty` and `is_not_empty`, which answer `400` |
+| `prompt` (-> `details.prompt_text`) | same set as `name`, except `is_empty` and `is_not_empty`, which answer `400` |
+| `message_text` (-> `details.data.message`) | same set as `name`, except `is_empty` and `is_not_empty`, which answer `400` |
+| `input` / `output` / `details`, bare or dotted (e.g. `details.retry_count`) | `equals`, `not_equal`, `contains`, `not_contains`, `starts_with`, `ends_with`, `key_exists`, `key_not_exists`, `key_equals_value`, `key_not_equals`, `lt`, `gt`, `lte`, `gte`, `null`, `not_null` |
 | *(bare word / `text:` prefix)* | free text - always `contains` against the `__text__` sentinel field |
 
 Field names are matched case-insensitively. `duration` is computed from
 paired Start/Finish-or-Error event timestamps — it is never sent to
 OpenSearch directly, and it may only be combined with other conditions via
-top-level `and` (never `or`/`not` — see `src/auditor/app/services/duration_filter.py`).
+top-level `and` (never `or`/`not` — see `src/auditor/app/filtering/computed.py`).
 
 ### `user_actions` fields
 
@@ -84,14 +84,20 @@ match them, `not_equal` and `not_in` always do.
 | `not in (...)` | `not_in` | |
 | `is empty` | `is_empty` | no `value` |
 | `is not empty` | `is_not_empty` | no `value` |
-| *(no symbol — filters only)* | `starts_with`, `ends_with`, `key_exists`, `key_not_exists`, `key_equals_value`, `key_not_equals`, `null`, `not_null` | send these as `filters` |
+| `starts with` | `starts_with` | |
+| `ends with` | `ends_with` | |
+| `exists` | `key_exists` | no `value` |
+| `not exists` | `key_not_exists` | no `value` |
+| *(no symbol — filters only)* | `key_equals_value`, `key_not_equals`, `null`, `not_null` | send these as `filters` |
 
 ## Keywords
 
 - `and`, `or`, `not` — boolean composition
-- `( )` — grouping/nesting, unlimited depth, works identically in both forms
+- `( )` — grouping/nesting, up to 32 levels, works identically in both forms
 - `is`, `empty` — only meaningful as `is empty` / `is not empty`
-- `in`, `not` — only meaningful as `in (...)` / `not in (...)`
+- `in` — only meaningful as `in (...)` / `not in (...)`
+- `starts`, `ends` — only meaningful as `starts with` / `ends with`
+- `exists` — only meaningful as `exists` / `not exists` after a field
 - `text:` — explicit free-text prefix (a bare word alone has the same effect)
 
 ## Grammar (`src/auditor/app/filtering/query_language.py`)
@@ -103,8 +109,10 @@ and_expr    := unary ("and" unary)*
 unary       := "not" unary | atom
 atom        := "(" expr ")" | comparison | free_text
 comparison  := IDENT ( "=" | "==" | "!=" | ":" | "!:" | ">" | "<" | ">=" | "<=" ) value
+             | IDENT ("starts" | "ends") "with" value
              | IDENT ("in" | "not" "in") ("(" | "[") value ("," value)* (")" | "]")
              | IDENT "is" ("not")? "empty"
+             | IDENT ("not")? "exists"
 free_text   := ("text" ":")? (STRING | NUMBER | IDENT)
 value       := STRING | NUMBER | IDENT
 ```
@@ -153,15 +161,15 @@ Quote the date in the query language — a bare `2026-08-01` isn't a valid
 
 ## Nesting
 
-Parentheses (query) / nested `and`/`or`/`not` nodes (filters) compose to
-unlimited depth — a child of `and`/`or` can itself be another `and`/`or`/`not`
+Parentheses (query) / nested `and`/`or`/`not` nodes (filters) compose up to
+32 levels deep (`MAX_FILTER_DEPTH`; deeper answers `400`) — a child of `and`/`or` can itself be another `and`/`or`/`not`
 node, and so on.
 
 Query:
 ```
-(status = "failed" or status = "error")
-and (tool = "Web Search Tool" or agent = "Researcher")
-and not duration < 10
+(status = "failed" or status = "completed")
+and (tool = "Web Search Tool" or agent = 12)
+and not kind = "session"
 ```
 
 Equivalent filters AST:
@@ -173,19 +181,19 @@ Equivalent filters AST:
       "op": "or",
       "children": [
         {"field": "status", "op": "equals", "value": "failed"},
-        {"field": "status", "op": "equals", "value": "error"}
+        {"field": "status", "op": "equals", "value": "completed"}
       ]
     },
     {
       "op": "or",
       "children": [
         {"field": "tool", "op": "equals", "value": "Web Search Tool"},
-        {"field": "agent", "op": "equals", "value": "Researcher"}
+        {"field": "agent", "op": "equals", "value": 12}
       ]
     },
     {
       "op": "not",
-      "child": {"field": "duration", "op": "lt", "value": 10}
+      "child": {"field": "kind", "op": "equals", "value": "session"}
     }
   ]
 }
@@ -206,9 +214,9 @@ in the same request body, never inside the AST itself.
 ## Worked examples
 
 ```
-status in ["failed", "error"] and tool = "Web Search Tool"
-name : "Session" and not duration < 10
-(status = "failed" or status = "error") and (agent = "Researcher" or tool = "Web Fetch Tool")
+status in ["failed", "completed"] and tool = "Web Search Tool"
+name : "Session" and duration >= 10
+(status = "failed" or status = "completed") and (agent = 12 or tool = "Web Fetch Tool")
 error is not empty
 details.expression == "variables.yesno2 == \"Yes\""
 text: timeout

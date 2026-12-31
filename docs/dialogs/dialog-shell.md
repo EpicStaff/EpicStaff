@@ -12,7 +12,7 @@ Don't build a dialog frame by hand: no own header, no own close button, no `keyd
 | Large | Full-screen work: tables, editors, wizards | `largeDialogShellConfig()` | `<app-dialog-shell size="large">` |
 
 - **Medium:** 560px wide. The height follows the content; a tall dialog stops 40px from the top and the bottom of the screen, and only its body scrolls. Buttons go in the footer, bottom right.
-- **Large:** 40px from every edge of the screen, with a 40px side inset in the header and the body. There's no footer: the actions go in the header on the right.
+- **Large:** 20px from every edge of the screen, with a 40px side inset in the header and the body. There's no footer: the actions go in the header on the right.
 
 ```ts
 this.dialog.open(CreateRoleDialogComponent, largeDialogShellConfig({ data }));

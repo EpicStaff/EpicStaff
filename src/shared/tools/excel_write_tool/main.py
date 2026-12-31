@@ -6,7 +6,6 @@ from typing import NamedTuple
 
 import openpyxl
 from epicstaff_common.office import (
-    MAX_COLUMN,
     MAX_ROW,
     EditableWorkbook,
     OfficeStorage,
@@ -17,20 +16,28 @@ from epicstaff_common.office import (
     filled_cells,
     formula_notice,
     formula_text,
-    is_cell_value,
     office_tool,
     opening,
     select_sheet,
     set_cell,
     value_text,
 )
+from epicstaff_common.spreadsheet import (
+    CellArea,
+    ReplacedCells,
+    check_formulas,
+    check_rows,
+    check_target_sheet,
+    column_letters,
+    parse_cell,
+    write_answer,
+    written_area,
+)
 from openpyxl.cell import Cell, MergedCell
 from openpyxl.styles import Font
-from openpyxl.utils import column_index_from_string, get_column_letter
 from openpyxl.worksheet.cell_range import CellRange
 from openpyxl.worksheet.formula import ArrayFormula, DataTableFormula
 
-_CELL = re.compile(r"\$?([A-Z]{1,3})\$?([1-9][0-9]{0,6})")
 _MAX_SHEET_NAME_CHARACTERS = 31
 # The parts of a formula that are not code: a "text", a 'sheet name' and the [column] of a table,
 # where ' goes before a special character.
@@ -42,66 +49,8 @@ _OUTSIDE_FUNCTION = re.compile(
 )
 # [book]Sheet!A1, in a formula whose quoted parts are empty.
 _OTHER_BOOK = re.compile(r"\[\](?:''|[^\s!(){},;+*/^&=<>%-])*!")
-_MAX_SHEET_NAMES_CHARACTERS = 5_000
-_MAX_LISTED_CELLS = 20
-_MAX_LISTED_CHARACTERS = 100
 _MIN_WIDTH = 9
 _MAX_WIDTH = 60
-
-
-def _check_rows(rows: list) -> None:
-    if not isinstance(rows, list) or not all(
-        isinstance(row, list) and all(map(is_cell_value, row)) for row in rows
-    ):
-        raise OfficeToolError(
-            'rows must be a list of rows like [["Item", "Price"], ["Desk", "100"]], with one '
-            "text, finite number, boolean or null per cell."
-        )
-    if not any(rows):
-        raise OfficeToolError("rows is empty, so there is nothing to write.")
-
-
-def _check_formulas(rows: list[list], allow_formulas: bool | None) -> str:
-    """Refuse text that starts with `=` when the call doesn't say what to do with it.
-
-    Returns:
-        The notice for the answer when such text is kept as text, else an empty text.
-    """
-    # Cleaned first: a control character before the = would hide it here, but not in the file.
-    texts = [clean_text(value) for row in rows for value in row if isinstance(value, str)]
-    formulas = [text for text in texts if text.startswith("=") and len(text) > 1]
-    if not formulas or allow_formulas:
-        return ""
-    if allow_formulas is None:
-        raise OfficeToolError(
-            f"Nothing was written: {len(formulas)} cell(s) start with =, the first is "
-            f"{value_text(formulas[0])[:_MAX_LISTED_CHARACTERS]}. Send the same rows again, "
-            "unchanged, with allow_formulas=false to keep them as text, or with allow_formulas=true "
-            "to write formulas, only if you wrote them yourself."
-        )
-    return (
-        f"\n{len(formulas)} cell(s) that start with = were kept as text, because allow_formulas is "
-        "false."
-    )
-
-
-def _check_target_sheet(
-    file_path: str, sheet: str | None, sheet_names: list[str], *, add_sheet: bool
-) -> None:
-    """Refuse a write to an existing file that names no sheet to add, or an unknown one."""
-    if add_sheet and not sheet:
-        raise OfficeToolError(
-            "Nothing was written: add_sheet=true needs the name of the new sheet in sheet."
-        )
-    if not sheet or add_sheet or sheet.lower() in map(str.lower, sheet_names):
-        return
-    names = ", ".join(sheet_names)
-    if len(names) > _MAX_SHEET_NAMES_CHARACTERS:
-        names = names[:_MAX_SHEET_NAMES_CHARACTERS] + "..."
-    raise OfficeToolError(
-        f"Nothing was written: '{file_path}' has no sheet named '{sheet}'. Its sheets: "
-        f"{names}. Pass one of these names, or add_sheet=true to add a new sheet."
-    )
 
 
 def _check_sheet_name(name: str) -> None:
@@ -118,16 +67,6 @@ def _check_sheet_name(name: str) -> None:
             f"'{name}' is not a valid sheet name. Excel allows 1 to 31 characters, without "
             "\\ / * ? : [ ], without ' at the start or end, and not the name History."
         )
-
-
-def _parse_cell(start_cell: str) -> tuple[int, int]:
-    """Return (row, column) of a cell name such as `B2`."""
-    match = _CELL.fullmatch(start_cell.strip().upper())
-    if match:
-        row, column = int(match[2]), column_index_from_string(match[1])
-        if row <= MAX_ROW and column <= MAX_COLUMN:
-            return row, column
-    raise OfficeToolError(f"'{start_cell}' is not a valid cell. Use a name like B2.")
 
 
 def _reaches_outside(formula: str) -> bool:
@@ -196,35 +135,22 @@ def _table_headers(sheet) -> set[tuple[int, int]]:
 def _write_rows(
     sheet,
     rows: list[list],
-    first_row: int,
-    first_column: int,
+    written: CellArea,
     formula_ranges: list[_FormulaRange],
     *,
     allow_formulas: bool,
-) -> tuple[int, list[str]]:
-    """Write the rows.
-
-    Returns:
-        How many filled cells got other content, and the first of them as `A3 (Total)`.
-    """
-    last_row = first_row + len(rows) - 1
-    last_column = first_column + max(map(len, rows)) - 1
-    if last_row > MAX_ROW or last_column > MAX_COLUMN:
-        raise OfficeToolError(
-            f"The rows don't fit on the sheet: they would end in row {last_row}, column "
-            f"{last_column}, and Excel has {MAX_ROW} rows and {MAX_COLUMN} columns."
-        )
+) -> ReplacedCells:
     headers = _table_headers(sheet)
     ranges_by_row = defaultdict(list)
     for formula_range in formula_ranges:
         area = formula_range.area
-        if area.min_col <= last_column and area.max_col >= first_column:
-            for row_number in range(max(area.min_row, first_row), min(area.max_row, last_row) + 1):
+        if area.min_col <= written.last_column and area.max_col >= written.first_column:
+            first_row = max(area.min_row, written.first_row)
+            for row_number in range(first_row, min(area.max_row, written.last_row) + 1):
                 ranges_by_row[row_number].append(formula_range)
-    replaced = 0
-    listed = []
-    for row_number, values in enumerate(rows, start=first_row):
-        for column, value in enumerate(values, start=first_column):
+    replaced = ReplacedCells()
+    for row_number, values in enumerate(rows, start=written.first_row):
+        for column, value in enumerate(values, start=written.first_column):
             cell = sheet.cell(row_number, column)
             if isinstance(cell, MergedCell):
                 if value in (None, ""):
@@ -249,17 +175,11 @@ def _write_rows(
             for formula_range in ranges_by_row.get(row_number, ()):
                 _check_formula_range(formula_range, cell)
             old_value, old_type = before
-            if old_value is None:
-                continue
-            replaced += 1
-            if replaced <= _MAX_LISTED_CELLS:
+            if old_value is not None:
                 text = value_text(formula_text(old_value) if old_type == "f" else old_value)
-                listed.append(f"{cell.coordinate} ({text[:_MAX_LISTED_CHARACTERS]})")
-    _grow_tables(
-        sheet,
-        CellRange(min_row=first_row, max_row=last_row, min_col=first_column, max_col=last_column),
-    )
-    return replaced, listed
+                replaced.add(cell.coordinate, text)
+    _grow_tables(sheet, CellRange(written.name))
+    return replaced
 
 
 def _check_formula_range(formula_range: _FormulaRange, cell: Cell) -> None:
@@ -272,19 +192,6 @@ def _check_formula_range(formula_range: _FormulaRange, cell: Cell) -> None:
         f"array formula or data table in {first_cell.coordinate}. A part of such a range can't "
         "change, also not with overwrite=true. Write somewhere else, or replace the whole range: "
         f"write it from {first_cell.coordinate} on with overwrite=true."
-    )
-
-
-def _check_overwrite(replaced: int, listed: list[str]) -> None:
-    if not replaced:
-        return
-    more = f" and {replaced - len(listed)} more" if replaced > len(listed) else ""
-    raise OfficeToolError(
-        f"Nothing was written: {replaced} filled cell(s) would be replaced: {', '.join(listed)}"
-        f"{more}. To replace them, pass overwrite=true. To add rows after the last filled row, "
-        "leave out start_cell. To add a row above a total, write the new row and the total row "
-        "again with overwrite=true. A total formula also needs allow_formulas=true, and ranges "
-        "that cover the new row."
     )
 
 
@@ -321,7 +228,7 @@ def _format_new_sheet(sheet, first_row: int) -> None:
         longest_line = 0 if cell.data_type == "f" else max(map(len, str(cell.value).split("\n")))
         widths[cell.column] = max(widths.get(cell.column, _MIN_WIDTH), longest_line + 2)
     for column, width in widths.items():
-        sheet.column_dimensions[get_column_letter(column)].width = min(width, _MAX_WIDTH)
+        sheet.column_dimensions[column_letters(column)].width = min(width, _MAX_WIDTH)
     if first_row < MAX_ROW:
         sheet.freeze_panes = f"A{first_row + 1}"
 
@@ -337,15 +244,15 @@ def main(
     overwrite: bool = False,
 ) -> str:
     check_extension(file_path, ".xlsx")
-    _check_rows(rows)
-    kept_as_text = _check_formulas(rows, allow_formulas)
-    start = _parse_cell(start_cell) if start_cell else None
+    check_rows(rows)
+    kept_as_text = check_formulas(rows, allow_formulas)
+    start = parse_cell(start_cell) if start_cell else None
 
     storage = OfficeStorage()
     existing = EditableWorkbook(storage, file_path) if storage.exists(file_path) else None
     if existing:
         workbook = existing.workbook
-        _check_target_sheet(file_path, sheet, workbook.sheetnames, add_sheet=add_sheet)
+        check_target_sheet(file_path, sheet, workbook.sheetnames, add_sheet=add_sheet)
         target = select_sheet(workbook, sheet)
     else:
         workbook = openpyxl.Workbook()
@@ -366,16 +273,12 @@ def main(
         default=0,
     )
     first_row, first_column = start or (last_filled_row + 1, 1)
-    replaced, listed = _write_rows(
-        target,
-        rows,
-        first_row,
-        first_column,
-        formula_ranges,
-        allow_formulas=bool(allow_formulas),
+    written = written_area(rows, first_row, first_column, "Excel")
+    replaced = _write_rows(
+        target, rows, written, formula_ranges, allow_formulas=bool(allow_formulas)
     )
     if not overwrite:
-        _check_overwrite(replaced, listed)
+        replaced.refuse()
     if is_new_sheet:
         _format_new_sheet(target, first_row)
 
@@ -385,14 +288,14 @@ def main(
         output = io.BytesIO()
         workbook.save(output)
         content = output.getvalue()
-    notice = formula_notice(workbook) + kept_as_text
-    if replaced:
-        notice = f" {replaced} filled cell(s) were replaced.{notice}"
-    storage.write(file_path, content)
-
-    first_cell = f"{get_column_letter(first_column)}{first_row}"
-    kind = "new sheet" if is_new_sheet else "sheet"
-    return (
-        f"Wrote {len(rows)} row(s) to {kind} '{target.title}' of '{file_path}', starting at "
-        f"cell {first_cell}.{notice}"
+    answer = write_answer(
+        file_path,
+        target.title,
+        written,
+        rows,
+        replaced,
+        formula_notice(workbook) + kept_as_text,
+        is_new_sheet=is_new_sheet,
     )
+    storage.write(file_path, content)
+    return answer

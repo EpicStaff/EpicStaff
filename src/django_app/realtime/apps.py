@@ -63,6 +63,8 @@ class RealtimeAppConfig(AppConfig):
             ElevenLabsRealtimeConfigStrategy,
             GeminiRealtimeConfigStrategy,
             OpenAIRealtimeConfigStrategy,
+            review_elevenlabs_realtime_configs,
+            review_gemini_realtime_configs,
             review_openai_realtime_configs,
         )
         from realtime.services.channel_invalidation import invalidate_channels_using_secret
@@ -105,5 +107,9 @@ class RealtimeAppConfig(AppConfig):
         entity_registry.register(ElevenLabsRealtimeConfigStrategy(), is_enabled=realtime_enabled)
         entity_registry.register(GeminiRealtimeConfigStrategy(), is_enabled=realtime_enabled)
         register_review_projector(EntityType.OPENAI_REALTIME_CONFIG, review_openai_realtime_configs)
+        register_review_projector(
+            EntityType.ELEVENLABS_REALTIME_CONFIG, review_elevenlabs_realtime_configs
+        )
+        register_review_projector(EntityType.GEMINI_REALTIME_CONFIG, review_gemini_realtime_configs)
         register_quickstart_bundle_extension(RealtimeQuickstartConfigs())
         RealtimeService(redis_service=RedisService(), converter_service=ConverterService())

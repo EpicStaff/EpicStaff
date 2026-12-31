@@ -59,8 +59,9 @@ build user and to hand it its workspace). With them a backend can take any uid o
 the build user's included, so it can signal a running source build or write into its
 workspace, and it can hand any file it owns to another user. As unconfined root it
 could already read the manager's secrets and write every venv; what it cannot do is
-touch the firewall, because CAP_NET_ADMIN is gone. Nor does this sandbox bound a
-build's processes or its duration.
+touch the firewall, because CAP_NET_ADMIN is gone. Such a build's duration is bounded
+only by SANDBOX_VENV_BUILD_TIMEOUT, and ending it kills uv's process group: a backend
+that leaves the group (setsid) outlives it.
 
 Not running as root (local development, CI) there is nothing to drop from, so the build
 runs as the current user in the same workspace, without Landlock or the firewall.

@@ -1,0 +1,7 @@
+tool-data:
+  name: "Calc Read Tool"
+  description: "Read cells of a LibreOffice Calc spreadsheet (.ods) from storage. The answer starts with the names of all sheets, then shows one sheet as tab-separated rows, each with its row number, under a line of column letters. Empty rows are skipped. Dates are shown as 2026-12-28 or 2026-12-28 14:30:00. A formula is shown as value (=formula), or as =formula (not calculated) when the file holds no value for it, which is normal after Calc Write Tool until the file is opened and saved in LibreOffice. Params: file_path (required); sheet - sheet name (default: the first sheet); cell_range - cells like B2:D10 or whole rows like 201:400 (default: everything); max_rows - max rows to return (default 200). The answer holds at most 30,000 characters; when rows remain, it names the cell_range to read on with. Files up to 10 MB. Files in another format (.ots, .fods, .sxc, .xls) must be saved as .ods first. Use this before Calc Write Tool to see where the data is, and before Calc Fill Template Tool to see the placeholders."
+  args-schema: "args_schema.json"
+  code-file: "main.py"
+  entrypoint: "main"
+  labels: ["Office/Calc", "Offline"]

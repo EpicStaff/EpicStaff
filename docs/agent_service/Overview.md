@@ -7,8 +7,8 @@ the service runs the agent, and publishes the result back.
 
 - **Consumers:** the crew service dispatches `TaskNode` → `SINGLE_TASK` and
   `AgentNode` → `LIST_OF_TASKS` here (`src/crew/services/agent_task_service.py`).
-- The resolver rejects `configured-tool` / `proxy-tool` refs as "crew-only".
-  Tools are called directly against the sandbox / knowledge / MCP services.
+- The resolver accepts `python-code-tool` and `mcp-tool` refs and rejects any other
+  prefix. Tools are called directly against the sandbox / knowledge / MCP services.
 - FE-facing message shapes for these nodes: see
   [../agent_and_task_node/Session_Messages.md](../agent_and_task_node/Session_Messages.md).
 
@@ -29,7 +29,7 @@ a `StreamEnvelope{type:"agent.run", correlation_id, payload:{request_key}}` to
 `agent.requests`. The service reads via consumer group, hydrates the request
 from the K/V key, runs it, and publishes result envelopes to the run's own
 stream `agent.results:<correlation_id>` (`agent.result` / `agent.error`, plus live
-`agent.tool_call` / `agent.tool_result` when the runner uses the tool-events
+events such as `agent.tool_call` / `agent.tool_result` when the runner uses the tool-events
 emitter). Both sides derive the stream name with
 `shared.redis_streams.agent_result_stream(prefix, correlation_id)`; the agent never
 takes a reply-stream name from the request payload. Crew `XREAD`s only its own
@@ -47,9 +47,9 @@ both services):
 - **`AgentRequest`** — `correlation_id`, `run_type: RunType`,
   `agents: [AgentSpec]`, resource pools `tools: [BaseToolData]`,
   `collections: [CollectionSpec]`, `s3_files: [S3FileSpec]`, free-form
-  `payload: dict`.
+  `payload: dict`, and `storage_credentials`, `org_id`, `session_id`, `token_budget`.
 - **`AgentSpec`** — `id`, `name`, `instructions`, `llm`, `fallback_llm`, `max_iter`,
-  `max_rpm`, `max_execution_time`, `max_retry_limit`, `default_temperature`,
+  `schema_max_retries`, `max_rpm`, `max_execution_time`, `max_retry_limit`, `default_temperature`,
   `max_tool_calls`, `tool_timeout`, `max_consecutive_failures`, and ref
   lists `tool_refs` / `collection_refs` / `s3_refs` into the pools. A node runs
   **one** agent.
@@ -59,9 +59,12 @@ both services):
 - **`RunType`** — `SINGLE_TASK`, `LIST_OF_TASKS` (`CHAT`, `TEAM` reserved, not
   implemented).
 - **`StopReason`** — `completed`, `max_iter_reached`, `schema_satisfied`,
-  `llm_error`, `timeout`, `max_consecutive_failures`.
-  `FAILURE_STOP_REASONS = {llm_error, timeout}` — `max_consecutive_failures` is
-  a graceful stop, not a failure.
+  `llm_error`, `timeout`, `max_consecutive_failures`, `max_tool_calls_reached`,
+  `spend_limit_reached`, `token_budget_reached`.
+  `FAILURE_STOP_REASONS = {llm_error, timeout}` — `max_consecutive_failures` and
+  `max_tool_calls_reached` are graceful stops, not failures.
+  `REFUSAL_STOP_REASONS = {spend_limit_reached, token_budget_reached}` — the spend
+  ledger refused an LLM call; crew stops the session.
 
 `LoopResult` is internal to the agent service (`app/loop/result.py`), not a shared model: `final_text`, `tool_invocations`, `iterations`, `stop_reason`, `token_usage`, `tasks`, `structured_output`, and `failure: LoopTimedOut | LoopCallFailed | None`, set exactly when `stop_reason` is `llm_error` or `timeout`. A failure records what happened (the timeout's limit, or the LLM failure's kind and model), not text: the `{code, detail}` crew shows is worded only in `app/emitters/failure_details.py`.
 
@@ -98,13 +101,14 @@ class Runner(ABC):
     run_type: ClassVar[RunType]        # which RunType this handles
     emitter_mode: ClassVar[EmitterMode] # which Emitter the factory pairs
     def __init__(self, deps: RunnerDependencies): ...   # resolver + loop
-    async def execute(self, request, emitter) -> None: ...
+    async def execute(self, request, emitter, *, is_cancelled) -> None: ...
     def _select_agent(self, request) -> AgentSpec       # shared: one agent per node
 ```
 
 Contract: `execute` must call `on_start` first and exactly one of `on_final`
 (success) or `on_error` (failure), and must **never re-raise** — a failure is a
-published `agent.error`, not an exception.
+published `agent.error`, not an exception. The one exception is `RunCancelled` (crew
+withdrew the run by deleting its request key): it propagates and nothing is published.
 
 `RunnerDependencies` (`app/runners/deps.py`): frozen `{resolver, loop}`, shared
 across runners. Add collaborators here if a new runner needs them.
@@ -127,11 +131,11 @@ over an ordered list of `AgentTaskSpec`.
    - `emitter.on_task_start(task.name, task.order)` (labels live tool events).
    - Prepend prior outputs named in `task.context` via
      `format_context_preamble` (raises if a named task hasn't run;
-     block-delimited `===== PREVIOUS TASKS OUTPUTS =====`).
+     block-delimited `===== PREVIOUS TASKS OUTPUTS <nonce> =====`).
    - Fresh `AgentContext` per task (tasks don't share LLM history), build prompt,
      `run_task_through_loop(...)`.
    - If the task's `stop_reason` is a failure → raise → whole node aborts to
-     `on_error`.
+     `on_error`. If the spend ledger refused the task, the later tasks don't run.
 4. Aggregate into one `LoopResult`: `final_text` = **last** task's text;
    `iterations` / `tool_invocations` / `token_usage` **summed**; `stop_reason` =
    last task's. `on_final(aggregate)`.
@@ -140,14 +144,15 @@ over an ordered list of `AgentTaskSpec`.
 `app/runners/task_execution.py` → `run_task_through_loop(deps, agent, context,
 tools, output_schema, emitter)`. Both runners use it:
 - `output_schema` **and no tools** → skip the plain loop, go straight to the
-  `StructuredOutputEnforcer` (`iterations=1`, `stop_reason="schema_satisfied"`).
+  `StructuredOutputEnforcer` (`stop_reason="schema_satisfied"`).
 - otherwise run the plain loop; if it failed while a schema was requested, raise;
-  if a schema was requested and the loop succeeded, enforce it and fold the
+  if a schema was requested and the loop succeeded, use its final text when that is
+  already schema-valid JSON, else enforce it and fold the
   enforcer's token usage into the result.
 
 ## The agent loop
 
-`DefaultAgentLoop` (`app/loop/agent_loop.py`). One **iteration** = one streamed
+`DefaultAgentLoop` (`app/loop/agent_loop.py`). One **iteration** = one non-streamed
 LLM call + executing any tool calls it requested (tool errors are fed back as
 `ToolResult(is_error=True)`, never abort the loop). After each iteration the
 `StopPolicy` decides whether to continue.
@@ -160,10 +165,11 @@ LLM call + executing any tool calls it requested (tool errors are fed back as
   one turn.
 - **Wall clock:** `agent.max_execution_time` enforced via `asyncio.wait_for` →
   `stop_reason="timeout"` (separate from `max_iter`).
-- **`max_tool_calls`:** caps how many tool calls are *executed* per iteration
-  (per streamed assistant turn). Calls beyond the cap are rejected with an
-  `is_error=True` result ("Tool call limit reached...") fed back to the model
-  so every requested call id still gets a tool message; the loop continues.
+- **`max_tool_calls`:** caps how many tool calls are *executed* per loop run
+  (per task). Calls beyond the cap are rejected with an
+  `is_error=True` result fed back to the model
+  so every requested call id still gets a tool message; the loop then finalizes as
+  below, with `stop_reason="max_tool_calls_reached"`.
   `None` means unlimited.
 - **`tool_timeout`:** per-tool-call timeout in seconds, enforced via
   `asyncio.wait_for` around `ToolRegistry.execute`. A timeout produces an
@@ -174,7 +180,7 @@ LLM call + executing any tool calls it requested (tool errors are fed back as
   Overflow-rejected calls (from `max_tool_calls`) and calls skipped after the
   limit trips never count and never reset the counter. When the limit is hit,
   any remaining calls in the same batch are skipped (not executed), and the
-  loop performs one graceful finalization: a single streamed LLM call with no
+  loop performs one graceful finalization: a single LLM call with no
   tools available (`tool_choice` stripped from `model_config`) asking the
   model to summarize what it tried and why it failed. The result carries
   `stop_reason="max_consecutive_failures"` and `failure=None` — this is a
@@ -188,7 +194,8 @@ LLM call + executing any tool calls it requested (tool errors are fed back as
 
 `StructuredOutputEnforcer` (`app/output/enforcer.py`) forces the model to call
 the `submit_final_answer` system tool with schema-valid args, validating via
-`jsonschema` and retrying up to `AGENT_SCHEMA_MAX_RETRIES` (default 2) → at most
+`jsonschema` and retrying up to the agent's `schema_max_retries`, else
+`AGENT_SCHEMA_MAX_RETRIES` (default 2) → at most
 `retries + 1` LLM calls, each with an internal `max_iter=1`. Non-object schemas
 are auto-wrapped under a `result` key and unwrapped on return
 (`app/output/schema.py`). On success `final_text = json.dumps(parsed)` and
@@ -214,13 +221,13 @@ describes only the schema.
 
 `app/emitters/`. The `Emitter` ABC (`base.py`) is a transport-agnostic sink;
 lifecycle `on_start → (on_chunk|on_tool_call|on_tool_result|on_warning)* →
-on_final|on_error`, plus an optional no-op `on_task_start(name, order)` hook for
+on_final|on_error`, plus optional no-op hooks such as `on_task_start(name, order)` for
 multi-task runs.
 
 | `EmitterMode` | class | behavior |
 |---|---|---|
-| `BATCH` | `RedisStreamBatchEmitter` | buffers everything, publishes one `agent.result` / `agent.error`. |
-| `TOOL_EVENTS` | `RedisStreamToolEventEmitter` | batch **plus** live `agent.tool_call` / `agent.tool_result` envelopes (with token-usage deltas and, for multi-task runs, a `task` label). Used by both current runners. |
+| `BATCH` | `RedisStreamBatchEmitter` | publishes only one `agent.result` / `agent.error`. |
+| `TOOL_EVENTS` | `RedisStreamToolEventEmitter` | batch **plus** live `agent.tool_call` / `agent.tool_result` envelopes (with token-usage deltas and, for multi-task runs, a `task` label), `agent.task_start` / `agent.task_finish`, `agent.knowledge_search`, `agent.llm_fallback`, and `agent.llm_request` / `agent.llm_reply` for the session audit. Used by both current runners. |
 | `STREAM` | — | reserved; the factory raises `NotImplementedError`. |
 
 The factory (`app/factory.py`) picks the emitter from the runner's
@@ -232,17 +239,17 @@ The factory (`app/factory.py`) picks the emitter from the runner's
 into a `ResolvedAgent{tools: ToolRegistry, context, attachments}`.
 `ToolRegistryBuilder` maps refs to async executors, each calling an external
 service:
-- **`python-code-tool`** → `SandboxClient` (Redis pub/sub `code_exec_tasks` /
-  `code_results`). Storage flags (`use_storage`, `storage_allowed_paths`,
+- **`python-code-tool`** → `SandboxClient` (HTTP `POST /executions` to `sandbox_new`,
+  results on the Redis channel `code_results`). Storage flags (`use_storage`, `storage_allowed_paths`,
   `storage_org_prefix`, `session_id`) ride on the tool payload.
 - **collection refs** → knowledge search tools → `KnowledgeClient`
-  (`knowledge:search:get` / `:response`); naive + graph strategies.
+  (HTTP to `knowledge_new`); naive + graph strategies.
 - **`mcp-tool`** → `McpToolGateway` + `FastMCPClientFactory` (direct MCP).
 - **system tools** → e.g. `submit_final_answer` for structured output.
 
 ## LLM
 
-LiteLLM via `LiteLLMClient` (`app/llm/`), streaming-only, routed through a
+LiteLLM via `LiteLLMClient` (`app/llm/`), routed through a
 `RouterPool` with a `RetryPolicy`. Configured by `configure_litellm(...)` at
 boot.
 
@@ -263,9 +270,12 @@ boot.
 | `AGENT_DEFAULT_MAX_RETRIES` | `5` | LLM retry policy |
 | `AGENT_CONTEXT_WARNING_RATIO` | `0.8` | emit context-window warning at this fraction |
 | `AGENT_DROP_UNSUPPORTED_LLM_PARAMS` | `true` | strip params a provider rejects |
-| `SANDBOX_REQUEST_CHANNEL` / `SANDBOX_RESULT_CHANNEL` | `code_exec_tasks` / `code_results` | sandbox |
-| `KNOWLEDGE_SEARCH_GET_CHANNEL` / `KNOWLEDGE_SEARCH_RESPONSE_CHANNEL` | `knowledge:search:get` / `:response` | knowledge |
-| `REDIS_HOST` / `REDIS_PORT` / `REDIS_PASSWORD`, `AGENT_LOG_LEVEL` | — | infra |
+| `SANDBOX_HOST` / `SANDBOX_PORT` / `CODE_RESULT_CHANNEL` | `sandbox_new` / `8090` / `code_results` | sandbox: where to submit, where results arrive |
+| `AGENT_SANDBOX_TIMEOUT` / `AGENT_CODE_RESULT_TIMEOUT` | `30s` / `40m` | HTTP timeout of a submit / longest wait for a result |
+| `KNOWLEDGE_HOST` / `KNOWLEDGE_PORT` | `knowledge_new` / `8100` | knowledge_new |
+| `NAIVE_RAG_SEARCH_TIMEOUT` / `GRAPH_RAG_SEARCH_TIMEOUT` | `40s` / `3m` | knowledge search timeouts |
+| `AGENT_MONITORING_PORT` | `9103` | `/metrics` and `/health`, inside the container only |
+| `REDIS_HOST` / `REDIS_PORT` / `REDIS_USER` / `REDIS_PASSWORD`, `AGENT_LOG_LEVEL` | — | infra |
 
 ## Adding a new runner
 

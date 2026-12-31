@@ -687,7 +687,6 @@ def test_fill_keeps_placeholders_in_values_literal_and_reports_the_leftovers(
         values=[
             {"name": "client", "value": "{{city}}"},
             {"name": "city", "value": "{{client}}"},
-            {"name": "zip", "value": "75001"},
         ],
         tables=[{"name": "items", "columns": ["title"], "rows": [["{{city}}"]]}],
     )
@@ -696,7 +695,28 @@ def test_fill_keeps_placeholders_in_values_literal_and_reports_the_leftovers(
     assert paragraph_texts(filled) == ["{{city}} in {{client}}, {{fax}} or {{phone}}"]
     assert table_texts(filled.tables[0]) == [["{{city}}"]]
     assert re.search(r"Not filled: fax, phone(?!,|\w)", text)
-    assert re.search(r"Not in the template: zip(?!,|\w)", text)
+
+
+def test_fill_refuses_a_wrong_table_column_when_another_one_has_no_value(
+    patched_storage, fake_client
+):
+    document = docx.Document()
+    document.add_table(rows=1, cols=1).cell(0, 0).text = "{{items.title}} {{items.price}}"
+    seed_bytes(fake_client, TEMPLATE, docx_bytes(document))
+    before = snapshot(fake_client)
+
+    text = run_tool(
+        "word_fill_template_tool",
+        template_path=TEMPLATE,
+        output_path=OUTPUT,
+        values=[],
+        tables=[{"name": "items", "columns": ["title", "cost"], "rows": [["Desk", "100"]]}],
+    )
+
+    assert text.startswith("Nothing was written")
+    assert re.search(r"with the name items\.cost(?!,|\w)", text)
+    assert re.search(r"Still without a value: items\.price(?!,|\w)", text)
+    assert snapshot(fake_client) == before
 
 
 # ---- comment ----

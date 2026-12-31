@@ -24,6 +24,10 @@ requirements lockfiles (REQUIREMENTS_LOCKS). Each one is installed into a
 throwaway venv in a temporary directory and scanned the same way. Packages
 present in several services or lockfiles are deduplicated by name + version.
 
+The model and data files that our Dockerfiles download are not packages, so no
+scan finds them: DATA_FILES lists them by hand, and data-file-licenses/ holds
+their licence texts.
+
 Every LGPL or MPL package gets a Source line: the sdist of that exact release
 from the PyPI JSON API or, for a wheel-only release, the code repository its
 metadata names at the tag of that release ("<version>", "v<version>", or a
@@ -51,9 +55,10 @@ Usage (from repository root):
 Run it on Linux, the platform CI and the shipped images use. The scan reads
 what is installed in each venv, so a Windows run drops Linux-only packages,
 adds Windows-only ones and can miss licence texts; --check compares only the
-lockfile hashes and does not catch it. On Windows, use WSL or a Linux
-container against a separate copy of the repository: this script syncs every
-src/*/.venv and would replace the Windows venvs of the working tree.
+lockfile hashes and the data files section, so it does not catch it. On
+Windows, use WSL or a Linux container against a separate copy of the
+repository: this script syncs every src/*/.venv and would replace the Windows
+venvs of the working tree.
 
 Requires: Python 3.12+ with uv installed (`uv` must be on PATH).
 Only stdlib is imported by this script itself.
@@ -88,6 +93,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 SCRIPTS_DIR = REPO_ROOT / "scripts"
 NOTICES_FILE = REPO_ROOT / "THIRD-PARTY-NOTICES.md"
 NOTICES_SKELETON_FILE = SCRIPTS_DIR / "notices-skeleton.md"
+DATA_FILE_LICENSES_DIR = SCRIPTS_DIR / "data-file-licenses"
 
 BACKEND_BEGIN_MARKER = "<!-- BEGIN GENERATED: backend -->"
 BACKEND_END_MARKER = "<!-- END GENERATED: backend -->"
@@ -243,6 +249,93 @@ MAX_SDIST_BYTES = 64 * 1024 * 1024
 # Larger "licence" files are not licence texts; they are skipped.
 MAX_LICENSE_FILE_BYTES = 1024 * 1024
 DOWNLOAD_CHUNK_BYTES = 64 * 1024
+
+
+class DataFileLicenseText(NamedTuple):
+    """A licence text kept in DATA_FILE_LICENSES_DIR, because the data file's source ships none."""
+
+    title: str
+    file_name: str
+    origin: str
+
+
+class DataFile(NamedTuple):
+    """A third-party model or data file a Dockerfile downloads into one of our images."""
+
+    name: str
+    source: str
+    pins: tuple[str, ...]
+    images: tuple[str, ...]
+    license: str
+    license_texts: tuple[DataFileLicenseText, ...] = ()
+
+
+# No package metadata names these files, so they are listed by hand. When a Dockerfile
+# starts to download another file, or changes a pinned revision or sha256, change this list.
+DATA_FILES: tuple[DataFile, ...] = (
+    DataFile(
+        name="Whisper speech recognition model (faster-whisper-small)",
+        source="https://huggingface.co/Systran/faster-whisper-small/tree/536b0662742c02347bc0e980a01041f333bce120",
+        pins=("revision `536b0662742c02347bc0e980a01041f333bce120`",),
+        images=("sandbox_worker",),
+        license=(
+            "MIT, as the model card states. The model is a conversion of "
+            "[openai/whisper-small](https://huggingface.co/openai/whisper-small), whose model card "
+            "states Apache-2.0"
+        ),
+        license_texts=(
+            DataFileLicenseText(
+                title="MIT license text",
+                file_name="faster-whisper-MIT.txt",
+                origin=(
+                    "the LICENSE file of https://github.com/SYSTRAN/faster-whisper, the project that "
+                    "publishes the model; the model repository ships no licence file"
+                ),
+            ),
+            DataFileLicenseText(
+                title="Apache-2.0 license text",
+                file_name="Apache-2.0.txt",
+                origin=(
+                    "https://www.apache.org/licenses/LICENSE-2.0.txt; the openai/whisper-small "
+                    "repository ships no licence file"
+                ),
+            ),
+        ),
+    ),
+    # tiktoken checks each download against the sha256 its own source code pins
+    # (tiktoken_ext/openai_public.py), so a tiktoken upgrade can change these.
+    DataFile(
+        name="tiktoken encoding o200k_base",
+        source="https://openaipublic.blob.core.windows.net/encodings/o200k_base.tiktoken",
+        pins=("sha256 `446a9538cb6c348e3516120d7c08b09f57c36495e2acfffe59a5bf8b0cfb1a2d`",),
+        images=("knowledge_new", "realtime"),
+        license="The source states no clear licence for this file",
+    ),
+    DataFile(
+        name="tiktoken encoding cl100k_base",
+        source="https://openaipublic.blob.core.windows.net/encodings/cl100k_base.tiktoken",
+        pins=("sha256 `223921b76ee99bde995b7ff738513eef100fb51d18c93597a113bcffe865b2a7`",),
+        images=("knowledge_new",),
+        license="The source states no clear licence for this file",
+    ),
+    DataFile(
+        name="NLTK stop words corpus",
+        source="https://raw.githubusercontent.com/nltk/nltk_data/98e14261eaec2244af1db4ec5b282112444495aa/packages/corpora/stopwords.zip",
+        pins=(
+            "revision `98e14261eaec2244af1db4ec5b282112444495aa`",
+            "sha256 `48c0e52d8b52546e827f53761fb30300c0ab94f70660d28bd65ba0a86270946b`",
+        ),
+        images=("knowledge_new",),
+        license=(
+            "The source states no clear licence for this file: nltk_data lists it under "
+            '"Unclarified, Unknown, Ambiguous, or Citation-Only" in '
+            "[DATASET-LICENSES.md](https://github.com/nltk/nltk_data/blob/98e14261eaec2244af1db4ec5b282112444495aa/DATASET-LICENSES.md)"
+        ),
+    ),
+)
+
+
+DATA_FILES_HEADING = "## Model and data files in the Docker images"
 
 
 class UpstreamFileKind(NamedTuple):
@@ -1382,7 +1475,7 @@ def backend_intro() -> str:
 
 
 def file_text_block(summary: str, text: str, origin: str | None) -> list[str]:
-    """A collapsed <pre> block of a file's text, followed by where it came from when not the wheel."""
+    """A collapsed <pre> block of a file's text, followed by `origin`, where it came from, if given."""
     safe = text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
     lines = [
         f"<details><summary>{summary}</summary>",
@@ -1397,6 +1490,37 @@ def file_text_block(summary: str, text: str, origin: str | None) -> list[str]:
     if origin:
         lines += [f"> {summary} taken from {origin}.", ""]
     return lines
+
+
+def data_files_markdown() -> str:
+    """Render DATA_FILES as the last section of the backend region.
+
+    Depends on this script and DATA_FILE_LICENSES_DIR only, so --check can compare it.
+    """
+    lines = [
+        DATA_FILES_HEADING,
+        "",
+        (
+            "Third-party files that our Dockerfiles download into the named image. A data file inside "
+            "a package, such as the tiktoken encodings that litellm ships, belongs to that package's "
+            "entry."
+        ),
+        "",
+    ]
+    for data_file in DATA_FILES:
+        lines += [
+            f"### {data_file.name}",
+            "",
+            f"- **License:** {data_file.license}",
+            f"- **Source:** {data_file.source}",
+            f"- **Pinned to:** {', '.join(data_file.pins)}",
+            f"- **Docker images:** {', '.join(f'`{image}`' for image in data_file.images)}",
+            "",
+        ]
+        for license_text in data_file.license_texts:
+            text = (DATA_FILE_LICENSES_DIR / license_text.file_name).read_text(encoding="utf-8")
+            lines += file_text_block(license_text.title, text.strip("\n"), license_text.origin)
+    return "\n".join(lines).rstrip() + "\n"
 
 
 def build_markdown(packages: dict[tuple[str, str], dict], provenance: dict[str, str]) -> str:
@@ -1470,6 +1594,7 @@ def build_markdown(packages: dict[tuple[str, str], dict], provenance: dict[str, 
             lines.append("> No NOTICE file shipped by upstream.")
             lines.append("")
 
+    lines.append(data_files_markdown())
     return "\n".join(lines).rstrip() + "\n"
 
 
@@ -1536,9 +1661,17 @@ def current_lock_hashes() -> str:
     return ", ".join(service_hashes + requirements_hashes)
 
 
+def recorded_data_files_section(document: str) -> str:
+    """The data files section of the notices document, "" when it has none."""
+    backend_region = document.partition(BACKEND_BEGIN_MARKER)[2].partition(BACKEND_END_MARKER)[0]
+    _, heading, entries = backend_region.partition(f"\n{DATA_FILES_HEADING}\n")
+    return (heading + entries).strip()
+
+
 def check() -> int:
-    """CI guard: compare the lock hashes stamped in the backend header with
-    the current uv.lock and requirements lockfiles. Needs no venvs and no network."""
+    """CI guard: compare the lock hashes stamped in the backend header with the current
+    uv.lock and requirements lockfiles, and the data files section with DATA_FILES.
+    Needs no venvs and no network."""
     stamp = "<!-- lock-hashes: "
     document = NOTICES_FILE.read_text(encoding="utf-8")
     stamped = next(
@@ -1550,14 +1683,18 @@ def check() -> int:
         None,
     )
     actual = current_lock_hashes()
-    if stamped == actual:
+    problems = []
+    if stamped != actual:
+        problems.append(f"  header records  {stamped}\n  lockfiles       {actual}\n\n")
+    if recorded_data_files_section(document) != data_files_markdown().strip():
+        problems.append("  the model and data files section does not match DATA_FILES\n\n")
+    if not problems:
         log(f"backend notices in sync: {actual}")
         return 0
     log(
         "THIRD-PARTY-NOTICES.md backend region is stale.\n\n"
-        f"  header records  {stamped}\n"
-        f"  lockfiles       {actual}\n\n"
-        "Regenerate and commit the result:\n\n"
+        + "".join(problems)
+        + "Regenerate and commit the result:\n\n"
         "  python scripts/generate-python-notices.py\n"
     )
     return 1

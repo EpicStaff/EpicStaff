@@ -107,8 +107,8 @@ class EmbeddingConfigImportSerializer(BaseConfigImportSerializer):
 
 
 class DecisionConfigImportSerializer(ExcludeSoftDeleteFieldsMixin, serializers.ModelSerializer):
-    """Secrets never travel through import/export. An imported config lands with no key;
-    the destination org's admin must assign one after import."""
+    """A config's own fields. The strategy adds the name of its key's secret
+    (`LinkedSecretsStrategy`); the secret's id and value never travel."""
 
     model_name = serializers.CharField(max_length=255, required=False, allow_null=True)
 

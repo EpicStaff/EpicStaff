@@ -1,11 +1,13 @@
-"""A bot a Telegram trigger node stops using must lose the webhook that still posts to the trigger.
+"""A saved Telegram trigger node's bot posts to its trigger; a bot it stops using no longer does.
 
 Telegram keeps one webhook per bot key. When a node's bot key changes, or the
 node is binned or deleted, the old bot's webhook still posts to the same
 callback URL with the same `secret_token`, so the incoming request passes the
-header check and starts every flow on the path. Only the outbound Telegram HTTP
-call is faked here: an in-memory Telegram that keeps one webhook per bot token,
-so the tests assert Telegram's resulting state, not which calls were made.
+header check and starts every flow on the path. Telegram is told of a save or a
+delete only once it is committed. Only the outbound Telegram HTTP call is faked
+here: an in-memory Telegram that keeps one webhook per bot token, so the tests
+assert Telegram's resulting state, and the calls only where making one at all is
+the fault.
 """
 
 import pytest
@@ -53,12 +55,20 @@ class FakeTelegram:
 
     def __init__(self):
         self.webhooks: dict[str, dict] = {}
+        # (bot token, endpoint) of every call, oldest first.
+        self.calls: list[tuple[str, str]] = []
         # (bot token, endpoint) pairs Telegram answers with HTTP 500.
         self.failing_calls: set[tuple[str, str]] = set()
+
+    @property
+    def registered_bots(self) -> list[str]:
+        """The bot token of every setWebhook call, oldest first."""
+        return [bot_token for bot_token, endpoint in self.calls if endpoint == "setWebhook"]
 
     def request(self, method, url, params=None, timeout=None):
         bot_token, endpoint = url.removeprefix("https://api.telegram.org/bot").split("/", 1)
         params = params or {}
+        self.calls.append((bot_token, endpoint))
         if (bot_token, endpoint) in self.failing_calls:
             return _FakeResponse({"ok": False, "error_code": 500}, status_code=500)
         if endpoint == "setWebhook":
@@ -120,17 +130,69 @@ def switch_bot(django_capture_on_commit_callbacks):
 
 
 @pytest.fixture
-def bot_change_setup(default_org, fake_telegram):
-    """A trigger with one node on the old bot, registered through the real post_save signal."""
+def trigger_without_nodes(default_org, fake_telegram):
+    """A trigger ready for a Telegram node, a flow to put the node in, and both bots' keys."""
     trigger = _create_telegram_trigger(default_org, "bot-change")
     graph = Graph.objects.create(name="g-bot-change", org=default_org)
     secrets = {
         token: secret_service.create(text=token, org=default_org, name=f"bot-{token[:9]}")
         for token in (OLD_BOT_TOKEN, NEW_BOT_TOKEN)
     }
-    node = _create_node(graph, trigger, secrets[OLD_BOT_TOKEN], "bot-change-node")
+    return trigger, graph, secrets
+
+
+@pytest.fixture
+def bot_change_setup(trigger_without_nodes, fake_telegram, django_capture_on_commit_callbacks):
+    """A trigger with one node on the old bot, registered through the real post_save signal."""
+    trigger, graph, secrets = trigger_without_nodes
+    with django_capture_on_commit_callbacks(execute=True):
+        node = _create_node(graph, trigger, secrets[OLD_BOT_TOKEN], "bot-change-node")
     assert fake_telegram.webhooks[OLD_BOT_TOKEN]["url"] == _callback_url(trigger)
     yield trigger, graph, node, secrets
+
+
+@pytest.mark.django_db
+def test_telegram_is_first_called_once_the_new_node_is_committed(
+    trigger_without_nodes, fake_telegram, django_capture_on_commit_callbacks
+):
+    trigger, graph, secrets = trigger_without_nodes
+
+    with django_capture_on_commit_callbacks(execute=True):
+        _create_node(graph, trigger, secrets[OLD_BOT_TOKEN], "new-node")
+        calls_before_commit = list(fake_telegram.calls)
+
+    assert calls_before_commit == []
+    assert fake_telegram.webhooks[OLD_BOT_TOKEN]["url"] == _callback_url(trigger)
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "remove", [TelegramTriggerNode.delete, DeleteService.delete], ids=["deleted", "binned"]
+)
+def test_a_node_removed_before_the_commit_is_never_registered(
+    trigger_without_nodes, fake_telegram, django_capture_on_commit_callbacks, remove
+):
+    trigger, graph, secrets = trigger_without_nodes
+
+    with django_capture_on_commit_callbacks(execute=True):
+        remove(_create_node(graph, trigger, secrets[OLD_BOT_TOKEN], "short-lived-node"))
+
+    assert fake_telegram.registered_bots == []
+
+
+@pytest.mark.django_db
+def test_only_the_last_bot_saved_in_one_transaction_is_registered(
+    trigger_without_nodes, fake_telegram, django_capture_on_commit_callbacks
+):
+    trigger, graph, secrets = trigger_without_nodes
+
+    with django_capture_on_commit_callbacks(execute=True):
+        node = _create_node(graph, trigger, secrets[OLD_BOT_TOKEN], "new-node")
+        node.telegram_bot_api_key_secret = secrets[NEW_BOT_TOKEN]
+        node.save()
+
+    assert fake_telegram.registered_bots == [NEW_BOT_TOKEN]
+    assert fake_telegram.webhooks[NEW_BOT_TOKEN]["url"] == _callback_url(trigger)
 
 
 @pytest.mark.django_db
@@ -186,11 +248,12 @@ def test_saving_another_node_on_a_different_bot_keeps_the_first_nodes_webhook(
 
 
 @pytest.mark.django_db
-def test_a_rolled_back_bot_change_keeps_the_old_bots_webhook(
+def test_a_rolled_back_bot_change_keeps_the_old_bots_webhook_and_calls_nobody(
     bot_change_setup, fake_telegram, django_capture_on_commit_callbacks
 ):
     # The node still uses the old bot after the rollback, so its webhook must survive.
     trigger, _graph, node, secrets = bot_change_setup
+    fake_telegram.calls.clear()
 
     with django_capture_on_commit_callbacks(execute=True):
         with pytest.raises(RuntimeError), transaction.atomic():
@@ -200,6 +263,7 @@ def test_a_rolled_back_bot_change_keeps_the_old_bots_webhook(
 
     node.refresh_from_db()
     assert node.telegram_bot_api_key_secret_id == secrets[OLD_BOT_TOKEN].pk
+    assert fake_telegram.calls == []
     assert fake_telegram.webhooks[OLD_BOT_TOKEN]["url"] == _callback_url(trigger)
 
 

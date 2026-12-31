@@ -105,7 +105,7 @@ export interface PartialImportResponse {
     summary: ImportResult;
     /** The file entries the import left out. */
     skipped: SkippedImportEntry[];
-    /** Secret names its code reads that the paste left unbound; absent from older servers. */
+    /** Secret names the file holds that the paste left without a secret; absent from older servers. */
     missing_secrets?: MissingImportSecret[];
 }
 

@@ -192,7 +192,7 @@ finding against an unchanged lockfile surfaces in the weekly Trivy scan of `fron
 
 | Step                 | Command                                                 |
 | -------------------- | ------------------------------------------------------- |
-| install              | `npm ci` — with `HUSKY=0`, CI has no use for git hooks   |
+| install              | `npm ci --ignore-scripts` — with `HUSKY=0`, CI has no use for git hooks |
 | lint                 | `npm run lint`                                           |
 | format               | `npm run format:check`                                   |
 | undeclared imports   | `node scripts/check-undeclared-imports.mjs`              |
@@ -211,27 +211,29 @@ type-check — happens in that Docker job.
 Hooks are installed automatically on `npm install` via the `prepare` script ([package.json](./package.json#L12)). Hook scripts live in [.husky/](./.husky/); the `.git` directory is in the **parent** monorepo folder (`../`).
 
 Set `HUSKY=0` to skip the install — the `prepare` script needs the repo root and a `.git`
-directory, so it fails anywhere that has neither. Both the Docker image and CI set it. Use that
-rather than `npm ci --ignore-scripts`, which would also skip esbuild's `postinstall` and the
-native prebuild steps for `lmdb`, `msgpackr-extract` and `@parcel/watcher`.
+directory, so it fails anywhere that has neither. Both the Docker image and CI set it. They also
+install with `npm ci --ignore-scripts`, which blocks the install scripts of the packages; nothing
+in the tree needs them (see [Dockerfile.fe](./Dockerfile.fe)).
 
 ### Active hooks
 
-Only `pre-commit` is configured ([.husky/pre-commit](./.husky/pre-commit)). No other hooks (`pre-push`, `commit-msg`, etc.) are set up.
+- `pre-commit` ([.husky/pre-commit](./.husky/pre-commit)), described below.
+- `pre-push` ([.husky/pre-push](./.husky/pre-push)): blocks the push when `THIRD-PARTY-NOTICES.md` does not match the frontend lockfile.
 
 ### `pre-commit` logic
 
-1. **Skip merge commits.** If a merge is in progress (`MERGE_HEAD` exists), the hook exits with code 0 without running any checks. This prevents Prettier from reformatting files coming from the upstream branch.
-2. **Run `lint-staged`.** If `frontend/node_modules/.bin/lint-staged` exists — it runs. If `node_modules` is missing — the hook **silently skips** the check (convenient for teammates without a built frontend, but be aware: commits will go through unlinted if `node_modules` is broken).
+1. **Scan for secrets.** Runs the `gitleaks` hook of `pre-commit`, on merge commits too, and stops the commit when it finds a secret. If `pre-commit` is not installed, the hook only warns.
+2. **Skip merge commits.** If a merge is in progress (`MERGE_HEAD` exists), the hook exits with code 0 without linting. This prevents Prettier from reformatting files coming from the upstream branch.
+3. **Run `lint-staged`.** If `frontend/node_modules/.bin/lint-staged` exists — it runs. If `node_modules` is missing — the hook **silently skips** the check (convenient for teammates without a built frontend, but be aware: commits will go through unlinted if `node_modules` is broken).
 
-### What the hook does NOT do
+### What the `pre-commit` hook does NOT do
 
-- Does not check files outside `src/**` (`*.json`, `*.md`, config files)
+- Does not lint or format files outside `src/**` (`*.json`, `*.md`, config files)
 - Does not run `tsc` — type errors slip through if the file is lint-clean
 - Does not run tests
 - Does not check for undeclared imports, advisories or stale licence notices
 - Does not validate commit messages
-- Does not fire on `git push` or during merge commits
+- Does not lint merge commits
 
 Everything in that list is covered by CI instead, so a clean commit is not the same as a green
 PR. Run the [full pre-PR check](#full-pre-pr-check) before opening one.

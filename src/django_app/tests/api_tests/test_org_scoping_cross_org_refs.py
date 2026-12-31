@@ -10,10 +10,8 @@ from rest_framework.test import APIClient
 
 from ai_models.models import EmbeddingModel, LLMModel
 from tables.models.graph_models import Graph, SubGraphNode
-from tables.models.python_models import PythonCode
 from rbac.models import Organization, OrganizationUser, Role
 from rbac.models.enums import BuiltInRole
-from tools.models import PythonCodeTool
 
 
 @pytest.fixture
@@ -42,17 +40,6 @@ def client_admin_a(db, django_user_model, org_a):  # full CRUD in A
 
 
 # ---- factories ----
-
-
-def _python_tool(org, *, built_in=False, name="tool"):
-    code = PythonCode.objects.create(code="x", entrypoint="main")
-    return PythonCodeTool.objects.create(
-        name=name,
-        description="",
-        python_code=code,
-        built_in=built_in,
-        org=org,
-    )
 
 
 # Hybrid models: built-ins have org=None/is_custom=False (visible to every org);
@@ -107,7 +94,7 @@ def test_bulk_save_subgraph_must_be_the_orgs_own(
     assert stored == ([subgraph.id] if expected_status == 200 else [])
 
 
-# ---- config -> model / tool (hybrid): reject cross-org custom, allow shared built-ins ----
+# ---- config -> model (hybrid): reject cross-org custom, allow shared built-ins ----
 
 # case -> (url, field, factory(org, built_in), extra body)
 HYBRID_REFERENCES = {
@@ -122,12 +109,6 @@ HYBRID_REFERENCES = {
         "model",
         lambda org, built_in: _embedding_model(org, is_custom=not built_in, name="xorg-emb"),
         {"custom_name": "c"},
-    ),
-    "python-code-tool-config": (
-        "/api/python-code-tool-configs/",
-        "tool",
-        lambda org, built_in: _python_tool(org, built_in=built_in, name="xorg-tool"),
-        {"name": "c", "configuration": {}},
     ),
 }
 
@@ -144,9 +125,7 @@ def test_config_rejects_another_orgs_custom_reference(client_admin_a, org_b, cas
 
 
 @pytest.mark.django_db
-@pytest.mark.parametrize(
-    "case", ["llm-config", "embedding-config", "python-code-tool-config"]
-)
+@pytest.mark.parametrize("case", list(HYBRID_REFERENCES))
 def test_config_accepts_a_built_in_reference(client_admin_a, case):
     url, field, make, extra = HYBRID_REFERENCES[case]
     built_in = make(None, True)

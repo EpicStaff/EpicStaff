@@ -2,10 +2,12 @@
 
 All commands must be run from the **project root directory** (where `Makefile` lives).
 
-The Makefile covers **local backend development only**: uv lockfiles and venvs,
-Django management commands, and per-service test suites. Every target runs on the
+The Makefile covers local backend development: uv lockfiles and venvs,
+Django management commands, and per-service test suites. These targets run on the
 host with the service's own venv interpreter (`src/<service>/.venv`) and the repo
-root on `PYTHONPATH`, so it works regardless of which venv (if any) is active.
+root on `PYTHONPATH`, so they work regardless of which venv (if any) is active.
+`make env-update` appends missing variables to `src/.env` (see [`src/.env`](#srcenv)), and
+`make e2e` / `make e2e-ui` run the end-to-end tests (see [e2e-tests.md](e2e-tests.md)).
 
 The Docker stack is **not** managed through make — run `docker compose` directly
 from `src/` (see [Running the Docker stack](#running-the-docker-stack)).
@@ -204,7 +206,21 @@ describe it under `parameters` or list it under `hidden`. The CI job
 Run the Django test suite with `pytest`. **Always** use this instead of running
 `pytest` directly (bare `pytest` picks the wrong interpreter and fails on imports).
 
-Requires Postgres to be running (start the stack with `docker compose`).
+Requires a Postgres at `DB_HOST:DB_PORT` and a Redis at `REDIS_HOST:REDIS_PORT` that the host can
+reach. The stack's `crewdb` and `redis` publish no port: publish both in
+`src/docker-compose.override.yaml` (gitignored; Compose loads it only when you start the stack
+without `-f`) and set the four variables in the shell.
+
+Bind each port to loopback only. The development passwords are public, and a mapping without an
+address opens the port to your whole network:
+
+```yaml
+services:
+  crewdb:
+    ports: ["127.0.0.1:5432:5432"]
+  redis:
+    ports: ["127.0.0.1:6379:6379"]
+```
 
 | Parameter | Description |
 |-----------|-------------|
@@ -228,10 +244,14 @@ make django-tests ARGS="-k surface"
 ### `make <service>-tests ARGS=<pytest-args>`
 
 Run a service's test suite with `pytest`. A target exists for every uv-managed
-service under `src/` except `django_app` (which uses `django-tests`), so a new service
-gets one automatically: `crew-tests`, `agent-tests`, `sandbox_new-tests`,
+service under `src/` except `django_app` (which uses `django-tests`) and `shared`, so a new
+service gets one automatically: `crew-tests`, `agent-tests`, `sandbox_new-tests`,
 `knowledge_new-tests`, `realtime-tests`, `webhook-tests`, and so on. Same `ARGS`
 convention as `make django-tests`.
+
+`make shared-tests` runs every suite of `src/shared`, one after another. To run one suite or
+pass `ARGS`, use `make shared-tests-<suite>`: `tools`, `models`, `audit`, `dotdict`,
+`epicstaff_storage` or `communication`.
 
 ```bash
 make crew-tests
@@ -288,6 +308,7 @@ want to keep:
 - `plugin_spa`: the approved plugins' web files.
 - `auditor_data`: audit trail export files.
 - `plugin_egress_policy`: the plugin egress proxy's policy, which the plugin node writes again.
+- `prometheus_data` and `grafana_data`: the collected metrics, and Grafana's users and settings.
 - `redis_data` and the temporary volumes.
 
 Use plain `docker compose down` to stop the stack and keep all of them.
@@ -301,8 +322,8 @@ the first start. The commands are in step 5 of
 ### `src/.env`
 
 `src/.env` is gitignored, so a fresh clone has none. `src/env.yaml` is the single
-source of truth for every variable, and `scripts/envtool.py` renders it into
-`src/.env`:
+source of truth for every variable, and `scripts/envtool.py` (needs PyYAML:
+`pip install pyyaml==6.0.3`) renders it into `src/.env`:
 
 ```bash
 python scripts/envtool.py --dev   # development defaults (the dev column of src/env.yaml)
@@ -317,16 +338,17 @@ python scripts/envtool.py --setup         # production: asks URL, HTTPS, feature
 ```
 
 In production, `--setup` picks the server size (Django servers and chat workers) from the CPUs of
-the machine it runs on, hyperthreads counted: 1-3 small, 4-7 medium, 8 or more large. Run it on the
-server itself, or pick the size under advanced settings.
+the machine it runs on, hyperthreads counted: 1-3 small, 4-7 medium, 8 or more large. It takes a
+smaller size when the memory limits of that one do not fit the machine's memory, and fits the
+limits to it. Run it on the server itself, or pick the size under advanced settings.
 
 With an existing `src/.env`, `--setup` offers to change features (it rewrites only
-`CHAT_ENABLED`, `SESSION_AUDIT_TRAIL_ENABLED`, `USER_AUDIT_TRAIL_ENABLED`, `PLUGINS_ENABLED`, `REALTIME_ENABLED` and `COMPOSE_PROFILES`, where `monitoring` alone turns monitoring on; turning
+`CHAT_ENABLED`, `SESSION_AUDIT_TRAIL_ENABLED`, `USER_AUDIT_TRAIL_ENABLED`, `PLUGINS_ENABLED`, `REALTIME_ENABLED` and `COMPOSE_PROFILES`, where `monitoring` alone turns monitoring on, and in production fits the memory limits again when the features change; turning
 monitoring on also shows the Grafana user and password, keeps them on Enter or takes new ones
 (`GRAFANA_ADMIN_USER`, `GRAFANA_ADMIN_PASSWORD`, see [setup/monitoring.md](setup/monitoring.md)); turning
 plugins on also fills unset plugin secrets, asks for the plugin addresses (`PLUGINS_HOST_TEMPLATE`,
 pre-filled with `{id}-app.<parent of EpicStaff's host>`) unless it is valid, and locally moves EpicStaff to `http://epicstaff.localhost`, the host plugins need), tune performance and limits
-(server size, the longest a code node may run, the log level of every service), add missing settings, or start
+(server size, the longest a code node may run, the log level of every service, in production the memory limits), add missing settings, or start
 over while keeping the existing credentials. It needs a terminal: in Docker, run it with
 `docker run -it`. After pulling new variables, `make env-update` (or
 `python scripts/envtool.py --update`, `DEV=1` / `--dev` for development defaults) appends
@@ -347,8 +369,8 @@ For a public deployment, also set the host-facing values in `src/.env` by hand �
 `NGINX_SERVER_NAME` (the public domain), `DJANGO_FRONTEND_BASE_URL`, `WEBHOOK_PUBLIC_BASE_URL`
 (the address outside services call webhooks on, normally the same one), `DJANGO_ALLOWED_HOSTS`
 (default `*`), `NGINX_SSL_MODE` together with `DJANGO_REFRESH_COOKIE_SECURE=true` for HTTPS
-(see [setup/ssl.md](setup/ssl.md)), `DJANGO_CORS_ALLOWED_ORIGINS` only when the frontend and
-API are on different origins (see [setup/cors.md](setup/cors.md)), and the SMTP values
+(see [setup/ssl.md](setup/ssl.md)), `DJANGO_CORS_ALLOWED_ORIGINS` (the public address, plus any
+other origin that calls the API; see [setup/cors.md](setup/cors.md)), and the SMTP values
 `DJANGO_EMAIL_HOST` / `DJANGO_EMAIL_PORT` / `DJANGO_EMAIL_USER` / `DJANGO_EMAIL_PASSWORD`
 (see [rbac/password_recovery.md](rbac/password_recovery.md)). Left blank, email falls back to
 the console backend and self-service password reset is disabled. The development defaults
@@ -363,36 +385,45 @@ trigger is reached on `WEBHOOK_PUBLIC_BASE_URL`; of EpicStaff's routes, only `/w
 
 ### Reset user (console)
 
-Deletes **all** existing users and API keys, then creates a fresh superuser and a new
-`realtime-default` API key. Use this when you are locked out or need to start fresh
-without wiping the entire database.
+Deletes **all** existing users and their personal API keys, then creates a fresh superadmin.
+The SYSTEM API key stays, and no new key is created. Use it only to
+start fresh without wiping the entire database. If you are only locked out, reset one account
+instead; this asks for the new password and deletes no user:
+
+```bash
+docker exec -it django_app python manage.py reset_password <email>
+```
 
 #### Inside Docker
 
 ```bash
-docker exec -it django_app python manage.py reset_user --username admin --password secret
-docker exec -it django_app python manage.py reset_user --username admin --password secret --email admin@example.com
+docker exec -it django_app python manage.py reset_user --email admin@example.com --password '<strong password>'
 ```
 
 #### Locally (outside Docker)
 
 ```bash
-make django-manage CMD="reset_user --username admin --password secret"
+make django-manage CMD='reset_user --email admin@example.com --password "<strong password>"'
 ```
 
-The command prints the new API key to stdout — copy it immediately.
+Run it from bash (Git Bash on Windows) with the quotes exactly as shown: on Windows, single quotes
+around the password would become part of it. Don't use a `$` in this password: make and the shell
+would change it.
 
-> **Warning:** This irreversibly deletes all users and API keys. All active JWT
-> tokens and API keys will stop working.
+The password stays in your shell history and shows in the process list while the command runs. Use a
+temporary one and change it after you log in.
+
+> **Warning:** This irreversibly deletes all users and their personal API keys. All active JWT
+> tokens and personal API keys will stop working.
 
 ### Reset user (REST API)
 
-`POST /api/auth/reset-user/` — same effect, but requires a valid JWT or API key in
-the `Authorization` header.
+`POST /api/auth/reset-user/` — same effect, but requires the JWT of a superadmin in the
+`Authorization` header. It refuses every API key, also the SYSTEM key.
 
 ```bash
-curl -X POST http://localhost:8000/api/auth/reset-user/ \
+curl -X POST http://localhost/api/auth/reset-user/ \
   -H "Authorization: Bearer <token>" \
   -H "Content-Type: application/json" \
-  -d '{"username": "admin", "password": "secret"}'
+  -d '{"email": "admin@example.com", "password": "<strong password>"}'
 ```

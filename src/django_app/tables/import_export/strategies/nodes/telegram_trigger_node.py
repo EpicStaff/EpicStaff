@@ -1,8 +1,9 @@
 from import_export.enums import EntityType
 from import_export.id_mapper import IDMapper
-from import_export.strategies.base import EntityImportExportStrategy
+from import_export.utils import exported_nodes
 from rbac.authorship import resolve_author
 
+from tables.import_export.linked_secrets import LinkedSecretsStrategy
 from tables.import_export.serializers.telegram_trigger_node import (
     TelegramTriggerNodeFieldImportSerializer,
     TelegramTriggerNodeImportSerializer,
@@ -10,8 +11,10 @@ from tables.import_export.serializers.telegram_trigger_node import (
 from tables.models import TelegramTriggerNode, WebhookTrigger
 
 
-class TelegramTriggerNodeStrategy(EntityImportExportStrategy):
+class TelegramTriggerNodeStrategy(LinkedSecretsStrategy):
     entity_type = EntityType.TELEGRAM_TRIGGER_NODE
+    linked_secret_fields = ("telegram_bot_api_key_secret",)
+    owner_name_field = "node_name"
     serializer_class = TelegramTriggerNodeImportSerializer
 
     def get_instance(self, entity_id: int) -> TelegramTriggerNode | None:
@@ -27,7 +30,12 @@ class TelegramTriggerNodeStrategy(EntityImportExportStrategy):
         return deps
 
     def export_entity(self, instance: TelegramTriggerNode) -> dict:
-        return self.serializer_class(instance).data
+        return {**self.serializer_class(instance).data, **self.exported_secret_names(instance)}
+
+    def file_entries(self, export_data: dict) -> list[dict]:
+        return [
+            node for node_type, node in exported_nodes(export_data) if node_type == self.entity_type
+        ]
 
     def create_entity(self, data: dict, id_mapper: IDMapper, **kwargs) -> TelegramTriggerNode:
         graph_id = id_mapper.get_or_none(EntityType.GRAPH, data.pop("graph", None))
@@ -35,6 +43,7 @@ class TelegramTriggerNodeStrategy(EntityImportExportStrategy):
         old_trigger_id = data.pop("webhook_trigger", None)
         new_trigger_id = id_mapper.get_or_none(EntityType.WEBHOOK_TRIGGER, old_trigger_id)
         webhook_trigger = WebhookTrigger.objects.filter(id=new_trigger_id).first()
+        bot_key = self.linked_secrets(data, id_mapper)["telegram_bot_api_key_secret"]
 
         serializer = self.serializer_class(
             data={
@@ -47,6 +56,7 @@ class TelegramTriggerNodeStrategy(EntityImportExportStrategy):
         node = serializer.save(
             created_by=resolve_author(kwargs.get("user")),
             node_number=kwargs.get("node_number"),
+            telegram_bot_api_key_secret=bot_key,
         )
 
         fields_serializer = TelegramTriggerNodeFieldImportSerializer(data=fields_data, many=True)

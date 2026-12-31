@@ -65,6 +65,7 @@ Example:
 ```http
 POST https://epicstaff.example.com/webhooks/3f6c1a9e0b2d4c8e9a7f5b1d2e3c4a6b/x7k2mQ9vLp3z
 Content-Type: application/json
+EPICSTAFF_API_KEY: <the trigger's secret>
 
 {
   "example": "payload",
