@@ -1,7 +1,6 @@
 from dataclasses import dataclass
 
 from django.db import transaction
-from django.utils import timezone
 from rbac.authorship import LAST_EDIT_TRACKER_CONTEXT_KEY, LastEditTracker
 from tables.exceptions import ClassificationDecisionTableNodeNotFoundError
 from tables.graph_collab.notifications import GraphEditNotifier
@@ -17,6 +16,7 @@ from tables.services.classification_decision_table_node_children import (
     assert_unique_route_codes,
     sync_classification_decision_table_children,
 )
+from tables.services.graph_content_write_service import GraphContentWriteService
 from tables.services.secrets.request_actor import actor_from_request
 from tables.services.secrets.secret_use_checks import check_cdt_node_write
 from tables.services.storage_grants.actor import GrantActor
@@ -36,7 +36,7 @@ class ClassificationDecisionTableNodeService:
         instance: ClassificationDecisionTableNode | None = None,
         partial: bool = False,
         *,
-        request=None,
+        request,
     ) -> tuple[ClassificationDecisionTableNode, list | None]:
         data = data.copy()
         raw_condition_groups = data.pop("condition_groups", None)
@@ -45,10 +45,8 @@ class ClassificationDecisionTableNodeService:
 
         # One tracker spans the node and its children, which are synced outside the
         # serializer, so a children-only change still edits the node.
-        context = {"request": request}
-        last_edit_tracker = LastEditTracker(request.user) if request is not None else None
-        if last_edit_tracker is not None:
-            context[LAST_EDIT_TRACKER_CONTEXT_KEY] = last_edit_tracker
+        last_edit_tracker = LastEditTracker(request.user)
+        context = {"request": request, LAST_EDIT_TRACKER_CONTEXT_KEY: last_edit_tracker}
         serializer = ClassificationDecisionTableNodeSerializer(
             instance, data=data, partial=partial, context=context
         )
@@ -74,32 +72,34 @@ class ClassificationDecisionTableNodeService:
         if condition_groups_data is not None:
             assert_unique_route_codes(condition_groups_data)
 
-        # After every validation, so a malformed payload reports its own errors first.
-        check_cdt_node_write(actor_from_request(request), instance, serializer.validated_data)
-        check_storage_grant_write(
-            GrantActor.for_request(request) if request is not None else None,
-            ClassificationDecisionTableNode,
-            instance,
-            serializer.validated_data,
-        )
-
-        node = serializer.save()
-
-        children_untouched = (
-            partial
-            and condition_groups_data is None
-            and prompt_configs_data is None
-            and sections_data is None
-        )
-        if not children_untouched:
-            sync_classification_decision_table_children(
-                node,
-                prompt_configs_data=prompt_configs_data,
-                condition_groups_data=condition_groups_data,
-                sections_data=sections_data,
+        with GraphContentWriteService().write(
+            request.user, instance=instance, target_graph=serializer.validated_data.get("graph")
+        ):
+            # After every validation, so a malformed payload reports its own errors first.
+            check_cdt_node_write(actor_from_request(request), instance, serializer.validated_data)
+            check_storage_grant_write(
+                GrantActor.for_request(request),
+                ClassificationDecisionTableNode,
+                instance,
+                serializer.validated_data,
             )
 
-        if last_edit_tracker is not None:
+            node = serializer.save()
+
+            children_untouched = (
+                partial
+                and condition_groups_data is None
+                and prompt_configs_data is None
+                and sections_data is None
+            )
+            if not children_untouched:
+                sync_classification_decision_table_children(
+                    node,
+                    prompt_configs_data=prompt_configs_data,
+                    condition_groups_data=condition_groups_data,
+                    sections_data=sections_data,
+                )
+
             last_edit_tracker.finish()
         return node, None if children_untouched else condition_groups_data
 
@@ -156,15 +156,8 @@ class ClassificationDecisionTableNodeService:
             locked_node.metadata = {**(locked_node.metadata or {}), "explanations": explanations}
             locked_node.save(update_fields=["metadata", "updated_at"])
 
-            transaction.on_commit(
-                lambda: GraphEditNotifier.notify_graph_saved(
-                    graph_id=graph_id,
-                    new_save_version=new_save_version,
-                    user=user,
-                    saved_at=timezone.now().isoformat(),
-                ),
-                # The save is already committed; a failed broadcast must not turn it into a 500.
-                robust=True,
+            GraphEditNotifier.notify_graph_saved_after_commit(
+                graph_id=graph_id, new_save_version=new_save_version, user=user
             )
 
         return ExplanationsSaveResult(explanations=explanations, save_version=new_save_version)

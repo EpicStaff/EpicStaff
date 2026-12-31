@@ -53,6 +53,10 @@ The `register_telegram_trigger` method:
 4. Calls the Telegram Bot API `setWebhook` endpoint to register the webhook
    URL for the bot whose key is in `telegram_bot_api_key_secret`.
 
+A saved node is registered once its transaction commits, so a rolled-back save
+registers nothing and the calls to Telegram hold no row locks. A failure is
+logged and never undoes the save.
+
 ### 2.2 Event Handling Flow
 
 The `handle_telegram_trigger` method:

@@ -1,5 +1,7 @@
 import asyncio
+import time
 
+from asgiref.sync import sync_to_async
 from channels.db import database_sync_to_async
 from channels.generic.websocket import AsyncJsonWebsocketConsumer
 from django.contrib.auth.models import AnonymousUser
@@ -8,14 +10,17 @@ from rest_framework.exceptions import PermissionDenied
 from utils.logger import logger
 
 from tables.exceptions import GraphNotFoundError
-from tables.graph_collab.presence_service import presence_service
+from tables.graph_collab.presence_service import (
+    PRESENCE_HEARTBEAT_INTERVAL_SECONDS,
+    PresenceSocket,
+    presence_service,
+)
 from tables.graph_collab.protocol import (
     ErrorMessage,
     PresenceStateMessage,
     UserJoinedMessage,
     UserLeftMessage,
 )
-from tables.graph_collab.utils import build_editor_info
 from tables.services.session_access import (
     ACCESS_RECHECK_INTERVAL_SECONDS,
     assert_graph_readable,
@@ -26,6 +31,9 @@ CLOSE_CODE_UNAUTHENTICATED = 4401
 CLOSE_CODE_FORBIDDEN = 4403
 CLOSE_CODE_NOT_FOUND = 4404
 CLOSE_CODE_INTERNAL_ERROR = 1011
+
+# How long a user who lost access keeps the socket while a stalled Redis delays the leave.
+LEAVE_WAIT_BEFORE_CLOSE_SECONDS = 3
 
 
 def _group_name(graph_id: int) -> str:
@@ -46,14 +54,27 @@ class GraphEditConsumer(AsyncJsonWebsocketConsumer):
     row: a user deactivated, removed from the org or stripped of FLOWS READ is
     closed with the code `connect()` would refuse them with, and the other editors
     see them leave.
+
+    Every `presence_heartbeat_interval` seconds the socket's presence entry is renewed and
+    the client gets the current editors, which corrects a list left wrong by a lost or late
+    `user_joined` / `user_left`. That runs apart from the access re-check: a re-check that
+    cannot run closes the socket, a heartbeat that fails is only logged and tried again at
+    the next one.
+
+    Presence calls run with `thread_sensitive=False`. The default is one thread shared by the
+    whole worker, where a stalled Redis would hold up every ticket and access check.
     """
 
     access_recheck_interval: float = ACCESS_RECHECK_INTERVAL_SECONDS
+    presence_heartbeat_interval: float = PRESENCE_HEARTBEAT_INTERVAL_SECONDS
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self._access_recheck_task: asyncio.Task | None = None
-        self._closed_by_server = False
+        self._presence_heartbeat_task: asyncio.Task | None = None
+        self._presence_heartbeat_stopped = asyncio.Event()
+        self._in_graph = False
+        self._leave_task: asyncio.Task | None = None
 
     async def connect(self):
         user = self.scope.get("user")
@@ -73,54 +94,55 @@ class GraphEditConsumer(AsyncJsonWebsocketConsumer):
             await self.close(code=refusal_code)
             return
 
+        self._presence_socket = PresenceSocket(
+            graph_id=self.graph_id,
+            user_id=user.pk,
+            channel_name=self.channel_name,
+            joined_at=time.time(),
+        )
         self.group = _group_name(self.graph_id)
+        self._in_graph = True
         await self.channel_layer.group_add(self.group, self.channel_name)
         await self.accept()
         logger.info("User {} connected to graph {} edit channel", user.pk, self.graph_id)
 
-        editor = build_editor_info(user)
-        already_present = presence_service.has_user(self.graph_id, user.pk)
-        presence_service.add(self.graph_id, self.channel_name, editor)
+        await self._refresh_presence()
 
-        await self.send_json(
-            PresenceStateMessage(
-                editors=presence_service.get_editors(self.graph_id),
-            ).model_dump()
-        )
-
-        if not already_present:
-            await self.channel_layer.group_send(
-                self.group,
-                UserJoinedMessage(editor=editor).model_dump(),
-            )
-
+        self._presence_heartbeat_task = asyncio.create_task(self._refresh_presence_periodically())
         self._access_recheck_task = asyncio.create_task(self._recheck_access_periodically())
 
-    async def disconnect(self, code):
-        if self._access_recheck_task is not None:
-            self._access_recheck_task.cancel()
-            try:
-                await self._access_recheck_task
-            except asyncio.CancelledError:
-                pass
-            except Exception:
-                # The task may have finished by failing to close the socket; the disconnect
-                # still has to leave the graph.
-                logger.exception("Graph {} edit access re-check task failed", self.graph_id)
-        await self._leave_graph()
-
     async def __call__(self, scope, receive, send):
-        # The access re-check closes the socket from its own task, while an event already
-        # queued for this channel may still be dispatched, and an ASGI server rejects any
-        # frame after the close. The guard wraps the ASGI `send` itself, the one call every
-        # frame goes through: channels' `send_json` and `close` reach the lower sends via
-        # `super()`, so an override of `send` on this class would be skipped.
-        async def send_unless_closed_by_server(message):
-            if self._closed_by_server and message["type"] != "websocket.close":
+        # The heartbeat and the access re-check run in their own tasks, and an event already
+        # queued for this channel may still be dispatched after the re-check closed the socket,
+        # while an ASGI server rejects any frame after the close. The guard wraps the ASGI
+        # `send` itself, the one call every frame goes through: channels' `send_json` and
+        # `close` reach the lower sends via `super()`, so an override of `send` on this class
+        # would be skipped.
+        async def send_unless_left(message):
+            if message["type"] == "websocket.send" and not self._in_graph:
                 return
             await send(message)
 
-        await super().__call__(scope, receive, send_unless_closed_by_server)
+        try:
+            await super().__call__(scope, receive, send_unless_left)
+        finally:
+            # Not in `disconnect`: channels skips it when a handler or the channel layer raises,
+            # and the heartbeat would then list the user as present forever.
+            await self._stop_access_recheck()
+            await self._leave_graph_once()
+
+    async def _stop_access_recheck(self) -> None:
+        if self._access_recheck_task is None:
+            return
+        self._access_recheck_task.cancel()
+        try:
+            await self._access_recheck_task
+        except asyncio.CancelledError:
+            pass
+        except Exception:
+            # The task may have finished by failing to close the socket; the graph still has
+            # to be left.
+            logger.exception("Graph {} edit access re-check task failed", self.graph_id)
 
     async def _graph_access_refusal_code(self, user) -> int | None:
         # A graph of another org closes with the same code as a missing one, so the
@@ -161,51 +183,95 @@ class GraphEditConsumer(AsyncJsonWebsocketConsumer):
             self.scope["user"].pk,
             close_code,
         )
-        self._closed_by_server = True
-        # Shielded: a disconnect arriving meanwhile cancels this task, and the other
-        # editors must still be told that the user left. A failure to leave must not keep
-        # the socket open; a cancellation still propagates.
-        # The reference keeps the leave alive when this task is cancelled: the event loop
-        # holds a shielded task only weakly.
-        leave_task = asyncio.ensure_future(self._leave_graph())
-        try:
-            await asyncio.shield(leave_task)
-        except Exception:
-            logger.exception("Graph {} edit channel failed to leave the group", self.graph_id)
+        await self._leave_graph_once(wait_seconds=LEAVE_WAIT_BEFORE_CLOSE_SECONDS)
         await self.close(code=close_code)
 
-    async def _leave_graph(self) -> None:
-        """Leave the graph's group and presence once, announcing the user if it was their last socket.
+    async def _refresh_presence_periodically(self) -> None:
+        """Refresh the socket's presence until `_leave_graph` stops the heartbeat.
 
-        Runs on disconnect and when the access re-check closes the socket, whichever
-        comes first; the later call finds the group already left and does nothing, so
-        the other editors get one `user_left`.
+        Stopped by an event, never cancelled: a cancelled task would leave its Redis call
+        running in a thread, which could add the entry back after the socket left.
         """
-        group = getattr(self, "group", None)
-        if group is None:
-            return
-        self.group = None
-        # Presence is in memory and cannot fail, so it goes first: a failing channel layer
-        # must not leave a ghost editor behind.
-        presence_service.remove(self.graph_id, self.channel_name)
-        user = self.scope.get("user")
-        is_last_socket_of_user = (
-            user
-            and not isinstance(user, AnonymousUser)
-            and not presence_service.has_user(self.graph_id, user.pk)
-        )
+        while not await self._heartbeat_stopped_within(self.presence_heartbeat_interval):
+            try:
+                await self._refresh_presence()
+            except Exception:
+                # The socket itself is healthy, and the entry outlives several heartbeats.
+                logger.exception("Graph {} presence heartbeat failed", self.graph_id)
+
+    async def _heartbeat_stopped_within(self, seconds: float) -> bool:
         try:
-            # Left before the announcement, so the socket does not receive its own user_left.
-            await self.channel_layer.group_discard(group, self.channel_name)
-        finally:
-            # Sent even when leaving the group failed: the group is already marked as left,
-            # so no later call would announce the user. A socket the server closed receives
-            # nothing either way, as `__call__` drops it.
-            if is_last_socket_of_user:
-                await self.channel_layer.group_send(
-                    group,
-                    UserLeftMessage(user_id=user.pk).model_dump(),
-                )
+            async with asyncio.timeout(seconds):
+                await self._presence_heartbeat_stopped.wait()
+        except TimeoutError:
+            return False
+        return True
+
+    async def _refresh_presence(self) -> None:
+        """Renew the socket's presence entry and send its client the current editors.
+
+        The others are told of the user if they had no live entry before: the socket has just
+        opened, or its entry was lost while it stayed open.
+        """
+        user_arrived = await sync_to_async(presence_service.mark_present, thread_sensitive=False)(
+            self._presence_socket
+        )
+        editors = await database_sync_to_async(
+            presence_service.get_editors, thread_sensitive=False
+        )(self.graph_id)
+        if user_arrived:
+            for editor in editors:
+                if editor.user_id == self._presence_socket.user_id:
+                    await self.channel_layer.group_send(
+                        self.group, UserJoinedMessage(editor=editor).model_dump()
+                    )
+        await self.send_json(PresenceStateMessage(editors=editors).model_dump())
+
+    async def _leave_graph_once(self, wait_seconds: float | None = None) -> None:
+        """Leave the graph if the socket is in it, and wait for that leave to finish.
+
+        Called when the access re-check closes the socket and when the socket ends; the later
+        call waits for the leave of the earlier one, so the other editors get one `user_left`.
+        The leave is a task of its own: running out of `wait_seconds`, or a cancellation of the
+        caller, does not cut it short.
+        """
+        if self._in_graph:
+            self._in_graph = False
+            self._leave_task = asyncio.create_task(self._leave_graph())
+        if self._leave_task is not None:
+            await asyncio.wait({self._leave_task}, timeout=wait_seconds)
+
+    async def _leave_graph(self) -> None:
+        """Leave presence and the group, announcing the user if it was their last socket.
+
+        Logs a failure instead of raising it: the caller may have stopped waiting.
+        """
+        self._presence_heartbeat_stopped.set()
+        if self._presence_heartbeat_task is not None:
+            # A heartbeat already under way finishes first, or it would add the entry back.
+            await asyncio.wait({self._presence_heartbeat_task})
+        # Presence goes first: a failing channel layer must not leave a ghost editor behind.
+        try:
+            is_last_socket_of_user = await sync_to_async(
+                presence_service.leave, thread_sensitive=False
+            )(self._presence_socket)
+        except Exception:
+            # Whether the user has another tab open is unknown, so nothing is announced. Once
+            # the entry expires, the next heartbeat of each other editor drops the user.
+            logger.exception("Graph {} edit channel failed to leave presence", self.graph_id)
+            is_last_socket_of_user = False
+        try:
+            try:
+                await self.channel_layer.group_discard(self.group, self.channel_name)
+            finally:
+                # Sent even when leaving the group failed: no later call announces the user.
+                if is_last_socket_of_user:
+                    await self.channel_layer.group_send(
+                        self.group,
+                        UserLeftMessage(user_id=self._presence_socket.user_id).model_dump(),
+                    )
+        except Exception:
+            logger.exception("Graph {} edit channel failed to leave the group", self.graph_id)
 
     async def receive_json(self, content, **kwargs):
         """

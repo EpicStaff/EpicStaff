@@ -1,8 +1,9 @@
 import { HttpErrorResponse } from '@angular/common/http';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
+import { ConfirmationDialogData, ConfirmationDialogService, ConfirmationResultWithOptions } from '@shared/components';
 import { ActionCode, ResourceCode } from '@shared/models';
-import { Observable, of, throwError } from 'rxjs';
+import { Observable, of, Subject, throwError } from 'rxjs';
 
 import { PermissionsService } from '../../../../services/auth/permissions.service';
 import { ToastService } from '../../../../services/notifications';
@@ -24,9 +25,21 @@ const NOTHING_MISSING: ChatContractMissing = {
     end_outputs: [],
 };
 
-/** The flows API over one stored graph: bulk save applies node updates and refuses a stale save_version with 409. */
+/** A 409 as the backend sends it. */
+function conflict(code: string, detail: string, context: Record<string, unknown>): HttpErrorResponse {
+    return new HttpErrorResponse({
+        status: 409,
+        error: { type: 'client_error', errors: [{ code, detail, attr: null, context }] },
+    });
+}
+
+/**
+ * The flows API over one stored graph: bulk save applies node updates. It refuses a stale save_version with 409, then
+ * a save while sessions wait for approval, unless the save asks to stop them.
+ */
 class FakeFlowsApi {
     graph = {} as GraphDto;
+    waitingSessions = 0;
     // Another editor saving between Apply's fetch and its save.
     editBeforeNextSave = false;
 
@@ -40,8 +53,24 @@ class FakeFlowsApi {
             this.graph.save_version += 1;
         }
         if (payload['save_version'] !== this.graph.save_version) {
-            return throwError(() => new HttpErrorResponse({ status: 409 }));
+            return throwError(() =>
+                conflict(
+                    'graph_version_conflict',
+                    'Graph has been modified by another user. Please refresh and try again.',
+                    { current_version: this.graph.save_version }
+                )
+            );
         }
+        if (this.waitingSessions > 0 && payload['stop_waiting_sessions'] !== true) {
+            return throwError(() =>
+                conflict(
+                    'waiting_sessions_exist',
+                    'Sessions of this flow are waiting for approval. Continuing stops them.',
+                    { count: this.waitingSessions }
+                )
+            );
+        }
+        this.waitingSessions = 0;
         for (const key of ['start_node_list', 'end_node_list'] as const) {
             for (const update of (payload[key] ?? []) as Record<string, unknown>[]) {
                 const index = this.graph[key].findIndex((node) => node.id === update['id']);
@@ -50,6 +79,23 @@ class FakeFlowsApi {
         }
         this.graph.save_version += 1;
         return of(structuredClone(this.graph));
+    }
+}
+
+/** The confirmation dialog: keeps what it asked, and stays open until the test answers. */
+class FakeConfirmationDialog {
+    readonly questions: ConfirmationDialogData[] = [];
+    private openDialog = new Subject<ConfirmationResultWithOptions | 'close'>();
+
+    confirmWithOptions(options: ConfirmationDialogData): Observable<ConfirmationResultWithOptions | 'close'> {
+        this.questions.push(options);
+        this.openDialog = new Subject();
+        return this.openDialog;
+    }
+
+    answer(confirmed: boolean): void {
+        this.openDialog.next({ confirmed, checked: false });
+        this.openDialog.complete();
     }
 }
 
@@ -73,6 +119,7 @@ const CHAT_OUTPUT_MAP = {
 describe('ChatContractFixComponent', () => {
     let fixture: ComponentFixture<ChatContractFixComponent>;
     let flowsApi: FakeFlowsApi;
+    let confirmationDialog: FakeConfirmationDialog;
     let grantedFlowActions: ActionCode[];
     let appliedCount: number;
     const toast = { success: vi.fn(), info: vi.fn(), warning: vi.fn(), error: vi.fn() };
@@ -98,12 +145,19 @@ describe('ChatContractFixComponent', () => {
         fixture.detectChanges();
     }
 
+    async function answerDialog(confirmed: boolean): Promise<void> {
+        confirmationDialog.answer(confirmed);
+        await fixture.whenStable();
+        fixture.detectChanges();
+    }
+
     beforeEach(() => {
         vi.stubGlobal('ResizeObserver', ResizeObserverStub);
         vi.clearAllMocks();
         appliedCount = 0;
         grantedFlowActions = [ActionCode.Read, ActionCode.Update];
         flowsApi = new FakeFlowsApi();
+        confirmationDialog = new FakeConfirmationDialog();
         flowsApi.graph = {
             id: 7,
             save_version: 4,
@@ -133,6 +187,7 @@ describe('ChatContractFixComponent', () => {
                 provideRouter([]),
                 { provide: FlowsApiService, useValue: flowsApi },
                 { provide: ToastService, useValue: toast },
+                { provide: ConfirmationDialogService, useValue: confirmationDialog },
                 {
                     provide: PermissionsService,
                     useValue: {
@@ -181,6 +236,44 @@ describe('ChatContractFixComponent', () => {
         expect(appliedCount).toBe(0);
         expect(applyButton()!.disabled).toBe(false);
         expect(flowsApi.graph.start_node_list[0].variables['variables']).not.toHaveProperty('chat_history');
+        expect(toast.warning).toHaveBeenCalledExactlyOnceWith('The flow changed meanwhile. Apply the fix again.');
+        expect(confirmationDialog.questions).toHaveLength(0);
+    });
+
+    it('asks before stopping the sessions that wait for approval, then stops them and saves the fix', async () => {
+        flowsApi.waitingSessions = 2;
+        await render({ ...NOTHING_MISSING, start_variables: ['chat_history'] });
+
+        await clickApply();
+
+        expect(toast.warning).not.toHaveBeenCalled();
+        expect(confirmationDialog.questions).toHaveLength(1);
+        expect(confirmationDialog.questions[0].message).toContain('2');
+        expect(flowsApi.waitingSessions).toBe(2);
+
+        await answerDialog(true);
+
+        expect(flowsApi.graph.start_node_list[0].variables['variables']).toHaveProperty('chat_history');
+        expect(flowsApi.waitingSessions).toBe(0);
+        expect(appliedCount).toBe(1);
+    });
+
+    it('changes nothing when the user keeps the waiting sessions, and asks again on the next apply', async () => {
+        flowsApi.waitingSessions = 2;
+        await render({ ...NOTHING_MISSING, start_variables: ['chat_history'] });
+
+        await clickApply();
+        expect(confirmationDialog.questions).toHaveLength(1);
+        await answerDialog(false);
+
+        expect(flowsApi.graph.start_node_list[0].variables['variables']).not.toHaveProperty('chat_history');
+        expect(flowsApi.waitingSessions).toBe(2);
+        expect(appliedCount).toBe(0);
+        expect(applyButton()!.disabled).toBe(false);
+
+        await clickApply();
+
+        expect(confirmationDialog.questions).toHaveLength(2);
     });
 
     it('has no Apply without the right to edit flows', async () => {

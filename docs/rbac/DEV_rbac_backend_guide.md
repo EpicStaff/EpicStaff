@@ -623,7 +623,9 @@ row, so of two concurrent writes of one config the later one wins entirely; neit
 mix of one write's secret and the other's destination. A check that does lock rows it reads
 (the LLM and embedding config and model checks lock the model rows) sets
 `secret_use_check_locks_rows = True`, which makes `SecretUseCheckedViewSetMixin` run the
-check and the save in one `transaction.atomic()`.
+check and the save in one `transaction.atomic()`. The viewsets of a flow's nodes always run
+both in one, opened by `GraphContentWriteViewSetMixin` (`tables/views/graph_content_writes.py`),
+which goes before `SecretUseCheckedViewSetMixin`.
 
 **Write points.** Every place that saves a secret-bearing entity runs its check:
 

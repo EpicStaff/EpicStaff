@@ -11,9 +11,7 @@ from agents.models import (
     InlineSurfacePythonTool,
     Surface,
 )
-from django.db import transaction
 from django.db.models import F
-from django.utils import timezone
 from import_export.constants import NODE_MAPPING_KEY, SOURCE_DEFAULT_LLM_CONFIG_KEY
 from import_export.enums import EntityType
 from import_export.id_mapper import IDMapper
@@ -52,7 +50,6 @@ from tables.services.storage_grants.actor import grant_actor_for
 from tables.services.storage_grants.capping import cap_grant_data
 from tables.services.storage_grants.slots import FILE_NODE_MODELS
 from tables.services.storage_grants.write_checks import assert_can_write_file_node
-from tables.services.telegram_bot_key_linking import link_imported_bot_key
 
 # Every reverse relation on Graph that holds its content (nodes, notes, edges).
 GRAPH_CHILD_RELATIONS = (*NODE_RELATIONS.values(), "edge_list")
@@ -392,16 +389,8 @@ class GraphStrategy(EntityImportExportStrategy):
         # The message names who saved; an internal call without a user has no one to name.
         if user is None:
             return
-        graph_id, new_save_version = graph.pk, graph.save_version
-        transaction.on_commit(
-            lambda: GraphEditNotifier.notify_graph_saved(
-                graph_id=graph_id,
-                new_save_version=new_save_version,
-                user=user,
-                saved_at=timezone.now().isoformat(),
-            ),
-            # The import is already committed; a failed broadcast must not turn it into a 500.
-            robust=True,
+        GraphEditNotifier.notify_graph_saved_after_commit(
+            graph_id=graph.pk, new_save_version=graph.save_version, user=user
         )
 
     def _prepare_in_place_replace(self, graph: Graph) -> list[tuple[int | None, int | None]]:
@@ -502,7 +491,9 @@ class GraphStrategy(EntityImportExportStrategy):
                 )
                 continue
             for node in nodes_without_key:
-                link_imported_bot_key(node, secret_ids[0])
+                node.telegram_bot_api_key_secret_id = secret_ids[0]
+                # A real save, so the post_save signal registers the bot again.
+                node.save(update_fields=["telegram_bot_api_key_secret"])
 
     def wipe_graph_children(self, graph: Graph) -> None:
         """Delete every node, note and edge of a graph, keeping the Graph row.

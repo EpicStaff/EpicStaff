@@ -9,7 +9,6 @@ from tables.import_export.serializers.telegram_trigger_node import (
     TelegramTriggerNodeImportSerializer,
 )
 from tables.models import TelegramTriggerNode, WebhookTrigger
-from tables.services.telegram_bot_key_linking import link_imported_bot_key
 
 
 class TelegramTriggerNodeStrategy(LinkedSecretsStrategy):
@@ -57,15 +56,11 @@ class TelegramTriggerNodeStrategy(LinkedSecretsStrategy):
         node = serializer.save(
             created_by=resolve_author(kwargs.get("user")),
             node_number=kwargs.get("node_number"),
+            telegram_bot_api_key_secret=bot_key,
         )
 
         fields_serializer = TelegramTriggerNodeFieldImportSerializer(data=fields_data, many=True)
         fields_serializer.is_valid(raise_exception=True)
         fields_serializer.save(telegram_trigger_node=node)
-
-        # Linked in a save of its own: created with the key, the node would register its bot
-        # with Telegram inside the import's transaction.
-        if bot_key is not None:
-            link_imported_bot_key(node, bot_key.pk)
 
         return node
