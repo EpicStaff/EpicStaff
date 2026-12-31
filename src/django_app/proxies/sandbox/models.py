@@ -34,12 +34,22 @@ class SandboxVenvBinding(AbstractBinding, LastEditTrackedModel, SoftDeleteMixin)
         related_name="favorited_venvs",
         blank=True,
     )
+    # The venv that custom tools and Python nodes of the organization run in when their
+    # code names none. A setting of the organization: the sandbox never learns of it.
+    is_default = models.BooleanField(default=False)
 
     class Meta(AbstractBinding.Meta):
         abstract = False
         default_manager_name = "objects"
         base_manager_name = "all_objects"
-        constraints = [soft_delete_consistency_constraint()]
+        constraints = [
+            soft_delete_consistency_constraint(),
+            models.UniqueConstraint(
+                fields=["org"],
+                condition=models.Q(is_default=True, active=True),
+                name="proxies_one_default_venv_per_org",
+            ),
+        ]
 
 
 class SandboxCustomLibraryBinding(AbstractBinding):

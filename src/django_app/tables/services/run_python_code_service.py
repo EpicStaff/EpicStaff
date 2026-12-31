@@ -11,6 +11,7 @@ from foundation.transport.http import (
     ClientValidationError,
 )
 from loguru import logger
+from proxies.sandbox.services import VenvService
 from pydantic import ValidationError
 from rbac.authorship import resolve_author
 from src.shared.models import CodeResultData, CodeTaskData
@@ -101,6 +102,16 @@ class RunPythonCodeService(metaclass=SingletonMeta):
             python_code=python_code, built_in=True
         ).first()
         system_venv = built_in_tool.system_venv if built_in_tool is not None else None
+        # Code of a custom tool with no venv runs in the organization's default venv,
+        # the way the real run of the tool sends it.
+        fallback_venv_id = (
+            VenvService.default_resource_id(organization_id)
+            if python_code.venv_id is None
+            and PythonCodeTool.objects.filter(
+                python_code=python_code, org_id=organization_id, built_in=False
+            ).exists()
+            else None
+        )
 
         # A bare Test run has no surface or flow to grant files, so the code of any
         # python tool visible to this org gets storage on its own scratch folder only.
@@ -143,7 +154,9 @@ class RunPythonCodeService(metaclass=SingletonMeta):
                 # The code's own venv: a test run must execute where the real run
                 # would, not on the sandbox's default venv. The sandbox's own id,
                 # not the binding's: this payload leaves django.
-                venv_id=int(python_code.venv.resource_id) if python_code.venv_id else None,
+                venv_id=(
+                    int(python_code.venv.resource_id) if python_code.venv_id else fallback_venv_id
+                ),
                 system_venv=system_venv,
                 code=python_code.code,
                 entrypoint=python_code.entrypoint,

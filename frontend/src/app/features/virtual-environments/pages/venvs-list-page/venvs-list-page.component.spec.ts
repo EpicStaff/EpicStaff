@@ -39,6 +39,7 @@ function venv(id: number, name: string, status: VenvStatus = 'completed'): Venv 
         owner: null,
         created_at: null,
         is_favorite: false,
+        is_default: false,
     };
 }
 
@@ -157,6 +158,56 @@ describe('VenvsListPageComponent', () => {
         const success = TestBed.inject(ToastService).success as ReturnType<typeof vi.fn>;
         expect(success).toHaveBeenCalledOnce();
         expect(success.mock.calls[0][0]).toContain('recycle bin');
+    });
+
+    function requestDefault(target: Venv, isDefault: boolean): void {
+        answerList([target]);
+        const card = fixture.debugElement.query(By.directive(VenvCardComponent));
+        card.componentInstance.defaultChange.emit(isDefault);
+    }
+
+    it.each([
+        { method: 'POST', isDefault: true },
+        { method: 'DELETE', isDefault: false },
+    ])(
+        'sends $method for is_default $isDefault, names the venv in the toast, then reloads',
+        ({ method, isDefault }) => {
+            requestDefault({ ...venv(1, 'Common'), is_default: !isDefault }, isDefault);
+
+            http.expectOne({ method, url: `${API_URL}venvs/1/default/` }).flush(null);
+
+            const success = TestBed.inject(ToastService).success as ReturnType<typeof vi.fn>;
+            expect(success).toHaveBeenCalledOnce();
+            expect(success.mock.calls[0][0]).toContain('Common');
+            expect(listRequests()).toHaveLength(1);
+        }
+    );
+
+    it("shows the server's reason when the venv cannot become the default", () => {
+        requestDefault({ ...venv(1, 'Common', 'failed') }, true);
+
+        http.expectOne({ method: 'POST', url: `${API_URL}venvs/1/default/` }).flush(
+            {
+                type: 'client_error',
+                errors: [{ code: 'venv_build_failed', detail: 'Build failed, no default.', attr: null, context: null }],
+            },
+            { status: 409, statusText: 'Conflict' }
+        );
+
+        const error = TestBed.inject(ToastService).error as ReturnType<typeof vi.fn>;
+        expect(error.mock.calls[0][0]).toContain('Build failed, no default.');
+    });
+
+    it.each([
+        { isDefault: true, warns: true },
+        { isDefault: false, warns: false },
+    ])('warns about losing the default before deleting: $warns for is_default $isDefault', ({ isDefault, warns }) => {
+        const confirm = vi.spyOn(TestBed.inject(ConfirmationDialogService), 'confirm').mockReturnValue(of(false));
+
+        answerList([{ ...venv(1, 'Common'), is_default: isDefault }]);
+        fixture.debugElement.query(By.directive(VenvCardComponent)).componentInstance.deleteRequested.emit();
+
+        expect(confirm.mock.calls[0][0].caution !== undefined).toBe(warns);
     });
 
     it('asks the backend once typing pauses and shows the venvs it answers with', () => {

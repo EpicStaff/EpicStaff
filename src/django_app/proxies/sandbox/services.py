@@ -35,6 +35,7 @@ from proxies.models import AbstractBinding
 from proxies.sandbox.clients import SandboxCustomLibraryClient, SandboxVenvClient
 from proxies.sandbox.errors import (
     CustomLibraryInUseError,
+    FailedVenvCannotBeDefaultError,
     UnknownCustomLibraryError,
     VenvInUseError,
     VenvNameTakenError,
@@ -49,6 +50,8 @@ MAX_NAMED_OWNERS = 5
 VENV_NAME_MAX_LENGTH = 255
 #: The status of a venv the sandbox has finished building.
 VENV_BUILT_STATUS = "completed"
+#: The status of a venv whose build failed: it gives code nothing to run in.
+VENV_FAILED_STATUS = "failed"
 #: The fields of a library the sandbox accepts back in a venv update.
 _LIBRARY_WRITE_FIELDS = ("name", "description", "specification", "version", "is_custom")
 
@@ -227,6 +230,64 @@ class VenvService:
             with self.client_class() as client:
                 return client.update(binding.resource_id, payload)
 
+    def set_default(self, binding: SandboxVenvBinding) -> bool:
+        """Make this venv its organization's default, taking the mark off the previous one.
+
+        Returns:
+            Whether the mark moved: False when the venv already was the default, or was
+            moved to the recycle bin meanwhile.
+
+        Raises:
+            FailedVenvCannotBeDefaultError: The venv's build failed and it is not the default
+                yet. Rendered as 409.
+        """
+        # Repeating the call on the current default changes nothing, whatever its build.
+        if binding.is_default:
+            return False
+        if self.retrieve(binding).get("status") == VENV_FAILED_STATUS:
+            raise FailedVenvCannotBeDefaultError()
+        with transaction.atomic():
+            # One row per organization, so two venvs made the default at once take turns.
+            self._lock_names(binding.org_id)
+            if not SandboxVenvBinding.objects.filter(pk=binding.pk, is_default=False).exists():
+                return False
+            # The previous default first: the constraint allows one marked venv per organization.
+            SandboxVenvBinding.objects.filter(org_id=binding.org_id, is_default=True).update(
+                is_default=False
+            )
+            SandboxVenvBinding.objects.filter(pk=binding.pk).update(is_default=True)
+        binding.is_default = True
+        return True
+
+    def clear_default(self, binding: SandboxVenvBinding) -> bool:
+        """Take the default mark off this venv.
+
+        Returns:
+            Whether the venv carried the mark.
+        """
+        changed = SandboxVenvBinding.objects.filter(pk=binding.pk, is_default=True).update(
+            is_default=False
+        )
+        binding.is_default = False
+        return bool(changed)
+
+    def name(self, binding: SandboxVenvBinding) -> str | None:
+        """The venv's name as the sandbox stores it; None when it could not be asked."""
+        with self.client_class() as client:
+            return _name_or_none(client, binding.resource_id)
+
+    @staticmethod
+    def default_resource_id(org_id: int | None) -> int | None:
+        """The sandbox's id of the organization's default venv, or None when it has none."""
+        if org_id is None:
+            return None
+        resource_id = (
+            SandboxVenvBinding.objects.filter(org_id=org_id, is_default=True)
+            .values_list("resource_id", flat=True)
+            .first()
+        )
+        return int(resource_id) if resource_id is not None else None
+
     def delete(self, binding: SandboxVenvBinding, user) -> None:
         """Move an environment no live code runs in to the recycle bin.
 
@@ -252,6 +313,9 @@ class VenvService:
             # Not a field: the binding has no name of its own, and the user action the bin
             # records reads one from here (`user_audit.targets.describe`).
             binding.name = _name_or_none(client, binding.resource_id)
+            # A binned venv is no longer the default, and a restore does not make it one
+            # again: the organization may have picked another default meanwhile.
+            self.clear_default(binding)
             move_to_recycle_bin(binding, user)
             # Last, so a sandbox failure rolls the move back and the venv stays live.
             client.update(binding.resource_id, {"scope": recycle_bin_scope(binding)})
@@ -369,6 +433,8 @@ class VenvService:
         The names live in the sandbox, so no constraint here can keep two of them
         apart: two requests checking the same name at once would both find it free.
         Locking the organization makes the check and the write one step per org.
+        Setting the default takes the same lock, so two venvs made the default at once
+        take turns.
         """
         if org_id is not None:
             list(Organization.objects.select_for_update().filter(pk=org_id).values_list("pk"))

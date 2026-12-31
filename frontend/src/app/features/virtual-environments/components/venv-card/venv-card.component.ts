@@ -1,7 +1,12 @@
 import { ConnectedPosition, OverlayModule } from '@angular/cdk/overlay';
 import { Component, computed, ElementRef, inject, input, output, signal, viewChild } from '@angular/core';
 import { MatTooltipModule } from '@angular/material/tooltip';
-import { AppSvgIconComponent, CheckboxComponent, formatAuthorshipTimestamp } from '@shared/components';
+import {
+    AppSvgIconComponent,
+    CheckboxComponent,
+    formatAuthorshipTimestamp,
+    StatusBadgeComponent,
+} from '@shared/components';
 import {
     OverflowBadgeDirective,
     OverflowItemDirective,
@@ -16,6 +21,8 @@ import { VenvStatusBadgeComponent } from '../venv-status-badge/venv-status-badge
 
 // The hover hint lists this many updates at most, so a venv with many of them keeps a readable hint.
 const MAX_HINT_UPDATES = 10;
+
+type VenvCardMenuAction = 'select' | 'set-default' | 'remove-default' | 'export' | 'delete';
 
 interface VenvCardMeta {
     lead: string;
@@ -35,6 +42,7 @@ interface VenvCardMeta {
         OverflowBadgeDirective,
         TooltipOnOverflowDirective,
         VenvStatusBadgeComponent,
+        StatusBadgeComponent,
         ActionsMenuComponent,
     ],
     templateUrl: './venv-card.component.html',
@@ -56,6 +64,8 @@ export class VenvCardComponent {
     readonly exportRequested = output<void>();
     /** The state the star was clicked into, not the one it had. */
     readonly favoriteChange = output<boolean>();
+    /** The default mark the menu asked for: true for Set as default, false for Remove default. */
+    readonly defaultChange = output<boolean>();
     /** The state the card was clicked into, not the one it had. */
     readonly selectedChange = output<boolean>();
     /** The names of the libraries to update to the version the update check found for them. */
@@ -69,8 +79,17 @@ export class VenvCardComponent {
 
     protected readonly selectLabel = computed(() => `Select ${this.venv().name}`);
     protected readonly menuItems = computed(() => {
-        const items: ActionsMenuItem<'select' | 'export' | 'delete'>[] = [];
+        const items: ActionsMenuItem<VenvCardMenuAction>[] = [];
         if (this.canSelect() && !this.selected()) items.push({ label: 'Select', value: 'select' });
+        // Making a venv the default needs the permission that editing it does.
+        if (this.canEdit()) {
+            if (this.venv().is_default) {
+                items.push({ label: 'Remove default', value: 'remove-default' });
+            } else if (this.venv().status !== 'failed') {
+                // A failed build gives code nothing to run in, so it cannot be the default.
+                items.push({ label: 'Set as default', value: 'set-default' });
+            }
+        }
         if (this.canExport()) items.push({ label: 'Export', value: 'export' });
         if (this.canDelete()) items.push({ label: 'Delete', value: 'delete' });
         return items;
@@ -159,8 +178,14 @@ export class VenvCardComponent {
         this.favoriteChange.emit(!this.venv().is_favorite);
     }
 
-    onMenuAction(action: 'select' | 'export' | 'delete'): void {
+    onMenuAction(action: VenvCardMenuAction): void {
         switch (action) {
+            case 'set-default':
+                this.defaultChange.emit(true);
+                return;
+            case 'remove-default':
+                this.defaultChange.emit(false);
+                return;
             case 'select':
                 this.selectedChange.emit(true);
                 return;

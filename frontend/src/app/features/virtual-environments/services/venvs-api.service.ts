@@ -59,6 +59,12 @@ export class VenvsApiService {
         return favorite ? this.http.post<void>(url, null) : this.http.delete<void>(url);
     }
 
+    /** Make the venv the organization's default, or take the mark off again. */
+    setDefault(id: number, isDefault: boolean): Observable<void> {
+        const url = `${this.venvsUrl}${id}/default/`;
+        return isDefault ? this.http.post<void>(url, null) : this.http.delete<void>(url);
+    }
+
     deleteVenv(id: number): Observable<void> {
         return this.http.delete<void>(`${this.venvsUrl}${id}/`);
     }

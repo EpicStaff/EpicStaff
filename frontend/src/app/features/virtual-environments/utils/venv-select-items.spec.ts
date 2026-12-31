@@ -1,8 +1,18 @@
 import { Venv, VenvStatus } from '../models/venv.model';
-import { toVenvSelectItems } from './venv-select-items';
+import { toDefaultEnvironmentItem, toVenvSelectItems } from './venv-select-items';
 
 function venv(id: number, name: string, isFavorite: boolean, status: VenvStatus = 'completed'): Venv {
-    return { id, name, libs: [], status, error: null, owner: null, created_at: null, is_favorite: isFavorite };
+    return {
+        id,
+        name,
+        libs: [],
+        status,
+        error: null,
+        owner: null,
+        created_at: null,
+        is_favorite: isFavorite,
+        is_default: false,
+    };
 }
 
 describe('toVenvSelectItems', () => {
@@ -32,5 +42,25 @@ describe('toVenvSelectItems', () => {
         ]).map((item) => item.tip);
 
         expect(tips).toEqual(['Building', undefined, 'Waiting', 'Unknown']);
+    });
+
+    it('marks only the default venv', () => {
+        const items = toVenvSelectItems([{ ...venv(1, 'common', false), is_default: true }, venv(2, 'other', false)]);
+
+        expect(items.map((item) => item.subtitle)).toEqual(['Default', undefined]);
+    });
+
+    it.each([
+        {
+            case: 'an organization default',
+            venvs: [venv(1, 'other', false), { ...venv(2, 'common', false), is_default: true }],
+            shown: 'common',
+        },
+        { case: 'no organization default', venvs: [venv(1, 'other', false)], shown: 'System default' },
+    ])('names what the no-venv option runs in with $case', ({ venvs, shown }) => {
+        const item = toDefaultEnvironmentItem(venvs);
+
+        expect(item.value).toBeNull();
+        expect(item.meta).toBe(shown);
     });
 });

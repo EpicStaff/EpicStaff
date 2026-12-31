@@ -76,6 +76,10 @@ export type VenvsPageTab = 'venvs' | 'custom-libraries';
 type VenvsBulkAction = 'select-all' | 'deselect-all' | 'update-libraries' | 'export-selected';
 
 const POLL_INTERVAL_MS = 2_000;
+const DEFAULT_VENV_DELETE_CAUTION =
+    'This is the default virtual environment of your organization. Tools and Python nodes without a virtual ' +
+    'environment will run in the system default environment. If you restore it from the Recycle Bin, it will ' +
+    'not be the default again.';
 // Written in ASD-STE100 Simplified Technical English: short sentences, one idea each.
 const REBUILD_NOTE =
     'The environment builds again after the update. Code in it waits until the build is complete. ' +
@@ -430,6 +434,24 @@ export class VenvsListPageComponent implements OnInit {
             });
     }
 
+    /** Makes the venv the organization's default, or takes the mark off, then reloads: another card may lose it. */
+    onDefaultChange(venv: Venv, isDefault: boolean): void {
+        this.venvsApi
+            .setDefault(venv.id, isDefault)
+            .pipe(takeUntilDestroyed(this.destroyRef))
+            .subscribe({
+                next: () => {
+                    this.toastService.success(
+                        isDefault
+                            ? `${venv.name} is now the default virtual environment.`
+                            : `${venv.name} is no longer the default virtual environment.`
+                    );
+                    this.loadVenvs();
+                },
+                error: (error: HttpErrorResponse) => this.toastService.error(extractHttpErrorMessage(error)),
+            });
+    }
+
     /** Updates these libraries of the venv to the versions the update check found, by rebuilding it. */
     onUpdateLibraries(venv: Venv, names: ReadonlySet<string>): void {
         if (this.updatePending() || !names.size) return;
@@ -589,7 +611,12 @@ export class VenvsListPageComponent implements OnInit {
         // The dialog emits `false`/completes when cancelled, so `finalize` is what clears the
         // pending flag on both the delete and the dismissed-dialog paths.
         this.confirmationDialogService
-            .confirmMoveToRecycleBin(venv.name, this.recycleBinSettings.retentionDays())
+            .confirmMoveToRecycleBin(
+                venv.name,
+                this.recycleBinSettings.retentionDays(),
+                undefined,
+                venv.is_default ? DEFAULT_VENV_DELETE_CAUTION : undefined
+            )
             .pipe(
                 filter((confirmed) => confirmed === true),
                 switchMap(() => this.venvsApi.deleteVenv(venv.id)),

@@ -9,6 +9,7 @@ from utils.exceptions import CustomAPIExeption
 
 __all__ = [
     "CustomLibraryInUseError",
+    "FailedVenvCannotBeDefaultError",
     "UnknownCustomLibraryError",
     "VenvInRecycleBinError",
     "VenvInUseError",
@@ -70,3 +71,15 @@ class VenvInRecycleBinError(CustomAPIExeption):
     status_code = 409
     default_detail = "Restore the virtual environment first."
     default_code = "venv_in_recycle_bin"
+
+
+class FailedVenvCannotBeDefaultError(CustomAPIExeption):
+    """Raised when a virtual environment whose build failed is made the organization's default.
+
+    409, not 400: the request is well formed, only the venv's state forbids it. A failed
+    build gives code nothing to run in.
+    """
+
+    status_code = 409
+    default_detail = "A virtual environment whose build failed cannot be the default."
+    default_code = "venv_build_failed"

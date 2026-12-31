@@ -38,7 +38,10 @@ import { ToolsEventsService } from '../../../../features/tools/services/tools-ev
 import { BUILDING_STATUSES, Venv } from '../../../../features/virtual-environments/models/venv.model';
 import { VenvsApiService } from '../../../../features/virtual-environments/services/venvs-api.service';
 import { confirmBuildingVenv } from '../../../../features/virtual-environments/utils/confirm-building-venv';
-import { toVenvSelectItems } from '../../../../features/virtual-environments/utils/venv-select-items';
+import {
+    toDefaultEnvironmentItem,
+    toVenvSelectItems,
+} from '../../../../features/virtual-environments/utils/venv-select-items';
 import { PermissionsService } from '../../../../services/auth/permissions.service';
 import { ToastService } from '../../../../services/notifications';
 import {
@@ -261,7 +264,7 @@ export abstract class CustomToolEditorBase {
 
     public readonly venvItems = computed<SelectItem[]>(() => [
         // Outside the groups, so it stays the first row rather than sinking under a heading.
-        { name: 'No virtual environment', value: null },
+        toDefaultEnvironmentItem(this.venvs()),
         ...toVenvSelectItems(this.venvs()),
     ]);
 
