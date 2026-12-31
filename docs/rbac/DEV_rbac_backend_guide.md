@@ -723,9 +723,11 @@ reads "what the row links to now" from `tables/serializers/utils/persisted_links
 ## 6. Row scope layer (queryset scoping)
 
 All mixins live in `rbac/scoping/mixins.py` and share `OrgScopedResolverMixin`
-(`get_active_org_id()`). **Place the org mixin FIRST in the bases list** so its
-`get_queryset`/`perform_create` wrap the concrete ViewSet's. Two mixins go before it:
-`BuiltInWriteProtectedMixin` and `SecretUseCheckedViewSetMixin` (§5.6).
+(`get_active_org_id()`). **Place the org mixin before every other base except the ones below**, so
+its `get_queryset`/`perform_create` wrap the concrete ViewSet's. These go before it:
+`GraphContentWriteViewSetMixin` (always first), `SecretUseCheckedViewSetMixin` (§5.6),
+`EntityPermissionQuerysetMixin` or `_FlowContentViewSetMixin` (§6A), and
+`BuiltInWriteProtectedMixin`.
 
 | Mixin | Use for | Declares | Behavior |
 |---|---|---|---|
@@ -792,6 +794,7 @@ a hidden item; the refusal only says that some are affected.
 |---|---|
 | A viewset of the items | `EntityPermissionQuerysetMixin` **before** the org mixin, `entity_permission_kind = "flow"`, `HasOrgPermission`. `get_object()` then checks the item. |
 | A viewset of rows that belong to an item | The same, plus `entity_permission_root_path = "graph"` (its first step is the parent field of `org_filter_path`) and `rbac_action_map = CONTENT_FOLLOWS_ROOT_ACTION_MAP`: every write needs Edit on the item. |
+| A viewset of a flow's nodes, edges or notes | `GraphContentWriteViewSetMixin` first, then `_FlowContentViewSetMixin` (it sets the kind and the path, and keeps a row in its flow), then `OrgScopedChildViewSetMixin`. Copy `FileExtractorNodeViewSet` in `tables/views/model_view_sets.py`. |
 | An action that takes ids | `self.assert_entity_action(ids, Permission.X)` |
 | An `APIView` or service view | `self.get_in_active_org_or_404(Model, pk, entity_action=Permission.X)` (it asks the verb gate too), or `EntityPermissionResolver.for_request(request).assert_can(kind_for("flow"), ids, Permission.X, not_found=NotFound())`. `assert_org_permission` alone is not enough. |
 | A change that reaches items the caller did not name (every flow using a trigger) | `resolver.assert_can_on_every(kind, items, Permission.X)` |
@@ -1008,7 +1011,9 @@ checks file access or secrets takes `lock_org_checked_saves` first (§6A).
    fields deny everything (fail-safe) and the write breaks; thread the request through.
 3. **Custom `@action` not added to `rbac_action_map`** — 403 for every non-superadmin;
    symptoms look like a permissions bug, cause is the deliberate default-deny.
-4. **Org mixin not first in the MRO** — its `get_queryset` never runs; rows leak.
+4. **Wrong mixin order** — an org mixin after the concrete ViewSet never runs its
+   `get_queryset`, so rows leak; an item mixin (§6A) after the org mixin is just as wrong.
+   The order is in §6.
 5. **Filtering in the model manager instead of the view** — breaks migrations, admin
    tooling, and superadmin behavior. Keep org filtering in the view layer.
 6. **Returning 403 for a cross-org row on a detail route** — leaks existence; queryset

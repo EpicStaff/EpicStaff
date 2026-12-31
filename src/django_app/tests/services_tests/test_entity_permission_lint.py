@@ -32,7 +32,7 @@ ALLOWED = {
      "assert_org_permission", "FLOWS", "UPDATE"):
         "type gate of a replacing import; Edit on each replaced flow, and Run when its entry "
         "holds trigger nodes, are asked when it is written over (`GraphStrategy`)",
-    ("tables/views/views.py", "InitRealtimeAPIView.post",
+    ("realtime/views.py", "InitRealtimeAPIView.post",
      "assert_org_permission", "AGENTS", "READ"):
         "type gate first, then View on the agent (`assert_can`)",
     ("tables/views/storage_bin_purge_access.py", "StorageBinPurgeAccess.for_request",
@@ -40,7 +40,7 @@ ALLOWED = {
         "type gate first, then each binned entry is judged by `StoragePathAccess.purgeable`",
     ("tables/services/trigger_nodes.py", "TriggerNodeAccess.assert_may_recreate",
      "can_by_default", "FLOWS", "USE"):
-        "Create: a copied or imported flow is new, so the Default Actions decide its Run",
+        "Create: a copied or imported flow is new, so the permissions for new items decide its Run",
     ("tables/services/secrets/secret_use_service.py",
      "_SecretPermissions.may_name_absent_secrets", "can_by_default", "SECRETS", "USE"):
         "by decision: a marker naming no secret in sight passes only for a role that takes "
@@ -50,11 +50,44 @@ ALLOWED = {
         "by decision (ADR-0009): a dispatch runs on behalf of a run; the subflow was checked "
         "when it was saved (View and Run on it), and this only asks whether the plugin may "
         "still start flows at all",
+    ("tables/views/approval_views.py", "ApproverCandidatesView.get",
+     "assert_org_permission", "FLOWS", "UPDATE"):
+        "type gate first, then Edit on the flow (`get_in_active_org_or_404`)",
+    ("tables/views/approval_views.py", "ApproverCandidatesView.get",
+     "assert_org_permission", "FLOWS", "USE"):
+        "type gate first, then Run on the flow (`assert_can`)",
+    ("tables/services/approvals/approver_change_access.py",
+     "ApproverChangeAccess._assert_may_create_with", "can_by_default", "FLOWS", "USE"):
+        "Create: a copied or imported flow, or one made from a version, is new, so the "
+        "permissions for new items decide its Run; a flow that exists is asked for Run itself "
+        "(`_assert_may_change_in_flows`)",
+    ("tables/import_export/services/secret_review.py", "review_named_secrets",
+     "can", "SECRETS", "READ"):
+        "only whether the review tells outcomes at all; each name is judged on its own secret, "
+        "a hidden one reads `not_found` (`SecretDeclarationBinder.preview`)",
+    ("tables/import_export/services/secret_review.py", "review_named_secrets",
+     "can", "SECRETS", "USE"):
+        "only whether the review tells outcomes at all, as the import is refused without Use on "
+        "some secret; each name is judged on its own secret (`SecretDeclarationBinder.preview`)",
+    ("tables/services/secrets/secret_code_inspector.py", "SecretCodeAccess.assert_may_import",
+     "can", "SECRETS", "USE"):
+        "type gate of an import that names secrets; `SecretDeclarationBinder` then binds only "
+        "the secrets the importer may use and reports the rest",
+    ("tables/services/secrets/secret_use_service.py", "_SecretPermissions.may_use_some",
+     "can", "SECRETS", "USE"):
+        "the question is about some secret, not one; a caller that has a secret in hand asks "
+        "`may_use` about it",
 }  # fmt: skip
 
-# Type-level checks that decide about one item, left open by decision. Listed so that the
+# Type-level checks that decide about one item: known bugs, not fixed yet. Listed so that the
 # test still fails on any new one and on one that is gone but not removed here.
-OPEN_FINDINGS: dict[tuple[str, str, str, str, str], str] = {}
+OPEN_FINDINGS: dict[tuple[str, str, str, str, str], str] = {
+    ("tables/views/approval_views.py", "ApprovalRequestScopeMixin.get_serializer_context",
+     "can", "FLOWS", "READ"):
+        "`can_open_session` is one answer for every row and ignores the per-item rules, so the "
+        "Approvals list offers the session of a flow the approver cannot view, and opening it "
+        "is a 404; it must ask View on each row's flow",
+}  # fmt: skip
 
 
 def _member(node: ast.expr, enum: str) -> str | None:
