@@ -3968,9 +3968,9 @@ The cycle-removal helper in the same component follows [Douglas Crockford's cycl
 
 <!-- BEGIN GENERATED: backend -->
 <!-- AUTO-GENERATED — do not edit by hand -->
-<!-- generated: 2026-12-30T05:47:04Z UTC -->
-<!-- commit: cdc8fc0e675bfb140af364a2a01597cf35d4b9cf -->
-<!-- lock-hashes: agent:d2796f982bb94db6, auditor:e26b99bc2b316bb6, chat:d7640e0840129317, crew:cc4363419a04e4e0, django_app:566fd9251ddae8e7, es_plugins:75cfd593321ada59, foundation:c55a01b5235abdc3, knowledge_new:a39adad3312937d6, manager:b9824cf1b70ad5d6, plugin_sdk:f99bd50d32be2716, plugins_egress:9a5691273399ac26, realtime:4870e797d2a1259e, sandbox_new:e333a760f1976bfd, shared:b40e3dfca97b0940, store_cli:4c3410e4623d32b4, webhook:ba10e7a8d2535f8d, sandbox_new/predefined-requirements.txt:7b42edf33c48cec2, sandbox_new/system-venv-requirements/audio_transcription.txt:f8bd61a7e83b8c32, sandbox_new/system-venv-requirements/builtin_tools.txt:2d8551e65d7b5294, sandbox_new/system-venv-requirements/file_extractor.txt:364643c1d3f14aca -->
+<!-- generated: 2026-12-31T02:12:04Z UTC -->
+<!-- commit: 676a7debb130cbf084e562c02c1bda68c3c138ed -->
+<!-- lock-hashes: agent:d2796f982bb94db6, auditor:e26b99bc2b316bb6, chat:d7640e0840129317, crew:cc4363419a04e4e0, django_app:566fd9251ddae8e7, es_plugins:75cfd593321ada59, foundation:c55a01b5235abdc3, knowledge_new:d8f6f98d51150866, manager:b9824cf1b70ad5d6, plugin_sdk:f99bd50d32be2716, plugins_egress:9a5691273399ac26, realtime:4870e797d2a1259e, sandbox_new:e333a760f1976bfd, shared:b40e3dfca97b0940, store_cli:4c3410e4623d32b4, webhook:ba10e7a8d2535f8d, sandbox_new/predefined-requirements.txt:7b42edf33c48cec2, sandbox_new/system-venv-requirements/audio_transcription.txt:f8bd61a7e83b8c32, sandbox_new/system-venv-requirements/builtin_tools.txt:2d8551e65d7b5294, sandbox_new/system-venv-requirements/file_extractor.txt:364643c1d3f14aca -->
 
 ## Backend (Python)
 
@@ -4299,7 +4299,7 @@ This section lists third-party Python packages bundled into EpicStaff backend mi
 | `psycopg-pool` | 3.3.3 | LGPL-3.0-only | Copyright (C) 2007 Free Software Foundation, Inc. <https://fsf.org/> |
 | `psycopg2-binary` | 2.9.13 | LGPL-3.0-or-later | Copyright (c) Federico Di Gregorio |
 | `py-key-value-aio` | 0.4.5 | Apache-2.0 | Copyright 2025 strawgate |
-| `pyarrow` | 25.0.0 | Apache-2.0 | Copyright (c) 2013 The Chromium Authors. All rights reserved. |
+| `pyarrow` | 26.0.1 | Apache-2.0 | Copyright (c) 2013 The Chromium Authors. All rights reserved. |
 | `pyasn1` | 0.6.4 | BSD-2-Clause | Copyright (c) 2005-2020, Ilya Etingof <etingof@gmail.com> |
 | `pyasn1_modules` | 0.4.2 | BSD-2-Clause | Copyright (c) 2005-2020, Ilya Etingof <etingof@gmail.com> |
 | `pycparser` | 3.0 | BSD-3-Clause | Copyright (c) 2008-2022, Eli Bendersky |
@@ -40590,7 +40590,7 @@ Apache License
 
 > No NOTICE file shipped by upstream.
 
-#### pyarrow@25.0.0
+#### pyarrow@26.0.1
 
 - **License:** Apache-2.0
 - **Author:** UNKNOWN
@@ -41220,48 +41220,6 @@ DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
 THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
-
---------------------------------------------------------------------------------
-
-The files in cpp/src/arrow/vendored/uriparser/ have the following license
-(BSD 3-Clause License)
-
-uriparser - RFC 3986 URI parsing library
-
-Copyright (C) 2007, Weijia Song &lt;songweijia@gmail.com&gt;
-Copyright (C) 2007, Sebastian Pipping &lt;sebastian@pipping.org&gt;
-All rights reserved.
-
-Redistribution  and use in source and binary forms, with or without
-modification,  are permitted provided that the following conditions
-are met:
-
-    * Redistributions   of  source  code  must  retain  the   above
-      copyright  notice, this list of conditions and the  following
-      disclaimer.
-
-    * Redistributions  in  binary  form must  reproduce  the  above
-      copyright  notice, this list of conditions and the  following
-      disclaimer   in  the  documentation  and/or  other  materials
-      provided with the distribution.
-
-    * Neither  the name of the &lt;ORGANIZATION&gt; nor the names of  its
-      contributors  may  be  used to endorse  or  promote  products
-      derived  from  this software without specific  prior  written
-      permission.
-
-THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
-"AS  IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT  NOT
-LIMITED  TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND  FITNESS
-FOR  A  PARTICULAR  PURPOSE ARE DISCLAIMED. IN NO EVENT  SHALL  THE
-COPYRIGHT OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT,
-INCIDENTAL,    SPECIAL,   EXEMPLARY,   OR   CONSEQUENTIAL   DAMAGES
-(INCLUDING,  BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
-SERVICES;  LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION)
-HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT,
-STRICT  LIABILITY,  OR  TORT (INCLUDING  NEGLIGENCE  OR  OTHERWISE)
-ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED
-OF THE POSSIBILITY OF SUCH DAMAGE.
 
 --------------------------------------------------------------------------------
 
