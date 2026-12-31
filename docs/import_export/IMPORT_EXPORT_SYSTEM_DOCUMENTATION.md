@@ -100,8 +100,9 @@ callers that do not pass an org are unaffected.
 the same check the API write path runs (`check_llm_config_write` / `check_embedding_config_write`).
 A created config carrying an `epicstaff_secret(<name>)` marker in `extra_headers` or `connection`
 needs `secrets:USE` for the importing user, and a plugin credential may not set an endpoint field
-of `connection`; a denial is a `400` that rolls the import back. Configs the import reuses are
-never written and are not checked.
+of `connection`; a denial is a `400` that rolls the import back. An OpenAI voice config runs
+`check_openai_realtime_config_write` the same way: a plugin credential may not import one with a
+`base_url`, a person may. Configs the import reuses are never written and are not checked.
 
 **Secrets declared by code.** Python code entries carry `secret_names`, the names of the secrets
 the code may read. A file with any name needs `secrets:USE` for the importing user

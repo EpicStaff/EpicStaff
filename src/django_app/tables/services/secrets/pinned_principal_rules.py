@@ -7,8 +7,9 @@ other secret when work it starts resolves the marker, and never sets where a mod
 configuration sends requests. People are not limited by any of these rules.
 
 `SecretUseService` applies the reference rules to every write it checks, and the run-start
-rule is called where work starts. The endpoint rule guards a config's `connection` and
-lives in `secret_use_checks`, which the API and the import both run.
+rule is called where work starts. The endpoint rule guards a config's `connection` and a
+voice config's `base_url`, and lives in `secret_use_checks`
+(`refuse_destination_change_by_principal`); the API and the import both run it.
 """
 
 from rbac.access.principals import is_pinned_org_principal, is_plugin_credential
