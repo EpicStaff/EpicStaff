@@ -345,8 +345,8 @@ after the `404` and the blockers above.
 | Adding a member | Pick from the assignable-users list, or supply an exact email. Any user on the deployment can be added by email; after that you see their email and name (by design). If the email has no account, you get a 404 — a superadmin creates the account first on `/api/admin/users/`. |
 | Removing a member | Also deletes the member's personal API keys in that organization. Their keys in other organizations stay. See [api_keys.md](api_keys.md#lifecycle). |
 | Who the picker shows | People already visible to you through an org where you can read members. Superadmins and deactivated accounts never appear. |
-| Assigning roles | Populating the role picker needs `ROLES.read` in the org (to list options) plus `MEMBERSHIPS.update` to assign. You can only assign roles whose permissions are within your own — call `GET /api/admin/roles/?assignable_org_ids=<org>` to list exactly those. |
-| Admin-only roles cannot onboard | A role holding only `MEMBERSHIPS`/`ROLES` can assign **nothing**: every built-in grants workspace permissions it does not hold, so the ceiling refuses them and the assignable list comes back empty. Give such a role the permissions it needs to hand out (typically the `read` actions of the workspace resources), or use Org Admin. |
+| Assigning roles | Populating the role picker needs `ROLES.read` in the org (to list options) plus `MEMBERSHIPS.update` to assign. You can only assign roles whose permissions are within your own, on future items and on every single item. `GET /api/admin/roles/?assignable_org_ids=<org>` lists the roles whose future permissions are within yours; one that gives more than you hold on a single item is still listed, and assigning it answers `permission_escalation_denied` naming the items you can view. |
+| Admin-only roles cannot onboard | A role holding only `MEMBERSHIPS`/`ROLES` can assign **nothing**: every built-in grants workspace permissions it does not hold, so the ceiling refuses them and the assignable list comes back empty. Give such a role the permissions it needs to hand out (typically the `read` permission on the workspace resources), or use Org Admin. |
 | Self-management | You cannot change or remove your own membership; another admin or a superadmin does it. |
 | Deactivated orgs | Drop out of a delegated admin's scope; only a superadmin manages members in an inactive org. |
 | 401 vs 403 | 401 = no/expired credential. 403 = valid credential but insufficient permission. |
@@ -361,7 +361,7 @@ after the `404` and the blockers above.
 | `superadmin_not_assignable` | 400 | Target is a superadmin — cannot be added or re-roled |
 | `user_not_active` | 400 | Target account is deactivated |
 | `invalid_role_assignment` | 400 | Global Superadmin role, or a custom role from another org |
-| `permission_escalation_denied` | 403 | The role being assigned grants permissions you do not hold in that org |
+| `permission_escalation_denied` | 403 | The role being assigned grants permissions you do not hold in that org, on future items or on a single item; `context` names up to 20 of the items |
 | `cannot_modify_self_membership` | 403 | You cannot change or remove your own membership |
 | `membership_not_found` | 404 | No such membership, or one you cannot see (an org you don't belong to, or one where you hold neither `MEMBERSHIPS.READ` nor the permission the request needs) |
 | `organization_not_found` | 404 | No such organization, or you cannot access it |

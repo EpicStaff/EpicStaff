@@ -8,7 +8,7 @@ decision-makers: Artur Drohomeretskyi
 
 ## Context and Problem Statement
 
-Saving a Telegram trigger node registers its bot's webhook with Telegram. The `post_save` signal called Telegram synchronously, with retries of up to about 34 s, inside the save's transaction. After ADR-0012 that transaction holds the organization's checked-save lock: a slow Telegram call would block every permission-checked save of the organization. A save that later rolled back would also leave Telegram registered for a state the database no longer has.
+Saving a Telegram trigger node registers its bot's webhook with Telegram. Calling Telegram inside the save's transaction, with retries of up to about 34 s, would hold the organization's checked-save lock (ADR-0012): a slow Telegram call would block every permission-checked save of the organization. A save that later rolled back would also leave Telegram registered for a state the database no longer has.
 
 When does the registration call happen?
 
@@ -20,7 +20,7 @@ When does the registration call happen?
 
 ## Considered Options
 
-1. Call Telegram inside the transaction (as before).
+1. Call Telegram inside the transaction.
 2. **Register in `transaction.on_commit`.**
 3. An outbox table and a worker that registers later.
 
@@ -28,7 +28,7 @@ When does the registration call happen?
 
 Chosen: **option 2**.
 
-- On save and on recycle-bin restore, the node's bot is registered once the transaction commits, if the node is still live then.
+- On save, import and recycle-bin restore, the node's bot is registered once the transaction commits, if the node is still live then. A paste rolls its nodes back, so it registers nothing; the flow save does.
 - Retiring an old bot's webhook (the node moved to another bot, or was binned or deleted) also runs after commit; the URL to retire is read before.
 - If the server stops between the commit and the call, the bot is not registered; it registers on the next save of the node.
 

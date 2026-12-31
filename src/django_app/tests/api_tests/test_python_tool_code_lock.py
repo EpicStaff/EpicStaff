@@ -1,4 +1,4 @@
-"""A python tool's code is locked by the file access of every machine it is allowed in (spec 8.2).
+"""A python tool's code is locked by the file access of every machine it is allowed in (ADR-0008).
 
 So are its name, description and arguments, which tell the model how to call it.
 

@@ -63,15 +63,44 @@
             }
         </div>
         <div>
-            <app-custom-input
-                data-test="realtime-config-model-name-input"
+            <app-select
+                data-test="realtime-config-model-name-select"
                 formControlName="model_name"
                 label="Model Name"
-                [placeholder]="modelPlaceholder()"
+                variant="boxed"
+                placeholder="Select a model"
                 tooltipText="The provider's realtime model this configuration will use"
                 [required]="true"
+                [loading]="isModelNamePending()"
+                [invalid]="hasModelNameError()"
+                [ariaDescribedby]="modelNameDescribedBy()"
+                [items]="modelItems()"
+                [showSearch]="true"
+                searchPlaceholder="Search models..."
+                [allowCustomValue]="usesOwnServer()"
             />
-            <app-validation-errors [control]="activeForm().controls.model_name" />
+            @if (hasModelsError()) {
+                <app-warning-note
+                    class="model-note"
+                    role="alert"
+                    [id]="noteIds.loadError"
+                >
+                    Models could not be loaded. Close and reopen the form to try again.
+                </app-warning-note>
+            }
+            @if (hasUnavailableModel(modelItems())) {
+                <app-warning-note
+                    class="model-note"
+                    [id]="noteIds.modelUnavailable"
+                    >This model is not available. Pick another one.</app-warning-note
+                >
+            }
+            @if (!isModelNamePending()) {
+                <app-validation-errors
+                    [id]="noteIds.modelNameError"
+                    [control]="activeForm().controls.model_name"
+                />
+            }
         </div>
     </section>
 
@@ -79,22 +108,48 @@
         @case ('openai') {
             <section class="section">
                 <h3 class="section-title">API CONFIGURATION</h3>
-                <app-custom-input
-                    data-test="realtime-config-base-url-input"
-                    formControlName="base_url"
-                    label="Base URL (optional)"
-                    placeholder="https://api.openai.com/v1"
-                    tooltipText="Leave blank to use OpenAI's default endpoint. For self-hosted/local deployments only — must include http:// or https://"
-                />
+                <div>
+                    <app-custom-input
+                        data-test="realtime-config-base-url-input"
+                        formControlName="base_url"
+                        label="Base URL (optional)"
+                        placeholder="https://api.openai.com/v1"
+                        tooltipText="Leave blank to use OpenAI's default endpoint. For self-hosted/local deployments only — must include http:// or https://"
+                    />
+                    @if (usesOwnServer()) {
+                        <app-hint-message>
+                            Your server's model is not listed? Type its name in the search of the model field and pick
+                            it.
+                        </app-hint-message>
+                    }
+                </div>
             </section>
             <section class="section">
                 <h3 class="section-title">SPEECH RECOGNITION</h3>
-                <app-custom-input
-                    formControlName="transcription_model_name"
-                    label="Transcription Model"
-                    placeholder="whisper-1"
-                    tooltipText="Model that listens for the wake word. Used only when an agent has a wake word."
-                />
+                <div>
+                    <app-select
+                        formControlName="transcription_model_name"
+                        label="Transcription Model"
+                        variant="boxed"
+                        placeholder="Service default"
+                        clearLabel="Service default"
+                        tooltipText="Model that listens for the wake word. Used only when an agent has a wake word."
+                        [loading]="isTranscriptionModelPending()"
+                        [ariaDescribedby]="transcriptionModelDescribedBy()"
+                        [items]="transcriptionModelItems()"
+                        [showSearch]="true"
+                        searchPlaceholder="Search models..."
+                        [allowCustomValue]="usesOwnServer()"
+                    />
+                    @if (hasUnavailableModel(transcriptionModelItems())) {
+                        <app-warning-note
+                            class="model-note"
+                            [id]="noteIds.transcriptionModelUnavailable"
+                        >
+                            This model is not available. Pick another one.
+                        </app-warning-note>
+                    }
+                </div>
                 <div>
                     <app-select
                         formControlName="transcription_api_key_secret_id"

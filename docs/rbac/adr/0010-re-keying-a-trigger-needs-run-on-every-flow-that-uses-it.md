@@ -18,7 +18,7 @@ What does a change to a trigger, or to the secret it authenticates with, need?
 
 - Whoever can make a flow start must hold Run on it.
 - Shared state reaches several flows at once: all or nothing.
-- Nothing about hidden flows beyond their number.
+- Nothing about hidden flows but that some are affected.
 
 ## Considered Options
 
@@ -43,9 +43,11 @@ Chosen: **option 2**, owned by `TriggerNodeAccess` (signatures take the flow, no
 | Version restore | Run on the version's flow, checked before a bot-key Use refusal |
 | Restore a flow from the recycle bin | Run on the binned flow (its rule still applies) |
 
+**Approvers** of Human approval nodes decide how a flow runs, so changing them follows the same rule (`ApproverChangeAccess`): Run on the flow the approvers land in, or Run in the future flow permissions when a copy, an import or a version creates the flow; and View on Memberships, since picking approvers shows the organization's members. Refusals: `403 approvers_need_run_permission`, `403 approvers_need_member_view_permission`. Deleting such a node needs only Edit on the flow.
+
 Refusals:
 
-- Writing a trigger node or changing shared state: `403 trigger_nodes_require_use_permission`, with the refusal body of ADR-0005. Message: "Trigger nodes (webhook, Telegram, schedule) start flow runs, so creating or editing them requires the Run permission on their flows." followed by the per-item sentence (`You can't use the flow "Support bot": your role does not have Use on it.`). At most 20 flows are named; the rest counted; hidden flows only counted.
+- Writing a trigger node or changing shared state: `403 trigger_nodes_require_use_permission`, with the refusal body of ADR-0005. Message: "Trigger nodes (webhook, Telegram, schedule) start flow runs, so creating or editing them requires the Run permission on their flows." followed by the per-item sentence (`You can't use the flow "Support bot": your role does not have Use on it.`). At most 20 flows are named and the other viewable ones counted; for hidden flows it says only that some are affected (`has_hidden_denied_entities`).
 - Copy, import or restore: `403 flow_with_trigger_nodes_requires_use_permission`, "This flow contains trigger nodes (webhook, Telegram, schedule). Copying, importing or restoring it requires the Run permission on flows."
 - The frontend shows these under the title "Run permission required".
 - `GET /api/webhook-triggers/{id}/flows/` lets the UI warn first: every flow counted, at most 50 listed by name, `id: null` for a flow the caller cannot view.

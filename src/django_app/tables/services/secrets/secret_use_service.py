@@ -118,6 +118,13 @@ class _SecretPermissions:
             and self._effective.can_by_default(ResourceType.SECRETS.value, Permission.USE)
         )
 
+    @property
+    def may_use_some(self) -> bool:
+        """Whether the actor holds Use on some secret, or on new ones."""
+        return self.acts_in_the_organization and self._effective.can(
+            ResourceType.SECRETS.value, Permission.USE
+        )
+
     def not_viewable(self, secret_ids: Iterable[int]) -> list[int]:
         """Return the ids that are no secret the actor may view, in the order given."""
         return [
@@ -299,6 +306,19 @@ class SecretUseService:
         if permissions is None:
             return False
         return not permissions.lacking_use(linked_ids(secrets))
+
+    def may_use_some_secret(self, actor: SecretActor | None) -> bool:
+        """Return whether `actor` holds Use on at least one secret, or on new ones.
+
+        The gate for a request that names no single secret yet; ask `may_use` about each.
+        """
+        permissions = self._permissions_of(actor)
+        return permissions is not None and permissions.may_use_some
+
+    def may_view(self, actor: SecretActor | None, secret_id: int) -> bool:
+        """Return whether `actor` may view the secret; no actor or no membership is False."""
+        permissions = self._permissions_of(actor)
+        return permissions is not None and not permissions.not_viewable([secret_id])
 
     def viewable_marker_names(self, actor: SecretActor | None, names: Iterable[str]) -> set[str]:
         """Return those of `names` that name a live secret `actor` may view.

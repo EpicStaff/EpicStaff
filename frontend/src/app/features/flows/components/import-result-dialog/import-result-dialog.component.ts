@@ -17,8 +17,14 @@ import {
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { DomSanitizer, SafeHtml } from '@angular/platform-browser';
 import { Router } from '@angular/router';
-import { AppIconComponent, DialogShellComponent, StatusBadgeComponent, WarningNoteComponent } from '@shared/components';
-import { DEFAULT_ENTITY_ICON, ENTITY_ICONS, ENTITY_TYPE_LABELS } from '@shared/constants';
+import {
+    AppIconComponent,
+    DialogShellComponent,
+    GoToButtonComponent,
+    StatusBadgeComponent,
+    WarningNoteComponent,
+} from '@shared/components';
+import { DEFAULT_ENTITY_ICON, ENTITY_ICONS } from '@shared/constants';
 
 import {
     EntityTypeResult,
@@ -29,6 +35,9 @@ import {
     ImportResultItem,
     SkippedImportReason,
 } from '../../../../core/models/import-result.model';
+import { importEntityTypeLabel } from '../../../../core/models/import-secrets-report.util';
+import { PermissionsService } from '../../../../services/auth/permissions.service';
+import { SECRET_ENTITY_TYPE } from '../import-review-dialog/utils/review-secrets.util';
 
 @Component({
     selector: 'app-import-result-dialog',
@@ -36,6 +45,7 @@ import {
         AppIconComponent,
         CdkScrollable,
         DialogShellComponent,
+        GoToButtonComponent,
         MatTooltipModule,
         StatusBadgeComponent,
         WarningNoteComponent,
@@ -48,6 +58,7 @@ export class ImportResultDialogComponent implements AfterViewInit {
     private router = inject(Router);
     private sanitizer = inject(DomSanitizer);
     private destroyRef = inject(DestroyRef);
+    private readonly permissionsService = inject(PermissionsService);
 
     @ViewChild('summaryList') summaryListRef!: ElementRef<HTMLElement>;
     @ViewChild('entityListsSection') entityListsSectionRef!: ElementRef<HTMLElement>;
@@ -144,7 +155,7 @@ export class ImportResultDialogComponent implements AfterViewInit {
      * Get display name for entity type (e.g., "GRAPH" -> "Flow")
      */
     public getEntityTypeLabel(entityType: string): string {
-        return ENTITY_TYPE_LABELS[entityType] || entityType;
+        return importEntityTypeLabel(entityType);
     }
 
     /**
@@ -207,6 +218,15 @@ export class ImportResultDialogComponent implements AfterViewInit {
     public isNavigable(entityType: string): boolean {
         const navigableTypes = ['Flow'];
         return navigableTypes.includes(entityType);
+    }
+
+    /**
+     * Settings > Secrets searched to a secret the import created with a placeholder value, for a user who can enter its
+     * value there; null for any other entity type or user.
+     */
+    protected createdSecretUrl(entityType: string, item: ImportResultItem): string | null {
+        if (entityType !== SECRET_ENTITY_TYPE || !this.permissionsService.canEnterSecretValues()) return null;
+        return `/settings/secrets?search=${encodeURIComponent(item.name)}`;
     }
 
     public ngAfterViewInit(): void {

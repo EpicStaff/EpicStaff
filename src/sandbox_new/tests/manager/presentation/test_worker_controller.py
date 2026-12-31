@@ -15,6 +15,7 @@ import time
 import pytest
 from common.contracts import ExecutionJobMessage
 from common.failure_codes import SandboxFailureCode
+from common.result_recipients import ResultRecipient
 from litestar import status_codes
 from prometheus_client import REGISTRY
 
@@ -35,7 +36,7 @@ JOB = ExecutionJobMessage(
     code="def main():\n    return 1",
     entrypoint="main",
     session_id=7,
-    reply_to_crew_channel=True,
+    reply_to=ResultRecipient.CREW,
     timeout=10.0,
 )
 
@@ -85,14 +86,14 @@ def test_a_queued_job_is_handed_out_once_and_assigned(client, job_queue, registr
     assert response.json()["secrets"] == {}
     assert job_queue.qsize() == 0
     # Assigned to boot-1: a pull from another boot id releases it, with its routing hints.
-    assert registry.release_assignments_not_from("boot-2") == [("exec-1", 7, True)]
+    assert registry.release_assignments_not_from("boot-2") == [("exec-1", 7, ResultRecipient.CREW)]
 
 
 def test_a_pull_under_a_new_boot_id_fails_the_old_runs_jobs(client, registry, failure_sink):
     registry.reserve("exec-old")
     registry.mark_queued("exec-old")
     registry.mark_assigned(
-        "exec-old", boot_id="boot-0", session_id=5, reply_to_crew_channel=True
+        "exec-old", boot_id="boot-0", session_id=5, reply_to=ResultRecipient.CREW
     )
 
     response = client.get("/worker/jobs", headers=PULL_HEADERS)
@@ -102,13 +103,13 @@ def test_a_pull_under_a_new_boot_id_fails_the_old_runs_jobs(client, registry, fa
     assert failure.execution_id == "exec-old"
     assert failure.session_id == 5
     assert failure.failure is SandboxFailureCode.WORKER_LOST
-    assert failure.reply_to_crew_channel is True
+    assert failure.reply_to == ResultRecipient.CREW
 
 
 def test_a_pull_under_the_same_boot_id_fails_nothing(client, registry, failure_sink):
     registry.reserve("exec-1")
     registry.mark_queued("exec-1")
-    registry.mark_assigned("exec-1", boot_id="boot-1")
+    registry.mark_assigned("exec-1", boot_id="boot-1", reply_to=ResultRecipient.AGENT)
 
     response = client.get("/worker/jobs", headers=PULL_HEADERS)
 
@@ -141,11 +142,11 @@ def test_a_pushed_result_settles_the_assignment_and_lands_on_the_result_queue(
 ):
     registry.reserve("exec-1")
     registry.mark_queued("exec-1")
-    registry.mark_assigned("exec-1", boot_id="boot-1")
+    registry.mark_assigned("exec-1", boot_id="boot-1", reply_to=ResultRecipient.AGENT)
 
     response = client.post(
         "/worker/results",
-        json={"execution_id": "exec-1", "stdout": "ok", "ran": True},
+        json={"execution_id": "exec-1", "reply_to": "agent", "stdout": "ok", "ran": True},
         headers=PULL_HEADERS,
     )
 
@@ -164,15 +165,12 @@ def _durations_observed() -> float:
 def test_a_pushed_result_times_the_execution(client, registry):
     registry.reserve("exec-1")
     registry.mark_queued("exec-1")
-    registry.mark_assigned("exec-1", boot_id="boot-1")
+    registry.mark_assigned("exec-1", boot_id="boot-1", reply_to=ResultRecipient.AGENT)
     before = _durations_observed()
 
-    client.post(
-        "/worker/results", json={"execution_id": "exec-1", "ran": True}, headers=PULL_HEADERS
-    )
-    client.post(
-        "/worker/results", json={"execution_id": "exec-1", "ran": True}, headers=PULL_HEADERS
-    )
+    body = {"execution_id": "exec-1", "reply_to": "agent", "ran": True}
+    client.post("/worker/results", json=body, headers=PULL_HEADERS)
+    client.post("/worker/results", json=body, headers=PULL_HEADERS)
 
     # The duplicate is dropped untimed.
     assert _durations_observed() == before + 1
@@ -181,7 +179,7 @@ def test_a_pushed_result_times_the_execution(client, registry):
 def test_a_result_for_an_unassigned_execution_is_dropped(client, result_queue):
     response = client.post(
         "/worker/results",
-        json={"execution_id": "exec-late", "stdout": "ok", "ran": True},
+        json={"execution_id": "exec-late", "reply_to": "agent", "stdout": "ok", "ran": True},
         headers=PULL_HEADERS,
     )
 
@@ -189,11 +187,27 @@ def test_a_result_for_an_unassigned_execution_is_dropped(client, result_queue):
     assert result_queue.qsize() == 0
 
 
+def test_a_result_naming_no_known_service_is_refused(client, result_queue, registry):
+    """The manager names the result channel after this value, so a worker cannot pick one."""
+    registry.reserve("exec-1")
+    registry.mark_queued("exec-1")
+    registry.mark_assigned("exec-1", boot_id="boot-1", reply_to=ResultRecipient.AGENT)
+
+    response = client.post(
+        "/worker/results",
+        json={"execution_id": "exec-1", "reply_to": "code_results:elsewhere", "ran": True},
+        headers=PULL_HEADERS,
+    )
+
+    assert response.status_code == status_codes.HTTP_400_BAD_REQUEST
+    assert result_queue.qsize() == 0
+
+
 def test_a_duplicate_result_is_dropped(client, result_queue, registry):
     registry.reserve("exec-1")
     registry.mark_queued("exec-1")
-    registry.mark_assigned("exec-1", boot_id="boot-1")
-    body = {"execution_id": "exec-1", "stdout": "ok", "ran": True}
+    registry.mark_assigned("exec-1", boot_id="boot-1", reply_to=ResultRecipient.AGENT)
+    body = {"execution_id": "exec-1", "stdout": "ok", "ran": True, "reply_to": "agent"}
     client.post("/worker/results", json=body, headers=PULL_HEADERS)
 
     client.post("/worker/results", json=body, headers=PULL_HEADERS)
@@ -204,7 +218,7 @@ def test_a_duplicate_result_is_dropped(client, result_queue, registry):
 def test_a_push_without_the_token_is_refused(client, result_queue):
     response = client.post(
         "/worker/results",
-        json={"execution_id": "exec-1"},
+        json={"execution_id": "exec-1", "reply_to": "agent"},
         headers={"X-Worker-Boot-Id": "boot-1"},
     )
 
@@ -221,7 +235,7 @@ def test_a_heartbeat_without_the_token_is_refused(client):
 def test_a_heartbeat_reporting_the_job_keeps_it_alive(client, registry, worker_contact, clock):
     registry.reserve("exec-1")
     registry.mark_queued("exec-1")
-    registry.mark_assigned("exec-1", boot_id="boot-1")
+    registry.mark_assigned("exec-1", boot_id="boot-1", reply_to=ResultRecipient.AGENT)
     clock.advance(61.0)
 
     response = client.post(
@@ -239,7 +253,7 @@ def test_a_heartbeat_missing_an_old_assignment_fails_it_as_lost(
     own report can reveal the job it never received."""
     registry.reserve("exec-lost")
     registry.mark_queued("exec-lost")
-    registry.mark_assigned("exec-lost", boot_id="boot-1", session_id=5, reply_to_crew_channel=True)
+    registry.mark_assigned("exec-lost", boot_id="boot-1", session_id=5, reply_to=ResultRecipient.CREW)
     clock.advance(31.0)
 
     client.post("/worker/heartbeat", json=beat(), headers=PULL_HEADERS)
@@ -253,7 +267,7 @@ def test_a_heartbeat_missing_an_old_assignment_fails_it_as_lost(
     assert failure.execution_id == "exec-lost"
     assert failure.session_id == 5
     assert failure.failure is SandboxFailureCode.WORKER_LOST
-    assert failure.reply_to_crew_channel is True
+    assert failure.reply_to == ResultRecipient.CREW
 
 
 def test_a_heartbeat_missing_a_fresh_assignment_spares_it(client, registry, failure_sink):
@@ -261,7 +275,7 @@ def test_a_heartbeat_missing_a_fresh_assignment_spares_it(client, registry, fail
     the job it will report on its next beat."""
     registry.reserve("exec-new")
     registry.mark_queued("exec-new")
-    registry.mark_assigned("exec-new", boot_id="boot-1")
+    registry.mark_assigned("exec-new", boot_id="boot-1", reply_to=ResultRecipient.AGENT)
 
     client.post("/worker/heartbeat", json=beat(), headers=PULL_HEADERS)
 
@@ -272,7 +286,7 @@ def test_a_heartbeat_missing_a_fresh_assignment_spares_it(client, registry, fail
 def test_a_heartbeat_does_not_touch_other_boots_assignments(client, registry, clock, failure_sink):
     registry.reserve("exec-other")
     registry.mark_queued("exec-other")
-    registry.mark_assigned("exec-other", boot_id="boot-9")
+    registry.mark_assigned("exec-other", boot_id="boot-9", reply_to=ResultRecipient.AGENT)
     clock.advance(31.0)
 
     client.post("/worker/heartbeat", json=beat(), headers=PULL_HEADERS)

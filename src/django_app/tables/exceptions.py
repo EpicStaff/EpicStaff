@@ -121,19 +121,23 @@ class BuiltInToolCopyRequiresVenvCreateError(CustomAPIExeption):
 
 
 class CodeWithSecretsRequiresSecretsUsePermissionError(CustomAPIExeption):
-    """Raised when a caller without USE on secrets would copy or restore code that reads secrets.
+    """Raised when a caller without USE on secrets would copy, restore or import what reads secrets.
 
     Covers copying a flow or tool, restoring a flow version or creating a flow from
-    one, and restoring a recycle-bin item that brings such code back: the result is the
-    caller's own code, which reads the secrets for them. The message names no action,
-    as the bulk recycle-bin restore shows it verbatim. Editing such code is a 400 field
-    error of the save instead, so a client can tell the two apart.
+    one, restoring a recycle-bin item that brings such code back, and importing a file
+    that names secrets, in its code (`python_code.secret_names`) or in an
+    `epicstaff_secret(<name>)` marker of a model config or a python tool connection: the
+    result is the caller's own, and reads the secrets for them. The default message names
+    no action, as the bulk recycle-bin restore shows it verbatim; an import raises it with
+    `import_detail`. Editing such code is a 400 field error of the save instead, so a
+    client can tell the two apart.
     """
 
     status_code = 403
     default_detail = (
         "This contains code that reads secrets. This action requires the Use permission on secrets."
     )
+    import_detail = "This file uses secrets. Importing it requires the Use permission on secrets."
     default_code = "code_with_secrets_requires_secrets_use_permission"
 
 
@@ -145,16 +149,6 @@ class CodeRunTargetNotFoundError(Exception):
     def __init__(self, target_id: int):
         super().__init__(f"Code run target {target_id} does not exist.")
         self.target_id = target_id
-
-
-class TaskSerializerError(CustomAPIExeption):
-    status_code = 400
-    default_detail = "SerializerError occured during Task serialization"
-
-
-class AgentSerializerError(CustomAPIExeption):
-    status_code = 400
-    default_detail = "SerializerError occurred during Agent serialization"
 
 
 class EndNodeValidationError(CustomAPIExeption):
@@ -215,12 +209,6 @@ class HumanApprovalNodeRunValidationError(CustomAPIExeption):
                 for node_label in node_labels
             )
         )
-
-
-class InvalidTaskOrderError(CustomAPIExeption):
-    status_code = 409
-    default_detail = "A task cannot be placed before its context dependency. Please reorder the tasks or delete context."
-    default_code = "invalid_context_task_order"
 
 
 class ContentHashConflictError(CustomAPIExeption):
@@ -435,19 +423,6 @@ class TelegramRegistrationFailedError(CustomAPIExeption):
         "Telegram could not register the webhook. Check the panel status and try again."
     )
     default_code = "telegram_registration_failed"
-
-
-class PythonCodeToolConfigSerializerError(CustomAPIExeption):
-    """
-    Exception raised when someone tries to modify a built-in PythonCodeToolConfig.
-    """
-
-    def __init__(
-        self,
-        detail="ValidationError occured in PythonCodeToolConfigSerializer",
-        code=None,
-    ):
-        super().__init__(detail=detail, code=code, status_code=400)
 
 
 class ScheduleTriggerValidationError(CustomAPIExeption):

@@ -133,8 +133,8 @@ def _saved_row_and_path_to(field) -> tuple[Model | None, list[str]]:
     return (instance if isinstance(instance, Model) else None), hops
 
 
-# NOTE: private until its public name is approved; the surface references of nodes, of
-# an agent's default surfaces and of the surface combine, and a voice channel's agent use it.
+# The surface references of nodes, of an agent's default surfaces and of the surface
+# combine, and a voice channel's agent use it.
 class _OwnerFollowingRelatedField(OrgScopedPrimaryKeyRelatedField):
     """A reference to a row that may belong to an item, such as a surface its agent owns.
 

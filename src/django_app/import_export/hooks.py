@@ -14,7 +14,9 @@ from typing import Literal
 
 from django.contrib.auth.base_user import AbstractBaseUser
 from rbac.access.effective import EffectivePermissions
+from user_audit.actor import Actor
 
+from import_export.id_mapper import IDMapper
 from import_export.permissions import ExportAccessPolicy
 
 ImportGuardSite = Literal["sync_import", "job_precheck", "partial"]
@@ -52,6 +54,25 @@ class ImportGuardContext:
 
 
 @dataclass(frozen=True)
+class ImportSetupContext:
+    """Who runs an import and into which organization, as an import setup is shown it.
+
+    Attributes:
+        effective_permissions: The importing caller's permissions, or None for a trusted
+            internal caller.
+        user: The importing user, or None when no user is known.
+        organization_id: The organization imported into.
+        actor: Who the import's user-action records name; None names the caller of the
+            request being served.
+    """
+
+    effective_permissions: EffectivePermissions | None
+    user: AbstractBaseUser | None
+    organization_id: int | None
+    actor: Actor | None = None
+
+
+@dataclass(frozen=True)
 class CompositeMainEntity:
     """A main entity whose file holds main entities of several entity types.
 
@@ -67,12 +88,16 @@ class CompositeMainEntity:
 ImportGuard = Callable[[ImportGuardContext], None]
 ImportPreTransform = Callable[..., dict]
 ImportExclusion = Callable[[dict], tuple[dict, list[dict]]]
+ImportSetup = Callable[[IDMapper, ImportSetupContext], None]
+ImportOpeningStep = Callable[[IDMapper, dict], None]
 ExportPostProcessor = Callable[..., dict]
 ExportExclusion = Callable[..., str | None]
 
 _IMPORT_GUARDS: list[ImportGuard] = []
 _IMPORT_PRE_TRANSFORMS: list[ImportPreTransform] = []
 _IMPORT_EXCLUSIONS: list[ImportExclusion] = []
+_IMPORT_SETUPS: list[ImportSetup] = []
+_IMPORT_OPENING_STEPS: list[ImportOpeningStep] = []
 _EXPORT_POST_PROCESSORS: list[ExportPostProcessor] = []
 _EXPORT_EXCLUSIONS: list[ExportExclusion] = []
 _COMPOSITE_MAIN_ENTITIES: dict[str, CompositeMainEntity] = {}
@@ -126,8 +151,9 @@ def register_import_exclusion(exclude: ImportExclusion) -> None:
     `exclude(export_data) -> (kept, skipped)` returns the prepared file without those
     entries, and one skipped entry per entry left out (see `preparation.skipped_entries`),
     and leaves its input unmodified. It runs after `leave_out_skipped_entities` and before
-    anything is written. The import review does not run it: the review lists the file's
-    entries by position, which removing some would shift.
+    anything is written (see `preparation.leave_out_entries_not_imported`). The import
+    review's item list does not run it: it lists the file's entries by position, which
+    removing some would shift.
     """
     _append_once(_IMPORT_EXCLUSIONS, exclude, "an import exclusion")
 
@@ -139,6 +165,39 @@ def run_import_exclusions(export_data: dict) -> tuple[dict, list[dict]]:
         export_data, newly_skipped = exclude(export_data)
         skipped.extend(newly_skipped)
     return export_data, skipped
+
+
+def register_import_setup(setup: ImportSetup) -> None:
+    """Make both import services call `setup(id_mapper, context)` once before they write.
+
+    For what an owner app's strategies share during one import and the import reports
+    afterwards, such as `IDMapper.secret_binder`. It runs once every import guard has
+    passed and before the transaction opens, and writes nothing itself.
+    """
+    _append_once(_IMPORT_SETUPS, setup, "an import setup")
+
+
+def run_import_setups(id_mapper: IDMapper, context: ImportSetupContext) -> None:
+    """Run every import setup on the import's `id_mapper`, in registration order."""
+    for setup in _IMPORT_SETUPS:
+        setup(id_mapper, context)
+
+
+def register_import_opening_step(step: ImportOpeningStep) -> None:
+    """Make both import services call `step(id_mapper, export_data)` first in their transaction.
+
+    For what an owner app writes for the file as a whole, before any strategy runs. It is
+    rolled back with the import, and it may use what an import setup left on `id_mapper`.
+    `export_data` holds only the entries the import takes: no skipped ones, and for a paste
+    its nodes and their dependencies.
+    """
+    _append_once(_IMPORT_OPENING_STEPS, step, "an import opening step")
+
+
+def run_import_opening_steps(id_mapper: IDMapper, export_data: dict) -> None:
+    """Run every import opening step on the import's file, in registration order."""
+    for step in _IMPORT_OPENING_STEPS:
+        step(id_mapper, export_data)
 
 
 def register_export_post_processor(processor: ExportPostProcessor) -> None:

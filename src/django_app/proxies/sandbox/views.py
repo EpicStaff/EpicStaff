@@ -11,6 +11,7 @@ from import_export.serializers import ExportJobCreateSerializer
 from import_export.services.import_export_service import ViewSetImportExportService
 from import_export.views.mixins import ExportJobActionMixin, InspectActionMixin
 from rbac.access.action_map import DEFAULT_ACTION_MAP
+from rbac.access.entity_permissions.resolver import EntityPermissionResolver
 from rbac.access.gates import DenyPluginCredential, HasOrgPermission
 from rbac.authorship.policy import resolve_author
 from rbac.models.enums import Permission, ResourceType
@@ -29,11 +30,13 @@ from tables.services.machine_file_access.tool_lock import PythonToolCodeLock
 from tables.services.secrets.request_actor import actor_from_request
 from tables.services.secrets.secret_use_checks import check_venv_write
 from tables.swagger_schemas.tools_schemas import CUSTOM_LIBRARY_IMPORT_POST, VENV_IMPORT_POST
+from tables.views.recycle_bin_mixins import RECYCLE_BIN_ACTION_MAP, RecycleBinActionsMixin
 from user_audit.recorder import record_user_action
 from user_audit.targets import TargetDescription, target_type
 
 from proxies.models import AbstractBinding
 from proxies.sandbox.models import SandboxCustomLibraryBinding, SandboxVenvBinding
+from proxies.sandbox.recycle_bin import VENV_BIN
 from proxies.sandbox.services import CustomLibraryService, VenvService
 
 
@@ -134,13 +137,18 @@ TRANSFER_ACTION_MAP = {
     export_jobs=extend_schema(request=ExportJobCreateSerializer),
 )
 class SandboxVenvBindingViewSet(
-    FavoriteActionMixin, TransferActionsMixin, OrgScopedViewSetMixin, GenericViewSet
+    RecycleBinActionsMixin,
+    FavoriteActionMixin,
+    TransferActionsMixin,
+    OrgScopedViewSetMixin,
+    GenericViewSet,
 ):
     """Venvs as this API exposes them: addressed by their binding, never by the
     sandbox's own id. The upstream id stays inside this package.
 
-    Records its own creates, updates and deletes as user actions: the binding has no
-    name, so the middleware's fallback could name none. They are recorded here, not in
+    Records its own creates and updates as user actions: the binding has no name, so the
+    middleware's fallback could name none. A delete moves the venv to the recycle bin,
+    which records it. They are recorded here, not in
     `VenvService`, because an import creates venvs through the service too and is
     recorded as one import.
     """
@@ -149,7 +157,13 @@ class SandboxVenvBindingViewSet(
     service_class = VenvService
     permission_classes = [IsAuthenticated, HasOrgPermission]
     rbac_resource_type = ResourceType.VENVS
-    rbac_action_map = {**DEFAULT_ACTION_MAP, **TRANSFER_ACTION_MAP, **FAVORITE_ACTION_MAP}
+    rbac_action_map = {
+        **DEFAULT_ACTION_MAP,
+        **TRANSFER_ACTION_MAP,
+        **FAVORITE_ACTION_MAP,
+        **RECYCLE_BIN_ACTION_MAP,
+    }
+    recycle_bin_resource_key = VENV_BIN
     export_job_main_entity = TransferJob.MainEntity.VENV
     import_export_service = ViewSetImportExportService(EntityType.VENV)
     favorites_related_name = "favorited_venvs"
@@ -233,18 +247,16 @@ class SandboxVenvBindingViewSet(
         return Response(self._as_response(venv, binding, libs_lock))
 
     def destroy(self, request: Request, pk: str) -> Response:
-        """Delete a venv nothing runs in any more.
+        """Move a venv no live tool or node runs in to the recycle bin.
 
         Raises:
             Http404: No venv with this id in the active org.
-            VenvInUseError: Some Python code still runs in it. Rendered as 409.
+            VenvInUseError: A live tool or node runs in it. Rendered as 409.
         """
-        binding = self._get_binding_or_404(pk)
-        # The delete clears the binding's pk.
-        binding_id = binding.pk
-        name = self.service_class().delete(binding)
-        _record_binding_action(
-            UserAction.DELETED, SandboxVenvBinding, binding.org_id, binding_id, name
+        self.service_class().delete(
+            self._get_binding_or_404(pk),
+            request.user,
+            EntityPermissionResolver.for_request(request),
         )
         return Response(status=status.HTTP_204_NO_CONTENT)
 
@@ -338,16 +350,24 @@ class SandboxCustomLibraryBindingViewSet(
         return Response(self._as_response(library, binding), status=status.HTTP_201_CREATED)
 
     def destroy(self, request: Request, pk: str) -> Response:
-        """Delete a library no venv names any more.
+        """Delete a library no live venv installs, for good: libraries have no recycle bin.
 
         Raises:
             Http404: No library with this id in the active org.
-            ClientConflictError: Some venv still names it. Rendered as 409.
+            CustomLibraryInUseError: A live venv installs it. Rendered as 409.
+            MachineFileAccessDeniedError: Code of a venv that may still install it has file
+                access the caller lacks (403).
+            ClientConflictError: The sandbox's own check found a venv naming it, one
+                created during this delete. Rendered as 409.
         """
         binding = self._get_binding_or_404(pk)
         # The delete clears the binding's pk.
         binding_id = binding.pk
-        name = self.service_class().delete(binding)
+        service = self.service_class()
+        service._assert_may_change_versions(
+            binding, PythonToolCodeLock(_ceiling_for_request(request))
+        )
+        name = service.delete(binding)
         _record_binding_action(
             UserAction.DELETED, SandboxCustomLibraryBinding, binding.org_id, binding_id, name
         )

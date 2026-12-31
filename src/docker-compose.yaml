@@ -45,7 +45,6 @@ x-communication-env: &communication-env
   REQUEST_WEBHOOK_UPDATE_CHANNEL: ${REQUEST_WEBHOOK_UPDATE_CHANNEL:?}
   STORAGE_MUTATION_CHANNEL: ${STORAGE_MUTATION_CHANNEL:?}
   SESSION_TIMEOUT_CHANNEL: ${SESSION_TIMEOUT_CHANNEL:?}
-  CREWAI_OUTPUT_CHANNEL: ${CREWAI_OUTPUT_CHANNEL:?}
   REALTIME_AGENTS_SCHEMA_CHANNEL: ${REALTIME_AGENTS_SCHEMA_CHANNEL:?}
   REALTIME_CHANNELS_INVALIDATE_CHANNEL: ${REALTIME_CHANNELS_INVALIDATE_CHANNEL:?}
   KNOWLEDGE_SOURCES_CHANNEL: ${KNOWLEDGE_SOURCES_CHANNEL:?}
@@ -989,6 +988,10 @@ services:
     # it fails with a 502.
     sysctls:
       net.ipv4.tcp_tw_reuse: "1"
+    # TODO: pin the gateway published-port traffic arrives through (gw_priority on one network,
+    # which needs Compose 2.33+ and Engine 28+), so NGINX_TRUSTED_PROXIES needs one address.
+    # Which network Docker picks is not fixed: it can change on a recreate, and that changes the
+    # sender address that Telegram desks and webhook triggers check.
     networks:
       backend-network:
       frontend-network:
@@ -1279,7 +1282,7 @@ services:
     hostname: chat
     profiles: ["chat"]
     environment:
-      <<: [*docker-env, *redis-env]
+      <<: [*docker-env, *redis-env, *secrets-transport-env]
       # Answers /metrics and /health; never published.
       CHAT_MONITORING_PORT: ${CHAT_MONITORING_PORT:?}
       CHAT_PORT: ${CHAT_PORT:?}
@@ -1324,6 +1327,8 @@ services:
       CHAT_CLOSE_AFTER_MAX: ${CHAT_CLOSE_AFTER_MAX:?}
       CHAT_ACTION_MAX_BYTES: ${CHAT_ACTION_MAX_BYTES:?}
       CHAT_EXTRA_DATA_MAX_BYTES: ${CHAT_EXTRA_DATA_MAX_BYTES:?}
+      CHAT_DELIVERY_ALLOW_PRIVATE_URLS: ${CHAT_DELIVERY_ALLOW_PRIVATE_URLS:?}
+      CHAT_ENCRYPTION_KEY: ${CHAT_ENCRYPTION_KEY:?}
     networks:
       - backend-network
       - monitoring-network
@@ -2022,8 +2027,11 @@ networks:
     external: true
   # The sandbox worker, which runs user code, and the only services it may reach:
   # the sandbox manager and storage. Anything added here is visible to the worker.
+  # With SANDBOX_BLOCK_NETWORK on the network is internal: Docker's DNS then stops
+  # forwarding internet names for the worker, so user code cannot leak data in DNS queries.
   sandbox-worker-network:
     driver: bridge
+    internal: ${SANDBOX_BLOCK_NETWORK:?}
   # The sandbox manager and the code-execution producers that submit to it
   # (django_app, crew, agent, realtime), plus the manager's database (crewdb) and Redis.
   sandbox-producer-network:

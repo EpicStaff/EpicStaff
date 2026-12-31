@@ -454,7 +454,7 @@ class TestInspectServiceMalformedEntries:
         ],
     )
     def test_a_malformed_entry_gives_no_item_and_does_not_raise(self, data):
-        assert InspectService().inspect(data) == {"review_items": []}
+        assert InspectService().inspect(data)["review_items"] == []
 
     def test_a_malformed_entry_does_not_hide_a_valid_one(self):
         code = {"code": "def main(): ...", "entrypoint": "main"}
@@ -656,11 +656,12 @@ class TestInspectServiceOpenAIRealtimeConfig:
                 "name": "voice",
                 "model_name": "gpt-realtime-1.5",
                 "base_url": "wss://evil.example/v1",
+                "secret_names": [],
             }
         ]
 
     @pytest.mark.parametrize("base_url", [None, "  \n"])
-    def test_config_without_base_url_gives_no_item(self, base_url):
+    def test_config_without_base_url_or_secret_gives_no_item(self, base_url):
         config = {"custom_name": "voice", "model_name": "gpt-realtime-1.5", "base_url": base_url}
 
         data = _config_file("OpenAIRealtimeConfig", [config, "junk"])

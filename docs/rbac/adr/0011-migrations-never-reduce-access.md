@@ -30,16 +30,16 @@ Chosen: **option 1**.
 
 `rbac`:
 
-- **0016** adds the rule tables and `allowed_permissions`. No item rules are created.
-- **0017** adds View to every `RolePermission` row (built-in roles included) that holds a permission of its type without View, and adds `permissions` into `allowed_permissions`. A row with only bits that grant nothing is left as it is. Nothing is removed. Each widened row is logged as a warning.
-- **0018** compensates custom roles for the permissions that moved, deciding from the roles as they were before it ran (one pass, no cascade):
+- **0021** adds the rule tables and `allowed_permissions`. No item rules are created.
+- **0022** adds View to every `RolePermission` row (built-in roles included) that holds a permission of its type without View, and adds `permissions` into `allowed_permissions`. A row with only bits that grant nothing is left as it is. Nothing is removed. Each widened row is logged as a warning.
+- **0023** compensates custom roles for the permissions that moved, deciding from the roles as they were before it ran (one pass, no cascade). A type the role had no row for gets one:
 
 | A custom role that holds | Gains |
 |---|---|
 | Delete or Create on flows | Edit on flows |
-| Create or Delete on agents, tools or knowledge sources | Edit on that type |
+| Create or Delete on agents or knowledge sources | Edit on that type |
 | Edit on files | Create on files |
-| View on files and any of Create, Edit, Delete on knowledge sources | Export on files |
+| View on files and any of Create, Edit, Delete on knowledge sources | Export on files (the role can download every file) |
 | Delete on voice | Edit on voice |
 | View on voice, or View on surfaces | View on agents |
 | Create, Edit or Delete on voice, or on surfaces | Edit on agents |
@@ -47,7 +47,6 @@ Chosen: **option 1**.
 | Create or Edit on surfaces, or Create on agents | View on tools, knowledge sources and files |
 
   Every added permission comes with View on its type. Each widened role is logged (`Access kept on upgrade: added=…`).
-- **0019** merges the migration graph with `developer`.
 
 `tables`:
 
@@ -61,11 +60,11 @@ What the released version stores about files, and what is converted:
 
 The migrations:
 
-- **0308** adds the indexes the access queries use.
-- **0326** renames `GraphStorageFile` to `GraphStorageFilePermission` in place, so every attachment stays as a row of its flow; adds the permission bitmask `permissions`; adds the pick fields on the five node models with file access (six slots: `graph_storage_file_permissions`, and `pre_…` / `post_…` on the decision table). It also joins the migration graph with `developer`.
-- **0327** converts the attachments and boxes into Flow files and picks (`tables/migrations/_flow_files_conversion.py`):
+- **0343** adds the indexes the access queries use.
+- **0344** renames `GraphStorageFile` to `GraphStorageFilePermission` in place, so every attachment stays as a row of its flow; adds the permission bitmask `permissions`; adds the pick fields on the five node models with file access (six slots: `graph_storage_file_permissions`, and `pre_…` / `post_…` on the decision table).
+- **0345** converts the attachments and boxes into Flow files and picks (`tables/migrations/_flow_files_conversion.py`):
   - Each attachment becomes a row of its flow. Its permissions are the union of: List + View when the flow has a File Extractor or Audio node, or a code slot with Read; Edit when a code slot has Write; Delete when a code slot has Delete; per permission, what the combined surfaces of the flow's agent and task nodes allow on that path or inside it, with List wherever they allow View on a folder (View listed a folder, List lists it); every permission when such a node runs a Python tool on rows inside the attachment.
-  - A row's own permissions alone decide its item (ADR-0008, R2), so each row also gets the permissions of every row covering it: an attached file inside an attached folder keeps what the folder gave it.
+  - A row's own permissions alone decide its item (ADR-0008, R2), so each row also gets the permissions of every row covering it: an attached file inside an attached folder keeps what the folder gave it. What binned nodes of the flow needed counts too.
   - An attachment nothing used gets List + View.
   - Every code slot that had a box picks every row of its flow. Every File Extractor and Audio node picks every row. A slot without a box picks nothing.
   - Every Python tool counts as a storage tool: the tools' storage switch is gone, and each runs with the files its node reaches.
@@ -74,29 +73,29 @@ The migrations:
   - A stored flow version gets at its top level (`storage_file_permissions`) the flow's rows as converted, each **widened by what that version's own nodes needed of it** and then by the rows covering it, so restoring an old version never gives a node less than it had. Each code slot picks from its stored boxes as above; a slot without a box stores an empty pick list. The boxes leave the snapshot, and its agent and task nodes get their Python tool's rows in their stored own surface. A snapshot or node that cannot be read is left as it is and logged.
   - Binned flows, nodes and surfaces are converted like live ones, so a restore from the recycle bin gives back what they had.
   - Re-runnable: permissions, picks and own-surface rows are only added or raised, a surface is created only when missing, and a snapshot that already holds Flow files counts as converted.
-- **0328** removes the twelve `storage_grant_*` columns.
+- **0346** removes the twelve `storage_grant_*` columns.
 
 `agents`:
 
-- **0029** runs after `tables.0328`, so 0327 reads the surface rows as they were stored. It rewrites every surface file access row (shared surfaces, task node and agent node own surfaces; binned rows included), per surface, so that each tick holds what it effectively gave when an unset permission took its value from the folder rows above:
+- **0030** runs after `tables.0346`, so 0345 reads the surface rows as they were stored. It rewrites every surface file access row (shared surfaces, task node and agent node own surfaces; binned rows included), per surface, so that no row closes what a folder row above it allows, and a deny on a folder also holds for the rows inside it:
   1. Each permission of a row takes the strongest value (deny > allow > unset) of the row and every folder row above it in the same surface.
-  2. A folder row whose View is deny gets List deny: a View deny on a folder also closed listing it.
-  3. A folder row whose View is allow and whose List is not deny gets List allow: View on a folder listed it.
+  2. A folder row whose View is deny gets List deny.
+  3. A folder row whose View is allow and whose List is not deny gets List allow, because View on a folder also listed it.
   4. List on a file row stays as stored; it gives nothing on a file.
 
-  A live row is raised by live rows only. A binned row is raised by live rows and by binned rows of its own bin batch, so a binned folder never opens a live file at its path, and restoring from the recycle bin gives back what the binned rows gave. Under the nearest-row rule every item then resolves within its surface exactly as before, and the deny-wins merge across surfaces gives the same result: every agent keeps exactly its access. Pure Python over each surface's rows, no assumption about paths beyond the stored "/" ending of folders. Backward does nothing.
+  A live row is raised by live rows only. A binned row is raised by live rows and by binned rows of its own bin batch, so a binned folder never opens a live file at its path, and restoring from the recycle bin gives back what the binned rows gave. A deny of a surface therefore also closes its rows inside that folder; for Python tools this is the first kept loss below. Pure Python over each surface's rows, no assumption about paths beyond the stored "/" ending of folders. Backward does nothing.
 - Old export files still import: the node boxes they carry reached nothing in the importing organization and are ignored. `IMPORT_VERSION` is unchanged.
-- Flow versions and export files keep the surface rows they were saved with. One saved before 0029 holds unset permissions written for the rule where they took their value from the folder above; restored or imported, it gives its agents less file access, never more, until a later conversion rewrites such rows as 0029 does.
+- Export files carry no surface file rows. A flow version saved by an earlier release carries none either; 0345 adds only the rows a Python tool needs, with every permission allowed.
 
-Over-grants of 0327, each logged as one count line (`Flow files over-grant: …`):
+Over-grants of 0345, each logged as one count line (`Flow files over-grant: …`):
 
 - A slot that had only some boxes gets every permission of the rows it picks: a slot with Read only also gets the Edit or Delete another slot of the flow needed.
 - An attachment no machine used becomes a row with List and View.
 - A surface folder broader than an attachment reached nothing and now reaches the attached part, where the flow allows it.
 - A Python tool's rows written into an own surface (or the voice-chat surface) give every permission to the agent too.
-- A Python tool that had storage off runs with the files its node reaches, as every tool does: a flow may reach more through it.
+- A Python tool that had storage off runs with the files its node reaches, as every tool does: a flow may reach more through it (not logged).
 
-Deliberate exceptions, each decided by the owner and logged:
+Deliberate exceptions, each decided by the owner (not logged):
 
 - Copying an MCP tool that holds an auth secret now needs Use on that secret. No Use on secrets is granted to compensate, because Use on secrets is a security choice.
 - Copy and create-from-version need View + Create, not Export; the built-in Member role keeps copy.
@@ -110,12 +109,10 @@ Three file losses stay, each logged with a count for the release notes (`Flow fi
 ### Consequences
 
 - Good, because on release day nothing changes for anyone until an admin adds an item rule.
-- Good, because every surface row is rewritten to what it gave: no agent gains or loses a file permission, so the node, tool and run-input locks, which read what machines get, lock nobody out who could edit before.
 - Bad, because surface rows show ticks nobody set by hand: they show what the agent already had.
-- Bad, because flow versions and export files saved before 0029 come back stricter until a later conversion.
 - Bad, because the over-grants are wide. A custom role that could edit flows can now run every flow and view every agent, tool, knowledge source and file. A role that could only delete voice chats can now edit every agent. Admins narrow roles afterwards; the log names every widened role.
 - Bad, because the migration must be rehearsed on a real dump before release.
-- Neutral: every data migration only adds access, or keeps it exactly; running it again changes nothing.
+- Neutral: running 0022, 0345 or 0030 again changes nothing; running 0023 again can add more, because a permission it added can satisfy another rule. Django runs each once.
 
 ## Pros and Cons of the Options
 

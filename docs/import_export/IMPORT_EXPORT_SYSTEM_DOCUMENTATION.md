@@ -96,12 +96,38 @@ creation are organization-scoped:
 Every `get_org_scope_q` returns `Q()` when `org_id is None`, so direct/internal
 callers that do not pass an org are unaffected.
 
-**Secret markers.** `BaseConfigStrategy.create_entity` runs the strategy's `secret_use_check`,
-the same check the API write path runs (`check_llm_config_write` / `check_embedding_config_write`).
-A created config carrying an `epicstaff_secret(<name>)` marker in `extra_headers` or `connection`
-needs `secrets:USE` for the importing user, and a plugin credential may not set an endpoint field
-of `connection`; a denial is a `400` that rolls the import back. Configs the import reuses are
-never written and are not checked.
+**Secrets the file names.** Python code entries carry `secret_names`, the names of the secrets
+the code may read. Model configs (`extra_headers`, `connection`) and the Python tool connections of
+surfaces (`settings`) name secrets with `epicstaff_secret(<name>)` markers. An entity that links a
+secret by foreign key carries that secret's name under `<foreign key>_name`
+(`LinkedSecretsStrategy`): a config's `api_key_secret_name`, an MCP tool's `auth_secret_name`, a
+webhook trigger's `auth_kind` and `auth_secret_name`, a Telegram trigger node's
+`telegram_bot_api_key_secret_name`. A file with any name
+needs `secrets:USE` on some secret for the importing user
+(`403 code_with_secrets_requires_secrets_use_permission`, nothing written), whether the import
+would create or reuse the entry. Each name is looked up among the importing organization's live
+secrets and used only when the user holds Use on that secret. A name with no secret creates a
+placeholder secret when the user has Create, View and Use in the future secret permissions. Every other
+name is reported in `missing_secrets`: `not_referenceable` for a secret the user may view but not use,
+`not_found` for a hidden one. Code is bound to the secret found, and a created entity is
+linked to it; a marker is only text, so it is stored as written. The result's `Secret` entry, shaped like the other entity types, lists
+the placeholders created and the existing secrets found; it is absent when there are none, while
+`missing_secrets` is always present. The import review answers, per name the import would decide,
+what it would do with it (`secret_outcomes`; an entity the import would reuse keeps its own secrets,
+so the names of its code and links are left out) and whether it would create placeholders (`creates_missing_secrets`). `secret_names`
+lists the file's names for every caller, also one who may not learn the outcomes. The
+rules are in [docs/secrets/secret_usage.md](../secrets/secret_usage.md), "Import and export".
+
+**Secret use checks of configs.** `BaseConfigStrategy.create_entity` also runs the strategy's
+`secret_use_check`, the same check the API write path runs (`check_llm_config_write` /
+`check_embedding_config_write`). A marker for a secret the user may view but not use refuses the import
+(`403 entity_permission_denied`, naming it), and one for a hidden secret answers `400` as for a missing one.
+It also refuses, with a `400` that rolls the import back, a new
+config with a marker or a linked API key when no user imports it, and a plugin credential that sets an endpoint field
+of `connection` or names a secret it may not reference.
+An OpenAI voice config runs `check_openai_realtime_config_write` the same way: a plugin credential
+may not import one with a `base_url`, a person may. Configs the import reuses are never written and
+are not checked.
 
 **Model catalog.** An LLM or embedding config's `parameters` and `connection` are fitted to its
 model before they are compared or stored (`BaseCatalogConfigStrategy`): settings the model does
@@ -182,7 +208,7 @@ An entity lives in the app that owns its model. Adding one takes these steps, in
      | `shape_errors(export_data, stage=...)` | The import must refuse a malformed entry with a 400 before anything is created |
      | `prepare(export_data, organization_id=...)` | Entries must be repaired before the import; return a new dict, never modify the input |
      | `discard_created(created)` | The import creates something outside the database transaction that a failed import must undo |
-   - A check or step that is not about one entity type registers through `import_export/hooks.py` instead: `register_import_guard`, `register_import_pre_transform`, `register_export_post_processor`, `register_export_exclusion`, `register_composite_main_entity`. An inspect preview item registers with `register_review_projector` (`import_export/services/inspect_service.py`).
+   - A check or step that is not about one entity type registers through `import_export/hooks.py` instead: `register_import_guard`, `register_import_pre_transform`, `register_import_exclusion`, `register_import_setup`, `register_import_opening_step`, `register_export_post_processor`, `register_export_exclusion`, `register_composite_main_entity`. An inspect preview item registers with `register_review_projector`, and what the review tells about the caller (such as the outcome of the file's secret names) with `register_review_section` (both in `import_export/services/inspect_service.py`).
 
 4. **Register it** from the owner app's `AppConfig.ready()`: `entity_registry.register(MyEntityStrategy())`, plus every hook from step 3. Import inside `ready()`, as the existing apps do.
 

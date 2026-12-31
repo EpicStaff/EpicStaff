@@ -271,7 +271,6 @@ from tables.swagger_schemas.bulk_delete_schemas import (
     GRAPH_VERSION_BULK_DELETE_POST,
 )
 from tables.swagger_schemas.common_schemas import (
-    FLOW_WITH_TRIGGER_NODES_403_RESPONSE,
     FLOW_WITH_TRIGGER_NODES_OR_SECRET_CODE_403_RESPONSE,
 )
 from tables.swagger_schemas.graph_copy_schemas import GRAPH_COPY_POST
@@ -628,9 +627,22 @@ class GraphViewSet(
         request={"multipart/form-data": ImportRequestSerializer},
         responses={
             200: OpenApiResponse(
-                description="Import summary by entity type, plus `skipped`: the file's entries left out"
+                description=(
+                    "Import summary by entity type, plus `skipped`: the file's entries left "
+                    "out. Its `Secret` entry "
+                    "(`total`, `created`, `reused`, items `{id, name}`) lists the placeholder "
+                    "secrets created for secret names the organization lacked and the "
+                    "existing secrets the file names, in its code, as an API key, auth or bot key, "
+                    "or in an `epicstaff_secret(<name>)` marker of a model config or a Python "
+                    "tool connection; it is absent when neither happened. Beside it, "
+                    "`missing_secrets` (`{entity_type, name, field, secret_name, reason}` per "
+                    "name left without a secret; reason "
+                    "`not_found`, `invalid_name`, `not_referenceable` or `unsuitable_value` (the "
+                    "secret's value cannot authenticate the webhook trigger); "
+                    "a secret the caller cannot view is always `not_found`)."
+                )
             ),
-            403: FLOW_WITH_TRIGGER_NODES_403_RESPONSE,
+            403: FLOW_WITH_TRIGGER_NODES_OR_SECRET_CODE_403_RESPONSE,
         },
     )
     @action(detail=False, methods=["post"], url_path="import")
@@ -684,8 +696,9 @@ class GraphViewSet(
         return Response(
             {
                 "content": result.content,
-                "summary": result.id_mapper.get_detailed_summary(entity_registry),
+                "summary": result.summary(),
                 "skipped": result.id_mapper.skipped,
+                "missing_secrets": result.missing_secrets(),
             },
             status=status.HTTP_200_OK,
         )
@@ -1939,8 +1952,8 @@ class WebhookTriggerViewSet(
     update=extend_schema(**TELEGRAM_TRIGGER_NODE_WRITE),
     partial_update=extend_schema(**TELEGRAM_TRIGGER_NODE_WRITE),
 )
-# NOTE: no FlowNodeSaveLockViewSetMixin. The node's post_save calls the Telegram API
-# before returning, which must not run inside a transaction holding the flow's lock.
+# NOTE: no FlowNodeSaveLockViewSetMixin. The node runs no code and has no file access, so
+# there is no access of it that two saves in flight could widen together.
 class TelegramTriggerNodeViewSet(
     SecretUseCheckedViewSetMixin,
     TriggerNodeUsePermissionMixin,

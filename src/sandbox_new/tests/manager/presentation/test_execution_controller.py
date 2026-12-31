@@ -17,6 +17,7 @@ same way. Whether the code binds it is checked by the worker, not here.
 """
 
 import pytest
+from common.result_recipients import ResultRecipient
 from litestar import status_codes
 
 from manager.domain.enums import VenvStatus
@@ -39,6 +40,7 @@ SUBMISSION = {
     "storage_allowed_paths": [],
     "storage_org_prefix": None,
     "timeout": None,
+    "reply_to": "agent",
 }
 
 CREDENTIALS = {"access_key": "AK123", "secret_key": "SK456"}
@@ -368,25 +370,38 @@ def test_submit_without_storage_needs_no_credentials(client, venv_repository, di
     assert dispatcher.dispatched[0].storage_credentials is None
 
 
-def test_submit_asking_for_the_crew_channel_marks_the_job(client, venv_repository, dispatcher):
+def test_submit_marks_the_job_with_the_service_its_result_goes_to(
+    client, venv_repository, dispatcher
+):
     venv = venv_repository.seed(make_venv(status=VenvStatus.COMPLETED, hash="1abc"))[0]
 
-    response = client.post(
-        "/executions",
-        json={**SUBMISSION, "venv_id": venv.id, "reply_to_crew_channel": True},
-    )
+    response = client.post("/executions", json={**SUBMISSION, "venv_id": venv.id, "reply_to": "crew"})
 
     assert response.status_code == status_codes.HTTP_202_ACCEPTED
-    assert dispatcher.dispatched[0].reply_to_crew_channel is True
+    assert dispatcher.dispatched[0].reply_to == ResultRecipient.CREW
 
 
-def test_submit_defaults_to_the_shared_result_channel(client, venv_repository, dispatcher):
+@pytest.mark.parametrize(
+    "reply_to",
+    [
+        pytest.param(None, id="missing"),
+        pytest.param("elsewhere", id="unknown-service"),
+        pytest.param("code_results:crew", id="channel-name"),
+    ],
+)
+def test_submit_naming_no_known_service_is_refused(client, venv_repository, dispatcher, reply_to):
+    """The result channel is derived from this value, so only a known service is taken."""
     venv = venv_repository.seed(make_venv(status=VenvStatus.COMPLETED, hash="1abc"))[0]
+    body = {**SUBMISSION, "venv_id": venv.id}
+    if reply_to is None:
+        del body["reply_to"]
+    else:
+        body["reply_to"] = reply_to
 
-    response = client.post("/executions", json={**SUBMISSION, "venv_id": venv.id})
+    response = client.post("/executions", json=body)
 
-    assert response.status_code == status_codes.HTTP_202_ACCEPTED
-    assert dispatcher.dispatched[0].reply_to_crew_channel is False
+    assert response.status_code == status_codes.HTTP_400_BAD_REQUEST
+    assert dispatcher.dispatched == []
 
 
 def fill_to_the_cap(registry) -> None:

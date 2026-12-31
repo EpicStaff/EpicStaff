@@ -137,7 +137,7 @@ The address Twilio calls is not stored: `RealtimeChannel.voice_url` builds it as
 | `custom_name` | — |
 | `api_key` | null |
 | `model_name` | `"gpt-realtime-1.5"` |
-| `transcription_model_name` | `"whisper-1"` |
+| `transcription_model_name` | `"gpt-transcribe"` |
 | `transcription_api_key` | null |
 | `voice_recognition_prompt` | null |
 

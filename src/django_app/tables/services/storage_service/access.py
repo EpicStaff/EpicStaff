@@ -84,10 +84,10 @@ class StoragePathAccess:
         `path`, so it reaches the item that was checked.
 
         All or nothing: one refusal names the viewable items that lack the action (up
-        to `NAMED_DENIED_LIMIT`, then counts them) and counts the hidden ones. A path with
-        nothing stored at it, or with an item the caller cannot view, is left out of the
-        result and refused nowhere, so the endpoint answers it as it answers a missing
-        path. However many folders, the check costs the same few queries.
+        to `NAMED_DENIED_LIMIT`, then counts them) and says only whether hidden ones are
+        among them. A path with nothing stored at it, or with an item the caller cannot
+        view, is left out of the result and refused nowhere, so the endpoint answers it
+        as it answers a missing path. However many folders, the check costs the same few queries.
 
         Args:
             paths: Paths as a request names them.
@@ -194,7 +194,6 @@ class StoragePathAccess:
         """Return whether the caller holds `action` at `path`, written as storage holds it."""
         return self._holds(self._resolver.file_mask_for_path(path), action)
 
-    # NOTE: private until its public name is approved; every storage response asks it.
     def _actions_allowed_at(self, path: str) -> list[str]:
         """Return the codes of the caller's actions at `path`, written as storage holds it,
         in catalog order: what `entity_actions_allowed` tells on the item there.
@@ -230,14 +229,12 @@ class StoragePathAccess:
         """
         return self._resolver.accessible(self._kind, Permission.READ, rows, include_binned=True)
 
-    # NOTE: private until its public name is approved; the storage bin counts with it.
     def _marked_viewable(self, rows: QuerySet) -> QuerySet:
         """`rows` each with `viewable`: whether `viewable` keeps the row, judged alike."""
         return self._resolver.with_actions(self._kind, rows, include_binned=True).annotate(
             viewable=self._resolver.holding(Permission.READ)
         )
 
-    # NOTE: private until its public name is approved; search and files by id ask it.
     def _viewable_stored(self, rows: QuerySet) -> QuerySet:
         """`viewable` for rows outside the recycle bin: no row is judged as if restored, so
         no batch is looked up for any of them."""

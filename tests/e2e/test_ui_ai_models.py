@@ -122,6 +122,8 @@ def test_voice_configuration_is_added_renamed_and_deleted(editor_page: Page, sup
     page.get_by_test_id("ai-models-create-menu-item-voice").click()
     # The dialog opens on OpenAI with its default realtime model and needs no provider key to save.
     dialog = page.get_by_test_id("realtime-config-dialog")
+    # The default comes from the server, and Save does nothing until it is chosen.
+    expect(dialog.get_by_test_id("realtime-config-model-name-select")).to_contain_text("gpt-realtime")
     dialog.get_by_test_id("realtime-config-name-input").locator("input").fill(name)
     dialog.get_by_test_id("realtime-config-base-url-input").locator("input").fill(MOCK_LLM_BASE_URL_IN_STACK)
     dialog.get_by_test_id("realtime-config-save-button").locator("button").click()

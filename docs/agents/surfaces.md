@@ -174,10 +174,11 @@ unless you explicitly say otherwise; shared surfaces are opt-in only."*
 
 Both are combined at runtime, and in a flow the node gets their file access
 only where the flow's Flow files allow it too (see [Runtime resolution](#runtime-resolution)).
-Attaching a surface to a node, removing one, or changing the file rows or python
-tools of the node's inline surface is judged on what the node newly gets in its
-flow with the save, and on every deny a surface of the node gives up: the saver
-must hold each such permission (the delegation ceiling,
+Attaching a surface to a node, removing one, or changing the file rows of the
+node's inline surface is judged on what the node newly gets in its flow with the
+save, and on every deny a surface of the node gives up. Newly allowing a python
+tool is judged on everything the node gets, because the tool runs with all of it.
+The saver must hold each such permission (the delegation ceiling,
 [ADR-0008](../rbac/adr/0008-flow-files-surfaces-and-the-delegation-ceiling.md)).
 
 ## REST API
@@ -192,7 +193,6 @@ must hold each such permission (the delegation ceiling,
 | `/api/surfaces/{id}/` | `GET` | retrieve, `SurfaceReadSerializer` |
 | `/api/surfaces/{id}/` | `PATCH` | partial update via `SurfacePatchWriteSerializer`, atomic, returns `SurfaceReadSerializer` |
 | `/api/surfaces/{id}/` | `DELETE` | standard `ModelViewSet` delete |
-
 | `/api/surfaces/combine/` | `POST` | merges N surfaces (by id) into one combined payload |
 
 `PUT` is not allowed (`http_method_names` omits it) and returns 405; use `PATCH`.
@@ -205,7 +205,8 @@ for both payloads.
 Organization comes from the caller's active organization: `OrgScopedViewSetMixin`
 (`rbac/scoping/mixins.py`) filters the queryset to `get_active_org_id()` and stamps
 that org (and `created_by`) on create, and the serializer context carries the same
-`org_id`, so another organization's surfaces are not found (404).
+`org_id`, so another organization's surfaces are not found (404). A surface owned by an agent
+the caller cannot view answers the same way.
 
 `create`/`partial_update` are wrapped in `@transaction.atomic`, always
 build a write serializer, save it, `refresh_from_db()`, then re-serialize the
@@ -228,22 +229,19 @@ Serializer split
 
 ## Write path
 
-1. **Check the organization of each id** — the write serializer fields check
-   every referenced id against the caller's active organization before any
-   validator runs
+1. **Check each referenced id** — the write serializer fields check what the
+   caller may reference before any validator runs
    ([surface_serializers.py](../../src/django_app/agents/serializers/surface_serializers.py)):
-   - `python_tool` (`SurfacePythonToolWriteSerializer`) is an
-     `OrgVisiblePrimaryKeyRelatedField`. It accepts a tool of the active
-     organization and the shared built-in python tools. It rejects a tool of
-     another organization with the same 400 as an id that does not exist.
-   - `mcp_tool` (`SurfaceMcpToolWriteSerializer`) and `collection`
-     (`SurfaceKnowledgeWriteSerializer`) are `OrgScopedPrimaryKeyRelatedField`s.
-     They reject an id of another organization with the same 400 as an id that
-     does not exist.
+   - `python_tool`, `mcp_tool` and `collection` (`EntityPermissionRelatedField`)
+     accept an item the caller can view (python tools: also the shared built-in
+     ones), and any item the surface references already. A hidden item, one of
+     another organization and an unknown id get the same 400.
+   - `owner_agent` needs Edit on that agent.
    - `storage_items` (`SurfaceStorageItemListSerializer`) removes each item whose
-     `storage_file` is not a live file of the caller's organization: a file of
-     another organization, a binned or purged file, or an unknown id. The API
-     shows no error for a removed item; the response simply does not list it.
+     `storage_file` is not a live file of the organization the caller can view.
+     The API shows no error for a removed item; the response simply does not list
+     it. A stored row whose file the caller cannot view is kept as stored,
+     whatever the list says.
 
 2. **Validate** — `SurfaceService.validate_surface_data` builds a candidate
    `Surface` instance and calls `full_clean()`; a `django.core.exceptions.ValidationError`
@@ -446,7 +444,8 @@ is present (a warning is logged).
   `SurfaceContentService` deletes the rows the list no longer names, updates
   changed rows in place and creates new ones. A `PATCH /api/surfaces/{id}/`
   that leaves a list out keeps that content type as it is; an inline surface
-  save without a list clears it. There is no endpoint that adds or removes one
+  save without a list clears it, except file rows the caller cannot view. There is
+  no endpoint that adds or removes one
   row.
 
 ## Diagram

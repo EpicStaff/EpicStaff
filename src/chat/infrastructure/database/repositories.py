@@ -3,14 +3,15 @@ from __future__ import (
 )
 
 import re
-from collections.abc import Collection
+from collections.abc import Callable, Collection
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from uuid import UUID
 
 from common.utils import utcnow
 from domain.enums import (
     BindingStyle,
+    Channel,
     InboxOrder,
     InboxSection,
     Mode,
@@ -19,12 +20,13 @@ from domain.enums import (
     RunState,
     Stream,
 )
-from domain.errors import AliasTakenError
+from domain.errors import AliasTakenError, ClaimTimedOutError
 from domain.models import (
     Binding,
     CallbackReceipt,
     Conversation,
     ConversationEvent,
+    Delivery,
     InboxBadge,
     Message,
     VisitorToken,
@@ -32,6 +34,7 @@ from domain.models import (
 from domain.ports.repositories import (
     AbstractBindingRepository,
     AbstractConversationRepository,
+    AbstractDeliveryRepository,
     AbstractEventRepository,
     AbstractMessageRepository,
     AbstractOperatorAliasRepository,
@@ -43,11 +46,14 @@ from domain.ports.repositories import (
 )
 from domain.public_name import public_name_key
 from domain.search import InboxSearch
+from psycopg.errors import QueryCanceled
 from sqlalchemy import (
     DateTime,
     Interval,
+    Update,
     and_,
     any_,
+    case,
     delete,
     exists,
     func,
@@ -62,8 +68,9 @@ from sqlalchemy import (
 )
 from sqlalchemy import text as sql_text
 from sqlalchemy.dialects.postgresql import insert as pg_insert
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
 from infrastructure.database.mappers import to_domain, to_row, values_of
 from infrastructure.database.models import (
@@ -72,6 +79,8 @@ from infrastructure.database.models import (
     ConversationEventRow,
     ConversationRow,
     DailyUsageRow,
+    DeliveryBackoffRow,
+    DeliveryRow,
     MessageRow,
     OperatorAliasRow,
     OperatorProfileRow,
@@ -84,6 +93,23 @@ HISTORY_ROLES = (Role.USER.value, Role.ASSISTANT.value, Role.OPERATOR.value)
 # may carry up to CHAT_ACTION_MAX_BYTES (edited tables), and every later run repeats the history,
 # so its `params`, `tables` and anything else stay only in the run it started.
 HISTORY_ACTION_KEYS = ("type", "action", "text")
+# The transaction-level advisory lock that runs the delivery claims one at a time ("chatdlvr").
+# The chat database is the chat service's own; besides this one, only the Telegram locks below
+# are taken in it.
+CLAIM_LOCK_KEY = 0x63686174646C7672
+# The key spaces of the Telegram connector's transaction-level advisory locks, one per desk
+# ("tgds") and one per Telegram bot ("tgbt"), each with a hash of the id as its second key. They
+# use the two-key form, whose keys never meet the one-key CLAIM_LOCK_KEY. The locks are only
+# tried, never waited for, so two ids of one hash (a chance of 1 in 2^32) refuse each other with
+# a spurious 409 `telegram_change_in_progress` while both run.
+TELEGRAM_DESK_LOCK_SPACE = 0x74676473
+TELEGRAM_BOT_LOCK_SPACE = 0x74676274
+# How long a delivery claim may wait for that lock, and then claim, before Postgres cancels it.
+# The claim walks every desk with pending rows, held ones included: about 20 ms at 3,000 such
+# desks and 0.3 s at 30,000 (measured), so this leaves room for several times that. It keeps a
+# bad plan or a cold cache from holding the lock, and with it every worker's pushes, for longer;
+# a claim cancelled by it leased nothing, and its worker claims again on its next round.
+CLAIM_STATEMENT_TIMEOUT = "5s"
 
 
 def _history_action(action: dict) -> dict:
@@ -242,6 +268,7 @@ class BindingRepository(_Repository, AbstractBindingRepository):
         *,
         for_update: bool = False,
         for_share: bool = False,
+        for_key_share: bool = False,
     ) -> Binding | None:
         query = select(BindingRow).where(BindingRow.id == binding_id)
         if org_id is not None:
@@ -250,6 +277,8 @@ class BindingRepository(_Repository, AbstractBindingRepository):
             query = query.with_for_update()
         elif for_share:
             query = query.with_for_update(read=True)
+        elif for_key_share:
+            query = query.with_for_update(read=True, key_share=True)
         row = (await self._session.execute(query)).scalar_one_or_none()
         return to_domain(row, Binding) if row else None
 
@@ -283,6 +312,55 @@ class BindingRepository(_Repository, AbstractBindingRepository):
         row = (await self._session.execute(query)).scalar_one_or_none()
         return to_domain(row, Binding) if row else None
 
+    async def get_by_telegram_bot_id(
+        self, bot_id: int, *, for_update: bool = False
+    ) -> Binding | None:
+        query = select(BindingRow).where(BindingRow.telegram_bot_id == bot_id)
+        if for_update:
+            query = query.with_for_update()
+        row = (await self._session.execute(query)).scalar_one_or_none()
+        return to_domain(row, Binding) if row else None
+
+    async def try_lock_telegram_desk(self, binding_id: UUID) -> bool:
+        return await self._try_advisory_xact_lock(TELEGRAM_DESK_LOCK_SPACE, str(binding_id))
+
+    async def try_lock_telegram_bot(self, bot_id: int) -> bool:
+        return await self._try_advisory_xact_lock(TELEGRAM_BOT_LOCK_SPACE, str(bot_id))
+
+    async def _try_advisory_xact_lock(self, space: int, key: str) -> bool:
+        return (
+            await self._session.execute(
+                select(func.pg_try_advisory_xact_lock(space, func.hashtext(key)))
+            )
+        ).scalar_one()
+
+    async def set_telegram_pending_secret(
+        self, binding_id: UUID, pending_hash: str, pending_encrypted: str
+    ) -> None:
+        await self._session.execute(
+            update(BindingRow)
+            .where(BindingRow.id == binding_id)
+            .values(
+                telegram_pending_secret_hash=pending_hash,
+                telegram_pending_secret_encrypted=pending_encrypted,
+            )
+        )
+
+    async def promote_telegram_pending_secret(self, binding_id: UUID, pending_hash: str) -> None:
+        # Postgres reads every right-hand side from the row as it was: the old pending value.
+        await self._session.execute(
+            update(BindingRow)
+            .where(
+                BindingRow.id == binding_id,
+                BindingRow.telegram_pending_secret_hash == pending_hash,
+            )
+            .values(
+                telegram_secret_hash=BindingRow.telegram_pending_secret_hash,
+                telegram_pending_secret_hash=None,
+                telegram_pending_secret_encrypted=None,
+            )
+        )
+
     async def list(self, org_id: int) -> list[Binding]:
         rows = (
             await self._session.execute(
@@ -298,11 +376,40 @@ class BindingRepository(_Repository, AbstractBindingRepository):
             .values(**values_of(binding, exclude=("id",)))
         )
 
+    async def get_many(self, binding_ids: Collection[UUID]) -> list[Binding]:
+        rows = (
+            await self._session.execute(
+                select(BindingRow).where(BindingRow.id.in_(list(binding_ids)))
+            )
+        ).scalars()
+        return [to_domain(row, Binding) for row in rows]
+
     async def set_broken_reason(self, binding_id: UUID, reason: str | None) -> None:
         await self._session.execute(
             update(BindingRow)
             .where(BindingRow.id == binding_id)
             .values(broken_reason=reason, updated_at=utcnow())
+        )
+
+    async def record_delivery_outcome(
+        self, binding_id: UUID, error: str | None, now: datetime
+    ) -> None:
+        if error is None:
+            values = {"delivery_failing_since": None, "delivery_last_error": ""}
+            differs = or_(
+                BindingRow.delivery_failing_since.is_not(None), BindingRow.delivery_last_error != ""
+            )
+        else:
+            values = {
+                "delivery_failing_since": func.coalesce(BindingRow.delivery_failing_since, now),
+                "delivery_last_error": error,
+            }
+            differs = or_(
+                BindingRow.delivery_failing_since.is_(None), BindingRow.delivery_last_error != error
+            )
+        # The condition, not a read first: a row it leaves alone is not written at all.
+        await self._session.execute(
+            update(BindingRow).where(BindingRow.id == binding_id, differs).values(**values)
         )
 
     async def delete(self, binding_id: UUID, org_id: int) -> str | None:
@@ -345,10 +452,11 @@ class ConversationRepository(_Repository, AbstractConversationRepository):
         return await self._one(*conditions, for_update=for_update, skip_locked=skip_locked)
 
     async def get_open_by_subject(
-        self, binding_id: UUID, subject: str, *, for_update: bool = False
+        self, binding_id: UUID, subject: str, *, channel: Channel, for_update: bool = False
     ) -> Conversation | None:
         return await self._one(
             ConversationRow.binding_id == binding_id,
+            ConversationRow.channel == channel.value,
             ConversationRow.subject == subject,
             _OPEN,
             for_update=for_update,
@@ -521,6 +629,22 @@ class ConversationRepository(_Repository, AbstractConversationRepository):
             .join(per_desk, true())
             .order_by(per_desk.c.due_at, per_desk.c.id)
             .limit(batch)
+        )
+        return list(rows.scalars())
+
+    async def idle_queues(self, queued_before: datetime, limit: int) -> list[UUID]:
+        # `queued_since IS NOT NULL` leads, so the read is a range of ix_conversation_queued_since.
+        rows = await self._session.execute(
+            select(ConversationRow.id)
+            .where(
+                ConversationRow.queued_since.is_not(None),
+                ConversationRow.queued_since < queued_before,
+                ConversationRow.run_state == RunState.IDLE.value,
+                ConversationRow.mode == Mode.BOT.value,
+                _OPEN,
+            )
+            .order_by(ConversationRow.queued_since, ConversationRow.id)
+            .limit(limit)
         )
         return list(rows.scalars())
 
@@ -792,17 +916,17 @@ class MessageRepository(_Repository, AbstractMessageRepository):
         )
         return [to_domain(row, Message) for row in reversed(rows)]
 
-    async def history(self, conversation_id: UUID, window: int) -> list[dict]:
+    async def history(
+        self, conversation_id: UUID, window: int, *, excluding: UUID | None = None
+    ) -> list[dict]:
+        query = select(MessageRow.role, MessageRow.content, MessageRow.action).where(
+            MessageRow.conversation_id == conversation_id,
+            MessageRow.role.in_(HISTORY_ROLES),
+        )
+        if excluding is not None:
+            query = query.where(MessageRow.id != excluding)
         rows = (
-            await self._session.execute(
-                select(MessageRow.role, MessageRow.content, MessageRow.action)
-                .where(
-                    MessageRow.conversation_id == conversation_id,
-                    MessageRow.role.in_(HISTORY_ROLES),
-                )
-                .order_by(MessageRow.id.desc())
-                .limit(window)
-            )
+            await self._session.execute(query.order_by(MessageRow.id.desc()).limit(window))
         ).all()
         return [
             {
@@ -812,6 +936,27 @@ class MessageRepository(_Repository, AbstractMessageRepository):
             }
             for role, content, action in reversed(rows)
         ]
+
+    async def latest_user_message(self, conversation_id: UUID) -> Message | None:
+        # Backwards along ix_message_conversation_id_id; the user's newest is a few rows back.
+        row = await self._session.scalar(
+            select(MessageRow)
+            .where(
+                MessageRow.conversation_id == conversation_id, MessageRow.role == Role.USER.value
+            )
+            .order_by(MessageRow.id.desc())
+            .limit(1)
+        )
+        return to_domain(row, Message) if row else None
+
+    async def latest(self, conversation_id: UUID) -> Message | None:
+        row = await self._session.scalar(
+            select(MessageRow)
+            .where(MessageRow.conversation_id == conversation_id)
+            .order_by(MessageRow.id.desc())
+            .limit(1)
+        )
+        return to_domain(row, Message) if row else None
 
 
 def _scope(stream: Stream, conversation_id: UUID | None, org_id: int | None) -> list:
@@ -967,4 +1112,359 @@ class ReceiptRepository(_Repository, AbstractReceiptRepository):
                 < cutoff
             )
         )
+        return result.rowcount
+
+
+class DeliveryRepository(_Repository, AbstractDeliveryRepository):
+    """Only a conversation's first pending row has a `next_attempt_at`; every later row has
+    none until the rows before it are gone, so a claim reads each desk's due first rows through
+    ix_delivery_binding_id_next_attempt_at and never the backlog queued behind them.
+
+    Every insert and delete keeps that up through `_promote_first`. A claimed row carries its
+    lease in `leased_until` until it is deleted or rescheduled: the pushes in flight that the
+    claims' shares count, on every worker.
+    """
+
+    async def add(self, delivery: Delivery) -> int:
+        # Inserted first, which takes the desk's and the conversation's key-share locks through
+        # the foreign keys before any delivery row lock: the order `delete_for_binding`'s caller
+        # (desk row lock, then the rows) cannot deadlock with.
+        result = await self._session.execute(
+            insert(DeliveryRow)
+            .values(**values_of(delivery, exclude=("seq", "next_attempt_at")), next_attempt_at=None)
+            .returning(DeliveryRow.seq)
+        )
+        delivery.seq = result.scalar_one()
+        delivery.next_attempt_at = None
+        if await self._promote_first(delivery.conversation_id) == delivery.seq:
+            delivery.next_attempt_at = delivery.created_at
+        return delivery.seq
+
+    async def _promote_first(self, conversation_id: UUID) -> int | None:
+        """Make the conversation's first row due (at its `created_at`) if it has no time yet.
+
+        Run as a statement of its own after an insert or a delete, so it sees what transactions
+        that statement waited for committed. The first row is read FOR KEY SHARE: a concurrent
+        delete of it waits for this transaction, and its own follow-up promotion then sees this
+        transaction's rows; when that delete came first, the read waits for it, skips the
+        deleted row and reads on. Either way no row is left without a time behind a first row
+        that is gone. Key share does not block a claim or a reschedule (no-key updates).
+
+        Returns:
+            The promoted row's `seq`; None when the first row already had a time, or none is left.
+        """
+        first = aliased(DeliveryRow)
+        first_seq = (
+            select(first.seq)
+            .where(first.conversation_id == conversation_id)
+            .order_by(first.seq)
+            .limit(1)
+            .with_for_update(read=True, key_share=True)
+            .scalar_subquery()
+        )
+        return await self._session.scalar(
+            update(DeliveryRow)
+            .where(DeliveryRow.seq == first_seq, DeliveryRow.next_attempt_at.is_(None))
+            .values(next_attempt_at=DeliveryRow.created_at)
+            .returning(DeliveryRow.seq)
+            .execution_options(synchronize_session=False)
+        )
+
+    async def claim_due(
+        self,
+        clock: Callable[[], datetime],
+        lease: timedelta,
+        limit: int,
+        *,
+        per_desk: int,
+        per_org: int,
+    ) -> list[Delivery]:
+        # Set first, so that it bounds the wait for the lock below as well as the claim: every
+        # worker's claim queues behind the one holding the lock (see CLAIM_STATEMENT_TIMEOUT).
+        # Local to the transaction, so the pooled connection goes back without it.
+        await self._session.execute(
+            select(func.set_config("statement_timeout", CLAIM_STATEMENT_TIMEOUT, True))
+        )
+        try:
+            # One claim at a time, across every worker: each claim then counts the pushes every
+            # claim before it leased (its statement's snapshot is taken after this lock is
+            # granted), so the shares hold for the whole cluster, not per worker. A claim never
+            # waits on a row lock (SKIP LOCKED), so it holds this lock only while its statement
+            # walks the desks with pending rows.
+            await self._session.execute(select(func.pg_advisory_xact_lock(CLAIM_LOCK_KEY)))
+            # Read once the lock is held: time spent waiting for it neither shortens the lease
+            # (another worker would take the row again while this one still pushes it) nor
+            # makes the claim count leases that ran out meanwhile.
+            now = clock()
+            # Each desk's read must stay an index range read that stops at its limit, whatever
+            # plan is cached: no bitmap scan (it would read and sort a flooded desk's every due
+            # row), and no JIT, which would compile this cheap read on every claim.
+            await self._session.execute(sql_text("SET LOCAL enable_bitmapscan = off"))
+            await self._session.execute(sql_text("SET LOCAL jit = off"))
+            rows = await self._session.scalars(
+                self._claim_statement(now, now + lease, limit, per_desk=per_desk, per_org=per_org)
+            )
+        except OperationalError as error:
+            if isinstance(error.orig, QueryCanceled):
+                raise ClaimTimedOutError() from error
+            raise
+        return sorted((to_domain(row, Delivery) for row in rows), key=lambda row: row.seq)
+
+    @staticmethod
+    def _claim_statement(
+        now: datetime, lease_until: datetime, limit: int, *, per_desk: int, per_org: int
+    ) -> Update:
+        """The claim's UPDATE ... RETURNING; see `claim_due` for the session settings it needs.
+
+        Rows go by load, not age: a row's place is its org's pushes in flight plus its rank among
+        the org's candidates, then its desk's pushes in flight plus its rank in the desk, then
+        `next_attempt_at, seq`. An org or desk with nothing in flight is first in line for the
+        next free slot, however old another tenant's backlog is.
+        """
+        per_desk_value = literal(per_desk, literal_execute=True)
+        per_org_value = literal(per_org, literal_execute=True)
+        # The desks with pending rows, one index probe each: the next desk is the lowest
+        # binding_id above the one before (a loose index scan; Postgres 15 has no skip scan).
+        # ORDER BY + LIMIT 1, not min(): Postgres 15 has no min(uuid). The last step finds none
+        # and yields NULL, which ends the walk.
+        first = aliased(DeliveryRow)
+        desks = select(
+            select(first.binding_id)
+            .order_by(first.binding_id)
+            .limit(1)
+            .scalar_subquery()
+            .label("binding_id")
+        ).cte("desk", recursive=True)
+        following = aliased(DeliveryRow)
+        desks = desks.union_all(
+            select(
+                select(following.binding_id)
+                .where(following.binding_id > desks.c.binding_id)
+                .order_by(following.binding_id)
+                .limit(1)
+                .scalar_subquery()
+            ).where(desks.c.binding_id.is_not(None))
+        )
+        # The pushes in flight on every worker: rows under a lease that has not run out. A
+        # worker that died mid-push stops counting when its lease ends, and its rows are due
+        # again then. Read through the partial ix_delivery_leased_until, which holds only the
+        # rows in flight (and those of dead workers until they are claimed again): its size
+        # follows the workers' pools, never the backlog. The IS NOT NULL is the index's own
+        # predicate, spelled out for the estimate: under a generic plan `leased_until > $1`
+        # alone is guessed at a third of the table, which could tip the read to a full scan.
+        leased = aliased(DeliveryRow)
+        desk_pushes = (
+            select(leased.binding_id, func.count().label("pushes"))
+            .where(leased.leased_until.is_not(None), leased.leased_until > now)
+            .group_by(leased.binding_id)
+            .cte("desk_pushes")
+        )
+        org_leased = aliased(DeliveryRow)
+        org_desk = aliased(BindingRow)
+        org_pushes = (
+            select(org_desk.org_id, func.count().label("pushes"))
+            .select_from(org_leased)
+            .join(org_desk, org_desk.id == org_leased.binding_id)
+            .where(org_leased.leased_until.is_not(None), org_leased.leased_until > now)
+            .group_by(org_desk.org_id)
+            .cte("org_pushes")
+        )
+        desk = aliased(BindingRow)
+        held = DeliveryBackoffRow
+        desk_in_flight = func.coalesce(desk_pushes.c.pushes, 0)
+        org_in_flight = func.coalesce(org_pushes.c.pushes, 0)
+        # A desk whose hold ran out sends one probe push; the others, their full share. Neither
+        # beyond what its org has left.
+        desk_cap = case((held.binding_id.is_(None), per_desk_value), else_=1)
+        room = (
+            select(
+                desks.c.binding_id,
+                desk.org_id,
+                desk_in_flight.label("desk_pushes"),
+                org_in_flight.label("org_pushes"),
+                func.least(desk_cap - desk_in_flight, per_org_value - org_in_flight).label("room"),
+            )
+            .select_from(desks)
+            .join(desk, desk.id == desks.c.binding_id)
+            .outerjoin(held, held.binding_id == desks.c.binding_id)
+            .outerjoin(desk_pushes, desk_pushes.c.binding_id == desks.c.binding_id)
+            .outerjoin(org_pushes, org_pushes.c.org_id == desk.org_id)
+            .where(or_(held.retry_at.is_(None), held.retry_at <= now))
+            .subquery("room")
+        )
+        row = aliased(DeliveryRow)
+        desk_due = (
+            select(row.seq, row.next_attempt_at)
+            .where(row.binding_id == room.c.binding_id, row.next_attempt_at <= now)
+            .order_by(row.next_attempt_at, row.seq)
+            .limit(room.c.room)
+            .lateral("desk_due")
+        )
+        # A desk or org at its share has no room and reads none of its rows.
+        candidate = (
+            select(
+                room.c.org_id,
+                room.c.org_pushes,
+                desk_due.c.seq,
+                desk_due.c.next_attempt_at,
+                (
+                    room.c.desk_pushes
+                    + func.row_number().over(
+                        partition_by=room.c.binding_id,
+                        order_by=(desk_due.c.next_attempt_at, desk_due.c.seq),
+                    )
+                ).label("desk_position"),
+            )
+            .select_from(room)
+            .join(desk_due, true())
+            .where(room.c.room > 0)
+            .subquery("candidate")
+        )
+        # Within an org its desks take turns: the org's rows are ranked by their desk's place.
+        ranked = select(
+            candidate.c.seq,
+            candidate.c.next_attempt_at,
+            candidate.c.desk_position,
+            (
+                candidate.c.org_pushes
+                + func.row_number().over(
+                    partition_by=candidate.c.org_id,
+                    order_by=(
+                        candidate.c.desk_position,
+                        candidate.c.next_attempt_at,
+                        candidate.c.seq,
+                    ),
+                )
+            ).label("org_position"),
+        ).subquery("ranked")
+        candidates = (
+            select(ranked.c.seq)
+            .where(ranked.c.org_position <= per_org_value)
+            .order_by(
+                ranked.c.org_position,
+                ranked.c.desk_position,
+                ranked.c.next_attempt_at,
+                ranked.c.seq,
+            )
+            .limit(literal(limit, literal_execute=True))
+        )
+        earlier = aliased(DeliveryRow)
+        # Only a first row ever has a time, so this probe always passes; it is kept so that the
+        # bot's order never rests on every writer holding the conversation lock. One index probe
+        # per candidate, at most `limit` of them.
+        has_earlier = exists().where(
+            earlier.conversation_id == DeliveryRow.conversation_id, earlier.seq < DeliveryRow.seq
+        )
+        # The candidates are read without a lock, then locked here, FOR NO KEY UPDATE (the lock
+        # the update below takes), so that a writer's key-share lock on a first row
+        # (`_promote_first`) does not skip it. A row another claim leased and committed
+        # meanwhile is re-checked under the lock, where `next_attempt_at` is then its lease, and
+        # left out; one it still holds is skipped. `= ANY(ARRAY(...))`, as in
+        # `delete_inactive_batch`: the batch is read once, and each row found by its key.
+        due = (
+            select(DeliveryRow.seq)
+            .where(
+                DeliveryRow.seq == any_(func.array(candidates.scalar_subquery())),
+                DeliveryRow.next_attempt_at <= now,
+                ~has_earlier,
+            )
+            .with_for_update(skip_locked=True, key_share=True)
+        )
+        # `leased_until` marks the row in flight (what the next claims count); `next_attempt_at`
+        # keeps it from being due again before the lease ends.
+        return (
+            update(DeliveryRow)
+            .where(DeliveryRow.seq == any_(func.array(due.scalar_subquery())))
+            .values(
+                next_attempt_at=lease_until,
+                leased_until=lease_until,
+                attempts=DeliveryRow.attempts + 1,
+            )
+            .returning(DeliveryRow)
+            .execution_options(synchronize_session=False)
+        )
+
+    async def back_off_desk(
+        self, binding_id: UUID, now: datetime, wait_for: Callable[[int], timedelta]
+    ) -> None:
+        # The desk row first, FOR KEY SHARE, then the hold's row: the order a desk's delete (the
+        # desk, then its cascade) and `delete_for_binding`'s callers take, so neither waits for
+        # the other in a circle. A desk being deleted is waited for and then not found.
+        desk = await self._session.scalar(
+            select(BindingRow.id)
+            .where(BindingRow.id == binding_id)
+            .with_for_update(read=True, key_share=True)
+        )
+        if desk is None:
+            return
+        current = (
+            await self._session.execute(
+                select(DeliveryBackoffRow.failures, DeliveryBackoffRow.retry_at)
+                .where(DeliveryBackoffRow.binding_id == binding_id)
+                .with_for_update()
+            )
+        ).one_or_none()
+        if current is not None and current.retry_at > now:
+            return
+        failures = (current.failures if current else 0) + 1
+        statement = pg_insert(DeliveryBackoffRow).values(
+            binding_id=binding_id, failures=failures, retry_at=now + wait_for(failures)
+        )
+        await self._session.execute(
+            statement.on_conflict_do_update(
+                index_elements=[DeliveryBackoffRow.binding_id],
+                set_={
+                    "failures": statement.excluded.failures,
+                    "retry_at": statement.excluded.retry_at,
+                },
+                # A failure of the same window inserted it first, while this one read none.
+                where=DeliveryBackoffRow.retry_at <= now,
+            )
+        )
+
+    async def clear_desk_backoff(self, binding_id: UUID) -> None:
+        await self._session.execute(
+            delete(DeliveryBackoffRow).where(DeliveryBackoffRow.binding_id == binding_id)
+        )
+
+    async def delete(self, seq: int) -> None:
+        conversation_id = await self._session.scalar(
+            delete(DeliveryRow)
+            .where(DeliveryRow.seq == seq)
+            .returning(DeliveryRow.conversation_id)
+            .execution_options(synchronize_session=False)
+        )
+        if conversation_id is not None:
+            await self._promote_first(conversation_id)
+
+    async def reschedule(self, seq: int, next_attempt_at: datetime, *, parts_sent: int) -> None:
+        # No longer in flight: a backing-off row takes no slot of its desk's share.
+        await self._session.execute(
+            update(DeliveryRow)
+            .where(DeliveryRow.seq == seq)
+            .values(next_attempt_at=next_attempt_at, leased_until=None, parts_sent=parts_sent)
+        )
+
+    async def delete_for_binding(self, binding_id: UUID) -> int:
+        result = await self._session.execute(
+            delete(DeliveryRow).where(DeliveryRow.binding_id == binding_id)
+        )
+        # A row a write committed while the delete waited for its lock is not in the delete's
+        # snapshot and stays. Its conversation's first row is then gone, so the first of what
+        # stays is made due; a claim drops it, as the desk pushes no more. Under the desk row
+        # lock the callers hold, nothing stays and this reads no row.
+        remaining = aliased(DeliveryRow)
+        first_seqs = (
+            select(func.min(remaining.seq))
+            .where(remaining.binding_id == binding_id)
+            .group_by(remaining.conversation_id)
+        )
+        await self._session.execute(
+            update(DeliveryRow)
+            .where(DeliveryRow.seq.in_(first_seqs), DeliveryRow.next_attempt_at.is_(None))
+            .values(next_attempt_at=DeliveryRow.created_at)
+            .execution_options(synchronize_session=False)
+        )
+        # The hold was earned by the URL or key now gone: the next ones start without it.
+        await self.clear_desk_backoff(binding_id)
         return result.rowcount

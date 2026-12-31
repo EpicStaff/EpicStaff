@@ -20,8 +20,7 @@ from storage_credentials.services.session_credential_service import session_cred
 from tables.models import Session, Graph, StartNode, PythonCode, Secret
 from ai_models.models import LLMConfig, EmbeddingConfig, EmbeddingModel, LLMModel, Provider
 from tables.services.secrets import secret_encryption
-from tools.models import PythonCodeTool, PythonCodeToolConfig
-from tools.validators.python_code_tool_config_validator import PythonCodeToolConfigValidator
+from tools.models import PythonCodeTool
 
 from tests.helpers import data_to_json_file
 
@@ -340,46 +339,4 @@ def python_code_tool(python_code) -> PythonCodeTool:
         variables=[],
         python_code=python_code,
         built_in=False,
-    )
-
-
-@pytest.fixture
-def python_code_tool_config(python_code_tool, default_org) -> PythonCodeToolConfig:
-    return PythonCodeToolConfig.objects.create(
-        name="config1",
-        tool=python_code_tool,
-        configuration={"arg1": "value1", "arg2": 10},
-        org=default_org,
-    )
-
-
-@pytest.fixture
-def validator():
-    return PythonCodeToolConfigValidator()
-
-
-@pytest.fixture
-def tool_config_field_int(db, python_code_tool):
-    """Adds an integer user_input variable to the tool and returns the tool."""
-    python_code_tool.variables = [
-        {
-            "name": "batch_size",
-            "type": "integer",
-            "description": "Size of the batch",
-            "default_value": None,
-            "input_type": "user_input",
-            "required": True,
-        }
-    ]
-    python_code_tool.save()
-    return python_code_tool
-
-
-@pytest.fixture
-def existing_config(db, python_code_tool):
-    """Creates an existing configuration entry."""
-    return PythonCodeToolConfig.objects.create(
-        name="production_config",
-        tool=python_code_tool,
-        configuration={"batch_size": 50},
     )

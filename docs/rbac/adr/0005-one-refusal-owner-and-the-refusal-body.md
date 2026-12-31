@@ -10,8 +10,6 @@ decision-makers: Artur Drohomeretskyi
 
 Many requests touch several items: a bulk delete, a folder delete, a save that references agents and tools, a change to a webhook trigger used by many flows. Before this change a 403 named one missing type-level permission. With item rules the caller needs to know which items were refused, without learning anything about items they cannot see.
 
-The backend review found the "named / counted" refusal built by hand in three places; one copy failed open on missing ids. The database review found a folder refusal that named every item inside it, unbounded.
-
 What does a refusal say, how long may it get, and who builds it?
 
 ## Decision Drivers
@@ -93,7 +91,7 @@ Partial endpoints keep partial results and report skips in the success body: fol
 
 ### 3. No cap
 
-- Bad, because a folder with 10,000 items lacking Delete produced an unbounded body and an unbounded query.
+- Bad, because a folder with 10,000 items lacking Delete would produce an unbounded body and an unbounded query.
 
 ### 4. Partial success everywhere
 

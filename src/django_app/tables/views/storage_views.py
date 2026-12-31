@@ -82,6 +82,7 @@ from tables.views.recycle_bin_mixins import (
 from tables.views.storage_bin_purge_access import StorageBinPurgeAccess
 from user_audit.context import mark_request_handled
 from user_audit.read_only import reads_only
+from utils.content_disposition import file_disposition
 
 _USER_ID_KEYS = ("created_by", "last_edited_by")
 
@@ -267,7 +268,7 @@ class StorageAPIView(OrgScopedResolverMixin, ViewSet):
         ]
         return Response(response)
 
-    def _file_content_response(self, request, disposition: str) -> StreamingHttpResponse:
+    def _file_content_response(self, request, *, as_attachment: bool) -> StreamingHttpResponse:
         org_id = self.get_active_org_id()
         params = StoragePathQuerySerializer(data=request.query_params)
         params.is_valid(raise_exception=True)
@@ -287,7 +288,7 @@ class StorageAPIView(OrgScopedResolverMixin, ViewSet):
             status=status.HTTP_206_PARTIAL_CONTENT if stream.content_range else status.HTTP_200_OK,
         )
         response["Content-Length"] = str(stream.content_length)
-        response["Content-Disposition"] = f'{disposition}; filename="{filename}"'
+        response["Content-Disposition"] = file_disposition(filename, as_attachment=as_attachment)
         response["Accept-Ranges"] = "bytes"
         if stream.content_range:
             response["Content-Range"] = stream.content_range
@@ -296,12 +297,12 @@ class StorageAPIView(OrgScopedResolverMixin, ViewSet):
     @extend_schema(**STORAGE_DOWNLOAD_SWAGGER)
     @action(detail=False, methods=["get"], url_path="download")
     def download(self, request):
-        return self._file_content_response(request, "attachment")
+        return self._file_content_response(request, as_attachment=True)
 
     @extend_schema(**STORAGE_PREVIEW_SWAGGER)
     @action(detail=False, methods=["get"], url_path="preview")
     def preview(self, request):
-        return self._file_content_response(request, "inline")
+        return self._file_content_response(request, as_attachment=False)
 
     @extend_schema(**STORAGE_DOWNLOAD_ZIP_SWAGGER)
     @action(detail=False, methods=["post"], url_path="download-zip")
@@ -320,7 +321,7 @@ class StorageAPIView(OrgScopedResolverMixin, ViewSet):
             raise ValidationError({"paths": str(e)}) from e
 
         response = StreamingHttpResponse(async_chunks(zip_chunks), content_type="application/zip")
-        response["Content-Disposition"] = f'attachment; filename="{zip_filename}"'
+        response["Content-Disposition"] = file_disposition(zip_filename, as_attachment=True)
         # Only files the caller can view are ever left out by name; nothing they cannot
         # view is packed, named or counted.
         response["X-Download-Manifest"] = _zip_manifest(skipped)

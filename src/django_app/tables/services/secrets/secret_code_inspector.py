@@ -6,6 +6,8 @@ code that reads those secrets, which needs Use on each of them. A copy or a vers
 restore asks it of `EntityReferenceGuard`, whose refusal names the secrets; restoring a
 recycle-bin item asks `SecretCodeAccess` (shared as `secret_code_access`), which also
 holds a plugin's service account to the secrets it may reference on every copy.
+Importing a file that names secrets needs Use on some secret of the organization
+(`SecretCodeAccess.assert_may_import`); the import's binder then decides each name.
 `SecretCodeInspector` answers whether, and which, secrets a source's code declares.
 Asked before anything is written, so a refusal leaves nothing behind. A Telegram
 trigger's bot token is not a code declaration.
@@ -15,6 +17,8 @@ from functools import reduce
 from operator import or_
 
 from django.db.models import Model, Q
+from rbac.access.effective import EffectivePermissions
+from rbac.models.enums import Permission, ResourceType
 from tables.exceptions import CodeWithSecretsRequiresSecretsUsePermissionError
 from tables.models import GraphVersion, Secret, WebhookTrigger
 from tables.models.base_models import without_internal_rows
@@ -127,6 +131,35 @@ class SecretCodeAccess:
         principal = principal_of(actor)
         if principal is not None and not principal.may_reference_secrets(linked_ids(secrets)):
             raise CodeWithSecretsRequiresSecretsUsePermissionError(detail=_NOT_REFERENCEABLE)
+
+    def assert_may_import(self, effective_permissions: EffectivePermissions) -> None:
+        """Assert a caller holding `effective_permissions` may import a file that names secrets.
+
+        For the import services, which already hold the resolved permissions. Call it
+        only once the file is known to name a secret (`names_a_secret`), before writing.
+        Which secrets the caller may use is not asked here: the import binds only those
+        and reports the rest (`SecretDeclarationBinder`).
+
+        Raises:
+            CodeWithSecretsRequiresSecretsUsePermissionError (403): the role holds USE on
+                no secret.
+        """
+        if not effective_permissions.can(ResourceType.SECRETS, Permission.USE):
+            raise self._import_refusal()
+
+    def assert_user_may_import(self, user, org_id: int) -> None:
+        """Resolve `user` in `org_id`, then assert what `assert_may_import` asserts.
+
+        For the check before an import job is created, which holds no resolved permissions.
+        """
+        if not secret_use_service.may_use_some_secret(SecretActor.for_user(user, org_id)):
+            raise self._import_refusal()
+
+    @staticmethod
+    def _import_refusal() -> CodeWithSecretsRequiresSecretsUsePermissionError:
+        return CodeWithSecretsRequiresSecretsUsePermissionError(
+            detail=CodeWithSecretsRequiresSecretsUsePermissionError.import_detail
+        )
 
     def assert_user_may_recreate(self, user, org_id: int, secrets) -> None:
         """Resolve `user` in `org_id`, then apply `assert_may_recreate`."""

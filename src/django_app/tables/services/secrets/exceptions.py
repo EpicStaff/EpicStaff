@@ -87,7 +87,8 @@ class SecretValueRejectedError(Exception):
 
 class ModelEndpointNotSettableError(Exception):
     """Raised when a pinned-org principal (a plugin's service account) sets where a model
-    configuration sends requests (an endpoint field of its `connection`).
+    configuration sends requests (an endpoint field of its `connection`, a voice config's
+    `base_url`).
 
     A domain error, not an HTTP one: `utils.exception_handler` renders it as a 400
     naming each field, and the config import strategy re-raises it as a validation error.

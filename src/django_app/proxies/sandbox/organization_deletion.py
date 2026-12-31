@@ -41,8 +41,9 @@ class SandboxOrganizationDeletion:
         """Delete no row; return the removal of the organization's venvs and libraries from the sandbox, to run once the delete commits."""
         # Captured now: the cascade that follows deletes the bindings and clears organization.pk.
         organization_id = organization.pk
+        # all_objects: binned venvs are still in the sandbox, waiting to be restored.
         venv_ids = list(
-            SandboxVenvBinding.objects.filter(org=organization).values_list(
+            SandboxVenvBinding.all_objects.filter(org=organization).values_list(
                 "resource_id", flat=True
             )
         )

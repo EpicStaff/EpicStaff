@@ -20,14 +20,16 @@ Access is gated by the caller's **FILES** permission in the active org, then che
 each file or folder the request touches. A role's own rule on a file or folder replaces
 its future file and folder permissions there, and a folder's rule reaches everything inside it
 (see `rbac/per_entity_permissions.md`). An item the caller cannot view is answered like a
-missing one.
+missing one. A folder copy takes only what the caller can view. When an item the caller cannot
+view holds the name an upload, mkdir, move, copy or rename asks for, the new item gets the first
+free `#N` name.
 
 | Permission | Endpoints |
 |---|---|
 | `READ` | list, tree, search, info, preview, files, usage, upload-limits, recycle-bin, recycle-bin/{id}/contents; copy (on what is copied) |
 | `EXPORT` | download, download-zip |
 | `CREATE` | upload (replacing an existing file also needs `UPDATE` on it), mkdir — on the destination folder; also on the destination folder of move and copy; recycle-bin/restore |
-| `UPDATE` | rename, move (on the item) |
+| `UPDATE` | rename; move, and a rename into another folder (on the item and everything inside a folder) |
 | `DELETE` | delete |
 
 A flow uses files through its **Flow files**: the one list of files and folders the flow may
@@ -112,7 +114,13 @@ Lists files and folders at the given path.
 | `type` | string | `"file"` or `"folder"` |
 | `size` | integer | Size in bytes; `0` for folders |
 | `modified` | string \| null | ISO 8601 timestamp; `null` for empty folders |
-| `is_empty` | boolean | Always present. `true` if the folder has no children; always `false` for files |
+| `is_empty` | boolean | Always present. `true` if a listing of the folder would show the caller nothing; always `false` for files |
+| `entity_actions_allowed` | string[] | What the caller may do with the item (`read`, `update`, `delete`, `export`; `create` on a folder) |
+| `limited` | boolean | `true` for a folder the caller cannot view, shown by name only because it lies on the way to an item they can view |
+| `upload_only` | boolean | `true` for a folder the caller may upload into and sees nothing inside of |
+
+Only items the caller can view are listed. The tree entries carry the same three fields; file info, files by id and
+search results carry `entity_actions_allowed`.
 
 ---
 
@@ -296,7 +304,7 @@ Downloads a single file as a binary stream. Requires `files:export`; to view a f
 
 **Response:** `200 OK`
 - Content-Type: `application/octet-stream`
-- Header: `Content-Disposition: attachment; filename="<name>"`
+- Header: `Content-Disposition: attachment; filename="<name>"`, or `filename*=utf-8''<percent-encoded name>` when the name is not ASCII
 - Header: `Content-Length` (the body is streamed, never held whole by the server)
 - Body: Binary file stream
 
@@ -323,7 +331,7 @@ Returns a single file's content for in-app viewing. Requires `files:read`. Same 
 
 **Response:** `200 OK` (whole file) or `206 Partial Content` (with `Range`)
 - Content-Type: `application/octet-stream`
-- Header: `Content-Disposition: inline; filename="<name>"`
+- Header: `Content-Disposition: inline; filename="<name>"`, or `filename*=utf-8''<percent-encoded name>` when the name is not ASCII
 - Header: `Content-Length` (the body is streamed)
 - Header: `Content-Range` (206 only)
 - Body: Binary file stream
@@ -526,7 +534,7 @@ Creates a new folder at the specified path, including any intermediate directori
 
 **DELETE** `/api/storage/delete/`
 
-Deletes one or more files or folders. Folders are deleted recursively, all or nothing: a folder holding an item the caller may not delete is refused (`403 entity_permission_denied`; at most 20 viewable items named, the rest counted, hidden items only counted).
+Deletes one or more files or folders. Folders are deleted recursively, all or nothing: a folder holding an item the caller may not delete is refused (`403 entity_permission_denied`; at most 20 viewable items named, the other viewable ones counted; for hidden items it says only that some are affected).
 
 **Request:**
 ```json
@@ -777,7 +785,7 @@ All path inputs are normalized before processing:
 | 201 | Created | Successful upload, folder creation |
 | 204 | No Content | Successful delete |
 | 400 | Bad Request | Validation error, blocked extension |
-| 404 | Not Found | Non-existing path, file, or graph |
+| 404 | Not Found | Non-existing path or file, or one the caller cannot view |
 | 409 | Conflict | Resource already exists (e.g. mkdir on existing path) |
 | 413 | Content Too Large | Upload over the per-file or archive size limit (`upload_too_large`); upload, copy or cross-org move over the organization storage quota (`storage_quota_exceeded`) |
 | 500 | Internal Server Error | Unexpected server error |

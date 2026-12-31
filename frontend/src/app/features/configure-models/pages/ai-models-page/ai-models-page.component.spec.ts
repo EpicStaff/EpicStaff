@@ -139,7 +139,10 @@ const IMPORTED_CONFIG = decisionConfig({
     review_reasons: ['No provider is selected.'],
 });
 
+const NO_REVIEW = { needs_review: false, review_reasons: [] };
+
 const OPENAI_VOICE_CONFIG: OpenAIRealtimeConfig = {
+    ...NO_REVIEW,
     id: 11,
     custom_name: 'OpenAI voice',
     api_key_secret_id: null,
@@ -155,6 +158,7 @@ const OPENAI_VOICE_CONFIG: OpenAIRealtimeConfig = {
 };
 
 const ELEVENLABS_VOICE_CONFIG: ElevenLabsRealtimeConfig = {
+    ...NO_REVIEW,
     id: 12,
     custom_name: 'ElevenLabs voice',
     api_key_secret_id: null,
@@ -167,6 +171,7 @@ const ELEVENLABS_VOICE_CONFIG: ElevenLabsRealtimeConfig = {
 };
 
 const GEMINI_VOICE_CONFIG: GeminiRealtimeConfig = {
+    ...NO_REVIEW,
     id: 13,
     custom_name: 'Gemini voice',
     api_key_secret_id: null,
@@ -285,15 +290,17 @@ function render(
             { provide: EmbeddingConfigStorageService, useValue: { configs: signal([EMBEDDING_CONFIG]) } },
             {
                 provide: OpenAIRealtimeConfigStorageService,
-                useValue: realtimeStorageStub(voiceConfigs.filter((config) => config === OPENAI_VOICE_CONFIG)),
+                useValue: realtimeStorageStub(voiceConfigs.filter((config) => config.id === OPENAI_VOICE_CONFIG.id)),
             },
             {
                 provide: ElevenLabsRealtimeConfigStorageService,
-                useValue: realtimeStorageStub(voiceConfigs.filter((config) => config === ELEVENLABS_VOICE_CONFIG)),
+                useValue: realtimeStorageStub(
+                    voiceConfigs.filter((config) => config.id === ELEVENLABS_VOICE_CONFIG.id)
+                ),
             },
             {
                 provide: GeminiRealtimeConfigStorageService,
-                useValue: realtimeStorageStub(voiceConfigs.filter((config) => config === GEMINI_VOICE_CONFIG)),
+                useValue: realtimeStorageStub(voiceConfigs.filter((config) => config.id === GEMINI_VOICE_CONFIG.id)),
             },
             { provide: DecisionConfigService, useValue: { getAll: getDecisionConfigs } },
             { provide: AuthorshipDetailsDialogService, useValue: { open: vi.fn() } },
@@ -402,6 +409,26 @@ describe('AiModelsPageComponent', () => {
 
         expect(reviewedCards(fixture)).toEqual([{ config: 'Imported judge', reasons: 'No provider is selected.' }]);
         expect(decisionSection(fixture).querySelector('.section-review')?.textContent).toContain('1');
+    });
+
+    it('marks only the voice configs that need review, with their reasons', () => {
+        const stale = (config: VoiceConfig, reason: string): VoiceConfig => ({
+            ...config,
+            needs_review: true,
+            review_reasons: [reason],
+        });
+        const { fixture } = render([], {
+            voiceConfigs: [
+                stale(OPENAI_VOICE_CONFIG, "Transcription model 'whisper-0' is not available."),
+                ELEVENLABS_VOICE_CONFIG,
+                stale(GEMINI_VOICE_CONFIG, "Voice model 'gemini-0' is not available."),
+            ],
+        });
+
+        expect(reviewedCards(fixture)).toEqual([
+            { config: 'OpenAI voice', reasons: "Transcription model 'whisper-0' is not available." },
+            { config: 'Gemini voice', reasons: "Voice model 'gemini-0' is not available." },
+        ]);
     });
 
     it('marks the configs that came to need review since the page was last open: a blocked model, a deleted key', () => {

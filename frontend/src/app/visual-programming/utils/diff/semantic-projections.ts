@@ -438,11 +438,6 @@ export const SEMANTIC_PROJECTIONS = {
                 'members are compared by email in `approver_members`; only their count when the user may not view members',
         },
     },
-    // Never loaded from or saved to the backend; kept so the registry covers every node type.
-    [NodeType.TOOL]: {
-        project: (node) => ({ node_name: nodeName(node) }),
-        ignored: {},
-    },
 } satisfies SemanticProjectionRegistry;
 
 export function projectNode(node: NodeModel, context: ProjectionContext): Projection {

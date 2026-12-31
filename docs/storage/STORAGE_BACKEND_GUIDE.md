@@ -401,8 +401,8 @@ has access to anything capable of minting or revoking storage credentials.
 There are three entry points, one per execution context, all funneling
 through the same `_mint_accounts()`:
 
-1. **Session** — `issue_session_accounts()`, called once from `run_session()` when
-   code of the session uses storage. One account is minted per distinct file
+1. **Session** — `issue_session_accounts()`, called once when a run is prepared
+   (`SessionRunPublisher.prepare`), a resumed run included, if its code uses storage. One account is minted per distinct file
    access of the session's machines, reused by every machine with that access.
 2. **Test run** — `issue_for_test_run()`, called from the django "Test run"
    endpoint. One account per execution.

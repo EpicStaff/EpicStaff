@@ -9,8 +9,9 @@ import { catchError } from 'rxjs/operators';
  *  would bring in trigger nodes (Webhook, Telegram, Schedule) for a user without Run on flows; nothing is created. */
 export const FLOW_WITH_TRIGGER_NODES_REQUIRES_USE_PERMISSION = 'flow_with_trigger_nodes_requires_use_permission';
 
-/** The 403 the backend sends when a copy, version restore or new flow from a version would bring in Python code
- *  that reads secrets for a user without Secrets:Use; nothing is created. The trigger node refusal wins when both apply. */
+/** The 403 the backend sends when a copy, import, partial import, version restore or new flow from a version would
+ *  bring in Python code that reads secrets (for an import, also settings that name them) for a user without
+ *  Secrets:Use; nothing is created. The trigger node refusal wins when both apply. */
 export const CODE_WITH_SECRETS_REQUIRES_SECRETS_USE_PERMISSION = 'code_with_secrets_requires_secrets_use_permission';
 
 /** The 403 the backend sends when a save, import, paste, version restore, copy, new flow from a version or Recycle
@@ -28,7 +29,7 @@ const RUN_PERMISSION_REQUIRED_TITLE = 'Run permission required';
 export const MEMBER_VIEW_PERMISSION_REQUIRED_TITLE = 'Members permission required';
 
 /** An operation refused when what it brings in contains trigger nodes or Human approval node approvers (without
- *  Run on flows), or code that reads secrets (without Secrets:Use). */
+ *  Run on flows), or code or settings that use secrets (without Secrets:Use). */
 export type UsePermissionRefusalOperation =
     | 'copy'
     | 'import'
@@ -48,6 +49,17 @@ const REFUSAL_COPY: Record<UsePermissionRefusalOperation, { source: string; acti
     restore: { source: 'This version', action: '<strong>Restoring</strong> it' },
     createFromVersion: { source: 'This version', action: '<strong>Creating a flow</strong> from it' },
     unpack: { source: 'This subflow', action: '<strong>Unpacking</strong> it' },
+};
+
+/** What uses the secrets in the refused content: an import file may also name them in its settings (such as a
+ *  model config, an MCP tool or a webhook trigger); every other operation is refused over code only. */
+const SECRETS_REFUSAL_CONTENT: Record<UsePermissionRefusalOperation, string> = {
+    copy: 'code that reads secrets',
+    import: 'code or settings that use secrets',
+    partialImport: 'code or settings that use secrets',
+    restore: 'code that reads secrets',
+    createFromVersion: 'code that reads secrets',
+    unpack: 'code that reads secrets',
 };
 
 /** The action as the subject of "… requires the Run permission". */
@@ -71,10 +83,10 @@ function refusalCode(error: unknown): string | null {
 
 /**
  * Handles the refusal of an operation that would bring trigger nodes or Human approval node approvers into a flow
- * for a user without Run on flows, or code that reads secrets for a user without Secrets:Use, and of an action that
- * needs Run on the flow itself (`showActionRefusal`): says why in an OK-only warning dialog. `catchRefusal` does so
- * for the backend's refusal and completes without emitting, so the caller's success and error handling both stay
- * silent; any other error passes through unchanged. The text is the frontend's own, per operation.
+ * for a user without Run on flows, or code or settings that use secrets for a user without Secrets:Use, and of an
+ * action that needs Run on the flow itself (`showActionRefusal`): says why in an OK-only warning dialog. `catchRefusal`
+ * does so for the backend's refusal and completes without emitting, so the caller's success and error handling both
+ * stay silent; any other error passes through unchanged. The text is the frontend's own, per operation.
  */
 @Injectable({
     providedIn: 'root',
@@ -151,7 +163,7 @@ export class UsePermissionRefusalService {
         // Static text only, as in `showRefusal`.
         this.confirmationDialog.confirm({
             title: USE_PERMISSION_REQUIRED_TITLE,
-            message: `${source} contains code that reads secrets.`,
+            message: `${source} contains ${SECRETS_REFUSAL_CONTENT[operation]}.`,
             caution: `${action} requires the <strong>Use</strong> permission on secrets.`,
             type: 'warning',
             hideConfirm: true,

@@ -90,15 +90,15 @@ Item rules exist for six kinds of items: flows, agents, tools (Python and MCP), 
 
 | Kind | View | Edit | Delete | Export | Use / Run |
 |---|---|---|---|---|---|
-| Flow | open it, see its runs, versions and assistant chat | change nodes, save, restore or delete versions | delete the flow and its runs | export it | **Run**: start and stop runs, add or change trigger nodes |
+| Flow | open it, see its runs, versions and assistant chat | change nodes, save, restore or delete versions | delete the flow and its runs | export it | **Run**: start and stop runs, add or change trigger nodes and the approvers of Human approval nodes |
 | Agent | open it, chat with it | change it, its realtime part and the surfaces it owns (surfaces also need the Surfaces permission) | delete it | export it | — |
-| Tool (Python or MCP) | open it | change it and its configurations | delete it | export it | — |
+| Tool (Python or MCP) | open it | change it | delete it | export it | — |
 | Knowledge source | open, preview, search | add, change or remove documents; create or re-index a RAG | delete it, with its documents | export or download documents | — |
 | Secret | see its name in lists and pickers (never the value) | change its value ("Change value"; the name never changes) | delete it | — | **Use**: start using it in a flow, tool or config |
 | File or folder | open, preview, search | rename, move, replace by upload | delete | download | — |
 
 - **Create** comes only from the future permissions of the whole type: an item rule cannot give it. Files are the exception: Create is set per folder.
-- Content of an item follows the item: nodes, runs and versions follow their flow; documents follow their knowledge source; configurations follow their tool. Reading content needs View on the item; changing it needs Edit on the item. Deleting a flow's runs needs Delete on the flow.
+- Content of an item follows the item: nodes, runs and versions follow their flow; documents follow their knowledge source. Reading content needs View on the item; changing it needs Edit on the item. Deleting a flow's runs needs Delete on the flow.
 - Built-in tools are shared by every organization. They cannot have item rules, and nobody can delete them.
 
 ## 4. Files and folders
@@ -144,7 +144,7 @@ Example: the future flow permissions of the role Support are View. An admin crea
 
 - Copies, imports and the quickstart make new items too: they get the future permissions, never the original's item rules.
 - A new file or folder takes the rule of the folder it lands in ([section 4](#4-files-and-folders)). A top-level one gets the future file and folder permissions.
-- A role you create gets nothing on the items that already exist: its future permissions reach new items only. The create dialog shows the existing items as "No access" until you tick them, or tick the top row to give every item ([section 13](#13-editing-a-role)).
+- A role you create gets nothing on the items that already exist: its future permissions reach new items only. The create dialog shows the existing items without permissions (tagged "No access" once the future permissions hold any) until you tick them, or tick the top row to give every item ([section 13](#13-editing-a-role)).
 - A later change of the future permissions does not reach existing items either ([section 2](#2-future-permissions-or-item-rule-which-wins)).
 - Every role whose future permissions hold View sees each new item. To keep one group from seeing what another group creates, put the groups in separate organizations.
 
@@ -234,7 +234,7 @@ Each permission is ticked or not. **Only a ticked permission is given:** a permi
 
 - A folder row covers everything inside it, also files added later. Example: the flow *Monthly report* has the folder `inbox/` with View. A file uploaded to `inbox/` next week can be read by the flow at once. The "?" next to the Resource column says so; a folder with a row inside that holds different ticks is tagged "Items inside differ".
 - **The closest row decides.** A file or folder with its own row is decided by that row alone; without one, by the nearest folder row above it. Example: *Monthly report* has `reports/` with View and Edit, and `reports/q1.csv` with nothing ticked. The flow may change `reports/2026.csv`, but not open `reports/q1.csv`.
-- An item without its own row shows the ticks of the folder row that decides it, greyed, with "Inherited from reports" after its name. If that folder row is one you can't see, it says "Inherited from a folder you can't see".
+- A folder without its own row, listed because a row lies inside it, shows the ticks of the folder row that decides it, greyed, with "Inherited from reports" after its name. If that folder row is one you can't see, it says "Inherited from a folder you can't see". A file without its own row is not listed.
 - A row you add inside a folder starts with the ticks the folder row gives it, so adding a row changes nothing until you change a tick. A row with no folder row above it starts with nothing ticked.
 - A file or folder is in the list once.
 - Changes to Flow files are saved with the flow, so they need Edit on the flow.
@@ -252,7 +252,7 @@ Each permission is ticked or not. **Only a ticked permission is given:** a permi
 
 - On a folder you need the permission on **everything inside it**. Example: you have Edit on `reports/`, but the file `reports/salaries.xlsx` inside it is hidden from you. You cannot tick Edit on `reports/`.
 - **Taking access away needs nothing.** Anyone who may edit the flow can untick a permission, whoever ticked it. When you could not tick it back, the editor asks first, for example: "**Remove Edit on reports/?** You don't hold Edit there, so you won't be able to give it back." Example: in the flow *Monthly report*, Anna ticked Edit on `reports/`. Ben has only View on `reports/`. For Ben the Edit box is greyed for ticking; he can untick it after that question.
-- **Removing a row resets the item to its folder.** Without its own row, the item takes the ticks of the folder row above it, which can give more. So removing a row is judged as giving what it opens. Before it, the editor asks the server what changes for each node and asks you, for example: "**Reset q1.csv to reports/?** Build report will get View and Edit on it." or "Build report loses View on it." When nothing changes, it does not ask. When access you can't see changes too, it adds "Affected by access you can't see." Removing a row with no folder row above it only takes access away.
+- **Removing a row resets the item to its folder.** Without its own row, the item takes the ticks of the folder row above it, which can give more. So removing a row is judged as giving what it opens. Before it, the editor asks the server what changes for each node and asks you, for example: "**Reset q1.csv to reports/?** Build report will get View and Edit on it." or "Build report loses View on it." When nothing changes, it does not ask. When access you can't see changes too, it adds "It also changes access you can't see." Removing a row with no folder row above it only takes access away.
 - A row of a file you cannot View shows its name with a lock. You cannot change it, remove it or pick it, and your saves leave it as it is.
 - A wider row reaches every node that uses it, at once. The editor asks first and names those nodes, for example: "**Give more access to 3 nodes?** These nodes use "reports/" and will get Edit on it: Build report, Clean up, Accountant."
 
@@ -289,13 +289,13 @@ In a flow, an agent gets only what **both** its surfaces and the flow's Flow fil
 
 - When the flow gives an agent less than its surfaces ask, the run goes on with what the flow gives: it is a warning, not an error. The node shows a yellow "Missing file access" badge, and its panel shows a collapsible table, for example "3 folders and 1 file: the agent gets less than its surfaces ask", with the columns Resource, Asked by and Asks for. Each permission the surfaces ask is an icon: dimmed when the flow gives it, bright when it does not. A file or folder inside a requested folder gets its own row when the flow closes it there (for example `reports/` gives View but `reports/q1.csv` has nothing ticked). Where access you can't see changes what is given, the row says "Affected by access you can't see". The Flow files dialog lists the same rows for every node under "Asked by nodes, not fully given by this flow (N)".
 - To attach a surface to an agent or task node, remove one, or change the node's own surface, you need every permission the node newly gets **in this flow** with the save. Example: the flow *Refund bot* has `finance/2026/` with View. Attaching the surface Finance gives the Accountant node View on `finance/2026/`, so you need View on `finance/2026/` and everything inside it; Edit on `finance/` is not needed, because the flow does not give it. What the node keeps or loses needs nothing. A surface that gives nothing in this flow needs nothing.
-- **Clearing a deny is giving.** A deny in one surface closes what other surfaces allow, so clearing it, removing its row, removing its surface from the node, moving that surface to the recycle bin or changing its owner agent needs the permissions the deny held back, whatever the other surfaces allow. On the agent page such a cell is greyed ("Clearing its View deny needs your View"). Adding a deny is taking away: when you could not clear it again, the editor asks first, for example: "**Deny View on finance/hr/?** You don't hold View there, so you won't be able to clear this deny."
+- **Clearing a deny is giving.** A deny in one surface closes what other surfaces allow, so clearing it, removing its row, removing its surface from the node, moving that surface to the recycle bin or changing its owner agent needs the permissions the deny held back, whatever the other surfaces allow. On the agent page such a cell is greyed (its hover ends with "Clearing it needs your View on this folder"; the row's remove button says "Clearing its View deny needs your View on this folder"). Adding a deny is taking away: when you could not clear it again, the editor asks first, for example: "**Deny View on finance/hr/?** You don't hold View there, so you won't be able to clear this deny."
 - On the agent page, removing a row inside a folder resets the item to the folder within that surface. The editor asks first when that changes something, for example: "**Reset theory.txt to general_folder/?** theory.txt will take View from general_folder/ in this surface." A surface reaches agents in many flows, so the question tells only the surface's own change.
 - Outside a flow, for example in an agent's voice chat, the agent gets what its surfaces give.
 
-**What storage cannot express.** The storage server applies a few shapes in its own way. The Flow files dialog lists them per node under **Access notes**:
+**What storage cannot express.** The storage server applies a few shapes in its own way. The Flow files dialog lists them per node at the top, under a line such as "2 access notes":
 
-- **Allowed inside a closed folder inside an allowed folder: stays closed.** Example: the agent Accountant may View `contracts/`, its surface closes View on `contracts/hr/`, and allows View on `contracts/hr/handbook.pdf`. Accountant cannot open `handbook.pdf`: a closed folder above it wins in storage. Note: "Allowed, yet storage can't open it: a folder above it is closed." **What to do:** open `contracts/hr/` and close the files in it one by one, or move `handbook.pdf` out of `contracts/hr/`.
+- **Allowed inside a closed folder inside an allowed folder: stays closed.** Example: the agent Accountant may View `contracts/`, its surface closes View on `contracts/hr/`, and allows View on `contracts/hr/handbook.pdf`. Accountant cannot open `handbook.pdf`: a closed folder above it wins in storage. Note: "View allowed, yet storage can't open it: a folder above it is closed." **What to do:** open `contracts/hr/` and close the files in it one by one, or move `handbook.pdf` out of `contracts/hr/`.
 - **A folder closed for listing still shows its file names in a deep listing.** Example: Accountant may List and View `contracts/`, and its surface closes List and View on `contracts/hr/`. When Accountant lists `contracts/` with all its subfolders, it still sees the name `hr/salaries.pdf`, but it cannot open the file. A plain listing of `contracts/hr/` is refused. Note: "Closed for listing, yet its file names show when the folder above is listed." **What to do:** if the file names themselves are sensitive, keep them out of the folders the agent may list.
 
 ### The node lock
@@ -316,6 +316,7 @@ A node that uses files you do not fully hold is **read-only** for you. "Uses" me
   - **A custom model** *Books model* uses: he cannot rename it or move it to another provider.
   - **A System One config** a locked Classification Decision Table's prompt uses: its provider, model, key or LLM config.
   - **The organization's default models**: which config is the default agent model, when Accountant uses the default, and which is the default decision table model, when a locked decision table uses it.
+  - **A virtual environment** that code with file access Ben lacks runs in: its libraries. He can rename it. The same holds for the versions of a custom library that such an environment has still to install.
 
   A locked Classification Decision Table locks the LLM configs its prompts run on in the same way. The refusal does not name *Analyst* or *Monthly report*. A flow in the recycle bin counts too. Not covered by this lock: an agent's voice chat, and a knowledge source's documents and search configs.
 - Taking access away needs nothing. Ben may untick a row even when a node that picked it is locked for him through another row: the node only loses access.
@@ -362,10 +363,11 @@ Trigger nodes (webhook, Telegram, schedule) start runs by themselves. So changes
 |---|---|
 | Add or change a trigger node in a flow | Edit and Run on that flow |
 | Delete a trigger node | Edit on the flow |
+| Add or change the approvers of a Human approval node | Edit and Run on that flow, and View on Memberships |
 | Change a webhook trigger (its key, path or Online switch) | Run on **every** flow that uses it |
 | Change a secret's value ("Change value") | Edit on the secret, and Run on **every** flow whose trigger uses that secret (a webhook key, a Telegram secret token, a Telegram bot key) |
 
-Example: the secret Telegram bot key is used by the trigger of the flow Refund bot. A role with Edit on the secret but without Run on Refund bot cannot change the value. The app shows the title "Run permission required" and the message:
+Example: the secret Telegram bot key is used by the trigger of the flow Refund bot. A role with Edit on the secret but without Run on Refund bot cannot change the value. The app shows the message:
 
 > Trigger nodes (webhook, Telegram, schedule) start flow runs, so creating or editing them requires the Run permission on their flows. You can't use the flow "Refund bot": your role does not have Use on it.
 
@@ -379,10 +381,10 @@ Example: the secret Telegram bot key is used by the trigger of the flow Refund b
 |---|---|
 | Copy a flow, agent, tool or knowledge source | View on the original, and Create for that type |
 | Create a flow from a version | View on the flow, and Create for flows |
-| Copy a flow that has trigger nodes | also Run in the future flow permissions |
+| Copy a flow, or create a flow from a version, that has trigger nodes or approvers of Human approval nodes | also Run in the future flow permissions (for approvers, View on Memberships too) |
 | Import | Create for that type; replacing an item also needs Edit on it |
 | Save a version | Edit on the flow |
-| Restore a version | Edit on the flow (and Run, if it has trigger nodes) |
+| Restore a version | Edit on the flow (and Run, if it has trigger nodes or changes the approvers of a Human approval node) |
 | Delete a version | Edit on the flow |
 | Export | Export on each chosen item |
 
@@ -390,6 +392,7 @@ Example: the secret Telegram bot key is used by the trigger of the flow Refund b
 - If the copy would use an agent, tool, knowledge source, secret or subflow that you cannot use, the copy is refused: `Can't copy: this flow uses the agent "Accountant", which you can't access.`
 - Export leaves out bundled items you cannot export, and lists them by name.
 - Import reuses only items you can View. Otherwise it creates a copy.
+- A file that names secrets can be imported only when you have Use on at least one secret. The import then uses a secret of your organization by its name only when you have Use on that secret. The others are listed as missing; a secret you cannot see is listed like one that does not exist.
 
 **Flow files in copies, moves, exports and versions.**
 
@@ -405,7 +408,7 @@ Example: the secret Telegram bot key is used by the trigger of the flow Refund b
 **Recycle bin.**
 
 - You see a deleted item only if your role could View it.
-- Restoring needs that View and Create for the type. Restoring a flow with trigger nodes also needs Run on it.
+- Restoring needs that View and Create for the type (for a file or folder: Create in the folder it comes back to). Restoring a flow with trigger nodes or approvers also needs Run on it, and restoring code that reads secrets needs Use on them.
 - Item rules stay with a deleted item. When it is restored, they apply again.
 - When an item is purged, its rules are deleted. When a role is deleted, its rules are deleted.
 - Moving a **file or folder** to the recycle bin removes its rows from the Flow files of every flow, and the picks of those rows with them. Restoring the file does not bring them back. Example: you delete `reports/q1.csv`; the flow *Monthly report* loses its row `reports/q1.csv`, and *Build report* loses its pick of it. To use the restored file, add it to Flow files again and pick it.
@@ -425,7 +428,7 @@ A resource type with items has three kinds of rows. Each does one job:
 - Every row has the same columns as the top row. A dash means the row cannot hold that permission: Create on a single flow, Use on an agent, Create on a file.
 - Ticking any permission also ticks View, on every row. On the top row that gives View to every item too.
 - The **reset icon** on an item gives it the future permissions again; its hover says, for example, "Reset Refund bot to the future flow permissions." A file or folder gets what its folder gives ("Reset q1.xlsx to finance/drafts/"); a top-level one, the future file and folder permissions. For a folder with rules inside, the icon opens a small menu: "Reset this folder" or "Reset folder and N rules inside"; the second also removes the rules inside that you can see, and those of items in the recycle bin that you could see once they come back into that folder. The permissions of items you cannot see do not change.
-- **Reset all** sets every item of the type that you can see back to the future permissions. Its "?" says: "Sets every flow you can see back to the future flow permissions and removes the permissions set on single flows." For files its "?" says: "Sets every file and folder you can see back to what it inherits and removes the permissions set on single files and folders." It reaches only items you can see: the permissions of an item you cannot see do not change, also inside a folder, and the file tree notes '"Reset all" does not change the permissions of items you don't have access to.'
+- **Reset all** (the reset icon at the end of the future permissions row) sets every item of the type that you can see back to the future permissions. Its hover says: "Reset all: Sets every flow you can see back to the future flow permissions and removes the permissions set on single flows." For files: "Reset all: Sets every file and folder you can see back to what it inherits and removes the permissions set on single files and folders." It reaches only items you can see: the permissions of an item you cannot see do not change, also inside a folder.
 - The search box filters the items; the future permissions row always stays. For files it searches the whole tree by name and shows the matches with the folders above them. A matched folder opens to everything inside it. Only the first 50 matches are shown.
 - Nothing is saved until you press Save. A summary then shows what changes, for example "Removed Export from 12 flows and from some you don't have access to.", or "Existing flows keep their permissions." when only the future permissions changed. Items you don't have access to are never counted.
 
@@ -439,9 +442,9 @@ A resource type with items has three kinds of rows. Each does one job:
 
 A cell you cannot turn on is greyed.
 
-**Creating a role.** The create dialog lists the items of the chosen organization, so you can set single items before the role exists. Changing the organization drops your item changes and keeps the future permissions. While no organization is chosen, the dialog says "Choose an organization to see its items."
+**Creating a role.** The create dialog lists the items of the chosen organization, so you can set single items before the role exists. Changing the organization drops your item changes and keeps the future permissions you can give in the new one. While no organization is chosen, the dialog says "Choose an organization to see its items."
 
-**Duplicate role.** In the same organization the copy keeps the future permissions and every item rule. In another organization it keeps only the future permissions: "Per-item rules are not copied to another organization."
+**Duplicate role.** In the same organization the copy keeps the future permissions and every item rule. In another organization it keeps only the future permissions: "Per-item rules are not copied to another organization." The whole copy must be within what you have, else it is refused.
 
 ## 14. Limits
 
@@ -457,11 +460,11 @@ An agent or task node combines its surfaces with the Flow files. If that is too 
 
 ## 15. What changed after the upgrade
 
-**No role lost access.** After the upgrade everything works as before, until an admin adds an item rule.
+**No role lost a permission.**
 
 - No role has item rules: its permissions per resource type are its future permissions and apply to every item.
 - Every permission now needs View. Roles that had a permission without View got View.
-- Some operations need another permission: changing the content of an item (versions, documents, tool configurations, the realtime part of an agent) needs **Edit** on it, not Create or Delete. Adding a reference needs View on the item. To keep every **custom** role working, the upgrade added permissions to custom roles (built-in roles were not changed by this step). For example:
+- Some operations need another permission: changing the content of an item (versions, documents, the realtime part of an agent) needs **Edit** on it, not Create or Delete. Adding a reference needs View on the item. To keep every **custom** role working, the upgrade added permissions to custom roles (built-in roles were not changed by this step). For example:
   - A role that could edit or create flows can now run every flow, and view every agent, tool, knowledge source and file.
   - A role that could delete or create flows can now edit flows.
   - A role with Edit on files now also has Create on files (moving and renaming into a folder needs Create there).
@@ -469,17 +472,21 @@ An agent or task node combines its surfaces with the Flow files. If that is too 
   - The full list is in [roles_and_permissions.md](roles_and_permissions.md#release-notes--access-widened-on-upgrade).
   - Every widened role is written to the server log as a warning starting with `Access kept on upgrade: added=`, with the role and organization. Ask your system administrator for these lines to review and narrow those roles.
 - Copy needs View on the original and Create, no longer Export. The built-in Member role can still copy.
-- **One narrowing:** copying an MCP tool that has an auth secret needs Use on that secret.
+- Some requests need more than before:
+  - Copying an MCP tool that has an auth secret needs Use on that secret.
+  - Changing a secret's value needs Run on every flow whose trigger nodes use it.
+  - Running the code of a Python tool on its own needs Edit on that tool.
+  - Giving a file permission in an agent's surface needs that permission on the file.
 - Secrets have a new permission, **Edit**, for "Change value".
 
 **Files and machines.**
 
 - Files attached to a flow became that flow's **Flow files**. Each row got the permissions the flow's machines used on it: List and View when a node read the files, Edit when a code node could write, Delete when one could delete, and what the flow's agents could reach there. A file nothing used got List and View.
 - The Read / Write / Delete boxes of code nodes became picks: every code node with a box, and every File Extractor and Audio node, picks every row of its flow.
-- Where the old setup could not be copied exactly, the machine got more, not less. Example: in a flow where the Python node *Build report* had only Read and the Python node *Clean up* had Write, both now pick rows with List, View and Edit. Every Python tool counts as a tool that uses storage, so a tool that had storage off runs with its node's files. This is written to the server log as a warning starting with `Flow files over-grant:`.
-- Surface rows keep the access they gave. A permission that was not set took its value from the folder rows above; each row now holds that value itself, and a folder whose View let the agent list it has List. Every agent keeps exactly the files and permissions it had. Some rows show ticks nobody set by hand: they show what the agent already had.
+- Where the old setup could not be copied exactly, the machine got more, not less. Example: in a flow where the Python node *Build report* had only Read and the Python node *Clean up* had Write, both now pick rows with List, View and Edit. This is written to the server log as a warning starting with `Flow files over-grant:`.
+- Surface rows were rewritten so that no row closes what a folder row above it allows, and a deny on a folder also holds for the rows inside it. A folder whose View let the agent list it has List. Some rows show ticks nobody set by hand: they show what the agent already had.
 - Python tools of agents keep every file permission they had, through a new row in the node's own surface. For an agent's voice chat, through a new surface named "Migrated file access (agent <id>)".
-- Saved versions of a flow got Flow files and picks too, so their Flow files never give a node less than it had. The surface rows a saved version or an export file holds stay as they were saved: restoring a version or importing an export file made before the upgrade gives its agents less file access, never more, until a later conversion brings them in line.
+- Saved versions of a flow got Flow files and picks too, so their Flow files never give a node less than it had.
 - Three changes take something away. Each is written to the server log as a warning starting with `Flow files, kept loss:`.
   - A deny on an agent's surface also applies to its Python tools.
   - **Breaking:** a Python tool reaches only its own node's files. A tool that read **another** node's files straight from storage stops working.

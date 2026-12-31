@@ -1,11 +1,14 @@
 import { HttpClient, HttpHeaders } from '@angular/common/http';
 import { inject, Injectable } from '@angular/core';
 import { ActionCode, ResourceCode } from '@shared/models';
+import { fetchAllPages, fetchAllPagesWithin } from '@shared/utils';
 import { Observable } from 'rxjs';
 
 import { withPermission } from '../../../core/http/permission-context';
+import { ApiGetRequest } from '../../../core/models/api-request.model';
 import { InspectResult } from '../../../core/models/review-item.model';
 import { ConfigService } from '../../../services/config';
+import { KNOWLEDGE_LIST_MAX_LIMIT } from '../constants/constants';
 import {
     CreateCollectionDtoRequest,
     CreateCollectionDtoResponse,
@@ -39,9 +42,17 @@ export class CollectionsApiService {
     }
 
     getCollections(): Observable<GetCollectionRequest[]> {
-        return this.http.get<GetCollectionRequest[]>(this.apiUrl, {
-            context: withPermission<GetCollectionRequest[]>(ResourceCode.KnowledgeSources, ActionCode.Read, []),
-        });
+        const context = withPermission<ApiGetRequest<GetCollectionRequest>>(
+            ResourceCode.KnowledgeSources,
+            ActionCode.Read,
+            { count: 0, next: null, previous: null, results: [] }
+        );
+
+        return fetchAllPages(
+            (limit, offset) =>
+                this.http.get<ApiGetRequest<GetCollectionRequest>>(this.apiUrl, { context, params: { limit, offset } }),
+            KNOWLEDGE_LIST_MAX_LIMIT
+        );
     }
 
     getCollectionById(id: number): Observable<CreateCollectionDtoResponse> {
@@ -55,7 +66,15 @@ export class CollectionsApiService {
     }
 
     getDocumentsByCollectionId(id: number): Observable<GetCollectionDocumentsResponse> {
-        return this.http.get<GetCollectionDocumentsResponse>(`${this.apiUrl}${id}/documents/`);
+        return fetchAllPagesWithin(
+            (limit, offset) =>
+                this.http.get<GetCollectionDocumentsResponse>(`${this.apiUrl}${id}/documents/`, {
+                    params: { limit, offset },
+                }),
+            ({ document_count, documents }) => ({ count: document_count, results: documents }),
+            (response, documents) => ({ ...response, documents }),
+            KNOWLEDGE_LIST_MAX_LIMIT
+        );
     }
 
     updateCollectionById(

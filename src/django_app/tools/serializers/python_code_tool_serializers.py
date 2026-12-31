@@ -1,22 +1,16 @@
 from django.db import transaction
 from rbac.authorship import (
     AuthorStampingSerializerMixin,
-    AuthorSummarySerializerMixin,
     LastEditFieldsSerializerMixin,
 )
 from rbac.scoping.fields import (
     OrgScopedPrimaryKeyRelatedField,
-    OrgScopedUniqueTogetherValidator,
     OrgScopedUniqueValidator,
-    OrgVisiblePrimaryKeyRelatedField,
 )
 from rbac.serializers.entity_permission_fields import EntityActionsAllowedSerializerMixin
 from rest_framework import serializers
 from rest_framework.fields import SkipField
-from tables.exceptions import (
-    BuiltInToolModificationError,
-    PythonCodeToolConfigSerializerError,
-)
+from tables.exceptions import BuiltInToolModificationError
 from tables.models.label_models import Label
 from tables.serializers.model_serializers.python_serializers import PythonCodeSerializer
 from tables.serializers.utils.description_sanitizer import validate_tool_description
@@ -25,16 +19,12 @@ from tables.serializers.utils.org_scoped_labels import (
     prefetched_labels,
     set_org_scoped_labels,
 )
-from tables.serializers.utils.soft_delete_fields import (
-    ExcludeSoftDeleteFieldsMixin,
-)
 from tables.services.copy_services.helpers import (
     apply_python_code_fields,
     create_python_code,
 )
 
-from tools.models import PythonCodeTool, PythonCodeToolConfig
-from tools.validators.python_code_tool_config_validator import PythonCodeToolConfigValidator
+from tools.models import PythonCodeTool
 
 # Where a view puts the `PythonToolCodeLock` of its caller, for a response about one tool.
 _CODE_EDIT_LOCK_CONTEXT_KEY = "python_tool_code_lock"
@@ -43,7 +33,7 @@ _LOCK_REASONS_CONTEXT_KEY = "python_tool_lock_reasons"
 
 
 class _ToolLockReasonField(serializers.CharField):
-    """Why the caller may not change part of the tool (spec 8.2), or null when they may.
+    """Why the caller may not change part of the tool (ADR-0008), or null when they may.
 
     `part` names a field of the `ToolLockReasons` the view's `PythonToolCodeLock`
     returns. Rendered only when the view put a lock in the context; left out otherwise,
@@ -185,56 +175,3 @@ class PythonCodeToolSerializer(
                 set_org_scoped_labels(instance, labels, self.context.get("request"))
 
         return instance
-
-
-class PythonCodeToolConfigSerializer(
-    ExcludeSoftDeleteFieldsMixin, AuthorSummarySerializerMixin, serializers.ModelSerializer
-):
-    # Org isolation (hybrid): built-in tools OR the caller's active-org custom ones.
-    tool = OrgVisiblePrimaryKeyRelatedField(queryset=PythonCodeTool.objects.all())
-
-    def __init__(self, *args, tool_config_validator=None, **kwargs):
-        super().__init__(*args, **kwargs)
-
-        self.tool_config_validator = tool_config_validator or PythonCodeToolConfigValidator(
-            validate_null_fields=True,
-            validate_missing_required_fields=True,
-        )
-
-    class Meta:
-        model = PythonCodeToolConfig
-        fields = "__all__"
-        read_only_fields = ["org", "created_by"]
-        # Per-org unique (tool, name) → clean 400 instead of a DB IntegrityError.
-        validators = [
-            OrgScopedUniqueTogetherValidator(
-                queryset=PythonCodeToolConfig.objects.all(),
-                fields=["tool", "name"],
-                error_field="name",
-                message="A config with this name already exists for this tool.",
-            )
-        ]
-
-    def validate(self, data: dict):
-        name = data.get("name")
-        tool = data.get("tool")
-        configuration = data.get("configuration", {})
-
-        if name is None:
-            raise PythonCodeToolConfigSerializerError("Name for configuration is not provided.")
-        if tool is None:
-            raise PythonCodeToolConfigSerializerError("Tool is not provided.")
-        if configuration is None:
-            raise PythonCodeToolConfigSerializerError("Configuration is not provided.")
-
-        try:
-            validated_configuration = self.tool_config_validator.validate(
-                name=name,
-                tool=tool,
-                configuration=configuration,
-            )
-            data["configuration"] = validated_configuration
-        except serializers.ValidationError as e:
-            raise PythonCodeToolConfigSerializerError(e.message) from e
-
-        return data

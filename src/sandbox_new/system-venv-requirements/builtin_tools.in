@@ -8,13 +8,17 @@ langchain==1.5.2
 langchain-community==0.4.2
 langchain-litellm==0.10.0
 litellm==1.100.5
+markdown-it-py==4.4.0
 markdownify==1.2.4
 openai==2.54.0
+openpyxl==3.1.5
+pillow==13.0.0
 psycopg[binary]==3.3.4
 psycopg2-binary==2.9.13
 pymongo==4.20.1
 pymysql==1.2.4
 pysocks==1.7.1
+python-docx==1.2.0
 qdrant-client==1.20.0
 requests==2.34.2
 scrapfly-sdk==1.0.0

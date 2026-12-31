@@ -11,15 +11,13 @@ from proxies.import_export.python_code_venv import python_code_venv_ids, remap_p
 from rbac.authorship import resolve_author
 from rbac.models.enums import ResourceType
 from tables.import_export.serializers.python_code import PythonCodeImportSerializer
-from tables.import_export.utils import attach_labels
-from tables.models import Label, PythonCode, User
+from tables.import_export.utils import attach_labels, create_imported_python_code
+from tables.models import Label, PythonCode
 from tables.serializers.utils.description_sanitizer import sanitize_description
+from tables.services.secrets.declaration_binder import SecretBindingOwner
 from utils.naming import ensure_unique_identifier, filter_by_name_or_renamed_copy
 
-from tools.import_export.serializers.python_tools import (
-    PythonCodeToolConfigImportSerializer,
-    PythonCodeToolImportSerializer,
-)
+from tools.import_export.serializers.python_tools import PythonCodeToolImportSerializer
 from tools.models import PythonCodeTool
 
 # Scalar fields compared for reuse, next to the rename-aware name match,
@@ -100,7 +98,6 @@ class PythonCodeToolStrategy(EntityImportExportStrategy):
         }
 
     def export_entity(self, instance: PythonCodeTool) -> dict:
-        """Export the tool without configs: with no org known, none can be attributed to the caller."""
         data = self.serializer_class(instance).data
         data["labels"] = list(
             instance.labels.filter(org__isnull=False).values_list("id", flat=True)
@@ -108,7 +105,7 @@ class PythonCodeToolStrategy(EntityImportExportStrategy):
         return data
 
     def export_entity_org_scoped(self, instance: PythonCodeTool, org_id: int) -> dict:
-        data = self.serializer_class(instance, context={"org_id": org_id}).data
+        data = self.serializer_class(instance).data
         data["labels"] = list(instance.labels.filter(org_id=org_id).values_list("id", flat=True))
         return data
 
@@ -121,7 +118,6 @@ class PythonCodeToolStrategy(EntityImportExportStrategy):
         org_id = kwargs.get("org_id")
         import_labels = kwargs.get("import_labels", True)
         python_code_data = data.pop("python_code", {})
-        python_tool_config_data = data.pop("python_code_tool_config", [])
         labels_data = data.pop("labels", [])
 
         if "name" in data:
@@ -134,7 +130,13 @@ class PythonCodeToolStrategy(EntityImportExportStrategy):
                 max_length=PythonCodeTool._meta.get_field("name").max_length,
             )
 
-        python_code = self._create_python_code(python_code_data, id_mapper)
+        python_code = create_imported_python_code(
+            python_code_data,
+            id_mapper,
+            owner=SecretBindingOwner(
+                entity_type=self.entity_type.value, name=data.get("name"), field="python_code"
+            ),
+        )
 
         serializer = self.serializer_class(
             data={
@@ -145,12 +147,7 @@ class PythonCodeToolStrategy(EntityImportExportStrategy):
             }
         )
         serializer.is_valid(raise_exception=True)
-        author = resolve_author(kwargs.get("user"))
-        python_code_tool = serializer.save(created_by=author)
-
-        self._create_python_tool_config(
-            python_code_tool, python_tool_config_data, org_id, author=author
-        )
+        python_code_tool = serializer.save(created_by=resolve_author(kwargs.get("user")))
 
         if import_labels and labels_data:
             attach_labels(python_code_tool, id_mapper, labels_data, Label.Scope.TOOL)
@@ -224,21 +221,3 @@ class PythonCodeToolStrategy(EntityImportExportStrategy):
             "execution_timeout": PythonCode._meta.get_field("execution_timeout").get_default(),
             **serializer.validated_data,
         }
-
-    def _create_python_code(self, python_code_data: dict, id_mapper: IDMapper) -> PythonCode:
-        serializer = PythonCodeImportSerializer(
-            data=remap_python_code_venv(python_code_data, id_mapper)
-        )
-        serializer.is_valid(raise_exception=True)
-        return serializer.save()
-
-    def _create_python_tool_config(
-        self, tool: PythonCodeTool, python_tool_config_data: dict, org_id, *, author: User | None
-    ):
-        for tool_config_data in python_tool_config_data:
-            tool_config_data["tool_id"] = tool.id
-            serializer = PythonCodeToolConfigImportSerializer(
-                data={**tool_config_data, "org": org_id}
-            )
-            serializer.is_valid(raise_exception=True)
-            serializer.save(created_by=author)

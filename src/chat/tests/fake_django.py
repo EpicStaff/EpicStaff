@@ -1,9 +1,29 @@
 """An httpx MockTransport that behaves like the Django endpoints the chat service calls."""
 
 import json
+import os
 import re
+from collections.abc import Callable
 
 import httpx
+from foundation.cryptographer import FernetRotatedCryptographer
+
+SEALED_VALUE_PATH = "/api/internal/secrets/sealed-value/"
+# What EpicStaff seals with, spelled out: a chat setting that drifts from it fails the tests.
+TRANSPORT_HKDF_INFO = b"epicstaff.secrets.transport.v1"
+
+
+def seal(value: str, transport_key: str | None = None) -> str:
+    """Encrypt a secret's value for the way to another service, as EpicStaff does.
+
+    `transport_key` stands for another key than the one the chat is configured with.
+    """
+    key = transport_key or os.environ["SECRETS_TRANSPORT_KEY"]
+    return FernetRotatedCryptographer(key, hkdf_info=TRANSPORT_HKDF_INFO).encrypt(value)
+
+
+def _is_id(value: object) -> bool:
+    return type(value) is int and value >= 1
 
 
 class FakeDjango:
@@ -25,6 +45,51 @@ class FakeDjango:
         self.introspect_status: int | None = 200  # None: EpicStaff unreachable; another status: it fails
         self.user_actions: list[dict] = []         # bodies EpicStaff recorded in its user-action audit trail
         self.user_action_status: int | None = 204  # None: EpicStaff unreachable; another status: it refuses the record
+        self.secrets: dict[int, dict] = {}         # secret_id -> {"org_id", "value"}: live secrets only
+        self.sealed_values: list[str] = []         # every sealed value handed out, in order
+        # Replaces the sealed-value answer: a function of the request returning a response (may be
+        # async, may raise an httpx error).
+        self.respond_sealed_value: Callable | None = None
+
+    @property
+    def started_runs(self) -> list[dict]:
+        """The body of every run-session call, in order: what each started run was given."""
+        return [json.loads(request.content) for request in self.requests if request.url.path == "/api/run-session/"]
+
+    @property
+    def sealed_value_requests(self) -> list[httpx.Request]:
+        """Every request for a secret's sealed value, in order."""
+        return [request for request in self.requests if request.url.path == SEALED_VALUE_PATH]
+
+    def add_secret(self, value: str, org_id: int = 1) -> int:
+        """The id of the org's secret holding `value`, created on the first call for it."""
+        for secret_id, secret in self.secrets.items():
+            if secret == {"org_id": org_id, "value": value}:
+                return secret_id
+        secret_id = max(self.secrets, default=300) + 1
+        self.secrets[secret_id] = {"org_id": org_id, "value": value}
+        return secret_id
+
+    def _sealed_value(self, request: httpx.Request):
+        """The checks in EpicStaff's order: credential, body, token, membership, secrets:use, secret."""
+        if request.headers.get("X-Api-Key") is None:
+            return httpx.Response(403, json={"detail": "This endpoint requires system API key authentication."})
+        body = json.loads(request.content)
+        if not isinstance(body.get("token"), str) or not _is_id(body.get("org_id")) or not _is_id(body.get("secret_id")):
+            return httpx.Response(400, json={"code": "validation_error"})
+        user = self.users.get(body["token"], {})
+        if not user.get("active"):
+            return httpx.Response(401, json={"code": "invalid_token"})
+        if not user.get("is_superadmin") and body["org_id"] not in user["org_ids"]:
+            return httpx.Response(404, json={"code": "not_found"})
+        permissions = self.permissions.get((body["token"], body["org_id"])) or {}
+        if permissions != "*" and "use" not in permissions.get("secrets", []):
+            return httpx.Response(403, json={"code": "permission_denied"})
+        secret = self.secrets.get(body["secret_id"])
+        if secret is None or secret["org_id"] != body["org_id"]:
+            return httpx.Response(404, json={"code": "not_found"})
+        self.sealed_values.append(seal(secret["value"]))
+        return httpx.Response(200, json={"value": self.sealed_values[-1]})
 
     @property
     def transport(self) -> httpx.MockTransport:
@@ -117,4 +182,6 @@ class FakeDjango:
                 return httpx.Response(self.user_action_status)
             self.user_actions.append(json.loads(request.content))
             return httpx.Response(204)
+        if method == "POST" and path == SEALED_VALUE_PATH:
+            return (self.respond_sealed_value or self._sealed_value)(request)
         return httpx.Response(404, json={"code": "unknown_route", "message": path})

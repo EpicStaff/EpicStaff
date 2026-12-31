@@ -1,6 +1,6 @@
 """The file access rows surfaces give agents: a surface's own rows and the surfaces of a node.
 
-Outside a flow, attaching a surface counts as adding its rows (spec 8.2), so a copy or an
+Outside a flow, attaching a surface counts as adding its rows (ADR-0008), so a copy or an
 import attaching one is judged here. In a flow, a node save is judged on what the node
 newly gets there: its merged surfaces where the flow's Flow files allow too (`intersect`).
 """

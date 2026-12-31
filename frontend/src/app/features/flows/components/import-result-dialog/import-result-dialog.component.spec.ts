@@ -3,8 +3,10 @@ import { provideHttpClient } from '@angular/common/http';
 import { provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
+import { ActionCode, ActivePermissions, ResourceCode } from '@shared/models';
 
 import { ImportResult, SkippedImportEntry } from '../../../../core/models/import-result.model';
+import { PermissionsService } from '../../../../services/auth/permissions.service';
 import { provideFakeDialogRef } from '../../../../shared/components/dialog-shell/testing/fake-dialog-ref';
 import { ImportResultDialogComponent } from './import-result-dialog.component';
 
@@ -25,7 +27,7 @@ const VOICE_CONFIG_LEFT_OUT: SkippedImportEntry = {
     reason: 'disabled',
 };
 
-function render(importResult: ImportResult): HTMLElement {
+function render(importResult: ImportResult, secretActions: ActionCode[] = []): HTMLElement {
     TestBed.configureTestingModule({
         imports: [ImportResultDialogComponent],
         providers: [
@@ -35,6 +37,12 @@ function render(importResult: ImportResult): HTMLElement {
             provideFakeDialogRef(),
             { provide: DIALOG_DATA, useValue: { importResult } },
         ],
+    });
+    TestBed.inject(PermissionsService).setActivePermissions({
+        org_id: 1,
+        is_superadmin: false,
+        role: null,
+        permissions: { [ResourceCode.Secrets]: secretActions } as ActivePermissions['permissions'],
     });
     const fixture = TestBed.createComponent(ImportResultDialogComponent);
     fixture.detectChanges();
@@ -52,18 +60,80 @@ const ELEVENLABS_CONFIG_LEFT_OUT: SkippedImportEntry = {
     reason: 'disabled',
 };
 
+/** An import result carrying only the server's report on the secrets the import's code names. */
+const NOTHING_ABOUT_SECRETS: ImportResult = {};
+
+const SECRET_LEFT_UNBOUND = {
+    entity_type: 'PythonNode',
+    name: 'Fetch',
+    field: 'python_code',
+    secret_name: 'SLACK_TOKEN',
+    reason: 'not_found' as const,
+};
+
+const SECRETS_LEFT_UNBOUND: ImportResult = { missing_secrets: [SECRET_LEFT_UNBOUND] };
+
+/** The import created OPENAI_KEY with a placeholder value and bound the existing GITHUB_TOKEN and JIRA_TOKEN. */
+const SECRETS_CREATED_AND_REUSED: ImportResult = {
+    Secret: {
+        total: 3,
+        created: { count: 1, items: [{ id: 11, name: 'OPENAI_KEY' }] },
+        reused: {
+            count: 2,
+            items: [
+                { id: 5, name: 'GITHUB_TOKEN' },
+                { id: 6, name: 'JIRA_TOKEN' },
+            ],
+        },
+    },
+};
+
+function importedFlowsAndTools(): ImportResult {
+    return {
+        Flow: {
+            total: 2,
+            created: { count: 1, items: [{ id: 1, name: 'Billing' }] },
+            reused: { count: 1, items: [{ id: 2, name: 'Support' }] },
+        },
+        PythonCodeTool: {
+            total: 3,
+            created: {
+                count: 3,
+                items: [
+                    { id: 3, name: 'Writer' },
+                    { id: 4, name: 'Editor' },
+                    { id: 5, name: 'Reviewer' },
+                ],
+            },
+            reused: { count: 0, items: [] },
+        },
+    };
+}
+
+function normalizedText(element: Element | null): string {
+    return (element?.textContent ?? '').replace(/\s+/g, ' ').trim();
+}
+
 function legacyEntry(entityType: string, entityId: number): SkippedImportEntry {
     return { entity_type: entityType, entity_id: entityId, name: null, reason: 'unsupported' };
 }
 
 describe('ImportResultDialogComponent', () => {
     it.each([
-        { skippedEntries: 'none', skipped: undefined, skippedCounts: null },
-        { skippedEntries: 'an empty list', skipped: [], skippedCounts: null },
+        { skippedEntries: 'none', skipped: undefined, skippedCounts: null, secrets: NOTHING_ABOUT_SECRETS },
+        { skippedEntries: 'an empty list', skipped: [], skippedCounts: null, secrets: NOTHING_ABOUT_SECRETS },
+        // A name left unbound is no entity: it changes no count.
+        {
+            skippedEntries: 'none, but secret names left unbound,',
+            skipped: undefined,
+            skippedCounts: null,
+            secrets: SECRETS_LEFT_UNBOUND,
+        },
         {
             skippedEntries: 'a voice config',
             skipped: [VOICE_CONFIG_LEFT_OUT],
             skippedCounts: ['1 OpenAI Realtime Model Configuration'],
+            secrets: NOTHING_ABOUT_SECRETS,
         },
         {
             skippedEntries: 'voice configs of two types',
@@ -73,30 +143,12 @@ describe('ImportResultDialogComponent', () => {
                 { ...ELEVENLABS_CONFIG_LEFT_OUT, entity_id: 10, name: 'Front desk' },
             ],
             skippedCounts: ['2 ElevenLabs Realtime Model Configuration', '1 OpenAI Realtime Model Configuration'],
+            secrets: NOTHING_ABOUT_SECRETS,
         },
     ])(
         'counts and lists only the imported entities when the server reports $skippedEntries skipped',
-        ({ skipped, skippedCounts }) => {
-            const host = render({
-                Flow: {
-                    total: 2,
-                    created: { count: 1, items: [{ id: 1, name: 'Billing' }] },
-                    reused: { count: 1, items: [{ id: 2, name: 'Support' }] },
-                },
-                PythonCodeTool: {
-                    total: 3,
-                    created: {
-                        count: 3,
-                        items: [
-                            { id: 3, name: 'Writer' },
-                            { id: 4, name: 'Editor' },
-                            { id: 5, name: 'Reviewer' },
-                        ],
-                    },
-                    reused: { count: 0, items: [] },
-                },
-                skipped,
-            });
+        ({ skipped, skippedCounts, secrets }) => {
+            const host = render({ ...importedFlowsAndTools(), skipped, ...secrets });
 
             expect(text(host, '.summary-title .summary-count')).toBe('5');
             expect(text(host, '.created-count')).toBe('4');
@@ -114,6 +166,109 @@ describe('ImportResultDialogComponent', () => {
             }
         }
     );
+
+    /** The card in the Import Summary row whose label is `label`. */
+    function summaryCard(host: HTMLElement, label: string): Element | undefined {
+        return Array.from(host.querySelectorAll('.summary-list .summary-item')).find(
+            (card) => normalizedText(card.querySelector('.summary-label')).replace(/^\d+\s*/, '') === label
+        );
+    }
+
+    /** The items listed under the entity group titled `label`, each with its created or reused badge. */
+    function groupItems(host: HTMLElement, label: string): { name: string; status: string }[] {
+        const group = Array.from(host.querySelectorAll('.entity-group')).find((candidate) =>
+            normalizedText(candidate.querySelector('.entity-type-title')).startsWith(label)
+        );
+        return Array.from(group?.querySelectorAll('.entity-item') ?? []).map((item) => ({
+            name: normalizedText(item.querySelector('.item-name')),
+            status: normalizedText(item.querySelector('.item-status')),
+        }));
+    }
+
+    it('shows the secrets as a card counted in the totals, listing the created and the reused ones', () => {
+        const host = render({ ...importedFlowsAndTools(), ...SECRETS_CREATED_AND_REUSED });
+
+        expect(text(host, '.summary-title .summary-count')).toBe('8');
+        expect(text(host, '.created-count')).toBe('5');
+        expect(text(host, '.reused-count')).toBe('3');
+        const card = summaryCard(host, 'Secret');
+        expect(card).toBeDefined();
+        expect(normalizedText(card!.querySelector('.summary-count'))).toBe('3');
+        expect(groupItems(host, 'Secret')).toEqual([
+            { name: 'OPENAI_KEY', status: 'Created' },
+            { name: 'GITHUB_TOKEN', status: 'Reused' },
+            { name: 'JIRA_TOKEN', status: 'Reused' },
+        ]);
+    });
+
+    /** The "Open in Secrets" links shown, each with the text of the list row it stands in. */
+    function secretLinks(host: HTMLElement): { row: string; href: string | null; target: string | null }[] {
+        return Array.from(host.querySelectorAll('a'))
+            .filter((link) => (link.getAttribute('aria-label') ?? normalizedText(link)) === 'Open in Secrets')
+            .map((link) => {
+                let row: Element = link;
+                while (normalizedText(row).replace('Open in Secrets', '').trim() === '') row = row.parentElement!;
+                return {
+                    row: normalizedText(row),
+                    href: link.getAttribute('href'),
+                    target: link.getAttribute('target'),
+                };
+            });
+    }
+
+    it.each([
+        {
+            role: 'who can read and update secrets',
+            secretActions: [ActionCode.Read, ActionCode.Update],
+            links: [
+                {
+                    row: expect.stringContaining('OPENAI_KEY'),
+                    href: '/settings/secrets?search=OPENAI_KEY',
+                    target: '_blank',
+                },
+                {
+                    row: expect.stringContaining('my key&x'),
+                    href: '/settings/secrets?search=my%20key%26x',
+                    target: '_blank',
+                },
+            ],
+        },
+        { role: 'who can only read secrets', secretActions: [ActionCode.Read, ActionCode.Use], links: [] },
+        { role: 'who can only update secrets', secretActions: [ActionCode.Update], links: [] },
+    ])(
+        'links each created secret, and nothing else, to its row in Secrets for a user $role',
+        ({ secretActions, links }) => {
+            const secrets: ImportResult = {
+                Secret: {
+                    total: 3,
+                    created: {
+                        count: 2,
+                        items: [
+                            { id: 11, name: 'OPENAI_KEY' },
+                            { id: 12, name: 'my key&x' },
+                        ],
+                    },
+                    reused: { count: 1, items: [{ id: 5, name: 'GITHUB_TOKEN' }] },
+                },
+            };
+
+            const host = render({ ...importedFlowsAndTools(), ...secrets }, secretActions);
+
+            expect(secretLinks(host)).toEqual(links);
+        }
+    );
+
+    it.each([
+        {
+            report: 'secrets created and reused, and names left unbound',
+            secrets: { ...SECRETS_CREATED_AND_REUSED, ...SECRETS_LEFT_UNBOUND },
+        },
+        { report: 'names left unbound', secrets: SECRETS_LEFT_UNBOUND },
+    ])('shows no name left unbound anywhere when the server reports $report: the toast tells them', ({ secrets }) => {
+        const host = render({ ...importedFlowsAndTools(), ...secrets });
+
+        expect(host.textContent).not.toContain('SLACK_TOKEN');
+    });
 
     it.each([
         {

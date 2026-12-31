@@ -1,4 +1,4 @@
-"""Per-item permissions on python tools, MCP tools and the configurations of a python tool.
+"""Per-item permissions on python tools and MCP tools.
 
 The custom role "Support" may View tools, and the agents, flows and surfaces that use them, by default. Of each kind, the tool "Order lookup"
 has no own rule, so it is view-only; an own rule gives the role View, Edit and Delete on
@@ -23,7 +23,7 @@ from agents.models import (
 from rbac.models import OrganizationUser
 from rbac.models.enums import Permission, ResourceType
 from tables.models import Graph
-from tools.models import McpTool, PythonCodeTool, PythonCodeToolConfig
+from tools.models import McpTool, PythonCodeTool
 from tables.models.graph_models import TaskNode
 from tests.entity_permission_fixtures import (
     ITEM_FACTORIES,
@@ -48,7 +48,6 @@ READ, CREATE, UPDATE, DELETE, EXPORT = (
 TOOLS = ResourceType.TOOLS.value
 URLS = {"python_tool": "/api/python-code-tool/", "mcp_tool": "/api/mcp-tools/"}
 MODELS = {"python_tool": PythonCodeTool, "mcp_tool": McpTool}
-CONFIGS_URL = "/api/python-code-tool-configs/"
 TOOL_NAMES = {"Order lookup", "Refund helper", "Payroll export", "Web search"}
 MISSING_ID = 999_999
 
@@ -344,72 +343,12 @@ def test_built_in_tool_stays_visible_and_is_never_deleted_for_a_role_with_rules(
         if row["name"] in TOOL_NAMES
     } == {"Web search": ["read", "update", "export"]}
     # The existing protection refuses changing the tool itself; Edit stays for its
-    # labels and configurations.
+    # labels.
     assert renamed.status_code == 400, renamed.content
     assert deleted.status_code == 403, deleted.content
     assert error_context(deleted.json())["denied_entities"] == denied(built_in, "delete")
     assert bulk_deleted.json()["deleted"] == 0
     assert PythonCodeTool.objects.filter(pk=built_in.pk, name="Web search").exists()
-
-
-# ---- the configurations of a python tool follow the tool ----
-
-
-@pytest.mark.django_db
-def test_tool_config_follows_its_tool(support_client, acme, support_role):
-    tools = tools_of("python_tool", acme, support_role)
-    configs = SimpleNamespace(
-        **{
-            name: PythonCodeToolConfig.objects.create(name=f"{name} config", tool=tool, org=acme)
-            for name, tool in vars(tools).items()
-        }
-    )
-
-    def create_under(tool_id):
-        return support_client.post(
-            CONFIGS_URL, {"name": "new", "tool": tool_id, "configuration": {}}, format="json"
-        )
-
-    listed = support_client.get(CONFIGS_URL)
-    read_hidden = support_client.get(f"{CONFIGS_URL}{configs.hidden.id}/")
-    read_missing = support_client.get(f"{CONFIGS_URL}{MISSING_ID}/")
-    create_hidden = create_under(tools.hidden.id)
-    create_missing = create_under(MISSING_ID)
-    create_view_only = create_under(tools.view_only.id)
-    change_view_only = support_client.patch(
-        f"{CONFIGS_URL}{configs.view_only.id}/", {"name": "changed"}, format="json"
-    )
-    move_to_view_only = support_client.patch(
-        f"{CONFIGS_URL}{configs.editable.id}/",
-        # The serializer asks for the name on every write.
-        {"name": "editable config", "tool": tools.view_only.id},
-        format="json",
-    )
-    delete_view_only = support_client.delete(f"{CONFIGS_URL}{configs.view_only.id}/")
-    filtered_hidden = support_client.get(CONFIGS_URL, {"tool": tools.hidden.id})
-    filtered_missing = support_client.get(CONFIGS_URL, {"tool": MISSING_ID})
-    create_editable = create_under(tools.editable.id)
-
-    assert filtered_hidden.status_code == 200, filtered_hidden.content
-    assert filtered_hidden.json() == filtered_missing.json()
-    assert {row["name"] for row in rows_of(listed)} == {
-        "view_only config",
-        "editable config",
-    }
-    assert read_hidden.status_code == 404, read_hidden.content
-    assert read_hidden.json() == read_missing.json()
-    assert create_hidden.status_code == 400, create_hidden.content
-    assert without_digits(create_hidden) == without_digits(create_missing)
-    for refused in (create_view_only, change_view_only, move_to_view_only, delete_view_only):
-        assert refused.status_code == 403, refused.content
-        assert error_context(refused.json())["denied_entities"] == denied(tools.view_only, "update")
-    assert create_editable.status_code == 201, create_editable.content
-    assert set(PythonCodeToolConfig.objects.values_list("tool_id", "name")) == {
-        (tools.view_only.id, "view_only config"),
-        (tools.editable.id, "editable config"),
-        (tools.hidden.id, "hidden config"),
-        (tools.editable.id, "new"),
-    }
 
 
 # ---- the two tool kinds are independent ----

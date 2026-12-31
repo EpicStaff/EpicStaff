@@ -61,7 +61,12 @@ defaults. This holds while the plugin platform is turned off too: a role's plugi
 kept and apply again when it is turned back on.
 
 Deleting a custom role, or the plugin's grant to the organization, deletes the role's permissions on
-the plugin. Copying a role to another organization does not copy its plugin permissions yet.
+the plugin.
+
+Duplicating a role in its organization copies its plugin permissions too, and duplicating a
+built-in role gives the copy its manifest defaults. A copy of a custom role in another organization
+gets none. A copy that would hold a plugin permission you do not hold is refused with
+`403 permission_escalation_denied`.
 
 ## Use them in your plugin
 

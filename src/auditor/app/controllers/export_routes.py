@@ -1,15 +1,28 @@
 import pathlib
 import uuid
 
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request
+from fastapi.responses import FileResponse, JSONResponse, Response
+from foundation.schemas import ErrorResponseSchema
+from loguru import logger
+from pydantic import BaseModel
+
 from app.core import settings
 from app.core.security import require_audit_action
 from app.domains.base import AuditDomain, BaseScopeArgs
-from app.services.export_job_service import ExportJobFailedError, ExportJobService, JobStatus
+from app.services.export_job_service import (
+    MAX_STORED_EXPORTS_PER_ORG,
+    MAX_STORED_EXPORTS_PER_USER,
+    MAX_UNFINISHED_EXPORTS_PER_ORG,
+    MAX_UNFINISHED_EXPORTS_PER_USER,
+    ExportJobFailedError,
+    ExportJobService,
+    JobStatus,
+    predates_organization,
+    resolve_export_file_path,
+)
 from app.services.export_write_service import ExportWriteService
 from app.services.search_pipeline import SearchPipeline
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request
-from fastapi.responses import FileResponse, JSONResponse, Response
-from pydantic import BaseModel
 
 
 class ExportJobSummary(BaseModel):
@@ -25,35 +38,14 @@ class ExportJobSummary(BaseModel):
 
 
 def _resolve_export_file_path(job_id: str, fmt: str) -> pathlib.Path:
-    """Rebuilds the export file's path from the job id and format instead of
-    trusting the `file_path` stored in Redis: that hash is writable by
-    anything on sandbox-network, so a forged `file_path` (e.g.
-    `/proc/self/environ`, or a path outside the export directory) must
-    never reach `FileResponse`/`unlink()` regardless of what the hash says.
-    """
-    if fmt not in ("csv", "json"):
-        raise HTTPException(404, "Export job not found")
-
-    export_dir = pathlib.Path(settings.AUDITOR_EXPORT_DATA_DIR).resolve()
-    path = (export_dir / f"{job_id}.{fmt}").resolve()
-    if not path.is_relative_to(export_dir):
-        raise HTTPException(404, "Export job not found")
-    return path
+    try:
+        return resolve_export_file_path(job_id, fmt)
+    except ValueError as error:
+        raise HTTPException(404, "Export job not found") from error
 
 
 def _predates_organization(job: dict, claims: dict) -> bool:
-    """Whether the job was created before the token's organization was.
-
-    Such a job belongs to a deleted organization that had the same id (and a user
-    that had the same id), so its file holds that organization's events. A
-    `created_at` that is not a number counts as predating: the job hash is
-    writable by anything on sandbox-network, so it fails closed.
-    """
-    try:
-        job_created_at = float(job.get("created_at"))
-    except (TypeError, ValueError):
-        return True
-    return job_created_at < BaseScopeArgs.from_claims(claims).org_created_at
+    return predates_organization(job, BaseScopeArgs.from_claims(claims).org_created_at)
 
 
 async def _get_owned_job(
@@ -84,7 +76,23 @@ def build_export_router(domain: AuditDomain) -> APIRouter:
     pipeline = SearchPipeline.from_domain(domain)
     export_request_model = domain.api.export_request_model
 
-    @router.post(f"/api/audit/{domain.name}/export")
+    @router.post(
+        f"/api/audit/{domain.name}/export",
+        description=(
+            "Starts an export job. Limits, counted over every audit domain together: "
+            f"{MAX_UNFINISHED_EXPORTS_PER_USER} unfinished exports per user in an organization "
+            f"and {MAX_UNFINISHED_EXPORTS_PER_ORG} per organization, past which this answers "
+            f"`429`; {MAX_STORED_EXPORTS_PER_USER} stored files per user in an organization and "
+            f"{MAX_STORED_EXPORTS_PER_ORG} per organization, past which the oldest finished "
+            "exports are deleted when a new one completes."
+        ),
+        responses={
+            429: {
+                "model": ErrorResponseSchema,
+                "description": "Too many unfinished exports (`too_many_jobs`); none was started.",
+            }
+        },
+    )
     async def start_export(
         body: export_request_model,
         background_tasks: BackgroundTasks,
@@ -94,6 +102,7 @@ def build_export_router(domain: AuditDomain) -> APIRouter:
         repository = request.app.state.repositories[domain.name]
         job_service = request.app.state.export_job_service
         job_id = str(uuid.uuid4())
+        scope = BaseScopeArgs.from_claims(claims)
 
         await job_service.create_job(
             domain=domain.name,
@@ -102,13 +111,14 @@ def build_export_router(domain: AuditDomain) -> APIRouter:
             user_id=claims["user_id"],
             ttl_seconds=settings.AUDITOR_EXPORT_FILE_TTL_SECONDS,
             format=body.format,
+            org_created_at=scope.org_created_at,
         )
 
         background_tasks.add_task(
             ExportWriteService.run_export,
             job_id,
             body,
-            BaseScopeArgs.from_claims(claims),
+            scope,
             pipeline,
             repository,
             job_service,
@@ -157,10 +167,18 @@ def build_export_router(domain: AuditDomain) -> APIRouter:
         job_service = request.app.state.export_job_service
         job = await _get_owned_job(job_service, job_id, claims, domain.name)
 
-        if job.get("file_path"):
-            _resolve_export_file_path(job_id, job["format"]).unlink(missing_ok=True)
+        path = _resolve_export_file_path(job_id, job["format"])
 
+        if job["status"] == JobStatus.COMPLETED.value:
+            # A file that cannot be deleted keeps its record, or nothing would find it again.
+            path.unlink(missing_ok=True)
         await job_service.delete_job(job_id, claims["org_id"], claims["user_id"], domain.name)
+        try:
+            # The export may have completed since the job was read. If it is still running,
+            # it finds no record at its next page and removes its own file.
+            path.unlink(missing_ok=True)
+        except OSError:
+            logger.exception("Could not delete the file of export job {}", job_id)
         return Response(status_code=204)
 
     return router

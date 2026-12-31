@@ -2,6 +2,7 @@ import json
 
 import fakeredis
 import pytest
+from django.conf import settings
 
 from tables.models.graph_models import Graph
 from tables.models.session_models import Session
@@ -108,3 +109,9 @@ def test_pattern_still_delivers_after_a_reconnect(listener, publisher, running_s
 
     running_session.refresh_from_db()
     assert running_session.status == Session.SessionStatus.STOP
+
+
+def test_code_results_are_read_from_django_apps_own_channel(listener):
+    """The sandbox publishes a Test run's result to this channel only."""
+    assert f"{settings.CODE_RESULT_CHANNEL}:django" in listener.handlers
+    assert settings.CODE_RESULT_CHANNEL not in listener.handlers

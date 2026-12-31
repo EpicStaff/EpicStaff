@@ -113,6 +113,10 @@ if person is None or not person.has_epicstaff_permission("secrets", "create"):
     raise ApiError(403, "forbidden")
 ```
 
+For flows, agents, tools, knowledge sources, secrets and files this says that the person holds the
+permission on at least one item, not on which. Do not show or change one item for a person on this
+answer alone ([on behalf of a person](../reference/service-account-api.md#on-behalf-of-a-person)).
+
 Your plugin's own permissions are in the gateway context (`context.has_permission("delete")`);
 check those first.
 

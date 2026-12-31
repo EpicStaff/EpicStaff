@@ -1,6 +1,7 @@
 <div
     class="entity-group"
     [class.highlighted]="highlighted()"
+    [attr.data-test]="isSecretGroup() ? 'review-secrets-section' : null"
 >
     @if (!isSingleGroup()) {
         <h4 class="entity-type-title">
@@ -56,7 +57,6 @@
     let-status="status"
     let-position="position"
 >
-    @let configSummary = store.configSummary(entityType(), position);
     <div class="entity-item-wrapper">
         <div
             class="entity-item"
@@ -65,6 +65,7 @@
             [attr.tabindex]="isRowClickable(item, position) ? 0 : null"
             [attr.role]="isRowClickable(item, position) ? 'button' : null"
             [attr.aria-expanded]="isRowExpandable(item) ? isItemExpanded(status, item.id) : null"
+            [attr.data-test]="isSecretGroup() ? 'review-secret-row' : null"
             (click)="onRowClick(item, status, position)"
             (keydown)="onRowKeydown($event, item, status, position)"
         >
@@ -80,8 +81,8 @@
                 {{ item.name }}
                 @if (!store.hasPythonCode(entityType(), position) && toolTransport(item); as transport) {
                     <span class="item-transport">{{ transport }}</span>
-                } @else if (configSummary?.endpoint) {
-                    <span class="item-transport">{{ configSummary.endpoint }}</span>
+                } @else if (store.configEndpoint(entityType(), position); as endpoint) {
+                    <span class="item-transport">{{ endpoint }}</span>
                 }
             </span>
             @if (hasFlowReviewNodes(item)) {
@@ -92,23 +93,24 @@
                     "
                 ></app-review-status-badge>
             }
-            @if (store.hasPythonCode(entityType(), position)) {
+            @if (store.needsReview(entityType(), position)) {
                 <app-review-status-badge
-                    [reviewed]="store.isToolReviewed(entityType(), position)"
-                    [clickable]="store.isToolViewed(entityType(), position)"
-                    (toggled)="store.toggleToolReviewed(entityType(), position)"
+                    [reviewed]="store.isEntityReviewed(entityType(), position)"
+                    [clickable]="store.isEntityViewed(entityType(), position)"
+                    (toggled)="store.toggleEntityReviewed(entityType(), position)"
                 ></app-review-status-badge>
             } @else if (store.isMcpTool(entityType(), position)) {
                 <app-status-badge
                     class="item-status"
                     label="No code"
                 />
-            } @else if (configSummary?.secretNames.length) {
-                <app-status-badge
-                    class="item-status"
-                    label="Uses secrets"
-                    tone="error"
-                />
+            } @else if (secretOutcomePill(item); as pill) {
+                <app-review-status-badge
+                    data-test="review-secret-outcome"
+                    [reviewed]="pill.positive"
+                    [reviewedLabel]="pill.label"
+                    [notReviewedLabel]="pill.label"
+                ></app-review-status-badge>
             }
         </div>
         @if (hasFlowReviewNodes(item)) {

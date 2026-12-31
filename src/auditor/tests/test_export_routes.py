@@ -91,7 +91,7 @@ async def test_export_is_written_to_the_export_dir_and_downloadable(service):
 async def test_download_of_a_pending_job_returns_202(service):
     await service.jobs.create_job(
         domain="sessions", job_id="job-pending", org_id=7, user_id=42,
-        ttl_seconds=3600, format="json",
+        ttl_seconds=3600, format="json", org_created_at=ORG_CREATED_AT,
     )
 
     response = await service.download("job-pending")
@@ -135,7 +135,7 @@ async def test_job_of_a_deleted_organization_with_the_same_id_looks_like_it_does
     completed_job_id = await service.export()
     await service.jobs.create_job(
         domain=SESSIONS.name, job_id="job-pending", org_id=7, user_id=42,
-        ttl_seconds=3600, format="json",
+        ttl_seconds=3600, format="json", org_created_at=ORG_CREATED_AT,
     )
     for job_id in (completed_job_id, "job-pending"):
         await service.redis_client.hset(f"{JOB_KEY_PREFIX}{job_id}", "created_at", created_at)
@@ -273,7 +273,7 @@ async def test_job_list_shows_only_the_callers_jobs_and_no_internals(service):
     own_job_id = await service.export({"format": "csv"})
     await service.jobs.create_job(
         domain=SESSIONS.name, job_id="other-job", org_id=999, user_id=999,
-        ttl_seconds=3600, format="json",
+        ttl_seconds=3600, format="json", org_created_at=ORG_CREATED_AT,
     )
 
     response = await service.client.get(EXPORT_PATH)

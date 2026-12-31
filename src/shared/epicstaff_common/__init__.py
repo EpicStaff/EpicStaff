@@ -13,9 +13,9 @@ def resolve_setting(config_globals, name, default=None):
     Pass the calling tool's own `globals()` -- the sandbox seeds a tool's
     args_schema.json config fields as module-level globals, so this is
     always `globals()` at the call site. `False`/`0` are real values and are
-    returned as-is; only `None` (how an unfilled, non-required config field
-    actually arrives -- PythonCodeToolConfigValidator writes an explicit
-    `None`, not a missing key) and `""` fall back to `default`.
+    returned as-is; only a missing key or `None` (a non-required field the
+    tool's surface connection leaves unset, or sets to null) and `""` fall
+    back to `default`.
 
     A string setting may hold `epicstaff_secret(<name>)` markers, whole or inside
     a longer value such as a connection string: each one is replaced by that

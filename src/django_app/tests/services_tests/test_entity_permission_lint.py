@@ -47,7 +47,7 @@ ALLOWED = {
         "no per-item rules and holds Use by default",
     ("tables/services/subflow_dispatch_service.py", "SubflowDispatchService._run_as_plugin",
      "can", "FLOWS", "USE"):
-        "by decision (spec 8.3): a dispatch runs on behalf of a run; the subflow was checked "
+        "by decision (ADR-0009): a dispatch runs on behalf of a run; the subflow was checked "
         "when it was saved (View and Run on it), and this only asks whether the plugin may "
         "still start flows at all",
 }  # fmt: skip

@@ -151,7 +151,7 @@ class EntityImportExportStrategy(ABC):
         """Import one entry of the file: map it onto an existing row, or create it.
 
         Args:
-            reusable: The existing row `_find_reusable` returned for this entry, or None
+            reusable: The existing row `find_reused` returned for this entry, or None
                 to create it. A caller that has asked already passes the answer, so the
                 entry is judged once; without it, it is asked here.
         """
@@ -170,20 +170,32 @@ class EntityImportExportStrategy(ABC):
 
         settings_kwargs = vars(settings) if settings is not None else {}
         create_kwargs = {**settings_kwargs, **kwargs}
+        existing = (
+            self.find_reused(data, id_mapper, is_main=is_main, org_id=kwargs.get("org_id"))
+            if reusable is _NOT_LOOKED_UP
+            else reusable
+        )
+        if existing:
+            return existing
+        return self.create_entity(data, id_mapper, **create_kwargs)
+
+    def find_reused(
+        self, data: dict, id_mapper: IDMapper, *, is_main: bool, org_id: int | None
+    ) -> Any | None:
+        """Return the existing row an import reuses for this entry, or None when it creates one.
+
+        The one reuse rule: the file's main entity is always created unless
+        `reuse_when_main`, any other entry is reused when `_find_reusable` matches it.
+        Writes nothing, so a section of the import review (`register_review_section`)
+        can ask it too rather than keep a second copy of the rule.
+
+        Args:
+            id_mapper: Where the entries this one depends on landed (or, for the review,
+                would land): `find_existing` matches some types on those rows.
+        """
         if is_main and not self.reuse_when_main:
-            instance = self.create_entity(data, id_mapper, **create_kwargs)
-        else:
-            existing = (
-                self._find_reusable(data, id_mapper, org_id=kwargs.get("org_id"))
-                if reusable is _NOT_LOOKED_UP
-                else reusable
-            )
-            if existing:
-                return existing
-
-            instance = self.create_entity(data, id_mapper, **create_kwargs)
-
-        return instance
+            return None
+        return self._find_reusable(data, id_mapper, org_id=org_id)
 
     def _find_reusable(self, data: dict, id_mapper: IDMapper, org_id: int | None) -> Any | None:
         """Return the existing row the entry is mapped onto, or None to create it.

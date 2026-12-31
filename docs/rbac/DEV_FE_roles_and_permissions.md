@@ -11,7 +11,7 @@ This guide walks through everything the FE needs to wire up to make the new perm
 
 ### What landed on the BE
 
-- **Permission framework.** Every authenticated user has a role per organization with a permission bitmask covering 11 resource types (Organizations, Users, Roles, Flows, Agents, Tools, Knowledge Sources, Files, Projects, LLM Configs, Secrets) and the actions applicable to each resource (Create / Read / Update / Delete / Export, plus Use on Secrets, Flows (running) and Conversations — the catalog's `applicable_actions` is the source of truth).
+- **Permission framework.** Every authenticated user has a role per organization with a permission bitmask covering 11 resource types (Organizations, Users, Roles, Flows, Agents, Tools, Knowledge Sources, Files, Projects, LLM Configs, Secrets) and the permissions applicable to each resource (Create / Read / Update / Delete / Export, plus Use on Secrets, Flows (running) and Conversations — the catalog's `applicable_actions` is the source of truth).
 - **Active-org header.** Endpoints that need to know which workspace the caller is operating in read it from an `X-Organization-Id` request header. Missing → 400. Wrong → 403.
 - **5 new endpoints.** Permission catalog, "what can I do here", role list (active-context + target-context variants), role detail.
 - **Profile extended.** `GET /api/profile/` now echoes `active_organization_id` and `active_permissions` when the header is set — single round-trip workspace bootstrap.
@@ -307,6 +307,15 @@ Template:
 - **Hide** primary actions (create button, settings menu items) the user has no permission for. Don't leave them around as visual noise.
 - **Disable** secondary actions inside an already-visible context (a "Delete" button in a row's action menu) so the user understands the option exists but they can't use it. Tooltip explaining why is a nice touch.
 
+### One item: `canOnEntity`
+
+For flows, agents, tools, knowledge sources, secrets and files, `can()` only says that the role holds the permission on **at least one** item. A button that acts on one item asks for that item:
+
+- in code: `canOnEntity(item, ActionCode.Update, permissions, ResourceCode.Flows)` (`shared/utils/entity-actions.util.ts`);
+- in a template: `*appHasEntityAction="[flow, ActionCode.Update, ResourceCode.Flows]"` (`HasEntityActionDirective`).
+
+Both read the item's `entity_actions_allowed` and fall back to `can()` when the item has none. Create is a question about the whole type: ask it with `can()`.
+
 ---
 
 ## Section 5 — Org switcher
@@ -373,12 +382,15 @@ The new error envelope codes you need to handle:
 | `org_membership_required` | 403 | Active org is one the user is no longer a member of (admin removed them) | Clear `activeOrgId`, force `bootstrap()` to re-pick from current memberships. Toast: "Your access to this workspace was revoked." |
 | `organization_deactivated` | 403 | The organization the request names (the active org in `X-Organization-Id`, or an `org_id` in the body) was deactivated; the user is still a member of it (or is superadmin). A non-member gets `org_membership_required` instead | Reload the profile and the org list, switch to another available org. One toast: "Organization <name> has been deactivated. You have been switched to <other>." Without the second sentence, and to the unassigned page, when no org remains. |
 | `permission_denied` | 403 | User lacks the permission for the action they attempted | Toast: "You don't have permission to do that." Plus your UI should have hidden/disabled the action — this 403 indicates a UI-gating bug you should track. |
-| `trigger_nodes_require_use_permission` | 403 | A caller without `flows:use` creates or changes a trigger node (Webhook / Telegram / Schedule): a bulk save (`POST graphs/{id}/save/`) that creates or updates one, or the trigger node endpoints; or updates a webhook trigger (`PUT` / `PATCH webhook-triggers/{id}/`) that a live webhook or Telegram trigger node is attached to. Deleting a trigger node needs only `flows:update`. Nothing is saved. | Treated like any other 403: `forbiddenInterceptor` refreshes permissions, since `flows:use` may have just been revoked. The editor already keeps such users from creating or changing trigger nodes, so this should only follow a mid-session permission change. |
-| `flow_with_trigger_nodes_requires_use_permission` | 403 | A caller without `flows:use` copies (`POST graphs/{id}/copy/`), imports (`POST graphs/import/`, including `replace_existing`), partially imports (`POST graphs/{id}/partial-import/`), restores a version of (`POST graph-versions/{id}/restore/`) or creates a new flow from a version of (`POST graph-versions/{id}/create-graph/`) a flow whose source contains trigger nodes. Nothing is created or restored. | A business rule, not stale permissions: the code is in `forbiddenInterceptor`'s business-rule list, so no permission refresh and no toast. `UsePermissionRefusalService` shows an OK-only warning dialog with its own text per operation ("This flow contains trigger nodes (Webhook, Telegram, Schedule).", with "Copying it requires the Use permission on flows." as the caution) and the operation ends silently (no success or error toast, no navigation). Unpacking a subflow in the editor follows the same rule without a backend round trip: for a user without `flows:use`, a subflow with trigger nodes is refused with the same OK-only dialog before anything is asked or changed. |
+| `trigger_nodes_require_use_permission` | 403 | A caller without Run on the flow creates or changes a trigger node (Webhook / Telegram / Schedule), by a bulk save (`POST graphs/{id}/save/`) or the trigger node endpoints; or changes a webhook trigger, or a secret's value, that trigger nodes of flows without Run use. Deleting a trigger node needs only Edit on the flow. Nothing is saved. | `forbiddenInterceptor` shows the server's sentence with the refused flows (`formatDeniedEntitiesMessage`) as an error toast and reloads nothing: the role did not change. `context` holds `denied_entities`, `has_hidden_denied_entities` and `more_denied_count`. |
+| `entity_permission_denied` | 403 | The user can view the item but lacks the permission on it. | `forbiddenInterceptor` shows the sentence and the items as an error toast; nothing is reloaded. |
+| `permission_escalation_denied` | 403 | A role save or assignment gives more than the caller holds. | The role dialog shows it; `context` names up to 20 of the items the caller can view. |
+| `org_save_in_progress` | 409 | Another permission-checked save of the organization held the lock for 10 s. Nothing is saved. | `saveInProgressInterceptor` shows a warning toast; keep the unsaved state. |
+| `flow_with_trigger_nodes_requires_use_permission` | 403 | A caller without Run (on the target flow for a restore, a partial import or a replacing import; in the future flow permissions for a copy, an import that creates a flow, or a new flow from a version) copies (`POST graphs/{id}/copy/`), imports (`POST graphs/import/`, including `replace_existing`), partially imports (`POST graphs/{id}/partial-import/`), restores a version of (`POST graph-versions/{id}/restore/`) or creates a new flow from a version of (`POST graph-versions/{id}/create-graph/`) a flow whose source contains trigger nodes. Nothing is created or restored. | A business rule, not stale permissions: the code is in `forbiddenInterceptor`'s business-rule list, so no permission refresh and no toast. `UsePermissionRefusalService` shows an OK-only warning dialog with its own text per operation ("This flow contains trigger nodes (Webhook, Telegram, Schedule).", with "Copying it requires the Run permission on flows." as the caution) and the operation ends silently (no success or error toast, no navigation). Unpacking a subflow in the editor follows the same rule without a backend round trip: for a user without Run on the flow, a subflow with trigger nodes is refused with the same OK-only dialog before anything is asked or changed. |
 | `built_in_role_immutable` | 403 | Tried to edit/delete a built-in role (Superadmin, Org Admin, Member, Viewer) | The role-detail modal should never offer edit/delete for `is_built_in=true` rows. If you see this, fix the modal. |
 | `not_authenticated` | 401 | Token expired / missing | Existing auth-refresh logic. |
 
-**Editing a webhook trigger without `flows:use`.** The Edit button on the Webhook Triggers settings page stays visible to anyone with `webhooks:update`. When a user without `flows:use` presses it, `WebhookTriggerEditPermissionService` first asks `GET webhook-triggers/{id}/flows/` (`flow_count` plus up to 50 flow names, the names empty when the caller lacks `flows:read`). If any flow uses the trigger, the edit dialog does not open; instead the same OK-only "Use permission required" warning as the copy/import refusals names up to five flows (HTML-escaped; the rest are counted), or gives only the count when the names are hidden, with "You can't edit it because you don't have the Use permission on flows." as the caution. If no flow uses it, the dialog opens as before. If the check fails: on a 403 nothing opens (`forbiddenInterceptor` has already shown its toast and refreshes permissions); on a 404 nothing opens and the trigger list reloads, since the trigger is gone; on a network error or any other status the dialog opens, and the backend still refuses the save with `trigger_nodes_require_use_permission`. A user with `flows:use` opens the dialog straight away, without the check.
+**Editing a webhook trigger without Run on its flows.** The Edit button on the Webhook Triggers settings page is shown to anyone with `webhooks:update`, and the dialog always opens. The backend checks Run on every flow that uses the trigger when the dialog is saved, and refuses with `trigger_nodes_require_use_permission`. `forbiddenInterceptor` shows the refusal as a toast that names the flows; the dialog stays open and nothing is saved.
 
 
 Global HTTP interceptor sketch:
@@ -441,6 +453,10 @@ Full payload shapes in [`roles_and_permissions.md`](./roles_and_permissions.md).
 
 - **When to call:** when the Role Information modal opens.
 - **No header required** — the role row carries `org_id` and the BE self-resolves access.
+
+### `GET /api/admin/roles/{id}/entity-permissions/`, `…/entity-permissions/files/`
+
+- **When to call:** when the role editor expands a resource type: the items of one kind, or the direct children of a folder, each with the role's permissions on it. For a role that does not exist yet, use `/api/admin/roles/entity-permissions/` and `…/files/`. See [`roles_and_permissions.md`](./roles_and_permissions.md).
 
 ### `GET /api/admin/organizations/{org_id}/roles/`
 
@@ -519,6 +535,7 @@ export interface CatalogResponse {
     group: 'admin' | 'workspace' | 'config';
     description: string;
     applicable_actions: ActionCode[];
+    entity_actions: ActionCode[];  // what a rule on one item may hold; [] without item rules
   }[];
 }
 

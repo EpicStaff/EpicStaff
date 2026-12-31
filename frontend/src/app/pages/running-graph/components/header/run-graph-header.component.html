@@ -42,23 +42,6 @@
         >
             <span class="btn-label">Sessions</span>
         </button>
-        <button
-            #memoriesButton
-            mat-button
-            class="memories-button"
-            aria-controls="session-memories-sidebar"
-            [attr.aria-expanded]="showMemoriesSidebar"
-            (click)="toggleMemoriesSidebar()"
-        >
-            <span class="btn-label">Memories</span>
-            @if (memoriesCount > 0) {
-                <span
-                    class="memories-badge"
-                    matBadge="{{ memoriesCount }}"
-                    matBadgeColor="accent"
-                ></span>
-            }
-        </button>
     </div>
 </div>
 
@@ -134,12 +117,3 @@
         </div>
     </div>
 }
-
-<!-- Memories Sidebar Component -->
-<app-memories-sidebar
-    id="session-memories-sidebar"
-    [isOpen]="showMemoriesSidebar"
-    [memories]="memories"
-    (close)="closeSidebar()"
-    (deleteMemoryEvent)="handleDeleteMemory($event)"
-></app-memories-sidebar>

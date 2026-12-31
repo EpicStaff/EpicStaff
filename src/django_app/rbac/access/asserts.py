@@ -101,8 +101,7 @@ def assert_row_org_permission(
     )
 
 
-# NOTE: private until its public name is approved; the session, run and flow assistant
-# paths that load a flow by a raw id all ask it.
+# The session, run and flow assistant paths that load a flow by a raw id all ask it.
 def _assert_row_entity_action(
     user,
     kind: EntityPermissionKind,

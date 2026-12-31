@@ -1,3 +1,4 @@
+export * from './allowed-sender-entry.util';
 export * from './bulk-delete-params.util';
 export * from './bulk-delete-preview.util';
 export * from './chat-send-key.util';

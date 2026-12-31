@@ -9,7 +9,7 @@ import {
     CodeFileDetailsDialogComponent,
     CodeFileDetailsDialogData,
 } from '../../../code-file-details-dialog/code-file-details-dialog.component';
-import { CodeReviewableEntry } from '../../model/review-entry.model';
+import { CodeReviewableEntry, McpReviewableEntry } from '../../model/review-entry.model';
 import { ReviewSessionStore } from '../../review-session.store';
 
 @Component({
@@ -32,6 +32,11 @@ export class ReviewNavigatorComponent {
     private librariesList(code: ReviewPythonCode | undefined): string[] {
         if (typeof code?.libraries !== 'string') return [];
         return code.libraries.split(/\s+/).filter(Boolean);
+    }
+
+    /** The secrets an entry names; what the import will do with each is shown in the dialog's Secret list. */
+    public secretNamesText(entry: CodeReviewableEntry | McpReviewableEntry): string {
+        return entry.secretNames.join(', ');
     }
 
     public openFileDetails(entry: CodeReviewableEntry): void {

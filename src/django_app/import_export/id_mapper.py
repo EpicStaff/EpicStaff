@@ -1,8 +1,11 @@
+from __future__ import annotations
+
 from collections import defaultdict
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
 from types import MappingProxyType
+from typing import Any, Protocol
 
 from django.db import transaction
 from django.db.models import Model, QuerySet
@@ -15,6 +18,47 @@ from tables.services.machine_file_access.surface_rows import _surfaces_refused_a
 from tables.services.secrets.secret_use_service import SecretActor
 
 from import_export.permissions import _ENTITY_PERMISSION_KINDS
+
+
+class SecretBinder(Protocol):
+    """Decides the secret names an import file gives and gives the secrets to what it imports.
+
+    One serves one import. The framework knows no secret or code model: the app that owns
+    them sets the binder on the import's IDMapper (see `hooks.register_import_setup`).
+    """
+
+    def resolve(self, names: Iterable[str]) -> None:
+        """Decide `names` before the binding, creating the placeholders that are due.
+
+        For an import that binds inside a block it rolls back (a paste): a placeholder
+        created there would be rolled back with it.
+        """
+
+    def bind(self, python_code: Any, names: list[str], *, owner: Any) -> None:
+        """Bind the saved `python_code` to the secrets `names` resolve to."""
+
+    def link(
+        self, name: str, *, owner: Any, is_suitable: Callable[[Any], bool] | None = None
+    ) -> Any | None:
+        """Return the secret `name` resolves to, for a created entity to link, or None.
+
+        `is_suitable` tells whether an existing secret can serve the link; one that cannot
+        is reported as missing. A placeholder is never asked about.
+        """
+
+    def require(self, named_secrets: Iterable[tuple[Any, list[str]]]) -> None:
+        """Make sure the secrets named by text the import stores as it is exist, linking nothing.
+
+        `named_secrets` pairs the owner of the text with the names it gives. For an import
+        to call inside its transaction before its first strategy runs
+        (`hooks.register_import_opening_step`).
+        """
+
+    def missing_secrets(self) -> list[dict]:
+        """Return one entry per name left without a secret."""
+
+    def summary_entry(self) -> dict:
+        """Return the import summary's `Secret` entry, or `{}` when it has none."""
 
 
 @dataclass
@@ -30,7 +74,23 @@ class EntityMapping:
 
 
 class IDMapper:
-    """How the entities of one import landed, and what the import had to drop on the way."""
+    """Where each entity of an import file landed, plus what the import reports beside it.
+
+    Attributes:
+        skipped: The file's entries the import left out, with their reason: the
+            unsupported and switched-off ones (`preparation.leave_out_skipped_entities`),
+            then those an import exclusion left out (`hooks.run_import_exclusions`), each
+            in file order.
+        secret_binder: Binds each saved code object to the secrets its `secret_names`
+            name, finds the secret a created entity links to, decides the names the file
+            gives in text, and collects what it created and what is missing. Every caller
+            that runs strategies saving PythonCode or linking secrets must choose one:
+            both import services get a `SecretDeclarationBinder` from their import setup;
+            a version restore and a flow created from a version set `NoSecretBinding`, as
+            they re-link the recorded secrets afterwards. None means nobody chose, and
+            `chosen_secret_binder` refuses it rather than silently dropping the secrets
+            the file names.
+    """
 
     def __init__(self):
         self._mappings: dict[str, dict[int, EntityMapping]] = defaultdict(dict)
@@ -49,10 +109,8 @@ class IDMapper:
         self._judged_surface_ids: set[int] = set()
         self._refused_surface_ids: set[int] = set()
         self._warnings: list[str] = []
-        # The file's entries an import left out, with their reason: the unsupported and
-        # switched-off ones (`preparation.leave_out_skipped_entities`), then the ones the
-        # import exclusions of the owner apps leave out (`hooks.register_import_exclusion`).
         self.skipped: list[dict] = []
+        self.secret_binder: SecretBinder | None = None
 
     @classmethod
     def _for_importer(
@@ -60,7 +118,7 @@ class IDMapper:
         entity_permissions: EntityPermissionResolver | None,
         *,
         already_referenced: Mapping[str, Iterable[int]] = MappingProxyType({}),
-    ) -> "IDMapper":
+    ) -> IDMapper:
         """Return a mapper that maps the file only onto existing items the importer may view.
 
         An item the importer cannot view is never reused or relinked: the file's entry
@@ -94,7 +152,7 @@ class IDMapper:
         """Whether the importer may attach these existing surfaces anew: they give no file action it lacks.
 
         Mapping the file onto an existing surface attaches it to what the file creates,
-        which counts as adding every row it has (spec 8.2); the rows are never exported,
+        which counts as adding every row it has (ADR-0008); the rows are never exported,
         so the importer must hold them all. A trusted internal import holds everything.
         Each surface is judged once per import, in one query for the ones not judged yet.
         """
@@ -120,7 +178,7 @@ class IDMapper:
         )
 
     @contextmanager
-    def _writing(self) -> Iterator["IDMapper"]:
+    def _writing(self) -> Iterator[IDMapper]:
         """Open the transaction an importer writes in; its references are checked before it commits.
 
         Every import and version restore writes inside this block. On a clean exit the
@@ -185,7 +243,7 @@ class IDMapper:
             already_referenced=self._already_referenced,
         )
 
-    def _secret_actor_of(self, user, org_id: int | None) -> "SecretActor | None":
+    def _secret_actor_of(self, user, org_id: int | None) -> SecretActor | None:
         """Return the importer as the actor whose secret references are checked; None without a user.
 
         Built once per import, so the organization's secrets are read once for all the
@@ -195,6 +253,10 @@ class IDMapper:
         if key not in self._secret_actors:
             self._secret_actors[key] = SecretActor.for_user(user, org_id)
         return self._secret_actors[key]
+
+    def _forget_secret_actors(self) -> None:
+        """Read the organization's secrets again for the next check: this import created one."""
+        self._secret_actors.clear()
 
     def add_warning(self, warning: str) -> None:
         """Record something the import changed or dropped; the import answer lists it."""
@@ -288,6 +350,14 @@ class IDMapper:
 
         summary["warnings"] = self.warnings
         return summary
+
+    def get_import_summary(self, registry) -> dict:
+        """Return `get_detailed_summary` plus the `secret_binder`'s `Secret` entry, when it has one.
+
+        The secrets an import created or found are listed like every other entity type;
+        the missing ones (`secret_binder.missing_secrets()`) are not part of it.
+        """
+        return {**self.get_detailed_summary(registry), **self.secret_binder.summary_entry()}
 
     def _serialize_entity(self, strategy, entity_id):
         instance = strategy.get_instance(entity_id)

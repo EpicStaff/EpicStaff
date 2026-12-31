@@ -45,7 +45,8 @@ The `register_telegram_trigger` method:
 2. Validates that the node has an associated live, online `webhook_trigger`,
    that `WEBHOOK_PUBLIC_BASE_URL` is a public https address, and that the
    trigger has Telegram auth with a valid secret (otherwise it reports a
-   registration blocker such as `public_url_not_https` or `no_telegram_secret`;
+   registration blocker such as `public_url_not_https`, `no_telegram_secret`, or
+   `secret_needs_value` for a secret that still holds an import's placeholder value;
    see section 3).
 3. Uses `WebhookTriggerService().get_public_base_url()` to read the server's
    public address and builds the URL `<address>/webhooks/<public_id>/<path>/`.

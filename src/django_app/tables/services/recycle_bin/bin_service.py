@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from datetime import datetime
 
 from django.conf import settings
-from django.db.models import QuerySet
+from django.db.models import CharField, QuerySet, Value
 from django.utils import timezone
 from tables.services.recycle_bin.registry import BinResource
 
@@ -63,12 +63,28 @@ class RecycleBinService:
         `search` keeps the rows whose name contains it, in any case; `ordering` is one of
         ENTRY_ORDERINGS, the default for anything else.
         """
-        if search:
-            binned = binned.filter(**{f"{resource.name_field}__icontains": search})
-        # values_list: a flow row carries large metadata JSON the list never shows.
-        return binned.order_by(
+        ordered = binned.order_by(
             *ENTRY_ORDERINGS.get(ordering, ENTRY_ORDERINGS[DEFAULT_ENTRY_ORDERING])
-        ).values_list("pk", resource.name_field, "soft_deleted_at", "soft_delete_batch")
+        )
+        if resource.names_from is not None:
+            # The names live outside this database: the rows carry an empty name, which
+            # to_entries' caller fills in for the page only.
+            if search:
+                matching = [
+                    pk
+                    for pk, name in resource.names_from(binned).items()
+                    if search.casefold() in name.casefold()
+                ]
+                ordered = ordered.filter(pk__in=matching)
+            return ordered.annotate(bin_name=Value("", output_field=CharField())).values_list(
+                "pk", "bin_name", "soft_deleted_at", "soft_delete_batch"
+            )
+        if search:
+            ordered = ordered.filter(**{f"{resource.name_field}__icontains": search})
+        # values_list: a flow row carries large metadata JSON the list never shows.
+        return ordered.values_list(
+            "pk", resource.name_field, "soft_deleted_at", "soft_delete_batch"
+        )
 
     @classmethod
     def to_entries(cls, rows) -> list[RecycleBinEntry]:

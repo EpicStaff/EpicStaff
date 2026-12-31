@@ -152,7 +152,7 @@ class _RunsWithFileAccessDeniedError(MachineFileAccessDeniedError):
     """A change refused because the code it changes runs with file access the saver lacks (403).
 
     The body names the files as every ceiling refusal does; the message says what may not
-    be changed and names nothing the saver cannot view (spec 8.2).
+    be changed and names nothing the saver cannot view (ADR-0008).
 
     Args:
         refusal: The ceiling's refusal of every row the code runs with.

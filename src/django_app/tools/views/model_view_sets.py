@@ -16,7 +16,7 @@ from import_export.services.import_export_service import (
     ViewSetImportExportService,
 )
 from import_export.views.mixins import ExportJobActionMixin, InspectActionMixin
-from rbac.access.action_map import CONTENT_FOLLOWS_ROOT_ACTION_MAP, DEFAULT_ACTION_MAP
+from rbac.access.action_map import DEFAULT_ACTION_MAP
 from rbac.access.gates import (
     HasOrgPermission,
 )
@@ -50,7 +50,6 @@ from tables.services.machine_file_access.tool_lock import PythonToolCodeLock
 from tables.services.recycle_bin.sources import RecycleBinSource
 from tables.services.secrets.secret_use_checks import (
     check_mcp_tool_write,
-    check_python_code_tool_config_write,
     check_python_code_tool_write,
 )
 from tables.services.tools_usage_service import (
@@ -85,16 +84,8 @@ from tables.views.secret_use import (
 )
 from user_audit.read_only import reads_only
 
-from tools.models import (
-    McpTool,
-    PythonCodeTool,
-    PythonCodeToolConfig,
-)
-from tools.serializers import (
-    McpToolSerializer,
-    PythonCodeToolConfigSerializer,
-    PythonCodeToolSerializer,
-)
+from tools.models import McpTool, PythonCodeTool
+from tools.serializers import McpToolSerializer, PythonCodeToolSerializer
 from tools.serializers.python_code_tool_serializers import _CODE_EDIT_LOCK_CONTEXT_KEY
 from tools.services.copy_services import McpToolCopyService, PythonCodeToolCopyService
 from tools.views.mixins import ToolImportActionMixin
@@ -106,14 +97,6 @@ class _PythonCodeToolFilter(filters.FilterSet):
     class Meta:
         model = PythonCodeTool
         fields = ["name", "python_code"]
-
-
-class _PythonCodeToolConfigFilter(filters.FilterSet):
-    tool = _item_id_filter("tool_id")
-
-    class Meta:
-        model = PythonCodeToolConfig
-        fields = ["tool", "name"]
 
 
 @extend_schema_view(
@@ -267,35 +250,6 @@ class PythonCodeToolViewSet(
     @action(detail=True, methods=["get"], url_path="usage-detail")
     def usage_detail(self, request, pk=None):
         return self._usage_detail_response(pk, get_python_code_tool_usage_detail, "PythonCodeTool")
-
-
-class PythonCodeToolConfigViewSet(
-    SecretUseCheckedViewSetMixin,
-    EntityPermissionQuerysetMixin,
-    OrgScopedViewSetMixin,
-    viewsets.ModelViewSet,
-):
-    """A configuration of a python tool follows its tool: reading needs View on it, any write Edit.
-
-    A configuration belongs to an organization while its tool may be a shared built-in
-    one, so the rows are scoped by their own organization and only the permissions
-    follow the tool. A configuration created under a tool, or moved to one, needs Edit
-    on that tool.
-    """
-
-    permission_classes = [IsAuthenticated, HasOrgPermission]
-    rbac_resource_type = ResourceType.TOOLS
-    # Not about flows only: any write to a row that belongs to an item needs Edit on it.
-    rbac_action_map = CONTENT_FOLLOWS_ROOT_ACTION_MAP
-    entity_permission_kind = "python_tool"
-    entity_permission_root_path = "tool"
-    queryset = PythonCodeToolConfig.objects.select_related("tool").prefetch_related(
-        *authorship_prefetches(last_edit=False)
-    )
-    serializer_class = PythonCodeToolConfigSerializer
-    secret_use_check = check_python_code_tool_config_write
-    filter_backends = [DjangoFilterBackend]
-    filterset_class = _PythonCodeToolConfigFilter
 
 
 @extend_schema_view(

@@ -2,7 +2,7 @@
 
 The custom role "Flow builder" edits flows and surfaces and views every file except
 "payroll.csv", which its own rule hides; "report.csv" it may view. Its path still shows
-in `reference_names` (spec 6.4). Saving a node's own surface without its rows keeps the
+in `reference_names` (ADR-0004). Saving a node's own surface without its rows keeps the
 hidden ones. Exercised over HTTP with the real services. Rows and picks of Flow files are
 pinned by `test_flow_files_save.py` and `test_flow_file_picks.py`.
 """

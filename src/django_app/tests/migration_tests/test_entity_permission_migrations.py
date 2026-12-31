@@ -1,4 +1,4 @@
-"""rbac 0017 applies the strict View rule to stored roles and seeds the computed mask.
+"""rbac 0022 applies the strict View rule to stored roles and seeds the computed mask.
 
 Invariants: a role that holds an action of a resource type without View gains View and
 loses nothing; every other row keeps its actions; afterwards `allowed_permissions` holds
@@ -6,7 +6,7 @@ every action of `permissions` and has lost none of its own; each role that gaine
 named in a logged warning.
 
 The migration changes no schema, so its function is called with the app registry as of
-0017 inside the test's own transaction: the database never leaves the latest state. One
+0022 inside the test's own transaction: the database never leaves the latest state. One
 test goes through `migrate` instead, to pin that the migration runs that function.
 """
 
@@ -21,8 +21,8 @@ from loguru import logger
 
 from rbac.models.enums import Permission
 
-BEFORE = ("rbac", "0016_entity_permissions")
-MIGRATION = ("rbac", "0017_entity_permission_defaults")
+BEFORE = ("rbac", "0021_entity_permissions")
+MIGRATION = ("rbac", "0022_entity_permission_defaults")
 migration = import_module(f"rbac.migrations.{MIGRATION[1]}")
 
 VIEW = int(Permission.READ)
@@ -36,7 +36,7 @@ pytestmark = pytest.mark.django_db
 
 
 class Migrator:
-    """Stores roles as they were before 0017, runs it, and reads the rows it left."""
+    """Stores roles as they were before 0022, runs it, and reads the rows it left."""
 
     def __init__(self, migration_apps):
         self._apps = migration_apps
@@ -50,7 +50,7 @@ class Migrator:
         """Give each named custom role one row per `{resource_type: mask}` entry.
 
         Unless given in `row_fields`, `allowed_permissions` stays 0, the value every row
-        has when 0017 starts at the upgrade.
+        has when 0022 starts at the upgrade.
         """
         role_model = self._apps.get_model("rbac", "Role")
         role_permission_model = self._apps.get_model("rbac", "RolePermission")
@@ -66,7 +66,7 @@ class Migrator:
         )
 
     def migrate(self):
-        """Run the function of 0017 and return the organization's rows."""
+        """Run the function of 0022 and return the organization's rows."""
         migration.apply_entity_permission_defaults(self._apps, None)
         return self.rows()
 
@@ -112,12 +112,13 @@ def logged_warnings():
     logger.remove(sink_id)
 
 
-def test_role_with_edit_without_view_gets_view(migrator):
-    migrator.create_roles(["Flow editor"], {"flows": EDIT})
+@pytest.mark.parametrize("resource_type", ["flows", "secrets"])
+def test_role_with_edit_without_view_gets_view(migrator, resource_type):
+    migrator.create_roles(["Editor"], {resource_type: EDIT})
 
     rows = migrator.migrate()
 
-    assert _masks(rows) == {("Flow editor", "flows"): (VIEW | EDIT, VIEW | EDIT)}
+    assert _masks(rows) == {("Editor", resource_type): (VIEW | EDIT, VIEW | EDIT)}
 
 
 def test_role_that_was_valid_is_unchanged(migrator, logged_warnings):
@@ -236,7 +237,7 @@ def test_view_is_added_in_every_batch(migrator):
 
 
 @pytest.mark.django_db(transaction=True)
-def test_migrating_from_0016_applies_the_rule(migration_apps, restore_latest_schema):
+def test_migrating_from_0021_applies_the_rule(migration_apps, restore_latest_schema):
     MigrationExecutor(connection).migrate([BEFORE])
     migrator = Migrator(migration_apps)
     migrator.create_roles(["Flow editor"], {"flows": EDIT})

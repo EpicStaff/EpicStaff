@@ -16,7 +16,7 @@ Every org-scoped resource is one of:
 
 - **Strict** — owned by exactly one org (an `org` foreign key). Examples: Graph, Agent, Crew, Task,
   the config rows (`LLMConfig`, `EmbeddingConfig`, `OpenAIRealtimeConfig`,
-  `ElevenLabsRealtimeConfig`, `GeminiRealtimeConfig`), `McpTool`, `PythonCodeToolConfig`, `SourceCollection`, `Label`.
+  `ElevenLabsRealtimeConfig`, `GeminiRealtimeConfig`), `McpTool`, `SourceCollection`, `Label`.
 - **Hybrid** — either a **shared built-in** (visible to every org, no owning org) **or** an org's own
   **custom** row (org-private). Examples: `LLMModel` / `EmbeddingModel` (built-ins have
   `is_custom = false`); `PythonCodeTool` (built-ins have `built_in = true`).
@@ -39,6 +39,9 @@ A reference to another org's row is rejected as a validation error —
 **indistinguishable** (no existence leak), and the write fails atomically, leaving no partial or
 orphan row.
 
+Inside the organization, an item the caller's role hides answers the same way: 404 by id, "object does
+not exist" as a reference. See [per_entity_permissions.md](per_entity_permissions.md).
+
 This rule is applied uniformly wherever such references appear, including (non-exhaustive):
 
 - **Agent** — `llm_config`, `fcm_llm_config`, `knowledge_collection`, `rag`, `tool_ids`.
@@ -56,7 +59,7 @@ This rule is applied uniformly wherever such references appear, including (non-e
   org.
 - **Configs → model** (hybrid targets — shared built-ins allowed, other orgs' custom rows rejected):
   `LLMConfig.model`, `EmbeddingConfig.model`.
-- **Tool configs** (hybrid target): `PythonCodeToolConfig.tool`; `PythonCodeToolConfigField.tool`.
+- **Tool connections** (hybrid target): `python_tool` of a surface's `python_tools`.
 - **Graph nodes**: `SubGraphNode.subgraph`.
 - **Label** — `parent`.
 - **Bulk save** (`POST /api/graphs/{pk}/save/`) enforces the same on every referenced entity — see
@@ -68,17 +71,16 @@ This rule is applied uniformly wherever such references appear, including (non-e
 
 ## Execution & platform endpoints
 
-Some endpoints expose execution artifacts or platform-wide infrastructure that has no org column.
-Their access rules:
+Some endpoints expose execution artifacts or platform-wide infrastructure. Their access rules:
 
-- **`GET /api/python-code-result/{execution_id}/`** — superadmin only (results hold another org's
-  stdout / `result_data`). The list endpoint `GET /api/python-code-result/` is removed (405).
-- **`/api/realtime-session-items/`** — superadmin only, read-only (items hold conversation payloads
-  including base64 audio, keyed by an opaque connection key with no org column).
-- **`POST /api/run-python-code/`** — requires `TOOLS` · `UPDATE`, and the `python_code_id` must be
-  visible to the active org (referenced by an org-owned tool — built-in tools are global — or by a
-  node/edge in one of the org's graphs). A code id outside the active org is rejected like a missing
-  one (`Invalid pk … - object does not exist.`, HTTP 400).
+- **`GET /api/python-code-result/{execution_id}/`** — needs View on flows, in the active org, and
+  answers only the person who started the run; anyone else gets 404. There is no list endpoint.
+- **`/api/realtime-session-items/`** — read-only, needs View on voice. An item follows the agent of
+  its conversation: an item of an agent the caller cannot view, or of no conversation, is 404.
+- **`POST /api/run-python-code/`** — needs Edit on flows, and Edit on the item that owns the code: the
+  node's flow, or the Python tool. Code a trigger node owns also needs Run on that flow. Code of
+  another org, or of an item the caller cannot view, is rejected like a missing one
+  (`Invalid pk … - object does not exist.`, HTTP 400).
 - **`GET /api/quickstart/`** — returns `last_config` (the org's most recent quickstart config) scoped
   to the active org; one org never sees another org's quickstart config.
 

@@ -17,7 +17,8 @@ from import_export.import_context import ImportContext
 from import_export.strategies.base import EntityImportExportStrategy
 from packaging.utils import canonicalize_name
 from rbac.authorship import resolve_author
-from rbac.models.enums import ResourceType
+from rbac.models.enums import Permission, ResourceType
+from rest_framework.exceptions import PermissionDenied
 from user_audit.targets import TargetDescription, target_type
 from utils.naming import ensure_unique_slug
 
@@ -116,7 +117,20 @@ class VenvStrategy(EntityImportExportStrategy):
 
         The upstream write is not covered by the import's transaction, so the new id
         goes to the import context (`discard_created`) for a rollback to remove.
+
+        Raises:
+            PermissionDenied: The caller may not create virtual environments. Raised
+                before anything reaches the sandbox.
         """
+        # The import services collect a missing CREATE and refuse only after every
+        # entry ran; by then the sandbox could already be installing the libraries.
+        effective_permissions = kwargs.get("effective_permissions")
+        if effective_permissions is not None and not effective_permissions.can(
+            ResourceType.VENVS, Permission.CREATE
+        ):
+            raise PermissionDenied(
+                f"Missing CREATE permission on: {ResourceType.VENVS.value}. No changes were made."
+            )
         serializer = self.serializer_class(data=data)
         serializer.is_valid(raise_exception=True)
         declared = serializer.validated_data

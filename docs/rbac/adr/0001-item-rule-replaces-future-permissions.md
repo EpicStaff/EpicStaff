@@ -48,7 +48,7 @@ files:       final permissions = item rule ?? nearest folder rule above ?? futur
 - A rule with no permissions (`[]`) hides the item from the role.
 - A rule is stored only where an item's permissions differ from the future permissions; the role editor marks such an item "Item-specific". A rule that stops differing is deleted by the save that makes it equal, and a reset (`actions: null`) sets the item to the future permissions (ADR-0015).
 - Changing the future permissions changes what new items get and no existing item: an item that had no rule gets one holding the permissions it had. Changing every item at once is a separate, explicit change (ADR-0015).
-- A new item gets no rule; every role's future permissions apply to it (ADR-0016).
+- A new item gets no rule; every role's future permissions apply to it (ADR-0002).
 
 ### Who rules attach to
 
@@ -69,7 +69,7 @@ files:       final permissions = item rule ?? nearest folder rule above ?? futur
 | `secret` | `Secret` | View, Edit (change the value), Use, Delete | type level only |
 | `file` | `StorageFile` | View, Edit, Delete, Export; Create on folder rules only | per folder |
 
-- The kinds are declared once, in `ENTITY_PERMISSION_KINDS` (`rbac/access/entity_permissions/registry.py`). Adding a kind is one registry entry, one rule model and one migration.
+- The kinds are declared once, in `ENTITY_PERMISSION_KINDS` (`rbac/access/entity_permissions/registry.py`). Adding a kind is one registry entry, one rule model and one migration; a kind of a new resource type also needs its words in `_FUTURE_ROW_WORDS` (`_wording.py`).
 - The catalog (`GET /api/permissions/catalog/`) exposes each resource type's `entity_actions` (the permissions an item rule may hold), so the frontend draws per-item columns from data.
 - The catalog label of `use` is "Use". On flows it means Run. Refusal sentences built from the catalog say "Use"; the trigger messages (ADR-0010) say "Run".
 - On a flat kind, Create comes only from the future permissions; a rule never adds it.
@@ -81,11 +81,11 @@ files:       final permissions = item rule ?? nearest folder rule above ?? futur
 Backend validation refuses (400) any permission without View on every write of role access: future permissions, built-in role rows and item rules. Message: `"<permissions> cannot be given without View."`
 
 - One exception: a **folder** rule may hold Create without View (drop box, ADR-0003). The future file and folder permissions follow the strict rule.
-- Dependencies are a per-type value object (`ActionDependencies`). Only "requires View" is strict. Cross-type hints in `RECOMMENDED_WITH` stay advisory. The hint "files Create → flows View" is removed.
+- Dependencies are a per-type value object (`ActionDependencies`). Only "requires View" is strict. Cross-type hints in `RECOMMENDED_WITH` stay advisory.
 
 ### The computed mask
 
-`RolePermission.allowed_permissions` = future permissions ∪ every item rule of that role and type, binned items included. It is recomputed whenever the role is saved. It serves the type gate on every request (a role with View in its future permissions and Edit on one flow is not refused early), the effective-permissions endpoint and the ☑/⊟/☐ state of the role editor's top row. It may stay wider than reality after a purge until the next role save. That is harmless, because the per-item check still decides. For resource types outside the six kinds it equals `permissions`.
+`RolePermission.allowed_permissions` = future permissions ∪ every item rule of that role and type, binned items included. It is recomputed on every role save, and after commit when a purge deletes rules. It serves the type gate on every request (a role with View in its future permissions and Edit on one flow is not refused early) and the effective-permissions endpoints. If the recompute after a purge fails, it stays wider until the next role save; that is harmless, because the per-item check still decides. For resource types outside the six kinds it equals `permissions`.
 
 ### Editing rules
 
@@ -104,7 +104,7 @@ Backend validation refuses (400) any permission without View on every write of r
 | Item restored | the same rows apply again; no rule → current future permissions |
 | Item purged | rows deleted (CASCADE) |
 | Role deleted | its rows deleted (CASCADE) |
-| Copy, import, quickstart | a new item: the original's rules are not copied; it gets no rule (ADR-0016) |
+| Copy, import, quickstart | a new item: the original's rules are not copied; it gets no rule (ADR-0002) |
 | Export | rules are never exported |
 
 ### Data model

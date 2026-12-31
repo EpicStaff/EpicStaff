@@ -15,12 +15,13 @@ import asyncio
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+import pytest_asyncio
 
 from infrastructure.messaging.python_code_executor_service import (
     PythonCodeExecutorService,
 )
-from src.shared.models import CodeResultData, PythonCodeData, StorageCredentials
-from tests.fixtures import RecordingSandboxIntake
+from src.shared.models import PythonCodeData, StorageCredentials
+from tests.fixtures import AnsweringResultSubscription, RecordingSandboxIntake
 
 
 @pytest.fixture(autouse=True)
@@ -36,41 +37,23 @@ def _reset_singleton():
 
 
 class FakeRedisService:
-    """Satisfies run_code()'s response loop with a result matching the task the
+    """Answers realtime's result subscription with a result for every task the
     sandbox intake received."""
 
     def __init__(self, intake: RecordingSandboxIntake):
-        self._intake = intake
-        self.aioredis_client = object()
-
-        pubsub = MagicMock()
-        pubsub.get_message = AsyncMock(side_effect=self._get_message)
-        pubsub.aclose = AsyncMock()
-        self._pubsub = pubsub
-        self.async_subscribe = AsyncMock(return_value=pubsub)
+        self.async_subscribe = AsyncMock(return_value=AnsweringResultSubscription(intake))
 
     async def async_publish(self, channel: str, message: dict):
         raise AssertionError("code executions no longer go over Redis pub/sub")
 
-    async def _get_message(self, **kwargs):
-        if not self._intake.bodies:
-            return None
-        return {
-            "data": CodeResultData(
-                execution_id=self._intake.bodies[-1]["execution_id"],
-                result_data="ok",
-                stderr="",
-                stdout="",
-                returncode=0,
-            ).model_dump_json()
-        }
 
-
-@pytest.fixture
-def service(sandbox_intake):
-    return PythonCodeExecutorService(
-        redis_service=FakeRedisService(sandbox_intake),
-        sandbox_client=sandbox_intake.client(),
+@pytest_asyncio.fixture
+async def service(sandbox_intake, listening):
+    return listening(
+        PythonCodeExecutorService(
+            redis_service=FakeRedisService(sandbox_intake),
+            sandbox_client=sandbox_intake.client(),
+        )
     )
 
 

@@ -7,6 +7,7 @@ The checks follow the contract of `tables.services.secrets.secret_use_checks`.
 from tables.services.secrets.secret_use_checks import (
     check_secret_reference,
     referenced_secret_ids_after_write,
+    refuse_destination_change_by_principal,
 )
 from tables.services.secrets.secret_use_service import SecretActor, secret_use_service
 from tables.services.secrets.usage_sources import (
@@ -41,8 +42,15 @@ def check_openai_realtime_config_write(actor: SecretActor | None, instance, data
 
     The realtime service sends the realtime key and the transcription key to the
     config's `base_url` alike, so either one makes the `base_url` a destination
-    of a secret.
+    of a secret. A pinned-org principal never sets the `base_url`, key or not: people
+    may add their own key to the config later.
     """
+    current_base_url = instance.base_url if instance is not None else None
+    incoming_base_url = data.get("base_url", current_base_url)
+    refuse_destination_change_by_principal(
+        actor, {"base_url": (current_base_url, incoming_base_url)}
+    )
+
     with secret_use_service.one_write(actor):
         for attribute in _OPENAI_REALTIME_SECRET_ATTRIBUTES:
             check_secret_reference(
@@ -52,7 +60,6 @@ def check_openai_realtime_config_write(actor: SecretActor | None, instance, data
                 attribute=attribute,
                 same_destination_attributes=_OPENAI_REALTIME_SECRET_ATTRIBUTES,
             )
-        current_base_url = instance.base_url if instance is not None else None
         secret_use_service.check_destination(
             actor,
             field_path=("base_url",),
@@ -60,7 +67,7 @@ def check_openai_realtime_config_write(actor: SecretActor | None, instance, data
                 instance, data, *_OPENAI_REALTIME_SECRET_ATTRIBUTES
             ),
             current=current_base_url,
-            incoming=data.get("base_url", current_base_url),
+            incoming=incoming_base_url,
         )
 
 

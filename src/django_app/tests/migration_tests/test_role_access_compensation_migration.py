@@ -1,4 +1,4 @@
-"""rbac 0018 keeps what stored custom roles could do after writes became checked per item.
+"""rbac 0023 keeps what stored custom roles could do after writes became checked per item.
 
 Invariants: a custom role that holds what a write needed before gains what it needs now,
 in both `permissions` and `allowed_permissions`, with View next to every added action and
@@ -7,7 +7,7 @@ before the upgrade, so an added bit triggers no further rule; no bit is ever rem
 second run included; built-in roles are not touched.
 
 The migration changes no schema, so its function is called with the app registry as of
-0018 inside the test's own transaction. One test goes through `migrate` instead, to pin
+0023 inside the test's own transaction. One test goes through `migrate` instead, to pin
 that the migration runs that function.
 """
 
@@ -20,8 +20,8 @@ from django.db.migrations.loader import MigrationLoader
 
 from rbac.models.enums import Permission
 
-BEFORE = ("rbac", "0017_entity_permission_defaults")
-MIGRATION = ("rbac", "0018_role_access_compensation")
+BEFORE = ("rbac", "0022_entity_permission_defaults")
+MIGRATION = ("rbac", "0023_role_access_compensation")
 migration = import_module(f"rbac.migrations.{MIGRATION[1]}")
 
 CREATE = int(Permission.CREATE)
@@ -39,7 +39,7 @@ pytestmark = pytest.mark.django_db
 
 
 class Migrator:
-    """Stores roles as they are after 0017, runs 0018, and reads the rows it left."""
+    """Stores roles as they are after 0022, runs 0023, and reads the rows it left."""
 
     def __init__(self, migration_apps):
         self._apps = migration_apps
@@ -52,7 +52,7 @@ class Migrator:
     def create_role(self, name, masks, *, is_built_in=False, own_rule_bits=0):
         """Give the role one row per `{resource_type: Default Actions}` entry.
 
-        `allowed_permissions` is the Default Actions plus `own_rule_bits`, as 0017 leaves it.
+        `allowed_permissions` is the Default Actions plus `own_rule_bits`, as 0022 leaves it.
         """
         role = self._apps.get_model("rbac", "Role").objects.create(
             name=name, org_id=self._organization_id, is_built_in=is_built_in
@@ -117,9 +117,6 @@ def restore_latest_schema():
             {"agents": VIEW | CREATE | EDIT, **VIEW_REFERENCED_BY_SURFACES},
         ),
         ({"agents": VIEW | DELETE}, {"agents": VIEW | DELETE | EDIT}),
-        # Tool configurations (Edit).
-        ({"tools": VIEW | CREATE}, {"tools": VIEW | CREATE | EDIT}),
-        ({"tools": VIEW | DELETE}, {"tools": VIEW | DELETE | EDIT}),
         # Documents, RAGs, configurations and document copy (Edit).
         (
             {"knowledge_sources": VIEW | CREATE},
@@ -146,6 +143,7 @@ def restore_latest_schema():
         ),
         ({"surfaces": VIEW | DELETE}, {"surfaces": VIEW | DELETE, "agents": VIEW | EDIT}),
         # Nothing moved for these.
+        ({"tools": VIEW | CREATE | DELETE}, {"tools": VIEW | CREATE | DELETE}),
         ({"flows": VIEW | EXPORT}, {"flows": VIEW | EXPORT}),
         ({"knowledge_sources": VIEW, "files": VIEW}, {"knowledge_sources": VIEW, "files": VIEW}),
     ],
@@ -157,17 +155,17 @@ def test_old_action_gains_what_is_needed_now(migrator, held, expected):
 
 
 def test_bits_only_own_rules_give_are_kept(migrator):
-    migrator.create_role("Custom", {"tools": VIEW | DELETE}, own_rule_bits=EXPORT)
+    migrator.create_role("Custom", {"agents": VIEW | DELETE}, own_rule_bits=EXPORT)
 
-    assert migrator.migrate() == {"tools": (VIEW | DELETE | EDIT, VIEW | DELETE | EDIT | EXPORT)}
+    assert migrator.migrate() == {"agents": (VIEW | DELETE | EDIT, VIEW | DELETE | EDIT | EXPORT)}
 
 
 def test_added_action_brings_view_when_it_is_missing(migrator):
-    # Guards a database where View was removed by hand after 0017 applied the View rule.
-    migrator.create_role("No view", {"tools": DELETE, "files": EDIT})
+    # Guards a database where View was removed by hand after 0022 applied the View rule.
+    migrator.create_role("No view", {"agents": DELETE, "files": EDIT})
 
     assert migrator.migrate() == _both_columns(
-        {"tools": DELETE | EDIT | VIEW, "files": EDIT | CREATE | VIEW}
+        {"agents": DELETE | EDIT | VIEW, "files": EDIT | CREATE | VIEW}
     )
 
 
@@ -212,7 +210,7 @@ def test_second_application_never_removes_a_bit(migrator):
 
 
 @pytest.mark.django_db(transaction=True)
-def test_migrating_from_0017_applies_the_rules(migration_apps, restore_latest_schema):
+def test_migrating_from_0022_applies_the_rules(migration_apps, restore_latest_schema):
     MigrationExecutor(connection).migrate([BEFORE])
     migrator = Migrator(migration_apps)
     migrator.create_role("Voice", {"voice": VIEW | DELETE})

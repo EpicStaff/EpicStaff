@@ -11,6 +11,7 @@ from tables.models.python_models import PythonCode
 from tables.services.secrets import secret_service
 from tests.api_tests.role_grant_clients import FULL_CRUD, client_with_grants
 from tests.helpers import InlineExecutor
+from tests.sandbox_fake import patched_sandbox
 from tools.models import PythonCodeTool
 from user_audit import background, recorder
 
@@ -20,6 +21,18 @@ def refresh_cookie_secure(request, settings):
     """Run a test once per refresh cookie: `auth.refresh` (plain http) and `__Host-auth.refresh`."""
     settings.REFRESH_COOKIE_SECURE = request.param
     return request.param
+
+
+@pytest.fixture(autouse=True)
+def sandbox_for_bin_case(request):
+    """A sandbox stand-in for a test parametrized with a recycle-bin case that needs one."""
+    callspec = getattr(request.node, "callspec", None)
+    case = callspec.params.get("case") if callspec is not None else None
+    if not getattr(case, "needs_sandbox", False):
+        yield None
+        return
+    with patched_sandbox() as fake:
+        yield fake
 
 
 @pytest.fixture

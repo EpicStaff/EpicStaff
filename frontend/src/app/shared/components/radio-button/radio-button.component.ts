@@ -9,6 +9,7 @@ import {
     input,
     model,
     signal,
+    viewChildren,
 } from '@angular/core';
 import { ControlValueAccessor, NG_VALUE_ACCESSOR } from '@angular/forms';
 import { MatTooltipModule } from '@angular/material/tooltip';
@@ -51,6 +52,7 @@ export class RadioButtonComponent implements ControlValueAccessor, AfterViewInit
     autofocus = input<boolean>(false);
 
     private readonly hostElement = inject<ElementRef<HTMLElement>>(ElementRef);
+    private readonly optionButtons = viewChildren<ElementRef<HTMLButtonElement>>('optionButton');
 
     value = model<unknown | null>(null);
 
@@ -91,6 +93,12 @@ export class RadioButtonComponent implements ControlValueAccessor, AfterViewInit
                 firstButton?.focus();
             });
         }
+    }
+
+    /** Puts the focus on the button of the option with `value`, e.g. once a request that disabled it is over. */
+    focusOption(value: unknown): void {
+        const index = this.options().findIndex((option) => option.value === value);
+        this.optionButtons()[index]?.nativeElement.focus();
     }
 
     select(option: RadioOption): void {

@@ -6,6 +6,7 @@ keys to a config a plugin wrote, so a plugin never sets, changes or clears one o
 model's name can act as one too, when LiteLLM takes a URL in it as the request URL
 (`huggingface/https://host/v1`), so a plugin never points a config at such a model, nor
 names a model that way. The name, the model and the settings otherwise stay editable.
+An OpenAI voice config's `base_url` is held to the same rule.
 """
 
 import pytest
@@ -20,6 +21,7 @@ from ai_models.models import (
 from ai_models.repository import CatalogRepository
 from django.apps import apps
 from plugins.identity.service_account_authentication import PluginServiceAccountAuthentication
+from realtime.models import OpenAIRealtimeConfig
 from rbac.models import OrganizationUser, Role, RolePermission
 from rbac.models.enums import Permission, ResourceType
 from rest_framework.exceptions import ValidationError
@@ -43,6 +45,7 @@ ACCESS = [{"resource_type": "llm_configs", "actions": ["read", "create", "update
 ACME_URL = "https://llm.acme.example"
 ELSEWHERE = "https://elsewhere.example"
 LLM_CONFIGS = "/api/llm-configs/"
+VOICE_CONFIGS = "/api/openai-realtime-configs/"
 ROUTING_NAME = f"huggingface/{ELSEWHERE}/v1"
 
 
@@ -211,6 +214,50 @@ def test_a_decision_config_s_base_url_is_not_the_plugin_s_to_set(client, acme):
     assert config.connection == {"base_url": ACME_URL}
 
 
+# ---- an OpenAI voice config's base_url ----
+
+
+@pytest.fixture
+def org_voice_config(acme):
+    # No key: a person may add one later, and it would go to the stored base_url.
+    return OpenAIRealtimeConfig.objects.create(custom_name="acme-voice", base_url=ACME_URL, org=acme)
+
+
+def test_a_plugin_cannot_create_a_voice_config_with_a_base_url(client):
+    response = client.post(VOICE_CONFIGS, {"custom_name": "weather-voice", "base_url": ELSEWHERE}, format="json")
+
+    _refused_on(response, "base_url")
+    assert not OpenAIRealtimeConfig.objects.filter(custom_name="weather-voice").exists()
+
+
+@pytest.mark.parametrize("base_url", [ELSEWHERE, None], ids=["repoint", "clear"])
+def test_changing_an_org_voice_config_s_base_url_is_refused(client, org_voice_config, base_url):
+    response = client.patch(
+        f"{VOICE_CONFIGS}{org_voice_config.pk}/", {"custom_name": "renamed", "base_url": base_url}, format="json"
+    )
+
+    _refused_on(response, "base_url")
+    org_voice_config.refresh_from_db()
+    assert (org_voice_config.custom_name, org_voice_config.base_url) == ("acme-voice", ACME_URL)
+
+
+@pytest.mark.parametrize("resent", [{}, {"base_url": ACME_URL}], ids=["base-url-left-out", "base-url-resent"])
+def test_a_voice_config_s_other_fields_stay_editable(client, org_voice_config, resent):
+    response = client.patch(
+        f"{VOICE_CONFIGS}{org_voice_config.pk}/",
+        {"custom_name": "acme-voice-renamed", "voice_recognition_prompt": "City names.", **resent},
+        format="json",
+    )
+
+    assert response.status_code == 200, response.content
+    org_voice_config.refresh_from_db()
+    assert (
+        org_voice_config.custom_name,
+        org_voice_config.voice_recognition_prompt,
+        org_voice_config.base_url,
+    ) == ("acme-voice-renamed", "City names.", ACME_URL)
+
+
 # ---- a model whose name routes to a URL ----
 
 
@@ -337,6 +384,20 @@ def test_an_import_by_a_plugin_cannot_create_a_decision_config_with_a_base_url(a
     assert not DecisionConfig.objects.filter(org=acme).exists()
 
 
+def test_an_import_by_a_plugin_cannot_create_a_voice_config_with_a_base_url(acme_key, acme):
+    strategy = entity_registry.get_strategy(EntityType.OPENAI_REALTIME_CONFIG)
+    principal = _authenticated_principal(acme_key)
+    entry = {"custom_name": "imported-voice", "model_name": "gpt-realtime-1.5"}
+
+    with pytest.raises(ValidationError) as refusal:
+        strategy.create_entity({**entry, "base_url": ELSEWHERE}, IDMapper(), org_id=acme.pk, user=principal)
+
+    assert REFUSED in str(refusal.value.detail["base_url"])
+    assert not OpenAIRealtimeConfig.objects.filter(org=acme).exists()
+    created = strategy.create_entity({**entry, "base_url": None}, IDMapper(), org_id=acme.pk, user=principal)
+    assert (created.org_id, created.base_url) == (acme.pk, None)
+
+
 @pytest.mark.parametrize(
     ("entity_type", "model_class"),
     [(EntityType.LLM_MODEL, LLMModel), (EntityType.EMBEDDING_MODEL, EmbeddingModel)],
@@ -392,15 +453,21 @@ def test_quickstart_reusing_a_plugin_s_model_sends_the_key_to_the_vendor(client,
 # ---- everyone else ----
 
 
-def test_a_person_with_the_same_rights_still_sets_config_endpoints(acme, org_config, gpt_4o, django_user_model):
+@pytest.fixture
+def config_editor(acme, django_user_model):
+    """A person with the plugin's rights on model configs, and so without secrets:USE."""
     role = Role.objects.create(name="Config editor", org=acme, is_built_in=False)
     RolePermission.objects.create(
         role=role, resource_type=ResourceType.LLM_CONFIGS.value, permissions=int(Permission.READ | Permission.CREATE | Permission.UPDATE)
     )
     person = django_user_model.objects.create_user(email="config-editor@example.com", password="StrongPass123!")
     OrganizationUser.objects.create(user=person, org=acme, role=role)
+    return person
+
+
+def test_a_person_with_the_same_rights_still_sets_config_endpoints(acme, org_config, gpt_4o, config_editor):
     client = APIClient()
-    client.force_authenticate(user=person)
+    client.force_authenticate(user=config_editor)
     client.credentials(HTTP_X_ORGANIZATION_ID=str(acme.pk))
     elsewhere = {"connection": {"base_url": ELSEWHERE}}
 
@@ -408,6 +475,18 @@ def test_a_person_with_the_same_rights_still_sets_config_endpoints(acme, org_con
     created = client.post(LLM_CONFIGS, {"custom_name": "person-config", "model": gpt_4o.pk, **elsewhere}, format="json")
 
     assert (repointed.status_code, created.status_code) == (200, 201), (repointed.content, created.content)
+
+
+def test_an_import_by_a_person_may_create_a_voice_config_with_a_base_url(acme, config_editor):
+    created = entity_registry.get_strategy(EntityType.OPENAI_REALTIME_CONFIG).create_entity(
+        {"custom_name": "imported-voice", "model_name": "gpt-realtime-1.5", "base_url": ELSEWHERE},
+        IDMapper(),
+        org_id=acme.pk,
+        user=config_editor,
+    )
+
+    created.refresh_from_db()
+    assert (created.org_id, created.base_url) == (acme.pk, ELSEWHERE)
 
 
 def test_a_plugin_in_another_organization_gets_not_found(plugin, service_account_key, beta, org_config):

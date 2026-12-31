@@ -1,7 +1,7 @@
 """The file access rows an agent's realtime chat gets from its default and owned surfaces.
 
 Setting an agent's default surfaces, or handing a surface to a new owner agent, is
-judged by what the surfaces then reaching the chat newly allow it, merged (spec 8.2),
+judged by what the surfaces then reaching the chat newly allow it, merged (ADR-0008),
 and as giving it everything when it newly allows a tool using storage there; taking a
 surface from its owner counts as giving up its denies. A surface that newly reaches the
 chat is also judged on its own: what it allows needs the saver's actions even where

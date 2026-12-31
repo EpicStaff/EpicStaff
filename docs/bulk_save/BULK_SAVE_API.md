@@ -149,6 +149,11 @@ A referenced id that belongs to **another** organization is rejected **exactly l
 non-existent id**: the request fails validation with HTTP 400 and nothing is written.
 Existence in another org is never revealed.
 
+A **new** reference also needs a permission on the item: View on an agent, tool, knowledge
+source or file, Use on a secret, View and Run on a subflow. An item the caller cannot view is
+answered like a non-existent id (400); a viewable one without the permission is
+`403 entity_permission_denied`, naming it. A reference the node already holds needs nothing.
+
 Existing-record ids (the `id` field on updates) and all `deleted` ids are likewise scoped to
 the target graph — an id from another graph/org is reported as `not found in graph {pk}`.
 
@@ -206,7 +211,7 @@ These checks run on the caller in Pass 2 (the delegation ceiling, `rbac/adr/0008
 |---|---|---|
 | Gives a permission the rows did not give: ticks it, or removes a row that kept an item closed under a folder row giving more (unticking needs nothing) | List, View: View; Edit: Edit, and Create on a folder; Delete: Delete — on the file, or on the folder and everything inside it. The error's `attr` is `storage_file_permissions`. | `You can't give this flow Edit on the folder "reports/": your role lacks Edit on something inside it.` |
 | A node adds a pick | every permission the node newly gets through it, as for ticking it | `You can't use "reports/" in this node: your role lacks Edit on it or on something inside it.` |
-| An agent or task node attaches or removes a surface, or changes its inline surface's file rows or python tools | every permission the node newly gets in this flow (where its surfaces and the Flow files both allow it), and the permissions held back by every deny a surface of the node gives up | `You can't give this node Edit on the folder "reports/" through its surfaces: your role lacks Edit on something inside it.` |
+| An agent or task node attaches or removes a surface, or changes its inline surface's file rows or python tools | every permission the node newly gets in this flow (where its surfaces and the Flow files both allow it), and the permissions held back by every deny a surface of the node gives up; newly allowing a python tool needs every permission the node gets | `You can't give this node Edit on the folder "reports/" through its surfaces: your role lacks Edit on something inside it.` |
 | A node the caller does not fully hold (what it gets through its picks, or what an agent or task node gets in the flow) changes in anything but its `metadata`, its connections (edges, and the routing fields of a Classification Decision Table) or deletion | all of that node's file access | `You can't change this node: it uses files your role doesn't have full access to.`, then one sentence per permission the caller lacks on a file they can view |
 
 ---
@@ -412,11 +417,20 @@ for people and may change.
 
 ### HTTP 403 — Refused
 
-The caller lacks Edit on the flow, or a file permission the save needs: see [Flow files and picks: refusals](#flow-files-and-picks-refusals). No database writes have occurred.
+No database writes have occurred. The caller lacks:
+
+- Edit on the flow;
+- a file permission the save needs: see [Flow files and picks: refusals](#flow-files-and-picks-refusals);
+- the permission a new reference needs (`entity_permission_denied`, see [Organization scoping](#organization-scoping));
+- Run on the flow, when the save creates or changes a trigger node (`trigger_nodes_require_use_permission`) or adds or changes the approvers of a Human approval node (`approvers_need_run_permission`; without View on Memberships, `approvers_need_member_view_permission`).
 
 ### HTTP 404 — Graph Not Found
 
-Returned when `{pk}` does not match any graph in the database.
+Returned when `{pk}` does not match any graph of the active organization, or the caller cannot view it.
+
+### HTTP 409 — Conflict
+
+Nothing is saved. `org_save_in_progress`: another permission-checked save of the organization held the save lock for 10 s; try again. `waiting_sessions_exist`: the change would break runs of the flow that wait for approval; sending it again with `stop_waiting_sessions: true` stops them. `graph_version_conflict`: the flow was saved by someone else since the `save_version` sent.
 
 ---
 

@@ -53,6 +53,8 @@ Injected at runtime by the execution stack. Node code does not need to set these
 | `STORAGE_BUCKET_NAME` | S3 bucket name |
 | `STORAGE_ORG_PREFIX` | Organization prefix (e.g. `org_1`). Auto-prepended to all paths — node code uses relative paths only. |
 | `STORAGE_ALLOWED_PATHS` | JSON array of paths this flow may access. If absent, all paths are accessible. |
+| `STORAGE_ALLOWED_ACTIONS` | JSON array of the permissions allowed on those paths. |
+| `STORAGE_OWN_PATHS` | JSON array of the run's own folders, where every permission is allowed. |
 
 All paths passed to SDK methods are **relative** (e.g. `reports/output.csv`). The org prefix is added transparently by `_normalize_key`.
 

@@ -33,8 +33,8 @@ from tables.services.machine_file_access.file_access_resolution import (
     resolve_list,
 )
 
-# The migration under test; its name is set by the migration itself.
-MIGRATION = ("agents", "0029_surface_file_access_unset_restricted")
+BEFORE = ("agents", "0029_surface_knowledge_to_knowledge_app")
+MIGRATION = ("agents", "0030_surface_file_access_unset_restricted")
 
 FLAGS = ("can_list", "can_view", "can_edit", "can_delete")
 LIVE = None
@@ -195,17 +195,8 @@ def _applied_state_apps():
     return loader.project_state(applied).apps
 
 
-def _before_the_migration():
-    """Unapply the migration and whatever depends on it, and nothing else."""
-    executor = MigrationExecutor(connection)
-    graph, applied = executor.loader.graph, executor.loader.applied_migrations
-    plan = [(graph.nodes[key], True) for key in graph.backwards_plan(MIGRATION) if key in applied]
-    executor.migrate(None, plan=plan)
-    return _applied_state_apps()
-
-
-def _through_the_migration():
-    MigrationExecutor(connection).migrate([MIGRATION])
+def _migrate(target):
+    MigrationExecutor(connection).migrate([target])
     return _applied_state_apps()
 
 
@@ -228,11 +219,8 @@ def migrated(django_db_setup, django_db_blocker):
     with django_db_blocker.unblock():
         # Moving migrations and flushing must never reach a real database.
         assert connection.settings_dict["NAME"].startswith("test_"), "not on the test database"
-        assert MIGRATION in MigrationExecutor(connection).loader.graph.nodes, (
-            f"the migration is missing: {MIGRATION}"
-        )
         try:
-            world = World(_before_the_migration())
+            world = World(_migrate(BEFORE))
             one_surface = {
                 row_model: world.surface(
                     row_model, {key: before for key, (before, _) in ONE_SURFACE.items()}
@@ -245,7 +233,7 @@ def migrated(django_db_setup, django_db_blocker):
                 )
                 for rows in TWO_SURFACES
             ]
-            apps = _through_the_migration()
+            apps = _migrate(MIGRATION)
             result = Migrated(
                 {
                     row_model: _stored_flags(apps, row_model, row_ids)

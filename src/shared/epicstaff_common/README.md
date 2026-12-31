@@ -38,3 +38,16 @@ tool raised itself (hand-written, no secrets), or just `type(error).__name__`
 for anything else -- never `str()` a third-party exception, which can echo a
 query, a connection string, or a key.
 
+## Office helpers
+
+`epicstaff_common.office` holds what the Word and Excel tools share: the
+`office_tool` decorator for `main` (returns an `OfficeToolError` as text, limits the
+process to 700 MB of memory and 60 s of CPU time, and keeps library warnings off stderr, which the agent
+reads as a failed call), storage with
+the size limits (`OfficeStorage`), finding and replacing text across Word runs,
+`{{name}}` placeholders, cell conversion, and `EditableWorkbook`, which refuses to
+save a workbook when `openpyxl` would drop content from it.
+
+It imports `python-docx` and `openpyxl` inside functions, because most sandbox
+venvs have neither. A tool that uses it pins them in its own `requirements.txt`.
+

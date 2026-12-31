@@ -92,7 +92,7 @@ transitive-pins = [
     "preshed==3.0.13",
     "pyjwt==2.15.1",
     "propcache==0.5.2",
-    "pyarrow==25.0.0",
+    "pyarrow==26.0.1",
     "pygments==2.20.0",
     "python-dateutil==2.9.0.post0",
     "python-dotenv==1.2.2",
@@ -128,6 +128,10 @@ override-dependencies = [
     # import works (earlier ones look up the "lancedb" distribution metadata and fail), so
     # every platform runs 0.41.0 and Linux x86_64 gets it from lancedb-compat (see dependencies).
     "lancedb==0.41.0 ; sys_platform != 'linux' or platform_machine != 'x86_64'",
+    # graphrag and graphrag-vectors 3.1.1 require pyarrow~=25.0, and every 25.x release has an
+    # out-of-bounds write in its Brotli decompression (GHSA-9v8h-qqgm-4m35, CVE-2026-111497);
+    # 26.0.1 is the first fixed one.
+    "pyarrow==26.0.1",
 ]
 
 [tool.uv.sources]

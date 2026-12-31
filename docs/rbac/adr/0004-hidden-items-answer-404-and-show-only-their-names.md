@@ -42,7 +42,7 @@ Direct access:
 References:
 
 - Every object that holds references returns `reference_names` for its own reference fields: single `{"agent_definition": "HR salary agent"}`, many `{"tool_ids": {"5": "Web search"}}`. Reference fields keep their integer shape. File paths are included.
-- Detail objects about a hidden item show `{"id": null, "name": …}`: a hidden subflow's `subgraph_detail` and `subflows`, `parent_flows` on subflow usage, `graphs` on file info, flows and agents in storage usage, delete previews, recycle-bin "used by" and export `excluded`. `can_reveal_names` is deleted.
+- Detail objects about a hidden item show `{"id": null, "name": …}`: a hidden subflow's `subgraph_detail` and `subflows`, `parent_flows` on subflow usage, `graphs` on file info, flows and agents in storage usage, delete previews, recycle-bin "used by" and export `excluded`.
 - The frontend shows the current value from `reference_names`, uses lists only for choosing, and shows a hidden value as a read-only name with a lock. The version diff tells "(No access)" from "(Deleted)".
 - A hidden id sent in a save → **400 "not found"** on that field, never 403.
 - A link to a hidden secret (or webhook trigger) cannot be replaced or cleared by someone who cannot see it. Echoing `null` keeps the stored link. In a list of secrets, hidden ids stay linked; the caller adds or removes only ids they can View.
@@ -53,7 +53,7 @@ Accepted leaks:
 - Names of flows, agents and tools stay unique per organization. Creating or renaming to the name of a hidden item answers "already exists". Import renames to "X #1" when a hidden "X" exists. This reveals only that the name is taken.
 - A node's own link fields (`subgraph`, `agent_definition`, tool ids) still carry the id of a hidden target; only the extra detail shows `id: null`. The node is the caller's to see.
 - Audit pages (Flow Session Audit, User Actions Audit) and the Conversations inbox still show organization-wide data to whoever holds those permissions. Follow-up.
-- A View deny on a folder for a machine: a recursive listing of an allowed parent still shows the denied file names (an S3 policy limit).
+- A folder closed for List inside a listed folder, for a machine: a full listing of the outer folder still shows the names inside it (an S3 policy limit).
 - The dashboard is organization-wide on purpose, and no filtering is built. A role that holds the Dashboard permission sees every flow by name, with its run numbers and its sessions waiting for a person, the names of the flows' active trigger nodes, and the organization's totals of agents, tools, knowledge sources (with their indexing usage and cost), files (number and size), LLM, embedding and realtime configurations, users, roles and plugins, including items the role cannot view. For example, a role with View on one flow only, and the Dashboard permission, still sees every flow's name and run numbers on the dashboard. Give the Dashboard permission only to roles that may see all of that.
 
 ### Consequences

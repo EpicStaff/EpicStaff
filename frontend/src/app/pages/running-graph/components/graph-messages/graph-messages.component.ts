@@ -44,7 +44,6 @@ import {
 } from '../../models/graph-session-message.model';
 import { SessionWarningItem } from '../../models/warning-messages.model';
 import { RunSessionSSEService } from '../../services/graph-session-sse.service';
-import { RunGraphPageService } from '../../services/run-graph-page.service';
 import { WarningMessagesComponent } from '../warning-messages/warning-messages.component';
 import { ApprovalMessageComponent } from './components/approval-message/approval-message.component';
 import { ClassificationDtMessageComponent } from './components/classification-dt-message/classification-dt-message.component';
@@ -274,7 +273,6 @@ export class GraphMessagesComponent implements OnInit, OnDestroy, OnChanges, Aft
         private toast: ToastService,
         private router: Router,
         private cdr: ChangeDetectorRef,
-        private runGraphPageService: RunGraphPageService,
         private flowService: FlowsApiService,
         private graphSessionService: GraphSessionService
     ) {
@@ -320,11 +318,6 @@ export class GraphMessagesComponent implements OnInit, OnDestroy, OnChanges, Aft
                 this.reconcileMessagesFromServer();
             }
             this.cdr.markForCheck();
-        });
-
-        effect(() => {
-            const memories = this.sseService.memories();
-            this.runGraphPageService.setMemories(memories);
         });
 
         effect(() => {

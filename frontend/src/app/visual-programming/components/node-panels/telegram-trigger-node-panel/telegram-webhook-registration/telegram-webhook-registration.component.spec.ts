@@ -171,6 +171,25 @@ describe('TelegramWebhookRegistrationComponent', () => {
         }
     );
 
+    it.each([
+        { user: 'who can change the flow, with how to fix it', readonly: false },
+        { user: 'who cannot, without how to fix it', readonly: true },
+    ])('explains a secret still holding its placeholder value to a user $user', ({ readonly }) => {
+        const { fixture } = setup({ backendId: 12, botKeySecretId: 5, readonly }, () =>
+            of({
+                ...NOT_REGISTERED,
+                registration_blocker: { code: 'secret_needs_value', message: 'Server says no.' },
+            })
+        );
+
+        const blocker = query(fixture, '.telegram-registration__blocker')?.textContent ?? '';
+        expect(blocker).toContain('placeholder value');
+        // The server's own words are for a blocker this UI has no text for.
+        expect(blocker).not.toContain('Server says no.');
+        expect(blocker.includes('Settings > Secrets')).toBe(!readonly);
+        fixture.destroy();
+    });
+
     // A single-node save does not emit graphSaved$; only this node's finished save refetches.
     it.each([
         ['this node', NODE_ID, 2],

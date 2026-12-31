@@ -3,8 +3,8 @@
 Owner apps fill these registries from their `ready()`. A callable registered twice would run
 twice on every import or export, and a key registered twice would silently replace the
 first owner's job definition, upload route or composite entity, so the second registration
-raises instead. A composite main entity names itself by its registered display name in the
-error a file of another main entity gets.
+raises instead. An import a guard refuses runs no import setup. A composite main entity
+names itself by its registered display name in the error a file of another main entity gets.
 
 Every module-level list and dict of the registry's module is swapped for a copy during each
 test, so the registrations made here never reach the real registries.
@@ -16,10 +16,15 @@ from types import ModuleType
 
 import pytest
 from rest_framework import serializers
-from rest_framework.exceptions import ValidationError
+from rest_framework.exceptions import PermissionDenied, ValidationError
 
+from import_export.registry import entity_registry
 from import_export.services.import_export_service import ViewSetImportExportService
+from import_export.services.import_service import ImportService
+from rbac.access.effective import EffectivePermissions
 from tests.helpers import data_to_json_file
+
+NO_PERMISSIONS = EffectivePermissions(is_superadmin=False, role=None, by_resource={})
 
 
 class _QuerySerializer(serializers.Serializer):
@@ -46,6 +51,14 @@ def _import_pre_transform(export_data, *, organization_id):
     return export_data
 
 
+def _import_setup(id_mapper, context):
+    return None
+
+
+def _import_opening_step(id_mapper, export_data):
+    return None
+
+
 def _export_post_processor(export_data, *, policy):
     return export_data
 
@@ -54,11 +67,17 @@ def _export_exclusion(entity_type, entity_id, *, policy):
     return None
 
 
+def _review_section(data, *, org_id, user, effective_permissions):
+    return {}
+
+
 @pytest.mark.parametrize(
     ("register_function_name", "callable_registered"),
     [
         ("register_import_guard", _import_guard),
         ("register_import_pre_transform", _import_pre_transform),
+        ("register_import_setup", _import_setup),
+        ("register_import_opening_step", _import_opening_step),
         ("register_export_post_processor", _export_post_processor),
         ("register_export_exclusion", _export_exclusion),
     ],
@@ -73,6 +92,34 @@ def test_a_hook_registry_refuses_the_same_callable_twice(
 
     with pytest.raises(ValueError):
         register(callable_registered)
+
+
+def test_the_review_section_registry_refuses_the_same_section_twice(monkeypatch):
+    inspect_service = _registry_module(monkeypatch, "import_export.services.inspect_service")
+
+    inspect_service.register_review_section(_review_section)
+
+    with pytest.raises(ValueError):
+        inspect_service.register_review_section(_review_section)
+
+
+def test_an_import_a_guard_refuses_on_the_prepared_file_runs_no_import_setup(monkeypatch):
+    hooks = _registry_module(monkeypatch, "import_export.hooks")
+    setups_run = []
+
+    def refuse_the_prepared_file(context):
+        if context.stage == "after_prepare":
+            raise PermissionDenied("test-only refusal")
+
+    hooks.register_import_guard(refuse_the_prepared_file)
+    hooks.register_import_setup(lambda id_mapper, context: setups_run.append(context))
+
+    with pytest.raises(PermissionDenied, match="test-only refusal"):
+        ImportService(entity_registry).import_data(
+            {"main_entity": "Graph", "version": 3, "Graph": []}, "Graph"
+        )
+
+    assert setups_run == []
 
 
 def test_the_export_definition_registry_refuses_the_same_main_entity_twice(monkeypatch):
@@ -144,6 +191,8 @@ def test_a_file_of_another_main_entity_is_refused_naming_the_composites_display_
     )
 
     with pytest.raises(ValidationError) as raised:
-        ViewSetImportExportService("TestOnlyBundle").inspect_entity(graph_file)
+        ViewSetImportExportService("TestOnlyBundle").inspect_entity(
+            graph_file, user=None, effective_permissions=NO_PERMISSIONS
+        )
 
     assert raised.value.detail == ["This file contains no widget bundle export."]

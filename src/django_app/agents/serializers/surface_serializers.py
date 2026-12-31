@@ -86,7 +86,7 @@ from agents.validators.surface_validator import SurfaceValidator
 class _HiddenStorageFileReadsAsNullMixin:
     """A file access row reads its `storage_file` as null for a reader who cannot view the file.
 
-    Its path stays in `reference_names` (spec 6.4). Judged with the names of every row
+    Its path stays in `reference_names` (ADR-0004). Judged with the names of every row
     rendered next to it (`ReferenceNamesSerializerMixin`), so a list asks once. A render
     no person reads (no request, change detection) keeps the id.
     """

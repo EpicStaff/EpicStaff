@@ -46,7 +46,6 @@ import {
     StartNodeModel,
     SubGraphNodeModel,
     TaskNodeModel,
-    ToolNodeModel,
 } from '../../core/models/node.model';
 import { CustomPortId } from '../../core/models/port.model';
 import { NOTE_COLORS } from '../../core/utils/note-colors.util';
@@ -242,8 +241,6 @@ export class FlowBaseNodeComponent implements OnInit {
                 return 'type-agent';
             case NodeType.TASK:
                 return 'type-task';
-            case NodeType.TOOL:
-                return 'type-tool';
             case NodeType.PYTHON:
                 return 'type-python';
             case NodeType.START:
@@ -267,10 +264,6 @@ export class FlowBaseNodeComponent implements OnInit {
 
     public get taskNode() {
         return this.node.type === NodeType.TASK ? (this.node as TaskNodeModel) : null;
-    }
-
-    public get toolNode() {
-        return this.node.type === NodeType.TOOL ? (this.node as ToolNodeModel) : null;
     }
 
     public get pythonNode() {

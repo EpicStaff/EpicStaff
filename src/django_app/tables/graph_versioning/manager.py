@@ -51,6 +51,7 @@ from tables.services.machine_file_access.versions import _add_to_snapshot
 from tables.services.persistent_variables_service import (
     PersistentVariablesService,
 )
+from tables.services.secrets.declaration_binder import NoSecretBinding
 from tables.services.secrets.pinned_principal_rules import pinned_principal_of_user
 from tables.services.secrets.python_code_sites import GRAPH_PYTHON_CODE_SITES
 
@@ -1298,6 +1299,8 @@ class GraphVersioningManager:
             graph.save(update_fields=update_fields)
 
     def _build_identity_id_mapper(self, available_deps: dict, id_mapper: IDMapper) -> IDMapper:
+        # The code's secrets come back through restore_secret_declarations, not the snapshot.
+        id_mapper.secret_binder = NoSecretBinding()
         for entity_type_value, ids in available_deps.items():
             entity_type = _DEPENDENCY_ENTITY_TYPES.get(entity_type_value)
             if entity_type is None:

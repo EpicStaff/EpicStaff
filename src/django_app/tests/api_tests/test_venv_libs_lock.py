@@ -1,4 +1,4 @@
-"""The libraries of a venv are locked by the file access of the code that runs in it (spec 8.2).
+"""The libraries of a venv are locked by the file access of the code that runs in it (ADR-0008).
 
 Code in a venv runs with its libraries, so changing them changes what code run with
 file access executes: the caller must hold every file action of the rows that code runs
@@ -22,8 +22,10 @@ from tables.models.graph_models import (
     PythonNode,
     WebhookTriggerNode,
 )
+from tables.services.recycle_bin.deleting import move_to_recycle_bin
 from tests.entity_permission_fixtures import store
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
+from tests.sandbox_fake import patched_sandbox
 
 CLIENT_PATH = "proxies.sandbox.services.VenvService.client_class"
 
@@ -396,3 +398,96 @@ def test_a_new_or_deleted_version_needs_every_file_action_of_code_in_a_venv_stil
         assert not library_client.upload_wheel.called and not library_client.remove_wheel.called
         response = _change_a_version(_client(client_as, full_files, acme), library, method)
     assert response.status_code == succeeded, response.content
+
+
+# ---- a venv in the recycle bin ----
+
+BUILT_LIBRARY = {"name": "acme-parser", "specification": "", "version": "1.2.0", "is_custom": True}
+
+
+@pytest.fixture
+def sandbox():
+    with patched_sandbox() as fake:
+        fake.library_client.upload_wheel.return_value = {"id": 5, "version": "1.3.0"}
+        yield fake
+
+
+@pytest.fixture
+def binned_venv(client_as, superadmin, acme, flow, report, sandbox):
+    """Factory: a venv in the bin whose code, of a flow in the bin, may delete the report."""
+
+    def _make(libs, *, build_status="completed"):
+        venv = sandbox.add_venv(acme, "data", libs=libs, status=build_status)
+        _run_python_node_in(flow, venv, report, Permission.DELETE)
+        move_to_recycle_bin(flow, None)
+        deleted = _client(client_as, superadmin, acme).delete(f"/api/venvs/{venv.pk}/")
+        assert deleted.status_code == status.HTTP_204_NO_CONTENT, deleted.content
+        sandbox.updates.clear()
+        return venv
+
+    return _make
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("change", "succeeded"), [("upload", 201), ("delete", 204), ("delete the library", 204)]
+)
+def test_a_built_venv_in_the_bin_locks_the_versions_of_a_library_it_names(
+    change, succeeded, client_as, custom_role_user, acme, sandbox, binned_venv
+):
+    """Restoring the venv can build it anew, from the version stored by then."""
+    library = sandbox.add_library(acme, "acme-parser")
+    binned_venv([BUILT_LIBRARY])
+    no_delete = _library_user(
+        custom_role_user, acme, "library-no-delete@example.com",
+        Permission.READ | Permission.CREATE | Permission.UPDATE,
+    )
+    full_files = _library_user(custom_role_user, acme, "library-full@example.com", ALL_PERMISSIONS)
+
+    def send_as(user):
+        client = _client(client_as, user, acme)
+        if change == "delete the library":
+            return client.delete(f"/api/custom-libraries/{library.pk}/")
+        return _change_a_version(client, library, change)
+
+    refused = send_as(no_delete)
+    library_client = sandbox.library_client
+    changed_by_the_refused = (
+        library_client.upload_wheel.called
+        or library_client.remove_wheel.called
+        or bool(sandbox.removed)
+    )
+    allowed = send_as(full_files)
+
+    assert refused.status_code == status.HTTP_403_FORBIDDEN, refused.content
+    assert not changed_by_the_refused
+    assert allowed.status_code == succeeded, allowed.content
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("custom_library_exists", "build_status", "refused"),
+    [
+        pytest.param(False, "completed", True, id="custom-library-missing"),
+        pytest.param(True, "waiting", True, id="never-finished-building"),
+        pytest.param(True, "completed", False, id="built-and-nothing-missing"),
+    ],
+)
+def test_restoring_a_venv_that_is_built_anew_needs_every_file_action_of_its_code(
+    custom_library_exists, build_status, refused, client_as, no_delete_user, full_files_user,
+    acme, sandbox, binned_venv,
+):
+    if custom_library_exists:
+        sandbox.add_library(acme, "acme-parser")
+    venv = binned_venv([BUILT_LIBRARY, REQUESTS], build_status=build_status)
+    url = f"/api/venvs/{venv.pk}/restore/"
+
+    response = _client(client_as, no_delete_user, acme).post(url)
+
+    if refused:
+        assert response.status_code == status.HTTP_403_FORBIDDEN, response.content
+        assert SandboxVenvBinding.deleted_objects.filter(pk=venv.pk).exists()
+        assert sandbox.updates == []
+        response = _client(client_as, full_files_user, acme).post(url)
+    assert response.status_code == status.HTTP_200_OK, response.content
+    assert SandboxVenvBinding.objects.filter(pk=venv.pk).exists()

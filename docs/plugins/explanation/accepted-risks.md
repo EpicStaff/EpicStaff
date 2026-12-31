@@ -261,9 +261,10 @@ setting keeps a plugin for SuperAdmins to add.
 
 What limits it:
 
-- **The access ceiling.** An admin adds a plugin, or adds it back, only when their own role in
-  the organization holds every permission the plugin declares, so adding a plugin never hands its
-  backend more than the admin could do themselves. The built-in Org Admin holds every permission a
+- **The access ceiling.** An admin adds a plugin, or adds it back, only when the future permissions
+  of their own role in the organization include every permission the plugin declares. Item rules
+  are not compared: a plugin with `flows: read` reads every flow, also one the admin's role hides,
+  and a permission the admin holds on single items only is not enough. The built-in Org Admin holds every permission a
   plugin can declare, so the ceiling binds a custom role with `organizations.update` that lacks
   some access the plugin declares; a SuperAdmin, or an Org Admin, adds such a plugin
   ([The access ceiling](../operator/organization-plugins.md#the-access-ceiling)).
@@ -342,7 +343,13 @@ would trust with that network access.
 
 Tools `create` or `update` has a second effect: the plugin can point an agent at an MCP server
 that is not one of its outbound hosts. The agent, not the plugin's backend, connects to it, so
-the outbound hosts do not apply there either.
+the outbound hosts do not apply there either. If a person later adds a key to an MCP tool the
+plugin created or changed, the agent sends that key to the server the plugin set. Check the
+tool's server address before you add a key to it.
+
+A plugin cannot set the `base_url` of an OpenAI voice configuration, but versions of EpicStaff
+before this rule let it do so on a configuration without a key, and an upgrade does not clear that
+value. Check the `base_url` of a voice configuration that has no key before you add one to it.
 
 ## A plugin host name belongs to whoever controls its DNS
 

@@ -108,7 +108,7 @@ _RefusalBuilder = Callable[
 
 
 class MachineFileAccessCeiling:
-    """The delegation ceiling: a machine gets only the file actions its configurer holds (spec 8.2).
+    """The delegation ceiling: a machine gets only the file actions its configurer holds (ADR-0008).
 
     List and view need View on the file or folder; edit needs Edit, and Create on a
     folder; delete needs Delete. A flag on a folder also needs its action on everything
@@ -746,7 +746,7 @@ def _judged_change(
 
     Code runs anew with the access when it changes under it, and when a tool using
     storage is newly allowed on the machine: either may read everything, so every
-    allowed flag of `after` needs the saver's action (spec 8.2).
+    allowed flag of `after` needs the saver's action (ADR-0008).
     """
     return ({}, after) if code_runs_anew else (before, after)
 

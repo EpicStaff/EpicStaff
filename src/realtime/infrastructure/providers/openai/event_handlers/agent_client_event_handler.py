@@ -74,8 +74,8 @@ class ClientEventHandler:
         they are built from the agent's and the voice configuration's settings. The
         browser library sends `instructions: ''` and `voice: "verse"` on every connect,
         which would otherwise erase the agent's role, goal and backstory and replace its
-        configured voice, and the browser asks for its own transcription model, which
-        would otherwise replace the configured one.
+        configured voice, and an `input_audio_transcription` that would otherwise
+        replace the configured model.
         """
         incoming = data.get("session") or {}
 

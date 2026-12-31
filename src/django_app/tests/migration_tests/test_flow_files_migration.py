@@ -34,10 +34,12 @@ from django.db.migrations.executor import MigrationExecutor
 
 from rbac.models.enums import Permission
 
+# The last migration before the Flow files ones.
+BEFORE = ("tables", "0343_storage_file_permission_indexes")
 FLOW_FILES_MIGRATIONS = [
-    ("tables", "0326_graph_storage_file_permission"),
-    ("tables", "0327_flow_files_from_attachments"),
-    ("tables", "0328_remove_node_storage_grant_flags"),
+    ("tables", "0344_graph_storage_file_permission"),
+    ("tables", "0345_flow_files_from_attachments"),
+    ("tables", "0346_remove_node_storage_grant_flags"),
 ]
 CONVERSION = FLOW_FILES_MIGRATIONS[1]
 
@@ -468,24 +470,6 @@ def _migrate(targets):
     return _applied_state_apps()
 
 
-def _back_to_the_developer_state():
-    """Unapply the Flow files migrations and every migration after them, and nothing else.
-
-    A list of targets cannot say this: the Flow files chain starts from two `tables` parents,
-    each with other `tables` children that `developer` has applied, and Django rolls a target
-    back through all its children in its app.
-    """
-    executor = MigrationExecutor(connection)
-    graph, applied = executor.loader.graph, executor.loader.applied_migrations
-    plan = [
-        (graph.nodes[key], True)
-        for key in graph.backwards_plan(FLOW_FILES_MIGRATIONS[0])
-        if key in applied
-    ]
-    executor.migrate(None, plan=plan)
-    return _applied_state_apps()
-
-
 def _migrate_to_leaves():
     executor = MigrationExecutor(connection)
     return _migrate(executor.loader.graph.leaf_nodes())
@@ -520,11 +504,8 @@ def upgrade(django_db_setup, django_db_blocker):
     with django_db_blocker.unblock():
         # Moving migrations and flushing must never reach a real database.
         assert connection.settings_dict["NAME"].startswith("test_"), "not on the test database"
-        graph_nodes = MigrationExecutor(connection).loader.graph.nodes
-        missing = [node for node in FLOW_FILES_MIGRATIONS if node not in graph_nodes]
-        assert not missing, f"the flow files migrations are missing: {missing}"
         try:
-            developer_apps = _back_to_the_developer_state()
+            developer_apps = _migrate([BEFORE])
             cases = {build: build(developer_apps) for build in CASES}
             converted = FlowFilesReader(_migrate([CONVERSION]))
             after_first_run = converted.everything()

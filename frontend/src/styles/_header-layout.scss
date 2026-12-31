@@ -16,7 +16,7 @@
         display: block;
         min-width: 0;
         max-width: 100%;
-        padding-block: 0.15em;
+        padding-block: var(--text-heading-clip-padding);
         white-space: nowrap;
         overflow: hidden;
         text-overflow: ellipsis;

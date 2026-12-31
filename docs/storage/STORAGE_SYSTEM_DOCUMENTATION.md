@@ -31,7 +31,7 @@ EpicStaff Storage is an org-scoped file management system backed by S3-compatibl
 
 Storage also integrates with the agent system (`AgentDefinition`) via Surfaces: a `Surface`/`InlineSurface`/`AgentInlineSurface` can grant an agent per-file access (`can_list` / `can_view` / `can_edit` / `can_delete`) to specific `StorageFile` records, independent of the Python-node SDK path. See [agent-definitions.md](../agents/agent-definitions.md).
 
-All file operations are namespaced per organization. The REST API layer (`StorageAPIView`) checks storage permissions: the caller's FILES permission in the active organization. `StorageManager` checks no permissions. Flow code that uses the storage SDK is limited to the paths in `STORAGE_ALLOWED_PATHS`, and Surface file access rows, in a flow only where its Flow files allow too, decide which files an agent is given (see [Architecture](#2-architecture)).
+All file operations are namespaced per organization. The REST API layer (`StorageAPIView`) checks storage permissions: the caller's FILES permission in the active organization. `StorageManager` asks for no permission by itself; its methods given a `StoragePathAccess` show, pack or copy only what it allows. Flow code that uses the storage SDK is limited to the paths in `STORAGE_ALLOWED_PATHS`, and Surface file access rows, in a flow only where its Flow files allow too, decide which files an agent is given (see [Architecture](#2-architecture)).
 
 ---
 
@@ -310,3 +310,5 @@ The sandbox sets these in the user-code process env for storage-enabled executio
 | `STORAGE_BUCKET_NAME` | Target bucket name |
 | `STORAGE_ORG_PREFIX` | Org prefix used by SDK (set per execution context) |
 | `STORAGE_ALLOWED_PATHS` | JSON array of allowed paths for SDK access |
+| `STORAGE_ALLOWED_ACTIONS` | JSON array of the permissions the SDK may use on those paths |
+| `STORAGE_OWN_PATHS` | JSON array of the run's own folders, where every permission is allowed |

@@ -10,7 +10,7 @@ for a type that takes per-item rules, else with READ on the type; the rest are c
 import operator
 import uuid
 from collections import defaultdict
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import reduce
 from typing import NamedTuple
 
@@ -74,6 +74,7 @@ class RecycleBinEntryWithContents(RecycleBinEntry):
     owner_in_bin: bool = False
     # The id of the entry's owner, live or binned; None without an owner field or link.
     owner_id: int | None = None
+    missing_custom_libraries: list[str] = field(default_factory=list)
 
 
 class EntryDetails(NamedTuple):
@@ -153,6 +154,11 @@ class BinContentsService:
             request: Makes the avatar URLs of the "Created by" and "Deleted by" lines absolute.
         """
         entries = RecycleBinService.to_entries(rows)
+        if resource.names_from is not None and entries:
+            names = resource.names_from(
+                resource.model.all_objects.filter(pk__in=[entry.id for entry in entries])
+            )
+            entries = [replace(entry, name=names.get(entry.id, "")) for entry in entries]
         batch_by_parent = {entry.id: entry.batch for entry in entries}
         contents = cls._contents(
             presentation.content_sources,
@@ -160,11 +166,17 @@ class BinContentsService:
             viewer,
             names=presentation.named_contents,
         )
+        # Read once per page: the "Comes back" notice is built from the same answer.
+        missing_libraries = (
+            presentation.missing_custom_libraries(list(batch_by_parent))
+            if presentation.missing_custom_libraries is not None and batch_by_parent
+            else {}
+        )
         details = cls._details(
             resource,
             presentation,
             list(batch_by_parent),
-            DetailContext(org_id=org_id, viewer=viewer),
+            DetailContext(org_id=org_id, viewer=viewer, missing_custom_libraries=missing_libraries),
             request,
         )
         return [
@@ -177,6 +189,7 @@ class BinContentsService:
                 contents_counts=contents.counts.get(entry.id, []),
                 owner_in_bin=entry.id in details.owner_in_bin,
                 owner_id=details.owner_ids.get(entry.id),
+                missing_custom_libraries=missing_libraries.get(entry.id, []),
             )
             for entry in entries
         ]

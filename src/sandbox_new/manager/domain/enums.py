@@ -16,6 +16,7 @@ class VenvStatus(StrEnum):
     PROCESSING = "processing"
     COMPLETED = "completed"
     FAILED = "failed"
+    STOPPED = "stopped"
 
 
 class VenvOrder(StrEnum):

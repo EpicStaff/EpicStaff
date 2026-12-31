@@ -21,6 +21,7 @@ from worker.application.pipeline import Pipeline
 from worker.application.ports import UndecodableJobError
 from worker.application.resource_gate import ResourceAdmissionGate
 from common.failure_codes import SandboxFailureCode
+from common.result_recipients import ResultRecipient
 from worker.presentation.job_consumer import JobConsumer
 from tests.builders import make_worker_job
 from tests.fakes import FakeHostMetrics, FakeJobSource
@@ -128,7 +129,7 @@ async def test_an_expired_job_is_failed_not_run_and_the_slot_is_reused(
     result_sink, clock, checkpoints
 ):
     source = FakeJobSource(
-        queued_job(clock, "exec-1", waited=QUEUE_TIMEOUT + 1, reply_to_crew_channel=True),
+        queued_job(clock, "exec-1", waited=QUEUE_TIMEOUT + 1, reply_to=ResultRecipient.CREW),
         queued_job(clock, "exec-2"),
     )
     runtime = Runtime(source, result_sink, build_gate(1), clock)
@@ -140,7 +141,7 @@ async def test_an_expired_job_is_failed_not_run_and_the_slot_is_reused(
     assert result.stderr == ""
     assert result.returncode == 1
     assert result.ran is False
-    assert result.reply_to_crew_channel is True
+    assert result.reply_to == ResultRecipient.CREW
     # The expired job never started; the slot it was failed on ran exec-2 instead.
     assert runtime.executed == ["exec-2"]
     assert [item["execution_id"] for item in exec_starts(checkpoints)] == ["exec-2"]
@@ -185,7 +186,7 @@ async def test_a_run_that_raises_is_failed_and_frees_its_slot(result_sink, clock
 
 async def test_an_undecodable_job_is_failed_and_the_loop_goes_on(result_sink, clock):
     source = FakeJobSource(
-        UndecodableJobError("exec-bad", reply_to_crew_channel=True, session_id=5),
+        UndecodableJobError("exec-bad", reply_to=ResultRecipient.CREW, session_id=5),
         queued_job(clock, "exec-2"),
     )
     runtime = Runtime(source, result_sink, build_gate(1), clock)
@@ -197,7 +198,7 @@ async def test_an_undecodable_job_is_failed_and_the_loop_goes_on(result_sink, cl
     assert results["exec-bad"].failure is SandboxFailureCode.SERVER_ERROR
     assert results["exec-bad"].stderr == ""
     assert results["exec-bad"].ran is False
-    assert results["exec-bad"].reply_to_crew_channel is True
+    assert results["exec-bad"].reply_to == ResultRecipient.CREW
     assert results["exec-bad"].session_id == 5
     assert runtime.executed == ["exec-2"]
 
@@ -206,7 +207,7 @@ async def test_a_turn_that_fails_does_not_end_the_loop(result_sink, clock):
     # The failed result for the undecodable job cannot be sent either.
     result_sink.failures_left = 1
     source = FakeJobSource(
-        UndecodableJobError("exec-bad", reply_to_crew_channel=False),
+        UndecodableJobError("exec-bad", reply_to=ResultRecipient.AGENT),
         queued_job(clock, "exec-2"),
     )
     runtime = Runtime(source, result_sink, build_gate(1), clock)

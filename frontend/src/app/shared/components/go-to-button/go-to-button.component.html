@@ -2,6 +2,7 @@
     class="go-to-button"
     [class.icon]="variant === 'icon'"
     [class.full]="variant === 'full'"
+    [class.accent]="tone() === 'accent'"
     [class.disabled]="disabled"
     [attr.href]="href"
     [attr.target]="target"
@@ -14,9 +15,17 @@
     @if (variant === 'full') {
         <span class="go-to-button__text">{{ label }}</span>
     }
-    <img
-        src="assets/icons/ui/go-to-arrow.svg"
-        alt="Go to"
-        class="go-to-button__icon"
-    />
+    @if (tone() === 'accent') {
+        <app-svg-icon
+            icon="arrow-up-right"
+            size="16px"
+            class="go-to-button__icon"
+        />
+    } @else {
+        <img
+            src="assets/icons/ui/go-to-arrow.svg"
+            alt="Go to"
+            class="go-to-button__icon"
+        />
+    }
 </a>

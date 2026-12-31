@@ -69,13 +69,13 @@ secret uses the new value from its next run.
 - **Nothing beyond the declaration on behalf of a person.** Calling on behalf of an Org Admin
   does not add their rights. And calling on behalf of a Viewer does not remove yours: check the
   person's own `epicstaff_permissions` before you do something for them they could not do
-  themselves ([on behalf of a person](../reference/service-account-api.md#on-behalf-of-a-person)).
+  themselves. That answer does not say on which items they hold a permission ([on behalf of a person](../reference/service-account-api.md#on-behalf-of-a-person)).
 
 ## What administrators see
 
 - The SuperAdmin reviews the declaration, with your reasons, before approving the package.
 - An organization's admin who adds your plugin from the Store sees the declaration too, and can
-  add it only when their own role in the organization holds every permission it declares
+  add it only when the future permissions of their own role include every permission it declares
   ([The access ceiling](../operator/organization-plugins.md#the-access-ceiling)). The built-in
   Org Admin holds every permission you can declare; a custom role with `organizations.update` that
   lacks some access you declare cannot add your plugin. The less you declare, the more admins can

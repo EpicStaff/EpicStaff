@@ -34,21 +34,21 @@ Chosen: **option 1** (binding).
 
 Who may do what with a flow's runs:
 
-| Action | Needs |
+| Operation | Needs |
 |---|---|
 | Start a run (`POST /api/run-session/`) | Run (`use`) on the flow |
 | Test-run from a trigger node (`POST /api/run-session/test/`) | Edit and Run on the flow |
 | Stop a run | Run on the flow |
 | View a run, stream it, read its updates | View on the flow |
 | Delete a run session | Delete on the flow |
-| Run code a trigger node owns (`POST /api/run-python-code/`) | Edit and Run on the flow |
+| Run a node's or a tool's code (`POST /api/run-python-code/`) | Edit on the flow, and Run when a trigger node owns the code; for a tool's code, Edit on the tool |
 | Read a Python code result (`/api/python-code-result/{id}/`) | being the user who started that run |
 
 Accepted consequences:
 
 - A runner may see file content in run output that they could not open in Files.
 - Grants outlive the configurer's rights.
-- View on a flow shows all its runs and their outputs, as before (making runs visible only to their starter is a follow-up).
+- View on a flow shows all its runs and their outputs (making runs visible only to their starter is a follow-up).
 - A chat desk keeps running its flow after its operator loses View on it (open question).
 - A Python code run started by the system API key has no author; its result is readable by nobody.
 

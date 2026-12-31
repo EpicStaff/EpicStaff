@@ -207,14 +207,18 @@ def test_what_a_surface_gives_a_locked_node_changes_only_for_a_holder_of_its_fil
 
 
 @pytest.mark.django_db
-def test_renaming_a_surface_a_locked_node_lists_stays_free(viewer_client, office, flow, finance):
+def test_renaming_and_labelling_a_surface_a_locked_node_lists_stays_free(
+    viewer_client, acme, office, flow, finance
+):
     _agent_node_listing(office, flow, finance)
+    label = Label.objects.create(name="Back office", org=acme, scope=Label.Scope.SURFACE)
 
-    response = _patch(viewer_client, office, {"name": "Office tools"})
+    response = _patch(viewer_client, office, {"name": "Office tools", "labels": [label.pk]})
 
     assert response.status_code == status.HTTP_200_OK, response.content
     office.refresh_from_db()
     assert office.name == "Office tools"
+    assert list(office.labels.values_list("pk", flat=True)) == [label.pk]
 
 
 @pytest.mark.django_db

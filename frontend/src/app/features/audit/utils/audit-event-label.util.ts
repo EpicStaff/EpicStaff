@@ -25,13 +25,37 @@ function humanize(value: string): string {
     return spaced.charAt(0).toUpperCase() + spaced.slice(1);
 }
 
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+    return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+// "Model call · gpt-4o (openai) · temperature: 0.5"; null for other events and for older ones without a model
+function modelCallLabel(details: AuditSessionEvent['details']): string | null {
+    const data = details?.['data'];
+    if (details?.['event'] !== 'llm_request' || !isPlainObject(data)) {
+        return null;
+    }
+    const { model, provider, settings } = data;
+    if (typeof model !== 'string' || model === '') {
+        return null;
+    }
+    const parts = ['Model call', typeof provider === 'string' && provider !== '' ? `${model} (${provider})` : model];
+    if (isPlainObject(settings) && Object.keys(settings).length > 0) {
+        const entries = Object.entries(settings).map(
+            ([name, value]) => `${name}: ${typeof value === 'string' ? value : JSON.stringify(value)}`
+        );
+        parts.push(entries.join(', '));
+    }
+    return parts.join(' · ');
+}
+
 export function auditEventLabel(event: AuditSessionEvent): string | null {
     const messageType = event.details?.['message_type'];
     if (event.kind !== 'event' || typeof messageType !== 'string' || messageType.trim() === '') {
         return null;
     }
     const type = messageType.trim();
-    return EVENT_TYPE_LABELS.get(type) ?? humanize(type);
+    return modelCallLabel(event.details) ?? EVENT_TYPE_LABELS.get(type) ?? humanize(type);
 }
 
 // FILE_EXTRACTOR → "File extractor"

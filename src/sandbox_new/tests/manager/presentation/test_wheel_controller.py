@@ -219,6 +219,46 @@ def test_download_answers_200_with_the_wheel_as_an_attachment(client, path):
     assert response.headers["content-type"] == "application/octet-stream"
 
 
+@pytest.mark.parametrize(
+    ("filename", "expected"),
+    [
+        (
+            "my_library-1.0.0+local.1-py3-none-any.whl",
+            'attachment; filename="my_library-1.0.0+local.1-py3-none-any.whl"',
+        ),
+        (
+            "звіт-1.0.0-py3-none-any.whl",
+            "attachment; filename*=utf-8''%D0%B7%D0%B2%D1%96%D1%82-1.0.0-py3-none-any.whl",
+        ),
+        (
+            'my_library-1.0.0-py3-none-a"b.whl',
+            r'attachment; filename="my_library-1.0.0-py3-none-a\"b.whl"',
+        ),
+    ],
+    ids=["local version", "non-ascii", "quote"],
+)
+def test_download_names_the_wheel_as_it_is_stored(
+    client, path, uow, library, file_storage, filename, expected
+):
+    """Seeded, not uploaded: the test client cannot send a quote in an upload's name."""
+    stored = uow.wheel_repo.seed(
+        Wheel(
+            library_id=library.id,
+            wheel_filename=filename,
+            upload_sha256="a" * 64,
+            version="1.0.0",
+            status=WheelStatus.COMPLETED,
+        )
+    )[0]
+    file_storage.objects[stored.wheel_key] = b"wheel"
+
+    response = client.get(f"{path}/{stored.id}/file")
+
+    assert response.status_code == status_codes.HTTP_200_OK
+    assert response.content == b"wheel"
+    assert response.headers["content-disposition"] == expected
+
+
 def test_download_answers_409_for_a_version_that_has_no_wheel_yet(client, path):
     created = client.post(path, files=upload(ARCHIVE_NAME, archive_bytes())).json()
 

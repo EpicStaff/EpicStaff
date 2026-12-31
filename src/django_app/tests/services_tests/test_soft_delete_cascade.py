@@ -146,19 +146,6 @@ class TestFullCascadePerRoot:
             assert obj.active is False
             assert obj.soft_deleted_at is not None
 
-    def test_python_code_tool_cascades_through_config(
-        self, python_code_tool, python_code_tool_config
-    ):
-        python_code_tool.delete()
-
-        python_code_tool.refresh_from_db()
-        python_code_tool_config.refresh_from_db()
-
-        assert python_code_tool.active is False
-        assert python_code_tool.soft_deleted_at is not None
-        assert python_code_tool_config.active is False
-        assert python_code_tool_config.soft_deleted_at is not None
-
     def test_graph_cascades_through_knowledge_node(self, graph):
         """KnowledgeNode previously lacked
         SoftDeleteFields entirely, so its sole reverse-CASCADE handling

@@ -64,7 +64,6 @@ from tables.models.graph_models import (
     GraphVersion,
 )
 from knowledge.models import NaiveRagChunk
-from tools.models import PythonCodeToolConfig
 from tables.services.recycle_bin.deleting import move_to_recycle_bin
 from tables.services.storage_service.db_sync import StorageFileSync
 from tables.services.storage_service.manager import StorageManager
@@ -314,17 +313,6 @@ def _chat_with_a_recording(world, root):
     return ConversationRecording.objects.get(pk=_recording(world, root)).rt_agent_chat_id
 
 
-def _tool_config(world, root):
-    return PythonCodeToolConfig.objects.create(
-        tool=root, name=f"config of {root.pk}", org=root.org
-    ).pk
-
-
-def _tool_with_a_config(world, root):
-    _tool_config(world, root)
-    return root.pk
-
-
 def _python_code_of_node(world, root):
     return CHILD_ROUTES["pythonnodes"](root).python_code_id
 
@@ -506,6 +494,7 @@ SWEPT: dict[str, _Case | tuple[_Case, ...]] = {
         "flow", bodies={"post": {"storage_file_permissions": []}}
     ),
     "graphs-light-detail": _detail("flow"),
+    "approver-candidates": _detail("flow", kwarg="graph_id"),
     "graph-my-view-settings": _detail("flow", kwarg="graph_id", bodies={"put": {"settings": {}}}),
     **{
         f"{basename}-detail": _detail("flow", names=_child(route))
@@ -686,11 +675,6 @@ SWEPT: dict[str, _Case | tuple[_Case, ...]] = {
     "pythoncodetool-list": _listing(
         "python_tool", names=_python_code_of_tool, filter_by="python_code",
         remove=_remove_python_code,
-    ),  # fmt: skip
-    "pythoncodetoolconfig-detail": _detail("python_tool", names=_tool_config),
-    "pythoncodetoolconfig-list": _listing(
-        "python_tool", names=_tool_with_a_config, filter_by="tool",
-        create=lambda tool: {"tool": tool, "name": "c"},
     ),  # fmt: skip
     # ---- MCP tools ----
     "mcptool-detail": _detail("mcp_tool", bodies={"put": {"name": "x"}, "patch": {"name": "x"}}),
@@ -912,10 +896,22 @@ ALLOW_LISTED: dict[str, str] = {
     ),
     **dict.fromkeys(
         ["key-value-runtime-read", "key-value-runtime-write", "key-value-runtime-delete",
-         "subflow-dispatch"],
+         "subflow-dispatch", "session-pause"],
         "the system API key of the crew service only; no role, so no item is hidden from it",
     ),
-    "run-session-subscribe-swagger": "swagger docs only: the handler does nothing",
+    "internal-sealed-secret-value": (
+        "the system API key of the chat service only, asking for the user whose token it "
+        "sends; pinned in test_internal_sealed_secret_value.py"
+    ),
+    **dict.fromkeys(
+        ["run-session-subscribe-swagger", "approval-requests-subscribe-swagger"],
+        "swagger docs only: the handler does nothing",
+    ),
+    **dict.fromkeys(
+        ["approval-requests", "approval-request-decide", "approval-requests-subscribe"],
+        "a member sees the requests that list them as an approver, whatever they may do on "
+        "the flow; pinned in approval_api_test.py and approval_events_test.py",
+    ),
     **dict.fromkeys(
         ["flow-versions-bin-recycle-bin-contents", "flow-versions-bin-restore",
          "flow-versions-bin-bulk-restore"],
@@ -962,7 +958,7 @@ OUT_OF_SCOPE: dict[str, tuple[str, ...]] = {
         "openairealtimeconfig-detail", "elevenlabsrealtimeconfig-list",
         "elevenlabsrealtimeconfig-bulk-delete", "elevenlabsrealtimeconfig-detail",
         "geminirealtimeconfig-list", "geminirealtimeconfig-bulk-delete",
-        "geminirealtimeconfig-detail", "realtime-voices", "twiliochannel-list",
+        "geminirealtimeconfig-detail", "realtime-voices", "realtime-models", "twiliochannel-list",
         "twiliochannel-phone-numbers", "twiliochannel-detail", "twilio-configure-webhook",
         "default_models",
         "execution_timeout_limits", "quickstart", "quickstart_apply", "ai-models-models",
@@ -983,7 +979,8 @@ OUT_OF_SCOPE: dict[str, tuple[str, ...]] = {
         "webhooktrigger-recycle-bin-contents", "webhooktrigger-restore",
         "webhooktrigger-stop-legacy-url", "venv-list",
         "venv-detail", "venv-favorite", "venv-export-jobs", "venv-import-entity",
-        "venv-inspect-import", "custom-library-list", "custom-library-detail",
+        "venv-inspect-import", "venv-recycle-bin", "venv-recycle-bin-contents", "venv-restore",
+        "venv-bulk-restore", "venv-purge", "venv-bulk-purge", "custom-library-list", "custom-library-detail",
         "custom-library-favorite", "custom-library-export-jobs", "custom-library-import-entity",
         "custom-library-inspect-import",
         "custom-library-wheel-list", "custom-library-wheel-detail",
@@ -1006,8 +1003,8 @@ OUT_OF_SCOPE: dict[str, tuple[str, ...]] = {
         "dashboard-flows", "dashboard-sources",
     ),
     "service, health and documentation routes": (
-        "audit_token", "system_info", "internal-user-actions",
-        "health_check_home", "health_check_subset", "schema", "swagger-ui", "rapidoc-ui",
+        "audit_token", "system_info", "internal-user-actions", "health", "metrics",
+        "schema", "swagger-ui", "rapidoc-ui",
         "api-root", "^static/(?P<path>.*)$",
     ),
 }  # fmt: skip

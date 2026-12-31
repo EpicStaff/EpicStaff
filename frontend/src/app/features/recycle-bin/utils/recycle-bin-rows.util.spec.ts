@@ -20,6 +20,7 @@ function binItem(overrides: Partial<RecycleBinItem>): RecycleBinItem {
         contentsTotal: 0,
         ownerInBin: false,
         ownerId: null,
+        missingCustomLibraries: [],
         ...overrides,
     };
 }

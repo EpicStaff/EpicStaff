@@ -29,6 +29,7 @@ from tables.models.graph_models import (
     ClassificationDecisionTablePrompt,
     TaskNode,
 )
+from tables.models.label_models import Label
 from tables.services.recycle_bin.deleting import move_to_recycle_bin
 from tests.api_tests.test_flow_files_save import _row as _flow_files_row
 from tests.api_tests.test_machine_file_access_ceiling import finance, flow  # noqa: F401
@@ -213,16 +214,22 @@ def test_every_field_the_run_takes_from_the_agent_is_locked(
 
 
 @pytest.mark.django_db
-def test_a_new_description_and_metadata_stay_free(viewer_client, accountant, flow, finance):
+def test_a_new_description_metadata_and_labels_stay_free(
+    viewer_client, acme, accountant, flow, finance
+):
     _agent_node_using(accountant, flow, finance)
+    label = Label.objects.create(name="Back office", org=acme, scope=Label.Scope.AGENT)
 
     response = _patch(
-        viewer_client, accountant, {"description": "Keeps the books.", "metadata": {"x": 1}}
+        viewer_client,
+        accountant,
+        {"description": "Keeps the books.", "metadata": {"x": 1}, "labels": [label.pk]},
     )
 
     assert response.status_code == status.HTTP_200_OK, response.content
     accountant.refresh_from_db()
     assert (accountant.description, accountant.metadata) == ("Keeps the books.", {"x": 1})
+    assert list(accountant.labels.values_list("pk", flat=True)) == [label.pk]
 
 
 @pytest.mark.django_db

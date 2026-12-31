@@ -1,4 +1,4 @@
-"""What changing what python code executes requires (spec 8.2): a tool's code, a venv's libraries
+"""What changing what python code executes requires (ADR-0008): a tool's code, a venv's libraries
 and a custom library's versions.
 
 A python tool runs with the file access of every machine it is allowed in: an agent or
@@ -348,7 +348,12 @@ class PythonToolCodeLock:
         return dict.fromkeys(refused, _VENV_LIBRARIES_LOCKED)
 
     def _assert_may_change_venv_libraries(
-        self, binding: Model, data: dict, *, read_current_libs: Callable[[], list]
+        self,
+        binding: Model,
+        data: dict,
+        *,
+        read_current_libs: Callable[[], list],
+        message: str = _VENV_LIBRARIES_LOCKED,
     ) -> None:
         """Refuse a change of a venv's libraries unless the saver holds all the access code in it runs with.
 
@@ -373,9 +378,7 @@ class PythonToolCodeLock:
             picked_by_venv.get(binding.pk, []),
         )
         if refusal is not None:
-            raise _RunsWithFileAccessDeniedError(
-                refusal=refusal, message=_VENV_LIBRARIES_LOCKED
-            ) from refusal
+            raise _RunsWithFileAccessDeniedError(refusal=refusal, message=message) from refusal
 
     def _assert_may_change_custom_library_versions(
         self,
@@ -390,7 +393,8 @@ class PythonToolCodeLock:
         version onto the entry: once built, the venv keeps it (the sandbox refuses to delete
         a stamped version). An entry with no version yet, of a venv still to be built,
         takes whatever versions exist when the build runs, so the upload or delete decides
-        what code waiting in that venv executes. `read_venvs_taking_any_version` answers,
+        what code waiting in that venv executes. So does an entry of a venv in the recycle
+        bin, which a restore can build anew. `read_venvs_taking_any_version` answers,
         out of the venvs code with rows runs in, which ones hold such an entry for the
         library; it is called only when there is one.
 
@@ -475,7 +479,7 @@ def node_machines(
 
 
 def _save_changes_what_tool_runs(tool: PythonCodeTool, validated_data: dict) -> bool:
-    """Whether a save of `tool` changes what it executes with files (spec 8.2).
+    """Whether a save of `tool` changes what it executes with files (ADR-0008).
 
     Its code, entrypoint, arguments or venv: a tool runs with the rows of its machines.
     Name, description, labels and variables change nothing it executes; name, description

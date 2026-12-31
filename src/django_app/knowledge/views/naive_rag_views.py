@@ -53,6 +53,7 @@ from knowledge.serializers.naive_rag_serializers import (
     ChunkSearchResponseSerializer,
     DocumentConfigBulkDeleteSerializer,
     DocumentConfigBulkUpdateSerializer,
+    DocumentConfigListSerializer,
     DocumentConfigSerializer,
     DocumentConfigUpdateSerializer,
     DocumentConfigWithErrorsSerializer,
@@ -442,14 +443,17 @@ class NaiveRagDocumentConfigViewSet(
     @action(detail=False, methods=["get"])
     def list_configs(self, request, naive_rag_id=None):
         self._assert_naive_rag_in_active_org(naive_rag_id)
-        configs = NaiveRagService.get_document_configs_for_naive_rag(int(naive_rag_id))
-
-        serializer = DocumentConfigSerializer(configs, many=True)
+        page = self.paginate_queryset(
+            NaiveRagService.get_document_configs_for_naive_rag(int(naive_rag_id))
+        )
+        serializer = DocumentConfigListSerializer(page, many=True)
 
         return Response(
             {
                 "naive_rag_id": int(naive_rag_id),
-                "total_configs": len(configs),
+                "total_configs": self.paginator.count,
+                "next": self.paginator.get_next_link(),
+                "previous": self.paginator.get_previous_link(),
                 "configs": serializer.data,
             },
             status=status.HTTP_200_OK,

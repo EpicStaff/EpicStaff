@@ -3,8 +3,6 @@ import shutil
 from pathlib import Path
 from typing import cast
 
-from foundation.utils import task_scheduler
-
 from manager import settings
 from manager.application.orchestrators import (
     CustomLibraryReapOrchestrator,
@@ -12,14 +10,18 @@ from manager.application.orchestrators import (
     WheelBuildOrchestrator,
 )
 from manager.application.ports import AbstractFileStorage
+from manager.application.registry import ExecutionRegistry
+from manager.application.venv_builds import RunningVenvBuilds
 from manager.domain.enums import VenvStatus, WheelStatus
 from manager.infrastructure.database.unit_of_work import PiccoloUnitOfWork
 from manager.infrastructure.providers import UVProvider
 
 
-async def build_declared_venv(file_storage: AbstractFileStorage):
+async def build_declared_venv(file_storage: AbstractFileStorage, running_builds: RunningVenvBuilds):
     uow = PiccoloUnitOfWork()
-    orchestrator = VenvBuildOrchestrator(uow, UVProvider(), file_storage)
+    orchestrator = VenvBuildOrchestrator(
+        uow, UVProvider(), file_storage, running_builds=running_builds
+    )
 
     async with uow:
         venvs = await uow.venv_repo.list_by_status(VenvStatus.DECLARED, VenvStatus.WAITING)
@@ -28,9 +30,13 @@ async def build_declared_venv(file_storage: AbstractFileStorage):
         await orchestrator.build(venv)
 
 
-# TODO: don't delete venvs that are at working.
-@task_scheduler.schedule(interval=60)
-async def remove_orphaned_venv():
+async def remove_orphaned_venv(registry: ExecutionRegistry):
+    """Delete the venv folders no venv refers to any more and no execution still runs in.
+
+    A rebuilt venv gets a new hash and a deleted one has no row, so the old folder is an
+    orphan; but a queued or running execution was handed that folder and keeps it until
+    it finishes (`ExecutionRegistry.venv_hashes_in_use`).
+    """
     uow = PiccoloUnitOfWork()
     venvs_dir = cast(Path, settings.VENVS_DIR)
 
@@ -45,14 +51,14 @@ async def remove_orphaned_venv():
         venvs = await uow.venv_repo.list_by_hashes(hashes=hashes)
     db_hashes = {v.hash for v in venvs}
 
-    orphaned_hashes = hashes - db_hashes
+    orphaned_hashes = hashes - db_hashes - registry.venv_hashes_in_use()
     for hash in orphaned_hashes:
         path = hash_to_venv_path_map[hash]
         await asyncio.to_thread(shutil.rmtree, path)
 
 
-# Registered by the startup hook rather than decorated, unlike the venv tasks above:
-# these need the object store, and it is opened there.
+# Registered by the startup hook, like every task here: these need the object store,
+# and it is opened there.
 async def build_declared_wheel(file_storage: AbstractFileStorage):
     """Build every custom-library source archive still waiting for a wheel.
 

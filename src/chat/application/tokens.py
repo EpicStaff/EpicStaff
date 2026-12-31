@@ -38,17 +38,21 @@ def identity_subject(token: str | None, secret: str, *, now: int, max_lifetime_s
     if int(claims["exp"]) - now > max_lifetime_seconds:
         raise InvalidIdentityError("identity_token may live at most one hour.")
     subject = str(claims["sub"])
-    # Stored as conversation.subject: a text column cannot hold NUL, and psycopg cannot encode
-    # a surrogate code point as UTF-8. PyJWT decodes the payload's bytes with json.loads, which
-    # yields one for an unpaired "\ud800" escape and, decoding with "surrogatepass", two for a
-    # pair sent as raw CESU-8 bytes. Refused rather than repaired: the subject identifies the
-    # visitor, and a repaired one could equal another visitor's.
-    if _UNSTORABLE_CHARACTER.search(subject):
-        raise InvalidIdentityError(
-            "identity_token sub may not contain NUL (U+0000) or a surrogate code point."
-        )
-    if len(subject) > SUBJECT_MAX_LENGTH:
-        raise InvalidIdentityError(
-            f"identity_token sub may be at most {SUBJECT_MAX_LENGTH} characters."
-        )
+    if problem := unstorable_subject(subject):
+        raise InvalidIdentityError(f"identity_token sub {problem}")
     return subject
+
+
+def unstorable_subject(subject: str) -> str | None:
+    """Why `subject` cannot be a conversation's subject, as the end of a sentence; None if it can.
+
+    Stored as conversation.subject: a text column cannot hold NUL, and psycopg cannot encode a
+    surrogate code point as UTF-8. A JSON decoder yields one for an unpaired "\\ud800" escape
+    and, decoding with "surrogatepass", two for a pair sent as raw CESU-8 bytes. Refused rather
+    than repaired: the subject identifies the end user, and a repaired one could equal another's.
+    """
+    if _UNSTORABLE_CHARACTER.search(subject):
+        return "may not contain NUL (U+0000) or a surrogate code point."
+    if len(subject) > SUBJECT_MAX_LENGTH:
+        return f"may be at most {SUBJECT_MAX_LENGTH} characters."
+    return None

@@ -75,7 +75,8 @@ export type TelegramRegistrationBlockerCode =
     | 'auth_kind_conflict'
     | 'no_telegram_secret'
     | 'invalid_telegram_secret'
-    | 'unresolvable_telegram_secret';
+    | 'unresolvable_telegram_secret'
+    | 'secret_needs_value';
 
 export interface TelegramRegistrationBlocker {
     /** A newer backend may send a code this UI does not know yet, so it is not narrowed to the union. */

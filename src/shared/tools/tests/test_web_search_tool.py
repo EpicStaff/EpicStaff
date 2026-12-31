@@ -20,8 +20,8 @@ def _make_organic(n: int, host: str = "example.com") -> list[dict]:
 
 @pytest.fixture(autouse=True)
 def _reset_api_key():
-    # Mirrors how the sandbox injects PythonCodeToolConfig.configuration
-    # values as bare module globals (see wrap_code() in
+    # Mirrors how the sandbox injects a tool connection's settings
+    # as bare module globals (see wrap_code() in
     # sandbox_new/worker/infrastructure/execution/code_wrapper.py) — set/clear `api_key` directly
     # on the loaded module instead of passing it as a function argument.
     if hasattr(web_search_module, "api_key"):

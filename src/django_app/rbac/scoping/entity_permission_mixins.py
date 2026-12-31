@@ -212,8 +212,7 @@ class EntityPermissionQuerysetMixin:
         self.check_object_permissions(self.request, item)
 
 
-# NOTE: private until its public name is approved; the surface and voice channel
-# viewsets use it.
+# The surface and voice channel viewsets use it.
 class _OptionalOwnerEntityPermissionMixin:
     """Serves rows of their own resource type that may belong to an item: such a row follows
     its item, one without an item is decided by the resource-type check alone.

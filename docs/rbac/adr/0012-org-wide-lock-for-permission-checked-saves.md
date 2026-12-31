@@ -8,7 +8,7 @@ decision-makers: Artur Drohomeretskyi
 
 ## Context and Problem Statement
 
-Saves that run a machine file ceiling check (ADR-0008) or a secret Use check on code judge rows that other saves may be changing at the same time: the node's own stored rows, and the surfaces, tools, flows and agents it reaches. The security review proved single-user races: two requests from the same person, one attaching a surface to a node and one adding a storage tool to that surface, each passed its check against the other's old state, and together handed a machine access the person did not hold. Row locks per scope closed some races (the tool row, the flow row, the surface row, the agent row) but not the ones that cross scopes. A second review found the first version of the lock had no wait limit and was held across outside calls (venv creation, Telegram), so one slow import could stall every save of the organization.
+Saves that run a machine file ceiling check (ADR-0008) or a secret Use check on code judge rows that other saves may be changing at the same time: the node's own stored rows, and the surfaces, tools, flows and agents it reaches. Two requests of one person, one attaching a surface to a node and one adding a Python tool to that surface, could each pass against the other's old state and together hand a machine access the person does not hold. Row locks per scope do not close races that cross scopes. A lock without a wait limit, held across outside calls, would let one slow import stall every save of the organization.
 
 How are these saves serialized, and how long may one wait?
 
@@ -31,13 +31,13 @@ How are these saves serialized, and how long may one wait?
 Chosen: **option 3** (`tables/services/checked_save_locks.py`, `lock_org_checked_saves`).
 
 - Every save that runs a machine file ceiling or a secret Use check on code first takes `pg_advisory_xact_lock(<namespace>, org_id)` inside its transaction, then the row lock of what it writes, then re-reads what it checks. The lock ends with the transaction.
-- Taken by: node saves (python, task, agent, webhook trigger, decision-table nodes), the bulk flow save, version restore, import and partial import, flow and agent copy, surface saves, agent default surfaces, python tool saves, recycle-bin restore (single and bulk; the lock comes before the check).
+- Taken by: updates of nodes that run code, use files or carry surfaces, and creates that carry surfaces or picks; the bulk flow save; version restore and create-from-version; import and partial import; flow and agent copy; agent saves and deletes; surface saves and deletes; python and MCP tool saves; knowledge source saves; LLM config, custom LLM model, decision config and default model saves, quickstart included; recycle-bin restore (single and bulk; the lock comes before the check).
 - A row with no organization (a built-in tool) takes none.
 - **Wait limit 10 s** (`lock_timeout`). After it the save is refused with **409** `org_save_in_progress`: "Another save in this organization is in progress. Try again in a moment." Nothing is written; the same request can be sent again.
 - A bulk recycle-bin restore stops at the first lock wait and reports the rest as not restored.
 - Outside calls stay out of the locked span where the order allows: Telegram registration runs after commit (ADR-0014), and a python tool copy creates its venv outside the lock. An import's sandbox, storage and knowledge calls stay under the lock, bounded by the 10 s wait of others.
 - The frontend shows the 409 as a warning toast (`saveInProgressInterceptor`); the flow editor keeps the unsaved draft.
-- Left unlocked, judged not exploitable by one person: venv and library endpoints, Telegram trigger nodes, node creates.
+- Left unlocked, judged not exploitable by one person: venv and library endpoints, Telegram trigger nodes, creates of nodes that carry no surfaces and no picks.
 
 ### Consequences
 

@@ -24,7 +24,8 @@ from tables.serializers.utils.soft_delete_fields import KeptLinkPrimaryKeyRelate
 # parent), never as a reference. (serializer class name, field name).
 _NODE_SERIALIZERS_UNDER_A_FLOW = [
     "AgentNode", "AudioTranscriptionNode", "ClassificationDecisionTableNode",
-    "DecisionTableNode", "EndNode", "FileExtractorNode", "GraphNote", "KeyValueNode",
+    "DecisionTableNode", "EndNode", "FileExtractorNode", "GraphNote",
+    "HumanApprovalNode", "KeyValueNode",
     "KnowledgeNode", "PythonNode", "ScheduleTriggerNode", "StartNode", "SubGraphNode",
     "TaskNode", "TelegramTriggerNode", "WebhookTriggerNode", "Edge",
 ]
@@ -40,15 +41,15 @@ PARENT_FIELDS = {
     ("GraphNoteSerializer", "graph"),
     # A flow's variables per member belong to the flow.
     ("GraphOrganizationUserSerializer", "graph"),
-    # The agent a realtime definition configures, and the tool a tool config belongs to.
+    # The agent a realtime definition configures.
     ("RealtimeAgentDefinitionSerializer", "agent_definition"),
-    ("PythonCodeToolConfigSerializer", "tool"),
 }
 
 # Import and export serializers run without a request: the parent is the row the import
 # just created, and a reference to an item it reuses is checked by `EntityReferenceGuard`
 # in the import strategy (import, not request, decides what is referenced).
-IMPORT_EXPORT_MODULE = "tables.import_export."
+# Each app keeps its own in `<app>.import_export`.
+IMPORT_EXPORT_MODULE = ".import_export."
 
 # Serializers that cannot be built without arguments, each with the reason none of them
 # hides a reference field: DRF's and drf-spectacular's generic bases, and list wrappers
@@ -109,7 +110,7 @@ def _is_access_aware(field, relation) -> bool:
 def test_every_reference_field_to_a_kind_uses_the_access_aware_field():
     unchecked, discovered, not_built = [], set(), []
     for serializer_class in _all_serializer_classes():
-        if serializer_class.__module__.startswith(IMPORT_EXPORT_MODULE):
+        if IMPORT_EXPORT_MODULE in serializer_class.__module__:
             continue
         try:
             fields = list(_kind_fields_of(serializer_class()))

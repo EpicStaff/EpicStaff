@@ -40,13 +40,16 @@ _CREDENTIAL_NAME_RE = re.compile(
 # "token"), not credentials. Secret FKs (api_key_secret, ...) are already dropped
 # via each serializer's Meta.exclude, so they never appear. extra_headers carries
 # only `epicstaff_secret(<name>)` markers (names, not raw values) and does not
-# match the pattern, so it needs no entry here.
+# match the pattern, so it needs no entry here. The `*_secret_name` fields hold the name
+# of the linked secret, which the import looks up in its own organization, never a value.
 SAFE_CREDENTIAL_SHAPED_FIELDS = {
     "max_tokens",
     "input_cost_per_token",
     "output_cost_per_token",
     "cache_read_cost_per_token",
     "cache_write_cost_per_token",
+    "api_key_secret_name",
+    "transcription_api_key_secret_name",
 }
 
 
@@ -86,24 +89,3 @@ def test_config_import_serializers_expose_no_unwhitelisted_credential_field():
         } - SAFE_CREDENTIAL_SHAPED_FIELDS
         assert not suspicious, f"{subclass.__name__} exposes {sorted(suspicious)}"
     assert checked, "no concrete BaseConfigImportSerializer subclass found"
-
-
-@pytest.mark.django_db
-def test_python_code_export_omits_the_secret_declaration():
-    """Secret is not an import/export entity, so its PKs are meaningless in another
-    org. The declaration must not travel at all — only the code, which carries the
-    names as get_secret() literals because it is user code."""
-    from tables.import_export.serializers.python_code import PythonCodeImportSerializer
-    from tables.models import PythonCode
-
-    python_code = PythonCode.objects.create(
-        code='def main(**kwargs):\n    return get_secret("EXPORTED_KEY")\n',
-        entrypoint="main",
-    )
-
-    exported = PythonCodeImportSerializer(python_code).data
-
-    assert "secrets" not in exported
-    assert "secret_ids" not in exported
-    # The name still travels, unavoidably: it is a literal inside user code.
-    assert "EXPORTED_KEY" in exported["code"]

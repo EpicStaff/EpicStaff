@@ -99,6 +99,17 @@ class BaseProviderModelStrategy(SecretUseCheckedStrategy):
             ).first()
         )
 
+    def find_same_named(self, data: dict):
+        """Return any row of the entry's name and provider, of whichever organization, or None.
+
+        A config is matched for reuse by the name and provider of its model alone, so the
+        import review can take such a row for the one an import would create. Never show it
+        to a caller: it may be another organization's.
+        """
+        return self.model_class.objects.filter(
+            name=data.get("name"), **{f"{self.provider_field}__name": data.get("provider_name")}
+        ).first()
+
     def _get_tags(self, data: dict, id_mapper: IDMapper) -> list[int]:
         old_tag_ids = data.pop("tags", [])
         new_tag_ids = []

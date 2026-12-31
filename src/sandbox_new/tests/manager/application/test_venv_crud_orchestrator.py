@@ -7,6 +7,7 @@ must leave the unit of work uncommitted.
 import pytest
 
 from manager.application.orchestrators import VenvCRUDOrchestrator
+from manager.application.venv_builds import RunningVenvBuilds
 from manager.domain.enums import VenvStatus
 from manager.domain.errors import SystemVenvProtectedError, VenvNotFoundError
 from manager.domain.models import SYSTEM_VENV_LIBS
@@ -257,3 +258,189 @@ async def test_remove_of_a_system_venv_is_refused_and_not_committed(uow, system_
         await VenvCRUDOrchestrator(uow).remove(stored.id)
     assert stored.id in uow.venv_repo.rows
     assert uow.commits == 0
+
+
+@pytest.mark.parametrize("waiting", [VenvStatus.DECLARED, VenvStatus.WAITING])
+async def test_stop_build_stops_a_venv_that_waits_to_be_built(uow, waiting):
+    stored = uow.venv_repo.seed(make_venv(status=waiting))[0]
+
+    stopped = await VenvCRUDOrchestrator(uow).stop_build(stored.id)
+
+    assert stopped.status is VenvStatus.STOPPED
+    assert uow.venv_repo.rows[stored.id].status is VenvStatus.STOPPED
+    assert uow.commits == 1
+
+
+@pytest.mark.parametrize("settled", [VenvStatus.COMPLETED, VenvStatus.FAILED, VenvStatus.STOPPED])
+async def test_stop_build_leaves_a_venv_that_does_not_wait_as_it_is(uow, settled):
+    stored = uow.venv_repo.seed(make_venv(status=settled))[0]
+
+    result = await VenvCRUDOrchestrator(uow).stop_build(stored.id)
+
+    assert result.status is settled
+    assert uow.commits == 0
+
+
+async def test_stop_build_of_a_missing_venv_raises(uow):
+    with pytest.raises(VenvNotFoundError):
+        await VenvCRUDOrchestrator(uow).stop_build(404)
+
+
+@pytest.mark.parametrize("system_key", list(SYSTEM_VENV_LIBS))
+async def test_stop_build_of_a_system_venv_is_refused(uow, system_key):
+    stored = uow.venv_repo.seed(make_venv(name=system_key, system_key=system_key))[0]
+
+    with pytest.raises(SystemVenvProtectedError):
+        await VenvCRUDOrchestrator(uow).stop_build(stored.id)
+    assert uow.venv_repo.rows[stored.id].status is VenvStatus.DECLARED
+    assert uow.commits == 0
+
+
+async def test_a_stopped_venv_is_declared_again_when_its_libraries_are_set(uow):
+    stored = uow.venv_repo.seed(make_venv(status=VenvStatus.STOPPED))[0]
+
+    await VenvCRUDOrchestrator(uow).update(stored.id, name=None, libs=[make_library(name="numpy")])
+
+    assert uow.venv_repo.rows[stored.id].status is VenvStatus.DECLARED
+
+
+BUILT_LIBS = [
+    make_library(name="pandas", specification=">=2.0", version="2.1.0", description="frames"),
+    make_library(name="requests", specification=">=2.0", version="2.31.0"),
+]
+
+
+@pytest.mark.parametrize(
+    ("status", "libs", "declared"),
+    [
+        pytest.param(VenvStatus.COMPLETED, BUILT_LIBS, False, id="the-list-sent-back"),
+        pytest.param(VenvStatus.COMPLETED, BUILT_LIBS[::-1], False, id="another-order"),
+        pytest.param(
+            VenvStatus.COMPLETED,
+            [BUILT_LIBS[0].model_copy(update={"description": "tables"}), BUILT_LIBS[1]],
+            False,
+            id="another-description",
+        ),
+        pytest.param(
+            VenvStatus.COMPLETED,
+            [make_library(name="pandas", specification=">=2.0,<3", version="2.1.0"), BUILT_LIBS[1]],
+            False,
+            id="a-specification-the-version-already-meets",
+        ),
+        pytest.param(
+            VenvStatus.COMPLETED,
+            [make_library(name="pandas", specification=">=2.0"), BUILT_LIBS[1]],
+            True,
+            id="a-version-cleared",
+        ),
+        pytest.param(
+            VenvStatus.COMPLETED,
+            [make_library(name="pandas", specification=">=2.0", version="2.2.0"), BUILT_LIBS[1]],
+            True,
+            id="another-version",
+        ),
+        pytest.param(
+            VenvStatus.COMPLETED,
+            [BUILT_LIBS[0].model_copy(update={"is_custom": True}), BUILT_LIBS[1]],
+            True,
+            id="from-a-custom-library",
+        ),
+        pytest.param(
+            VenvStatus.COMPLETED,
+            [*BUILT_LIBS, make_library(name="numpy")],
+            True,
+            id="a-library-added",
+        ),
+        pytest.param(VenvStatus.FAILED, BUILT_LIBS, True, id="the-last-build-failed"),
+        pytest.param(VenvStatus.STOPPED, BUILT_LIBS, True, id="the-last-build-was-stopped"),
+    ],
+)
+async def test_update_rebuilds_only_when_the_requirements_change(uow, status, libs, declared):
+    stored = uow.venv_repo.seed(make_venv(libs=BUILT_LIBS, status=status, hash="1abc"))[0]
+
+    venv = await VenvCRUDOrchestrator(uow).update(stored.id, name=None, libs=libs)
+
+    row = uow.venv_repo.rows[stored.id]
+    assert row.libs == libs
+    assert row.status is (VenvStatus.DECLARED if declared else status)
+    assert venv.status is row.status
+
+
+class CancelRecorder(RunningVenvBuilds):
+    """A record of running builds that remembers which venvs were called off."""
+
+    def __init__(self):
+        super().__init__()
+        self.cancelled: list[int] = []
+
+    def cancel(self, venv_id: int) -> bool:
+        self.cancelled.append(venv_id)
+        return True
+
+
+@pytest.mark.parametrize(
+    ("name", "libs", "cancelled"),
+    [
+        pytest.param(None, [make_library(name="numpy")], True, id="new-libraries"),
+        pytest.param(None, BUILT_LIBS, False, id="the-same-libraries"),
+        pytest.param("renamed", None, False, id="a-rename"),
+    ],
+)
+async def test_update_calls_off_the_build_only_for_new_requirements(uow, name, libs, cancelled):
+    stored = uow.venv_repo.seed(make_venv(libs=BUILT_LIBS, status=VenvStatus.PROCESSING))[0]
+    builds = CancelRecorder()
+
+    await VenvCRUDOrchestrator(uow, builds).update(stored.id, name=name, libs=libs)
+
+    assert builds.cancelled == ([stored.id] if cancelled else [])
+
+
+class StopRecorder(RunningVenvBuilds):
+    """A record of running builds that remembers which venvs a stop was asked for."""
+
+    def __init__(self, running: set[int]):
+        super().__init__()
+        self.running = running
+        self.stopped: list[int] = []
+
+    async def stop(self, venv_id: int) -> bool:
+        self.stopped.append(venv_id)
+        return venv_id in self.running
+
+
+async def test_stop_build_calls_off_a_build_in_progress(uow):
+    stored = uow.venv_repo.seed(make_venv(status=VenvStatus.PROCESSING))[0]
+    builds = StopRecorder(running={stored.id})
+
+    await VenvCRUDOrchestrator(uow, builds).stop_build(stored.id)
+
+    assert builds.stopped == [stored.id]
+
+
+async def test_stop_build_marks_a_processing_venv_with_no_build_running_as_stopped(uow):
+    # A restart left it processing: no build of it runs any more.
+    stored = uow.venv_repo.seed(make_venv(status=VenvStatus.PROCESSING))[0]
+
+    result = await VenvCRUDOrchestrator(uow, StopRecorder(running=set())).stop_build(stored.id)
+
+    assert result.status is VenvStatus.STOPPED
+
+
+async def test_remove_calls_off_the_build_before_it_deletes(uow):
+    stored = uow.venv_repo.seed(make_venv(status=VenvStatus.PROCESSING))[0]
+    builds = StopRecorder(running={stored.id})
+
+    await VenvCRUDOrchestrator(uow, builds).remove(stored.id)
+
+    assert builds.stopped == [stored.id]
+    assert stored.id not in uow.venv_repo.rows
+
+
+@pytest.mark.parametrize("system_key", list(SYSTEM_VENV_LIBS))
+async def test_remove_of_a_system_venv_stops_no_build(uow, system_key):
+    stored = uow.venv_repo.seed(make_venv(name=system_key, system_key=system_key))[0]
+    builds = StopRecorder(running={stored.id})
+
+    with pytest.raises(SystemVenvProtectedError):
+        await VenvCRUDOrchestrator(uow, builds).remove(stored.id)
+    assert builds.stopped == []

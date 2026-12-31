@@ -2,16 +2,13 @@ import { Dialog } from '@angular/cdk/dialog';
 import {
     ChangeDetectionStrategy,
     Component,
-    ElementRef,
     EventEmitter,
     Input,
     OnChanges,
     OnDestroy,
     Output,
     SimpleChanges,
-    viewChild,
 } from '@angular/core';
-import { MatBadgeModule } from '@angular/material/badge';
 import { MatButtonModule } from '@angular/material/button';
 import { MatTooltip } from '@angular/material/tooltip';
 import { Router, RouterModule } from '@angular/router';
@@ -42,9 +39,6 @@ import {
 import { GraphDto } from '../../../../features/flows/models/graph.model';
 import { GraphSessionLight, GraphSessionService } from '../../../../features/flows/services/flows-sessions.service';
 import { StopButtonComponent } from '../../../../shared/components/stop-button/stop-button.component';
-import { RunGraphPageService } from '../../services/run-graph-page.service';
-import { MemoriesSidebarComponent } from '../memory-sidebar/components/memory-sidebar/memory-sidebar.component';
-import { MemoryService } from '../memory-sidebar/service/memory.service';
 import { SessionIdSwitcherComponent } from '../session-id-switcher/session-id-switcher.component';
 import { SessionFilesButtonComponent } from './session-files-button/session-files-button.component';
 
@@ -53,13 +47,11 @@ import { SessionFilesButtonComponent } from './session-files-button/session-file
     imports: [
         RouterModule,
         MatButtonModule,
-        MatBadgeModule,
         UserDatePipe,
         AppSvgIconComponent,
         GraphSessionStatusBadgeComponent,
         HiddenItemLockComponent,
         StatusBadgeComponent,
-        MemoriesSidebarComponent,
         SessionFilesButtonComponent,
         StopButtonComponent,
         SessionIdSwitcherComponent,
@@ -79,15 +71,10 @@ export class RunningGraphHeaderComponent implements OnChanges, OnDestroy {
     @Input() graphData: GraphDto | null = null;
     @Output() stopSession = new EventEmitter<void>();
 
-    // The memories sidebar takes the focus when it opens and hands it back to this button when it closes.
-    private readonly memoriesButton = viewChild.required('memoriesButton', { read: ElementRef<HTMLButtonElement> });
-    private readonly memoriesSidebar = viewChild.required(MemoriesSidebarComponent);
-
     public readonly DATE_TIME_FORMAT_24H = DATE_TIME_FORMAT_24H;
     protected readonly ResourceCode = ResourceCode;
     protected readonly ActionCode = ActionCode;
 
-    public showMemoriesSidebar = false;
     public sessions: GraphSessionLight[] = [];
     public currentSession: GraphSessionLight | null = null;
     public previousSessionId: number | null = null;
@@ -121,8 +108,6 @@ export class RunningGraphHeaderComponent implements OnChanges, OnDestroy {
     }
 
     constructor(
-        private runGraphPageService: RunGraphPageService,
-        private memoryService: MemoryService,
         private dialog: Dialog,
         private router: Router,
         private graphSessionService: GraphSessionService
@@ -189,46 +174,9 @@ export class RunningGraphHeaderComponent implements OnChanges, OnDestroy {
             });
     }
 
-    get memories() {
-        return this.runGraphPageService.getMemories();
-    }
-
-    get memoriesCount(): number {
-        return this.memories.length;
-    }
-
-    toggleMemoriesSidebar(): void {
-        if (this.showMemoriesSidebar) {
-            this.closeSidebar();
-            return;
-        }
-        this.showMemoriesSidebar = true;
-        this.memoriesSidebar().focusWhenOpen();
-    }
-
-    closeSidebar(): void {
-        if (!this.showMemoriesSidebar) return;
-        this.showMemoriesSidebar = false;
-        this.memoriesButton().nativeElement.focus();
-    }
     openSessionsDialog(): void {
         if (this.graphData) {
             this.dialog.open(FlowSessionsListComponent, largeDialogShellConfig({ data: { flow: this.graphData } }));
         }
-    }
-
-    handleDeleteMemory(memoryId: string): void {
-        this.memoryService.deleteMemory(memoryId).subscribe({
-            next: () => {
-                // On successful deletion, update local state
-                this.runGraphPageService.deleteMemory(memoryId);
-                // its delete button went with it
-                this.memoriesSidebar().focus();
-            },
-            error: (error) => {
-                console.error('Error deleting memory:', error);
-                // Could add error handling or notification here
-            },
-        });
     }
 }

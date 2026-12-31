@@ -1,8 +1,4 @@
-import itertools
-from collections import defaultdict
-
-from django.db import DatabaseError
-from django.db.models import Count, Exists, F, OuterRef
+from django.db.models import Count, Exists, OuterRef
 from drf_spectacular.utils import extend_schema_field
 from loguru import logger
 from rbac.access.entity_permissions.registry import kind_for
@@ -402,53 +398,21 @@ class SourceCollectionListSerializer(
         read_only_fields = fields
 
     def get_rag_configurations(self, obj):
-        """Compact RAG configs (rag_id/rag_type/status) for the collection list.
+        """Compact RAG configs of the collection, naive ones first.
 
-        Read for every collection the serializer renders at once (a list's child
-        serves every row): NaiveRag and GraphRag one query each, naive ones first;
-        the rag_type comes from the BaseRagType discriminator column. Returns ``[]``
-        on error so a failed read never breaks the list.
+        A list must prefetch them with
+        ``CollectionManagementService.brief_rag_configurations_prefetch``.
         """
-        if self._rag_configurations_by_collection is None:
-            rendered = (
-                self.parent.instance
-                if isinstance(self.parent, serializers.ListSerializer)
-                else [obj]
-            )
-            self._rag_configurations_by_collection = _rag_briefs_by_collection(
-                [collection.pk for collection in rendered]
-            )
-        return self._rag_configurations_by_collection.get(obj.pk, [])
-
-    _rag_configurations_by_collection: dict[int, list] | None = None
-
-
-def _rag_briefs_by_collection(collection_ids: list[int]) -> dict[int, list]:
-    """Return the compact RAG configs of each collection; {} when they cannot be read."""
-
-    def briefs(model, id_field: str):
-        return model.objects.filter(base_rag_type__source_collection__in=collection_ids).values(
-            collection=F("base_rag_type__source_collection_id"),
-            rag_id=F(id_field),
-            rag_type=F("base_rag_type__rag_type"),
-            status=F("rag_status"),
-        )
-
-    try:
-        by_collection = defaultdict(list)
-        for brief in itertools.chain(
-            briefs(NaiveRag, "naive_rag_id"), briefs(GraphRag, "graph_rag_id")
-        ):
-            by_collection[brief.pop("collection")].append(brief)
-    except DatabaseError as error:
-        logger.error(
-            "Error fetching RAG configurations for collections {}: {}", collection_ids, error
-        )
-        return {}
-    return {
-        collection_id: RagConfigurationBriefSerializer(rag_configs, many=True).data
-        for collection_id, rag_configs in by_collection.items()
-    }
+        rag_types = obj.rag_types.all()
+        rags = [
+            *(rag for rag_type in rag_types for rag in rag_type.naive_rags.all()),
+            *(rag for rag_type in rag_types for rag in rag_type.graph_rags.all()),
+        ]
+        rag_configs = [
+            {"rag_id": rag.pk, "rag_type": rag.base_rag_type.rag_type, "status": rag.rag_status}
+            for rag in rags
+        ]
+        return RagConfigurationBriefSerializer(rag_configs, many=True).data
 
 
 class SourceCollectionDetailSerializer(

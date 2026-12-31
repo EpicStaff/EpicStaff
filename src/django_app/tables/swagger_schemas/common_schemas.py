@@ -1,6 +1,12 @@
 from drf_spectacular.types import OpenApiTypes
-from drf_spectacular.utils import OpenApiExample, OpenApiResponse
+from drf_spectacular.utils import (
+    OpenApiExample,
+    OpenApiParameter,
+    OpenApiResponse,
+    extend_schema_serializer,
+)
 from foundation.schemas import INTERNAL_ERROR_DETAIL, UNKNOWN_ERROR_CODE, ErrorDetailSchema
+from rest_framework import serializers
 from utils.exception_handler import render_error
 
 from tables.exceptions import (
@@ -30,6 +36,30 @@ def errors_example(*items: tuple[str, str, str | None], status_code: int = 400) 
         status_code,
         [ErrorDetailSchema(code=code, detail=detail, attr=attr) for code, detail, attr in items],
     )
+
+
+PAGE_PARAMETERS = [
+    OpenApiParameter(
+        name="limit",
+        type=int,
+        description="Rows per page: 50 when left out, cut to 1000 when larger.",
+    ),
+    OpenApiParameter(name="offset", type=int, description="Rows to skip before the page."),
+]
+
+
+def paged_object_serializer(name: str, **fields: serializers.Field) -> serializers.Serializer:
+    """Return the schema of a list that answers an object of its own with the page's links in it.
+
+    For the routes that do not answer the paginator's `{count, next, previous, results}`.
+    """
+    links = {
+        link: serializers.URLField(allow_null=True, help_text=f"The {link} page, if there is one.")
+        for link in ("next", "previous")
+    }
+    serializer_class = type(name, (serializers.Serializer,), {**fields, **links})
+    # Without `many=False` the schema of a `list` action is wrapped in the paginator's object.
+    return extend_schema_serializer(many=False)(serializer_class)()
 
 
 UNAUTHORIZED_401_RESPONSE = OpenApiResponse(
@@ -132,6 +162,17 @@ _CODE_WITH_SECRETS_403_EXAMPLE = OpenApiExample(
     status_codes=["403"],
 )
 
+_IMPORT_NAMING_SECRETS_403_EXAMPLE = OpenApiExample(
+    "Importing a file that names secrets requires Use on secrets",
+    value=error_example(
+        CodeWithSecretsRequiresSecretsUsePermissionError.default_code,
+        CodeWithSecretsRequiresSecretsUsePermissionError.import_detail,
+        status_code=403,
+    ),
+    response_only=True,
+    status_codes=["403"],
+)
+
 CODE_WITH_SECRETS_403_RESPONSE = OpenApiResponse(
     response=OpenApiTypes.OBJECT,
     description=(
@@ -145,10 +186,18 @@ CODE_WITH_SECRETS_403_RESPONSE = OpenApiResponse(
 FLOW_WITH_TRIGGER_NODES_OR_SECRET_CODE_403_RESPONSE = OpenApiResponse(
     response=OpenApiTypes.OBJECT,
     description=(
-        "The flow or snapshot holds a trigger node (webhook, Telegram, schedule) and the "
-        "caller lacks USE on flows, or its code declares a secret (existing or not) and the "
-        "caller lacks USE on secrets; nothing was written. Also returned as the standard "
-        "`permission_denied` 403 when the caller lacks the endpoint's own permission."
+        "The flow, file or snapshot holds a trigger node (webhook, Telegram, schedule) and "
+        "the caller lacks USE on flows, or its code declares a secret (existing or not) and "
+        "the caller lacks USE on secrets; nothing was written. A file is also refused for "
+        "want of USE on secrets when it names the secret of a config's API key, an MCP tool's "
+        "or webhook trigger's auth or a Telegram node's bot key, or when a model config's "
+        "`extra_headers` or `connection`, or the `settings` of a surface's Python tool connection, holds an "
+        "`epicstaff_secret(<name>)` marker. Also returned as the standard `permission_denied` "
+        "403 when the caller lacks the endpoint's own permission."
     ),
-    examples=[*FLOW_WITH_TRIGGER_NODES_403_RESPONSE.examples, _CODE_WITH_SECRETS_403_EXAMPLE],
+    examples=[
+        *FLOW_WITH_TRIGGER_NODES_403_RESPONSE.examples,
+        _CODE_WITH_SECRETS_403_EXAMPLE,
+        _IMPORT_NAMING_SECRETS_403_EXAMPLE,
+    ],
 )

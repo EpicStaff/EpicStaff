@@ -33,7 +33,10 @@ class PythonCode(ContentHashMixin, models.Model):
         "proxies.SandboxVenvBinding",
         null=True,
         blank=True,
-        on_delete=models.PROTECT,
+        # Not PROTECT: code of binned or ownerless tools and nodes must not keep a venv.
+        # VenvService.delete refuses while live code uses it; a purge leaves the code in
+        # the default environment.
+        on_delete=models.SET_NULL,
         related_name="python_codes",
     )
     code = models.TextField()

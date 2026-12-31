@@ -97,11 +97,13 @@ def test_delete_records_the_venv_once_with_the_name_it_had(
         response = admin_client.delete(f"{VENVS_URL}{binding_id}/")
 
     assert response.status_code == status.HTTP_204_NO_CONTENT, response.content
-    assert not SandboxVenvBinding.objects.filter(pk=binding_id).exists()
-    assert _recorded(sent_events) == [("deleted", "venv", str(binding_id), "scraper-venv", None)]
+    assert SandboxVenvBinding.deleted_objects.filter(pk=binding_id).exists()
+    assert _recorded(sent_events) == [
+        ("moved_to_recycle_bin", "venv", str(binding_id), "scraper-venv", None)
+    ]
 
 
-def test_delete_still_deletes_and_records_when_the_name_cannot_be_read(
+def test_delete_still_bins_and_records_when_the_name_cannot_be_read(
     admin_client, acme, sent_events, django_capture_on_commit_callbacks
 ):
     sandbox = SandboxThatCannotDescribe()
@@ -112,5 +114,5 @@ def test_delete_still_deletes_and_records_when_the_name_cannot_be_read(
         response = admin_client.delete(f"{VENVS_URL}{binding_id}/")
 
     assert response.status_code == status.HTTP_204_NO_CONTENT, response.content
-    assert sandbox.removed == ["4711"]
-    assert _recorded(sent_events) == [("deleted", "venv", str(binding_id), None, None)]
+    assert SandboxVenvBinding.deleted_objects.filter(pk=binding_id).exists()
+    assert _recorded(sent_events) == [("moved_to_recycle_bin", "venv", str(binding_id), None, None)]

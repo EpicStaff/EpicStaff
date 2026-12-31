@@ -17,7 +17,7 @@ from rbac.models import Organization
 from src.shared.models.storage_scope import StorageAccessEntry, StorageAction
 from tables.services.converter_service import ConverterService
 from tables.services.machine_file_access.file_access_entries import CompiledFileAccess
-from tools.models import PythonCodeTool, PythonCodeToolConfig
+from tools.models import PythonCodeTool
 
 
 @pytest.fixture
@@ -35,11 +35,6 @@ def _tool(org):
 CONVERSIONS = {
     "tool": lambda converter, org, graph_id: converter.convert_python_code_tool_to_pydantic(
         _tool(org), graph_id=graph_id, session_id=1
-    ),
-    "tool-config": lambda converter, org, graph_id: converter.convert_python_code_tool_config_to_pydantic(
-        PythonCodeToolConfig.objects.create(name="cfg", tool=_tool(org), org=org, configuration={}),
-        graph_id=graph_id,
-        session_id=2,
     ),
     "python-node": lambda converter, org, graph_id: converter.convert_python_node_to_pydantic(
         PythonNode.objects.create(

@@ -330,8 +330,8 @@ class GraphVersioningService:
         version's recorded node authorship is not replayed.
 
         A new flow is a copy (`FlowFilesCopy`): each of the version's Flow files keeps only
-        the actions ``user`` holds, a row left with none is dropped, and the picks follow
-        the rows that stay; each dropped action is a ``file_access_dropped`` warning. Its
+        the actions ``user`` holds, a row left with none is kept too (it closes its item),
+        and the picks follow the rows; each dropped action is a ``file_access_dropped`` warning. Its
         nodes' surfaces come back as they are: the lowered rows cap what they give.
         """
         source_graph = version.graph

@@ -8,6 +8,7 @@ from rbac.authorship import resolve_author
 from rbac.models.enums import ResourceType
 from rest_framework.exceptions import ValidationError
 from src.shared.decision_models.base import LLM_PROVIDER
+from tables.import_export.linked_secrets import LinkedSecretsStrategy
 from tables.services.secrets.secret_use_checks import (
     check_decision_config_write,
     check_embedding_config_write,
@@ -28,7 +29,9 @@ from ai_models.services.config_validation import ConfigValidationService
 from ai_models.services.decision_config_review import DecisionConfigReviewService
 
 
-class BaseConfigStrategy(SecretUseCheckedStrategy):
+class BaseConfigStrategy(LinkedSecretsStrategy, SecretUseCheckedStrategy):
+    linked_secret_fields = ("api_key_secret",)
+
     entity_type: EntityType
     resource_type = ResourceType.LLM_CONFIGS
     model_entity_type: EntityType
@@ -79,6 +82,7 @@ class BaseConfigStrategy(SecretUseCheckedStrategy):
 
     def create_entity(self, data, id_mapper: IDMapper, **kwargs):
         org_id = kwargs.get("org_id")
+        linked_secrets = self.linked_secrets(data, id_mapper)
         if "custom_name" in data:
             existing_names = self.config_model.objects.filter(org_id=org_id).values_list(
                 "custom_name", flat=True
@@ -102,12 +106,13 @@ class BaseConfigStrategy(SecretUseCheckedStrategy):
         )
         serializer.is_valid(raise_exception=True)
         self._check_secret_use(
-            serializer.validated_data, id_mapper._secret_actor_of(kwargs.get("user"), org_id)
+            {**serializer.validated_data, **linked_secrets},
+            id_mapper._secret_actor_of(kwargs.get("user"), org_id),
         )
-        return serializer.save(created_by=resolve_author(kwargs.get("user")))
+        return serializer.save(created_by=resolve_author(kwargs.get("user")), **linked_secrets)
 
     def export_entity(self, instance) -> dict:
-        return self.serializer_class(instance).data
+        return {**self.serializer_class(instance).data, **self.exported_secret_names(instance)}
 
     def find_existing(self, data, id_mapper, org_id: int | None = None):
         data_copy = deepcopy(data)
@@ -266,13 +271,15 @@ class EmbeddingConfigStrategy(BaseCatalogConfigStrategy):
     secret_use_check = staticmethod(check_embedding_config_write)
 
 
-class BaseCustomNamedConfigStrategy(SecretUseCheckedStrategy):
+class BaseCustomNamedConfigStrategy(LinkedSecretsStrategy, SecretUseCheckedStrategy):
     """A config owned by one organization, named by `custom_name`, with no model row.
 
     Subclasses set `entity_type`, `config_model` and `serializer_class`. An import reuses
     a config of the same `custom_name` and `model_name` in the organization, and renames a
     new one whose name is taken.
     """
+
+    linked_secret_fields = ("api_key_secret",)
 
     config_model = None
     resource_type = ResourceType.LLM_CONFIGS
@@ -288,7 +295,7 @@ class BaseCustomNamedConfigStrategy(SecretUseCheckedStrategy):
         return {}
 
     def export_entity(self, instance) -> dict:
-        return self.serializer_class(instance).data
+        return {**self.serializer_class(instance).data, **self.exported_secret_names(instance)}
 
     def get_org_scope_q(self, org_id: int) -> Q:
         if org_id is None:
@@ -297,6 +304,7 @@ class BaseCustomNamedConfigStrategy(SecretUseCheckedStrategy):
 
     def create_entity(self, data: dict, id_mapper: IDMapper, **kwargs):
         org_id = kwargs.get("org_id")
+        linked_secrets = self.linked_secrets(data, id_mapper)
         existing_names = self.config_model.objects.filter(org_id=org_id).values_list(
             "custom_name", flat=True
         )
@@ -308,9 +316,10 @@ class BaseCustomNamedConfigStrategy(SecretUseCheckedStrategy):
         serializer = self.serializer_class(data={**data, "org": org_id})
         serializer.is_valid(raise_exception=True)
         self._check_secret_use(
-            serializer.validated_data, id_mapper._secret_actor_of(kwargs.get("user"), org_id)
+            {**serializer.validated_data, **linked_secrets},
+            id_mapper._secret_actor_of(kwargs.get("user"), org_id),
         )
-        return serializer.save(created_by=resolve_author(kwargs.get("user")))
+        return serializer.save(created_by=resolve_author(kwargs.get("user")), **linked_secrets)
 
     def find_existing(self, data: dict, id_mapper: IDMapper, org_id: int | None = None):
         custom_name = data.get("custom_name")
@@ -330,7 +339,8 @@ class DecisionConfigStrategy(BaseCustomNamedConfigStrategy):
     A provider the catalog does not have for decision models is cleared with everything it
     governs, an unknown model is cleared alone, and connection fields the provider does not
     declare are dropped: the config is created and shows "needs review". The organization's
-    limit refuses no import either; a blocked config keeps its values.
+    limit refuses no import either; a blocked config keeps its values. A config an LLM
+    answers, or one whose provider was cleared, takes no API key, whatever the file names.
     """
 
     entity_type = EntityType.DECISION_CONFIG
@@ -342,6 +352,12 @@ class DecisionConfigStrategy(BaseCustomNamedConfigStrategy):
         if instance.llm_config_id is None:
             return {}
         return {EntityType.LLM_CONFIG: [instance.llm_config_id]}
+
+    def used_secret_names(self, entry: dict) -> dict[str, str]:
+        provider = _text(entry.get("provider"))
+        if provider == LLM_PROVIDER or DecisionConfigReviewService().provider(provider) is None:
+            return {}
+        return self.named_secrets(entry)
 
     def create_entity(self, data: dict, id_mapper: IDMapper, **kwargs):
         data = self._fitted(data, id_mapper)

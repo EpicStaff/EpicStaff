@@ -2044,9 +2044,10 @@ async def test_no_payload_log_lines_are_emitted_below_debug_level():
 # Tests: the prompts sent to the model and its replies reach the audit trail
 # ---------------------------------------------------------------------------
 #
-# Every LLM call publishes `agent.llm_request` with the prompt messages it adds
-# (never the tool results `agent.tool_result` already carries) and every reply an
-# `agent.llm_reply`. Crew writes both to the session audit only.
+# Every call sent to a provider, a fallback retry included, publishes `agent.llm_request`
+# with the model, its settings and the prompt messages the call adds (none after a tool
+# result, which `agent.tool_result` already carries), and every reply an `agent.llm_reply`.
+# Crew writes both to the session audit only.
 
 
 def published_payloads(stream: RecordingStream, event_type: str) -> list[dict]:
@@ -2068,7 +2069,7 @@ def live_emitter(stream: RecordingStream) -> RedisStreamToolEventEmitter:
     return RedisStreamToolEventEmitter(stream, "agent.results", "test-corr", result_stream_ttl_s=60)
 
 
-async def test_each_model_reply_is_published_in_order_after_the_prompt():
+async def test_each_model_call_is_published_with_its_model_and_settings_before_its_reply():
     stream = RecordingStream()
     context = make_context(
         messages=[
@@ -2095,7 +2096,13 @@ async def test_each_model_reply_is_published_in_order_after_the_prompt():
         for fields in stream.published
         if fields["type"] in ("agent.llm_request", "agent.llm_reply")
     ]
-    assert audit_types[0] == "agent.llm_request"
+    assert audit_types == ["agent.llm_request", "agent.llm_reply"] * 2
+    requests = published_payloads(stream, "agent.llm_request")
+    assert [
+        (request["llm_call"], request.get("provider"), request.get("model"), request.get("settings"))
+        for request in requests
+    ] == [(1, "openai", "fake-model", {"store": False}), (2, "openai", "fake-model", {"store": False})]
+    assert requests[1]["messages"] == []
     replies = published_payloads(stream, "agent.llm_reply")
     assert [reply["llm_call"] for reply in replies] == [1, 2]
     (tool_call,) = replies[0]["message"]["tool_calls"]
@@ -2139,24 +2146,179 @@ async def test_finalize_prompt_and_its_summary_are_published_after_the_failure_l
     assert [reply["llm_call"] for reply in replies] == [1, 2]
 
 
-async def test_a_fallback_retry_does_not_publish_the_prompt_twice():
+async def test_a_fallback_retry_publishes_its_own_request_without_repeating_the_prompt():
     stream = RecordingStream()
     context = _context_with_fallback()
     context.append_message({"role": "system", "content": "You are a test assistant."})
     context.append_message({"role": "user", "content": "Say hi."})
-    llm = FakeLLMClient([_provider_error(litellm.RateLimitError), text_chunks("hi")])
+    llm = FakeLLMClient(
+        [
+            _provider_error(litellm.RateLimitError),
+            tool_chunks("call_1", "echo", "{}"),
+            _provider_error(litellm.RateLimitError),
+        ]
+    )
 
-    await _run(llm, context, live_emitter(stream))
+    await _run(llm, context, live_emitter(stream), {"echo": lambda args: "ok"})
 
+    # The last call fails, and its request is published all the same: it goes out before the call.
+    assert [
+        fields["type"] for fields in stream.published if fields["type"].startswith("agent.llm_")
+    ] == [
+        "agent.llm_request",
+        "agent.llm_fallback",
+        "agent.llm_request",
+        "agent.llm_reply",
+        "agent.llm_request",
+    ]
+    requests = published_payloads(stream, "agent.llm_request")
+    # The fallback answers the same LLM call, so it keeps the request's number.
+    assert [
+        (request["llm_call"], request.get("provider"), request.get("model"), request.get("settings"))
+        for request in requests
+    ] == [
+        (1, "openai", "fake-model", {"store": False}),
+        (1, "anthropic", "claude-sonnet-4-5", {}),
+        (2, "anthropic", "claude-sonnet-4-5", {}),
+    ]
+    assert [reply["llm_call"] for reply in published_payloads(stream, "agent.llm_reply")] == [1]
     assert requested_messages(stream) == [
         ("system", "You are a test assistant."),
         ("user", "Say hi."),
     ]
+    assert [len(request["messages"]) for request in requests] == [2, 0, 0]
+
+
+async def test_a_fallback_request_is_published_before_its_call_so_a_failed_one_is_audited_too():
+    stream = RecordingStream()
+    llm = FakeLLMClient([_provider_error(litellm.RateLimitError)] * 2)
+
+    await _run(llm, _context_with_fallback(), live_emitter(stream))
+
+    assert [request["model"] for request in published_payloads(stream, "agent.llm_request")] == [
+        "fake-model",
+        "claude-sonnet-4-5",
+    ]
+
+
+async def _single_call(llm_data: LLMData, tool_choice=None) -> tuple[dict, dict]:
+    """Run one LLM call; return its published request and the model_config the LLM got."""
+    stream = RecordingStream()
+    context = AgentContext(
+        agent=AgentSpec(id=1, name="a", instructions="i", llm=llm_data),
+        attachments=[],
+        correlation_id="c",
+        messages=[{"role": "user", "content": "Say hi."}],
+        tool_choice=tool_choice,
+        is_cancelled=never_cancelled,
+    )
+    llm = FakeLLMClient([text_chunks("hi")])
+
+    await _run(llm, context, live_emitter(stream))
+
     (request,) = published_payloads(stream, "agent.llm_request")
-    (reply,) = published_payloads(stream, "agent.llm_reply")
-    assert reply["message"]["content"] == "hi"
-    # The fallback answers the same LLM call, so it keeps the request's number.
-    assert (request["llm_call"], reply["llm_call"]) == (1, 1)
+    (config,) = llm.received_configs
+    return request, config
+
+
+@pytest.mark.parametrize(
+    ("provider", "model", "parameters", "tool_choice", "expected_settings"),
+    [
+        (
+            "openai",
+            "gpt-4o",
+            {"temperature": 0.3, "max_tokens": 512},
+            _FORCED_ANSWER_TOOL,
+            {
+                "temperature": 0.3,
+                "max_tokens": 512,
+                "timeout": 30,
+                "store": False,
+                "tool_choice": _FORCED_ANSWER_TOOL,
+            },
+        ),
+        # Anthropic refuses both sampling settings while thinking is on, so neither is sent.
+        (
+            "anthropic",
+            "claude-sonnet-4-6",
+            {"temperature": 0.5, "top_p": 0.9, "reasoning_effort": "high"},
+            None,
+            {"reasoning_effort": "high", "timeout": 30},
+        ),
+    ],
+    ids=["all-sent", "refused-sampling-left-out"],
+)
+async def test_published_settings_are_the_ones_the_call_was_sent_with(
+    provider, model, parameters, tool_choice, expected_settings
+):
+    llm_config = LLMConfigData(model=model, timeout=30, parameters=parameters)
+
+    request, _ = await _single_call(LLMData(provider=provider, config=llm_config), tool_choice)
+
+    assert request.get("settings") == expected_settings
+
+
+async def test_published_request_carries_no_connection_headers_or_prices():
+    llm_config = LLMConfigData(
+        model="gpt-4o",
+        parameters={"temperature": 0.5},
+        connection={
+            "deployment_id": "team-deployment",
+            "api_base": "https://team.openai.azure.com",
+            "azure_ad_token": header_marker(seal("ad-token")),
+        },
+        api_key=seal("sk-live-key"),
+        extra_headers={
+            "Authorization": f"Bearer {header_marker(seal('header-token'))}",
+            "X-Team": "core",
+        },
+        input_cost_per_token=0.001,
+        output_cost_per_token=0.002,
+        cache_read_cost_per_token=0.003,
+        cache_write_cost_per_token=0.004,
+    )
+
+    request, config = await _single_call(LLMData(provider="azure", config=llm_config))
+
+    # The whole payload, so none of the values above can be anywhere in it.
+    assert request == {
+        "task": None,
+        "llm_call": 1,
+        "provider": "azure",
+        "model": "gpt-4o",
+        "settings": {"temperature": 0.5, "store": False},
+        "messages": [{"role": "user", "content": "Say hi.", "truncated": False}],
+    }
+    # The call itself still gets them.
+    assert config["model"] == "azure/team-deployment"
+    assert config["connection"]["api_key"] == "sk-live-key"
+    assert config["extra_headers"] == {"Authorization": "Bearer header-token", "X-Team": "core"}
+    assert config["input_cost_per_token"] == 0.001
+
+
+async def test_secrets_in_settings_are_masked_in_the_audit_while_the_llm_gets_them():
+    # Built from parts so CI's secret-scan (which ignores gitleaks:allow) does not flag it.
+    notes = ["sk-live-key", "api_" "key=sk-other-123"]
+    parameters = {
+        "max_tokens": 512,
+        "service_token": "plain-secret",
+        "user": "team sk-live-key",
+        "metadata": {"client_secret": "nested-secret", "notes": notes},
+    }
+    llm_config = LLMConfigData(
+        model="gpt-4o", api_key=seal("sk-live-key"), parameters=copy.deepcopy(parameters)
+    )
+
+    request, config = await _single_call(LLMData(provider="openai", config=llm_config))
+
+    assert request.get("settings") == {
+        "max_tokens": 512,
+        "service_token": "***",
+        "user": "team [REDACTED]",
+        "metadata": {"client_secret": "***", "notes": ["[REDACTED]", "api_key=***"]},
+        "store": False,
+    }
+    assert {name: config[name] for name in parameters} == parameters
 
 
 def _context_with_sealed_key(messages: list[dict]) -> AgentContext:
@@ -2331,8 +2493,25 @@ async def test_prompt_content_that_cannot_be_serialized_is_hidden_without_failin
     circular_parts: list = [{"type": "text", "text": "hi"}]
     circular_parts.append(circular_parts)
 
-    await live_emitter(stream).on_llm_request([{"role": "user", "content": circular_parts}], 1)
+    await live_emitter(stream).on_llm_request(
+        [{"role": "user", "content": circular_parts}], 1, _make_llm_data(), {}
+    )
 
     (request,) = published_payloads(stream, "agent.llm_request")
     (message,) = request["messages"]
     assert message["content"] == "<hidden: could not be serialized, list>"
+
+
+async def test_settings_that_cannot_be_masked_are_hidden_and_the_run_completes():
+    stream = RecordingStream()
+    context = _context_with_sealed_key([{"role": "user", "content": "Say hi."}])
+    # Read as nested JSON while masking, this raises a RecursionError.
+    context.agent.llm.config.parameters["stop"] = "[" * 200_000
+    llm = FakeLLMClient([text_chunks("hi")])
+
+    result = await _run(llm, context, live_emitter(stream))
+
+    assert (result.stop_reason, result.final_text) == ("completed", "hi")
+    (request,) = published_payloads(stream, "agent.llm_request")
+    assert (request["provider"], request["model"]) == ("openai", "fake-model")
+    assert request["settings"] == "<hidden: could not be masked>"

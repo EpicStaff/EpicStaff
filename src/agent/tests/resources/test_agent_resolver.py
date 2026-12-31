@@ -11,7 +11,6 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from app.exceptions import (
-    AgentServiceError,
     McpToolError,
     UnknownCollectionRefError,
     UnknownS3RefError,
@@ -343,25 +342,6 @@ async def test_unknown_tool_ref_raises():
     request = _request([agent], tools=[])
 
     with pytest.raises(UnknownToolRefError, match="python-code-tool:99"):
-        await _resolver().resolve(agent, request, is_cancelled=never_cancelled, register_secret=_ignore_secret)
-
-
-async def test_unsupported_tool_prefix_raises_agent_service_error():
-    """`python-code-tool-config:` is accepted by ``BaseToolData`` (converter_service
-    still emits it for ``PythonCodeToolConfig`` tools, see
-    tables/services/converter_service.py), but the resolver's dispatch only
-    branches on the exact ``python-code-tool`` / ``mcp-tool`` prefixes, so it
-    is the prefix that actually reaches the resolver's "not supported" branch.
-
-    The formerly deprecated ``configured-tool:`` prefix used here is rejected
-    earlier, at ``BaseToolData`` construction itself (shared/models/tools.py
-    raises "Unknown tool prefix"), so it can never reach the resolver.
-    """
-    agent = _agent_spec(tool_refs=["python-code-tool-config:5"])
-    tool = _base_tool("python-code-tool-config:5", _python_tool_data())
-    request = _request([agent], tools=[tool])
-
-    with pytest.raises(AgentServiceError, match="not supported"):
         await _resolver().resolve(agent, request, is_cancelled=never_cancelled, register_secret=_ignore_secret)
 
 

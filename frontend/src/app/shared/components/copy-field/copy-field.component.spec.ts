@@ -68,6 +68,14 @@ describe('CopyFieldComponent', () => {
         expect(toast.info).not.toHaveBeenCalled();
     });
 
+    it('puts the focus on Copy on request', () => {
+        const fixture = render(true);
+
+        fixture.componentInstance.focusCopyButton();
+
+        expect(document.activeElement).toBe((fixture.nativeElement as HTMLElement).querySelector('app-button button'));
+    });
+
     it('masks a hidden value until the visibility toggle is clicked', () => {
         const fixture = render(true);
         expect(shownValue(fixture)).toBe('••••••••••••');

@@ -2,6 +2,7 @@
 
 from prometheus_client import REGISTRY
 
+from common.result_recipients import ResultRecipient
 from manager.application.registry import ExecutionRegistry
 from manager.presentation.monitoring.intake_collector import IntakeCollector, count_intake_refusal
 
@@ -34,7 +35,7 @@ def test_an_execution_a_worker_took_is_running_and_no_longer_waits_in_the_queue(
         registry.reserve(f"queued-{index}")
         registry.mark_queued(f"queued-{index}")
 
-    registry.mark_assigned("queued-0", boot_id="worker-run")
+    registry.mark_assigned("queued-0", boot_id="worker-run", reply_to=ResultRecipient.AGENT)
 
     assert _values(IntakeCollector(registry)) == {
         "epicstaff_sandbox_executions_queued": 2,

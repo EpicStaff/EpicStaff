@@ -235,7 +235,8 @@ The regression guard for all of this is
 | Row present, value will not decrypt | `SecretResolutionError` | 500 |
 | Value over 8192 bytes on create | `SecretTooLargeError` | 400 |
 | Code reads an undeclared secret | `UndeclaredSecretError` | 400 |
-| Write needs `secrets:USE` and the actor lacks it | `SecretUseDeniedError`, rendered by `custom_exception_handler` (per node in graph bulk save) | 400 |
+| Write starts to use a secret the actor can view and lacks Use on | `EntityPermissionDeniedError`, naming the secrets of the whole write once | 403 |
+| Write names a secret the actor cannot view or that does not exist, or the actor may act on no secret | `SecretUseDeniedError`, rendered by `custom_exception_handler` (per node in graph bulk save) | 400 |
 
 A **null** reference is not an error — it means no credential is configured, which is
 legitimate for providers that need none.
@@ -363,6 +364,9 @@ load-bearing in places that are easy to miss:
 2. **Exclude it from every import/export serializer.** Secret PKs are meaningless in
    another org, and `tests/import_export_tests/test_secret_export_exclusion.py` asserts no
    serializer exposes one. Add the new field name to that test's `FORBIDDEN_FIELD_NAMES`.
+   A reference that must survive an export travels by **name**, never by PK: the secrets
+   Python code declares are exported as `python_code.secret_names` and bound again on import
+   (see [secret_usage.md](secret_usage.md), "Import and export").
 3. If the field must be writable via the API, use
    `OrgScopedPrimaryKeyRelatedField(queryset=Secret.objects.all())` — a plain
    `PrimaryKeyRelatedField` validates against the unfiltered table and is a cross-org hole.

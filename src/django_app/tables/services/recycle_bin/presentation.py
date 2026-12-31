@@ -6,8 +6,8 @@ and purged; this says how the bin shows it. BinContentsService does the querying
 """
 
 from collections import defaultdict
-from collections.abc import Callable
-from dataclasses import dataclass
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field
 from functools import cache
 
 from django.db.models import F, Model
@@ -84,10 +84,14 @@ class DetailContext:
     Attributes:
         viewer: The request user's permissions in the org. A line names an item
             of another resource type only when `can_read` allows it.
+        missing_custom_libraries: The page's answer of
+            `BinPresentation.missing_custom_libraries`, by entry id, so a line built
+            from it asks no service again.
     """
 
     org_id: int
     viewer: EffectivePermissions
+    missing_custom_libraries: Mapping[int, list[str]] = field(default_factory=dict)
 
     def can_read(self, resource_type: ResourceType) -> bool:
         """Whether a line may name an item of `resource_type`; see `may_read`."""
@@ -181,6 +185,8 @@ class BinPresentation:
             name them, e.g. a table's keys, which can be private data.
         binned_owner_notice: The "Comes back as" line of an entry whose owner is in
             the bin (BinResource.owner_field): how a restore brings it back then.
+        missing_custom_libraries: A venv's custom libraries deleted since it was
+            binned, by entry id, once per list: a restore brings it back without them.
     """
 
     detail_fields: tuple[DetailField, ...]
@@ -190,6 +196,7 @@ class BinPresentation:
     binned_owner_notice: str = (
         "Shared. Its owner is in the recycle bin. Restore the owner to get it back as its own."
     )
+    missing_custom_libraries: Callable[[list[int]], dict[int, list[str]]] | None = None
 
     @property
     def contents_filter_sources(self) -> tuple[ContentSource, ...]:

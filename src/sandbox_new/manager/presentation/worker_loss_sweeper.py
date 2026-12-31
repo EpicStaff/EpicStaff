@@ -116,7 +116,7 @@ class WorkerLossSweeper:
                 job.execution_id,
                 SandboxFailureCode.OVERLOADED,
                 session_id=job.session_id,
-                reply_to_crew_channel=job.reply_to_crew_channel,
+                reply_to=job.reply_to,
             )
 
     async def _drain_backlog(self) -> None:
@@ -131,5 +131,5 @@ class WorkerLossSweeper:
                 job.execution_id,
                 SandboxFailureCode.WORKER_LOST,
                 session_id=job.session_id,
-                reply_to_crew_channel=job.reply_to_crew_channel,
+                reply_to=job.reply_to,
             )

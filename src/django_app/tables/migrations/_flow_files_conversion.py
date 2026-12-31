@@ -1,6 +1,6 @@
 """Turn flow attachments and node boxes into Flow files, picks and local surface rows.
 
-Used by migration 0327 with the historical models it is given. Nothing here imports app
+Used by migration 0345 with the historical models it is given. Nothing here imports app
 code, so later changes to the app cannot change what the migration does. No machine may
 lose a file action it had; where an exact conversion is hard, it gets more, and that is
 logged. Before the upgrade a flow has attached files and folders; each code slot (Python,
@@ -444,15 +444,10 @@ _AGENT_NODE_MODELS = (
 def _storage_tool_ids(apps) -> set[int]:
     """Every python tool: each runs with the files its node reaches.
 
-    The tools' storage switch is gone (`tables.0320_remove_pythoncodetool_use_storage`), and
-    the models may already have moved to the tools app (`tables.0327_move_tools_to_tools_app`)
-    at this point of the graph, so the model is looked up where it is. A tool that had the
-    switch off now counts too: an over-grant, never less.
+    The tools' storage switch is gone (`tables.0320_remove_pythoncodetool_use_storage`), so a
+    tool that had it off counts too: an over-grant, never less.
     """
-    try:
-        tool_model = apps.get_model("tables", "PythonCodeTool")
-    except LookupError:
-        tool_model = apps.get_model("tools", "PythonCodeTool")
+    tool_model = apps.get_model("tools", "PythonCodeTool")
     return set(tool_model._base_manager.values_list("pk", flat=True))
 
 

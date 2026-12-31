@@ -204,6 +204,19 @@ def test_posting_system_true_is_ignored_and_creates_a_non_system_secret(client_a
 
 
 @pytest.mark.django_db
+@pytest.mark.parametrize("sent", [{}, {"is_placeholder": True}], ids=["not-sent", "sent-as-true"])
+def test_a_secret_created_by_a_user_is_never_a_placeholder(client_a, sent):
+    created = client_a.post(
+        "/api/secrets/", {"name": "OPENAI_KEY", "value": "sk-live-abc123", **sent}, format="json"
+    )
+
+    assert created.status_code == 201
+    assert created.json().get("is_placeholder") is False
+    detail = client_a.get(f"/api/secrets/{created.data['id']}/")
+    assert detail.json().get("is_placeholder") is False
+
+
+@pytest.mark.django_db
 @pytest.mark.parametrize(
     "name",
     ["KEY{exec(input())}", 'x") or __import__("os', "scope:KEY", "KEY\nimport os"],

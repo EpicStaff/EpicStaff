@@ -151,7 +151,7 @@ backend needs, in the same terms as the Roles page:
 
 - `resource_type`: a resource type of EpicStaff's permission catalog, such as `flows`, `files`
   or `secrets`. One entry per type.
-- `actions`: at least one, distinct, from `read create update delete export use`; each must be an
+- `actions`: at least one, distinct, from `read create update delete export use`; each must be a
   permission that resource type has and that a role can be given. The catalog differs between
   EpicStaff versions, so EpicStaff checks this at upload (`epicstaff-store validate` checks only
   the form). `GET /api/permissions/catalog/` on an EpicStaff lists its resource types and their
@@ -167,8 +167,8 @@ that declares one is refused with `invalid_plugin` at `manifest.access[<i>].reso
 `access` is everything the plugin's backend may do in an organization it is granted to, and
 nothing more: its service account there holds exactly these permissions, whoever the call is made
 for. Running flows and writing schedule, webhook or Telegram trigger nodes needs `flows: use`;
-the review warns when `flows` has `create` or `update` without `use`. `secrets` has no `update`:
-replace a secret by creating a new one and deleting the old. See
+the review warns when `flows` has `create` or `update` without `use`. `secrets: update`
+changes the value of a secret the plugin created, in place. See
 [Declare what your backend may do](../how-to/declare-access.md).
 
 ### user_permissions

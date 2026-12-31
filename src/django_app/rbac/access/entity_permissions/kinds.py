@@ -113,7 +113,7 @@ class EntityPermissionKind(ABC):
 
     # NOTE: the members below say what an own rule on one given item may hold and
     # what a set of rules gives. They serve the role permission editor and the
-    # escalation ceiling, and stay private until their public names are approved.
+    # escalation ceiling.
 
     # Fields of an item the methods below read; the editor loads them with the item.
     _rule_item_fields: ClassVar[tuple[str, ...]] = ()

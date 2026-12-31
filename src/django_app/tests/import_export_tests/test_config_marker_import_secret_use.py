@@ -1,230 +1,153 @@
-"""Importing an LLM config whose extra_headers or connection carry a new
-`epicstaff_secret(<name>)` marker needs secrets:USE, through the real import endpoints. A denied import rolls
-back everything it had already created; a config reused as-is needs no USE."""
+"""Importing a file whose configs or surfaces hold an `epicstaff_secret(<name>)` marker needs
+secrets:USE, on every way in: the synchronous import, a paste and an import job's upload.
+
+The file is refused before anything is written, whether or not the secret exists and
+whether the import would create the entity holding the marker or reuse it. An importer
+who holds Use on other secrets passes that check; a config the import creates is then
+refused for each secret its markers name that this importer may not use.
+
+What an allowed import does with the names is tested in `test_secret_marker_import.py`.
+"""
+
+import json
+import zipfile
 
 import pytest
-from agents.models import AgentDefinition
-from django.urls import reverse
-from rest_framework.test import APIClient
 
-from rbac.models.enums import Permission, ResourceType
+from import_export.archive import ENVELOPE_MEMBER
 from import_export.enums import EntityType
-from tables.node_types import NodeType
-from import_export.registry import entity_registry
-from import_export.services.export_service import ExportService
-from tables.import_export.services.partial_export_service import (
-    GraphPartialExportService,
-    NodeRef,
-)
-from tables.import_export.strategies.nodes.node_maps import NODE_TYPE_TO_ENTITY_TYPE
-from tables.models import Graph
-from ai_models.models import LLMConfig, LLMModel, Provider
-from tables.services.secrets import secret_service
+from import_export.services.import_export_service import check_job_archive
+from tables.exceptions import CodeWithSecretsRequiresSecretsUsePermissionError
+from ai_models.models import LLMConfig
 from rbac.models import OrganizationUser
-from tests.entity_permission_fixtures import assert_use_denied, client_of, give_rule
-from tests.helpers import UNRESTRICTED_EXPORT_POLICY, data_to_json_file
+from rbac.models.enums import Permission
+from tables.models import Graph, Secret
+from tests.custom_role_fixtures import *  # noqa: F401,F403
+from tests.entity_permission_fixtures import assert_use_denied, give_rule
+from tests.import_export_tests.secret_marker_sites import (  # noqa: F401  -- fixtures
+    HEADERS,
+    LLM_CONNECTION_SITE,
+    LLM_HEADERS_SITE,
+    SECRETS_READ_CREATE,
+    SECRETS_USE,
+    TOOL_SETTINGS,
+    agent_node,
+    copied_nodes_file,
+    create_secret,
+    import_flow,
+    marker_importer,
+    paste_nodes,
+    row_counts,
+    site,
+)
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
-from tests.error_envelope import error_text
 
-MARKER_HEADERS = {"Authorization": "Bearer epicstaff_secret(GATEWAY_TOKEN)"}
-MARKER_CONNECTION = {
-    "aws_access_key_id": "epicstaff_secret(GATEWAY_TOKEN)",
-    "aws_region_name": "eu-west-1",
-}
-MARKED_FIELDS = pytest.mark.parametrize("marked_field", ["extra_headers", "connection"])
-CRUD = Permission.CREATE | Permission.READ | Permission.UPDATE | Permission.DELETE
+pytestmark = pytest.mark.django_db
+
+REFUSAL_CODE = "code_with_secrets_requires_secrets_use_permission"
+REFUSAL_DETAIL = (
+    "This file uses secrets. Importing it requires the Use permission on secrets."
+)
 
 
-@pytest.fixture
-def importer_without_use(custom_role_user, default_org):
-    """Can create flows and LLM configs and read secrets, but not use them. Views the
-    agents, tools and surfaces a file reuses, without creating any."""
-    user = custom_role_user(
-        default_org,
-        "marker-importer@example.com",
-        {
-            ResourceType.FLOWS: CRUD,
-            ResourceType.LLM_CONFIGS: CRUD,
-            ResourceType.SECRETS: Permission.READ,
-            ResourceType.AGENTS: Permission.READ,
-            ResourceType.TOOLS: Permission.READ,
-            ResourceType.SURFACES: Permission.READ,
-        },
-    )
-    client = APIClient()
-    client.force_authenticate(user=user)
-    client.credentials(HTTP_X_ORGANIZATION_ID=str(default_org.id))
-    return client
+def _assert_refused(response) -> None:
+    assert response.status_code == 403, response.content
+    [error] = response.data["errors"]
+    assert (error["code"], error["detail"]) == (REFUSAL_CODE, REFUSAL_DETAIL)
 
 
-def _with_new_model_and_marked_config(export_data: dict, marked_field: str = "extra_headers") -> dict:
-    # Renaming the model and the config makes find_existing miss both, so the import
-    # creates the LLM model first and then reaches the config carrying the new marker.
-    model = export_data[EntityType.LLM_MODEL][0]
-    model["name"] = "marker-import-model"
-    config = export_data[EntityType.LLM_CONFIG][0]
-    config["custom_name"] = "marker-import-config"
-    if marked_field == "extra_headers":
-        config["extra_headers"] = MARKER_HEADERS
-    else:
-        # A connection marker sits in a secret field, which Bedrock has.
-        Provider.objects.get_or_create(name="bedrock")
-        model["provider_name"] = "bedrock"
-        config["connection"] = MARKER_CONNECTION
-    return export_data
-
-
-@pytest.fixture
-def gateway_token(default_org):
-    return secret_service.create(text="token", org=default_org, name="GATEWAY_TOKEN")
-
-
-@pytest.mark.django_db
-class TestGraphImportEndpoint:
-    @MARKED_FIELDS
-    @pytest.mark.parametrize("secret_exists", [True, False], ids=["secret-exists", "secret-missing"])
-    def test_new_marker_without_use_is_rejected_and_rolled_back(
-        self, request, importer_without_use, exportable_graph_with_agent_node, marked_field, secret_exists
-    ):
-        if secret_exists:
-            request.getfixturevalue("gateway_token")
-        export_data = _with_new_model_and_marked_config(
-            ExportService(entity_registry)
-            .export_entities(
-                EntityType.GRAPH,
-                [exportable_graph_with_agent_node.id],
-                policy=UNRESTRICTED_EXPORT_POLICY,
-            )
-            .data,
-            marked_field,
-        )
-        graphs_before = Graph.objects.count()
-        configs_before = LLMConfig.objects.count()
-
-        response = importer_without_use.post(
-            reverse("graphs-import-entity"),
-            {"file": data_to_json_file(data=export_data, filename="flow.json")},
-            format="multipart",
-        )
-
-        assert_use_denied(response, gateway_token)
-        # The LLM model was created earlier in this import; it must be rolled back too.
-        assert not LLMModel.objects.filter(name="marker-import-model").exists()
-        assert LLMConfig.objects.count() == configs_before
-        assert Graph.objects.count() == graphs_before
-
-    def test_reused_config_with_existing_markers_needs_no_use(
-        self, importer_without_use, exportable_graph_with_agent_node
-    ):
-        agent_node = exportable_graph_with_agent_node.agent_node_list.get()
-        source_config = agent_node.agent_definition.llm_config
-        source_config.extra_headers = MARKER_HEADERS
-        source_config.save(update_fields=["extra_headers"])
-        export_data = (
-            ExportService(entity_registry)
-            .export_entities(
-                EntityType.GRAPH,
-                [exportable_graph_with_agent_node.id],
-                policy=UNRESTRICTED_EXPORT_POLICY,
-            )
-            .data
-        )
-        graphs_before = Graph.objects.count()
-        configs_before = LLMConfig.objects.count()
-        agents_before = AgentDefinition.objects.count()
-
-        response = importer_without_use.post(
-            reverse("graphs-import-entity"),
-            {"file": data_to_json_file(data=export_data, filename="flow.json")},
-            format="multipart",
-        )
-
-        assert response.status_code == 200, response.json()
-        assert Graph.objects.count() == graphs_before + 1
-        assert LLMConfig.objects.count() == configs_before
-        assert AgentDefinition.objects.count() == agents_before
-
-
-@pytest.mark.django_db
-@MARKED_FIELDS
-def test_partial_import_of_a_new_marker_without_use_is_rejected_and_rolled_back(
-    importer_without_use, exportable_graph_with_agent_node, default_org, gateway_token, marked_field
+def test_importing_a_marker_without_use_is_refused_and_writes_nothing(
+    site, marker_importer, beta
 ):
-    agent_node = exportable_graph_with_agent_node.agent_node_list.get()
-    export_data = _with_new_model_and_marked_config(
-        GraphPartialExportService(entity_registry)
-        .export(
-            [
-                NodeRef(
-                    entity_type=NODE_TYPE_TO_ENTITY_TYPE[NodeType.AGENT_NODE],
-                    node_id=agent_node.id,
-                )
-            ],
-            org_id=default_org.id,
-            policy=UNRESTRICTED_EXPORT_POLICY,
-        )
-        .data,
-        marked_field,
-    )
-    target = Graph.objects.create(name="partial-target", org=default_org)
-    nodes_before = target.agent_node_list.count()
-    configs_before = LLMConfig.objects.count()
+    export_data = site.file(beta)
+    client = marker_importer(SECRETS_READ_CREATE)
+    before = row_counts()
 
-    response = importer_without_use.post(
-        reverse("graphs-partial-import", args=[target.id]),
-        {"file": data_to_json_file(data=export_data, filename="nodes.json")},
-        format="multipart",
-    )
+    response = import_flow(client, export_data)
 
-    assert_use_denied(response, gateway_token)
-    assert not LLMModel.objects.filter(name="marker-import-model").exists()
-    assert LLMConfig.objects.count() == configs_before
-    assert target.agent_node_list.count() == nodes_before
+    _assert_refused(response)
+    assert row_counts() == before
 
 
-@pytest.mark.django_db
-def test_a_connection_marker_naming_a_hidden_secret_is_refused_like_an_absent_one(
-    custom_role_user, exportable_graph_with_agent_node, default_org, gateway_token
+def test_importing_a_marker_of_a_reused_config_without_use_is_refused_and_writes_nothing(
+    marker_importer, acme
 ):
-    """The importer cannot view "GATEWAY_TOKEN": its name answers as one no secret has."""
-    user = custom_role_user(
-        default_org,
-        "hidden-marker-importer@example.com",
-        {
-            ResourceType.FLOWS: CRUD,
-            ResourceType.LLM_CONFIGS: CRUD,
-            ResourceType.SECRETS: Permission.READ | Permission.USE,
-        },
-    )
-    give_rule(OrganizationUser.objects.get(user=user).role, gateway_token, 0)
-    client = client_of(user, default_org)
+    """The organization already has the config and the secret: naming it still needs USE."""
+    create_secret(acme)
+    export_data = LLM_HEADERS_SITE.file(acme)
+    client = marker_importer(SECRETS_READ_CREATE)
+    before = row_counts()
 
-    def import_naming(secret_name):
-        export_data = _with_new_model_and_marked_config(
-            ExportService(entity_registry)
-            .export_entities(
-                EntityType.GRAPH,
-                [exportable_graph_with_agent_node.id],
-                policy=UNRESTRICTED_EXPORT_POLICY,
-            )
-            .data,
-            "connection",
-        )
-        export_data[EntityType.LLM_CONFIG][0]["connection"]["aws_access_key_id"] = (
-            f"epicstaff_secret({secret_name})"
-        )
-        return client.post(
-            reverse("graphs-import-entity"),
-            {"file": data_to_json_file(data=export_data, filename="flow.json")},
-            format="multipart",
+    response = import_flow(client, export_data)
+
+    _assert_refused(response)
+    assert row_counts() == before
+
+
+@pytest.mark.parametrize(
+    "marked",
+    [
+        pytest.param({"inline_settings": TOOL_SETTINGS}, id="in-the-pasted-node"),
+        pytest.param({"llm_headers": HEADERS}, id="in-a-dependency"),
+    ],
+)
+def test_pasting_a_marker_without_use_is_refused_and_writes_nothing(
+    marker_importer, acme, beta, marked
+):
+    export_data = copied_nodes_file(agent_node(beta, **marked))
+    target = Graph.objects.create(name="Paste target", org=acme)
+    client = marker_importer(SECRETS_READ_CREATE)
+    before = row_counts()
+
+    response = paste_nodes(client, target, export_data)
+
+    _assert_refused(response)
+    assert row_counts() == before
+
+
+def test_an_import_job_with_a_marker_is_refused_at_upload_without_use(
+    site, marker_importer, acme, beta, tmp_path
+):
+    archive_path = tmp_path / "import.zip"
+    with zipfile.ZipFile(archive_path, "w") as archive:
+        archive.writestr(ENVELOPE_MEMBER, json.dumps(site.file(beta)))
+
+    with pytest.raises(CodeWithSecretsRequiresSecretsUsePermissionError) as refusal:
+        check_job_archive(
+            str(archive_path),
+            main_entity=EntityType.GRAPH,
+            user=marker_importer(SECRETS_READ_CREATE).user,
+            org_id=acme.id,
         )
 
-    hidden = import_naming("GATEWAY_TOKEN")
-    absent = import_naming("NO_SUCH_TOKEN")
+    assert str(refusal.value.detail) == REFUSAL_DETAIL
+
+
+def test_a_config_marker_naming_a_hidden_secret_is_refused_like_an_absent_one(
+    marker_importer, acme, beta
+):
+    secret = create_secret(acme)
+    client = marker_importer(SECRETS_USE)
+    give_rule(OrganizationUser.objects.get(user=client.user).role, secret, 0)
+    export_data = LLM_CONNECTION_SITE.file(beta)
+
+    hidden = import_flow(client, export_data)
+    Secret.objects.filter(pk=secret.pk).update(name="ANOTHER_NAME")
+    absent = import_flow(client, export_data)
 
     assert hidden.status_code == 400, hidden.content
-    assert "No secret named 'GATEWAY_TOKEN'." in error_text(hidden.json())
-    assert hidden.content.decode().replace("GATEWAY_TOKEN", "NO_SUCH_TOKEN") == (
-        absent.content.decode()
-    )
-    assert not LLMConfig.objects.filter(custom_name="marker-import-config").exists()
+    assert hidden.content == absent.content
+    assert not LLMConfig.objects.filter(org=acme).exists()
+
+
+def test_a_config_marker_naming_a_secret_in_view_without_use_is_refused_naming_it(
+    marker_importer, acme, beta
+):
+    secret = create_secret(acme)
+    client = marker_importer(SECRETS_USE)
+    give_rule(OrganizationUser.objects.get(user=client.user).role, secret, Permission.READ)
+
+    response = import_flow(client, LLM_CONNECTION_SITE.file(beta))
+
+    assert_use_denied(response, secret)
+    assert not LLMConfig.objects.filter(org=acme).exists()

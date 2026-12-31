@@ -265,7 +265,7 @@ def _restore_result_data(resource: BinResource, result: RestoreResult) -> dict:
     created_owner = result.created_owner
     return {
         "id": result.object.pk,
-        "name": getattr(result.object, resource.name_field),
+        "name": result.name if result.name is not None else resource.name_of(result.object),
         "renamed_from": result.renamed_from,
         "links_restored": resource.keeps_references,
         "created_flow": (

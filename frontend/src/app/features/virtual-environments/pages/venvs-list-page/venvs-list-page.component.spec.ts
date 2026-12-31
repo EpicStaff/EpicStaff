@@ -13,10 +13,12 @@ import { ProfileService } from '../../../../services/auth/profile.service';
 import { memberOf, ORGANIZATION_A } from '../../../../services/auth/testing/current-user-fixtures';
 import { ConfigService } from '../../../../services/config';
 import { ToastService } from '../../../../services/notifications';
+import { RecycleBinSettingsService } from '../../../../services/recycle-bin';
 import {
     ImportWithReviewConfig,
     ImportWithReviewService,
 } from '../../../flows/components/import-review-dialog/import-with-review.service';
+import { VenvCardComponent } from '../../components/venv-card/venv-card.component';
 import { VenvDialogComponent } from '../../components/venv-dialog/venv-dialog.component';
 import { CustomLibrary } from '../../models/custom-library.model';
 import { Venv, VenvStatus } from '../../models/venv.model';
@@ -106,6 +108,7 @@ describe('VenvsListPageComponent', () => {
                 { provide: ConfigService, useValue: { apiUrl: API_URL } },
                 { provide: PermissionsService, useValue: { can: () => true, canAny: () => true } },
                 { provide: ToastService, useValue: { success: vi.fn(), error: vi.fn(), info: vi.fn() } },
+                { provide: RecycleBinSettingsService, useValue: { retentionDays: () => 30 } },
             ],
         });
 
@@ -124,6 +127,36 @@ describe('VenvsListPageComponent', () => {
     afterEach(() => {
         vi.useRealTimers();
         vi.unstubAllGlobals();
+    });
+
+    function requestDelete(name: string): void {
+        answerList([venv(1, name)]);
+        const card = fixture.debugElement.query(By.directive(VenvCardComponent));
+        card.componentInstance.deleteRequested.emit();
+    }
+
+    it('says a deleted venv moves to the recycle bin, and sends nothing when I cancel', () => {
+        const confirm = vi.spyOn(TestBed.inject(ConfirmationDialogService), 'confirm').mockReturnValue(of(false));
+
+        requestDelete('alpha');
+
+        expect(confirm).toHaveBeenCalledOnce();
+        expect(confirm.mock.calls[0][0].message).toContain('recycle bin');
+        expect(http.match((request) => request.method === 'DELETE')).toHaveLength(0);
+    });
+
+    it('says the venv moved to the recycle bin once the delete succeeds', () => {
+        vi.spyOn(TestBed.inject(ConfirmationDialogService), 'confirm').mockReturnValue(of(true));
+
+        requestDelete('alpha');
+        http.expectOne({ method: 'DELETE', url: `${API_URL}venvs/1/` }).flush(null, {
+            status: 204,
+            statusText: 'No Content',
+        });
+
+        const success = TestBed.inject(ToastService).success as ReturnType<typeof vi.fn>;
+        expect(success).toHaveBeenCalledOnce();
+        expect(success.mock.calls[0][0]).toContain('recycle bin');
     });
 
     it('asks the backend once typing pauses and shows the venvs it answers with', () => {

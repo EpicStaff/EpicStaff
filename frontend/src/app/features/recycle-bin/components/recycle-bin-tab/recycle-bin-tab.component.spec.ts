@@ -24,6 +24,7 @@ import { RecycleBinTabComponent } from './recycle-bin-tab.component';
 const API_URL = 'http://api/';
 const FLOWS_BIN = `${API_URL}graphs/recycle-bin/`;
 const VERSIONS_BIN = `${API_URL}flow-versions-bin/recycle-bin/`;
+const VENVS_BIN = `${API_URL}venvs/recycle-bin/`;
 
 /** The first page of a bin, newest first, plus any other query parameters in the order they are sent. */
 function listUrl(bin: string, query = ''): string {
@@ -49,6 +50,7 @@ function entry(
         details?: GetRecycleBinDetailResponse[];
         owner_in_bin?: boolean;
         owner_id?: number | null;
+        missing_custom_libraries?: string[];
     } = {}
 ) {
     return {
@@ -650,6 +652,43 @@ describe('RecycleBinTabComponent', () => {
                 ['Before launch', 'After launch', 'Hotfix'],
             ]);
             expect(moreTexts()).toEqual([null, null]);
+        });
+    });
+
+    describe('Virtual environments tab', () => {
+        function openVenvsWith(entries: ReturnType<typeof entry>[]): HTMLElement {
+            grant(ResourceCode.Venvs, ActionCode.Create);
+            fixture = TestBed.createComponent(RecycleBinTabComponent);
+            fixture.componentRef.setInput('recycleBinTab', 'virtual-environments');
+            fixture.detectChanges();
+            httpTesting.expectOne(listUrl(VENVS_BIN)).flush(page(entries));
+            fixture.detectChanges();
+            return fixture.nativeElement as HTMLElement;
+        }
+
+        it('asks before a venv comes back without its deleted libraries, and a cancel restores nothing', () => {
+            confirm.mockReturnValue(of<ConfirmationResult>(false));
+            const element = openVenvsWith([entry(5, 'data', { missing_custom_libraries: ['lib-a'] })]);
+
+            click(element, ROW_RESTORE);
+
+            expect(confirm).toHaveBeenCalledOnce();
+            expect(confirm.mock.calls[0][0].message).toContain('lib-a');
+            httpTesting.expectNone({ method: 'POST' });
+        });
+
+        it('restores it once confirmed', () => {
+            const element = openVenvsWith([entry(5, 'data', { missing_custom_libraries: ['lib-a'] })]);
+
+            click(element, ROW_RESTORE);
+
+            const restore = httpTesting.expectOne({ method: 'POST', url: `${VENVS_BIN}restore/` });
+            expect(restore.request.body).toEqual({ ids: [5] });
+            restore.flush({
+                restored: [{ id: 5, name: 'data', renamed_from: null, links_restored: true, created_flow: null }],
+                failed: [],
+            });
+            httpTesting.expectOne(listUrl(VENVS_BIN)).flush(page([]));
         });
     });
 

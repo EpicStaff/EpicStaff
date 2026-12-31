@@ -20,7 +20,6 @@ from dataclasses import dataclass, field
 from loguru import logger
 
 from app.exceptions import (
-    AgentServiceError,
     UnknownCollectionRefError,
     UnknownS3RefError,
     UnknownToolRefError,
@@ -191,7 +190,8 @@ class AgentResolver:
                 assert isinstance(entry.data, PythonCodeToolData)
                 builder.add_python_code_tool(entry.data, storage_credentials=storage_credentials)
 
-            elif prefix == "mcp-tool":
+            else:
+                # BaseToolData accepts only these two prefixes, so this one is "mcp-tool".
                 assert isinstance(entry.data, McpToolData)
                 for value in self._mcp_gateway.secret_values(entry.data):
                     register_secret(value)
@@ -201,13 +201,6 @@ class AgentResolver:
                     name=entry.data.tool_name,
                     description=desc.description,
                     args_schema=desc.input_schema,
-                )
-
-            else:
-                raise AgentServiceError(
-                    f"agent_id={agent.id}: tool prefix '{prefix}' (ref='{ref}') "
-                    "is not supported in the agent service "
-                    "(supported prefixes: python-code-tool, mcp-tool)"
                 )
 
         for ref in agent.collection_refs:

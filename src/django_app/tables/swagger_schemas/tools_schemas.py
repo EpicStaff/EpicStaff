@@ -16,7 +16,7 @@ from tables.serializers.serializers import BulkIdsSerializer
 from tables.serializers.utils.bulk_ids import BULK_DELETE_MAX_IDS
 from tables.swagger_schemas.common_schemas import (
     CODE_WITH_SECRETS_403_RESPONSE,
-    FLOW_WITH_TRIGGER_NODES_403_RESPONSE,
+    FLOW_WITH_TRIGGER_NODES_OR_SECRET_CODE_403_RESPONSE,
     UNAUTHORIZED_401_RESPONSE,
     error_example,
 )
@@ -250,7 +250,8 @@ def _import_post_schema(*, model_name: str) -> dict:
             "`import_labels` controls whether labels included in the bundle "
             "are also created/attached (defaults to `true`). The response is "
             "an import summary — a dict keyed by entity type name, each with "
-            "`total`/`created`/`reused` counts and previews — not a "
+            "`total`/`created`/`reused` counts and previews (the secrets the file "
+            "names under `Secret`), plus `missing_secrets` — not a "
             f"`{model_name}` representation."
         ),
         "request": {
@@ -268,15 +269,27 @@ def _import_post_schema(*, model_name: str) -> dict:
                 description=(
                     "Import summary: a dict keyed by entity type name, each "
                     "with `total`, `created` (`count` + `items`), and "
-                    "`reused` (`count` + `items`). Also `skipped`, not an entity "
-                    "type: the file's entries left out, each `{entity_type, "
-                    "entity_id, name, reason}` with `reason` `unsupported`, `disabled` or "
-                    "`provider_unavailable` (this one also has `provider_name`)."
+                    "`reused` (`count` + `items`). The `Secret` entry, in the same shape "
+                    "with items `{id, name}`, lists the placeholder secrets created for "
+                    "secret names the organization lacked (`created`) and the existing "
+                    "secrets the file names (`reused`), in its code, as an API key or auth, or in an "
+                    "`epicstaff_secret(<name>)` marker; it is absent when neither happened. "
+                    "Also `skipped`, not an entity type: the file's "
+                    "entries left out, each `{entity_type, entity_id, name, reason}` with "
+                    "`reason` `unsupported`, `disabled` or `provider_unavailable` (this "
+                    "one also has `provider_name`). Beside the entity types, "
+                    "`missing_secrets` (`{entity_type, name, field, "
+                    "secret_name, reason}` per name left without a secret; reason `not_found`, "
+                    "`invalid_name`, `not_referenceable` or `unsuitable_value` (the secret's "
+                    "value cannot authenticate the webhook trigger); a secret the caller cannot "
+                    "view is always `not_found`; an empty list when "
+                    "every name has one)."
                 ),
             ),
             401: UNAUTHORIZED_401_RESPONSE,
-            # Refused when the file carries a flow with trigger nodes and the caller lacks Use.
-            403: FLOW_WITH_TRIGGER_NODES_403_RESPONSE,
+            # Refused when the file carries a flow with trigger nodes and the caller lacks
+            # USE on flows, or names secrets and the caller lacks USE on secrets.
+            403: FLOW_WITH_TRIGGER_NODES_OR_SECRET_CODE_403_RESPONSE,
         },
     }
 

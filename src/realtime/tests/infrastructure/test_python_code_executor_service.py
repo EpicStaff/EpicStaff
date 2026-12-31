@@ -1,5 +1,5 @@
 """realtime hands a code execution to the sandbox over HTTP and correlates the
-result that comes back on the Redis result channel. The HTTP intake is the real
+result that comes back on its own Redis result channel. The HTTP intake is the real
 client over a mock transport (`RecordingSandboxIntake`), so the body asserted
 here is the body that would go on the wire."""
 
@@ -7,6 +7,7 @@ import asyncio
 
 import httpx
 import pytest
+import pytest_asyncio
 
 from core import config
 from domain.ports.i_redis_messaging_service import IRedisMessagingService
@@ -15,32 +16,8 @@ from infrastructure.messaging.python_code_executor_service import (
 )
 from infrastructure.sandbox import sandbox_client as sandbox_client_module
 from src.shared.models import CodeResultData, PythonCodeData
-from tests.fixtures import RecordingSandboxIntake
+from tests.fixtures import AnsweringResultSubscription, RecordingSandboxIntake
 from utils.singleton_meta import SingletonMeta
-
-
-class FakePubSub:
-    def __init__(self, intake: RecordingSandboxIntake, answers: bool = True):
-        self._intake = intake
-        self._answers = answers
-        self.closed = False
-
-    async def get_message(self, ignore_subscribe_messages: bool, timeout: float):
-        # run_code submits before it polls; failing here beats an endless poll loop.
-        assert self._intake.bodies, "run_code polled without submitting a task"
-        if not self._answers:
-            return None
-        submitted = self._intake.bodies[-1]
-        result = CodeResultData(
-            execution_id=submitted["execution_id"],
-            result_data="ok",
-            stderr="",
-            stdout="",
-        )
-        return {"data": result.model_dump_json()}
-
-    async def aclose(self):
-        self.closed = True
 
 
 class FakeRedisMessagingService(IRedisMessagingService):
@@ -52,11 +29,11 @@ class FakeRedisMessagingService(IRedisMessagingService):
         self.answers = answers
         self.published: list[tuple[str, object]] = []
         self.subscribed_channels: list[str] = []
-        self.subscriptions: list[FakePubSub] = []
+        self.subscriptions: list[AnsweringResultSubscription] = []
 
     async def async_subscribe(self, channel: str):
         self.subscribed_channels.append(channel)
-        pubsub = FakePubSub(self.intake, self.answers)
+        pubsub = AnsweringResultSubscription(self.intake, self.answers)
         self.subscriptions.append(pubsub)
         return pubsub
 
@@ -78,9 +55,9 @@ def fake_redis_service(sandbox_intake):
     yield FakeRedisMessagingService(sandbox_intake)
 
 
-@pytest.fixture
-def executor(fake_redis_service, sandbox_intake):
-    yield PythonCodeExecutorService(fake_redis_service, sandbox_intake.client())
+@pytest_asyncio.fixture
+async def executor(fake_redis_service, sandbox_intake, listening):
+    yield listening(PythonCodeExecutorService(fake_redis_service, sandbox_intake.client()))
 
 
 def build_python_code_data(**overrides) -> PythonCodeData:
@@ -147,7 +124,7 @@ async def test_submitted_body_is_the_intake_contract(executor, sandbox_intake):
         "storage_org_prefix": None,
         "storage_credentials": None,
         "timeout": None,
-        "reply_to_crew_channel": False,
+        "reply_to": "realtime",
         "scope": None,
     }
 
@@ -174,16 +151,18 @@ async def test_the_code_execution_does_not_go_over_redis(executor, fake_redis_se
     await executor.run_code(build_python_code_data(), inputs={})
 
     assert fake_redis_service.published == []
-    assert fake_redis_service.subscribed_channels == [config.CODE_RESULT_CHANNEL]
+    assert fake_redis_service.subscribed_channels == [f"{config.CODE_RESULT_CHANNEL}:realtime"]
 
 
 @pytest.mark.asyncio
-async def test_rejected_submit_fails_the_run_instead_of_waiting_for_a_result(sandbox_intake):
+async def test_rejected_submit_fails_the_run_instead_of_waiting_for_a_result(
+    sandbox_intake, listening
+):
     """No result will ever arrive for a submission the sandbox refused, so the
     correlation loop must not be entered at all."""
     sandbox_intake.status_code = 500
     redis_service = FakeRedisMessagingService(sandbox_intake)
-    executor = PythonCodeExecutorService(redis_service, sandbox_intake.client())
+    executor = listening(PythonCodeExecutorService(redis_service, sandbox_intake.client()))
 
     result = await asyncio.wait_for(
         executor.run_code(build_python_code_data(), inputs={}), timeout=5
@@ -199,7 +178,9 @@ async def test_rejected_submit_fails_the_run_instead_of_waiting_for_a_result(san
 
 
 @pytest.mark.asyncio
-async def test_unreachable_sandbox_fails_the_run(sandbox_intake, captured_log_messages):
+async def test_unreachable_sandbox_fails_the_run(
+    sandbox_intake, captured_log_messages, listening
+):
     """A connect error carries the request -- and its secrets -- so neither the log
     nor the error may carry its text."""
 
@@ -207,7 +188,9 @@ async def test_unreachable_sandbox_fails_the_run(sandbox_intake, captured_log_me
         raise httpx.ConnectError("connection refused", request=request)
 
     client = sandbox_intake.client(transport=httpx.MockTransport(refuse))
-    executor = PythonCodeExecutorService(FakeRedisMessagingService(sandbox_intake), client)
+    executor = listening(
+        PythonCodeExecutorService(FakeRedisMessagingService(sandbox_intake), client)
+    )
 
     result = await asyncio.wait_for(
         executor.run_code(
@@ -227,10 +210,10 @@ async def test_unreachable_sandbox_fails_the_run(sandbox_intake, captured_log_me
 
 
 @pytest.mark.asyncio
-async def test_a_sandbox_that_stays_full_fails_the_run_as_overloaded(sandbox_intake):
+async def test_a_sandbox_that_stays_full_fails_the_run_as_overloaded(sandbox_intake, listening):
     sandbox_intake.status_code = 503
-    executor = PythonCodeExecutorService(
-        FakeRedisMessagingService(sandbox_intake), sandbox_intake.client()
+    executor = listening(
+        PythonCodeExecutorService(FakeRedisMessagingService(sandbox_intake), sandbox_intake.client())
     )
 
     result = await asyncio.wait_for(
@@ -251,11 +234,15 @@ def fast_status_checks(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_execution_the_sandbox_lost_fails_the_run(sandbox_intake, fast_status_checks):
+async def test_execution_the_sandbox_lost_fails_the_run(
+    sandbox_intake, fast_status_checks, listening
+):
     """No result will ever arrive for an execution the sandbox no longer has."""
     sandbox_intake.loses_executions = True
-    executor = PythonCodeExecutorService(
-        FakeRedisMessagingService(sandbox_intake, answers=False), sandbox_intake.client()
+    executor = listening(
+        PythonCodeExecutorService(
+            FakeRedisMessagingService(sandbox_intake, answers=False), sandbox_intake.client()
+        )
     )
 
     result = await asyncio.wait_for(
@@ -271,10 +258,12 @@ async def test_execution_the_sandbox_lost_fails_the_run(sandbox_intake, fast_sta
 
 
 @pytest.mark.asyncio
-async def test_no_result_within_the_backstop_fails_the_run(sandbox_intake, monkeypatch):
+async def test_no_result_within_the_backstop_fails_the_run(sandbox_intake, monkeypatch, listening):
     monkeypatch.setattr(config, "REALTIME_CODE_RESULT_TIMEOUT", 0.05)
-    executor = PythonCodeExecutorService(
-        FakeRedisMessagingService(sandbox_intake, answers=False), sandbox_intake.client()
+    executor = listening(
+        PythonCodeExecutorService(
+            FakeRedisMessagingService(sandbox_intake, answers=False), sandbox_intake.client()
+        )
     )
 
     result = await asyncio.wait_for(
@@ -290,24 +279,54 @@ async def test_no_result_within_the_backstop_fails_the_run(sandbox_intake, monke
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(
-    ("status_code", "answers", "loses_executions"),
-    [(202, True, False), (500, True, False), (503, True, False), (202, False, True)],
-    ids=["result-arrives", "submit-refused", "sandbox-full", "execution-lost"],
-)
-async def test_the_result_subscription_is_closed_on_every_exit(
-    sandbox_intake, fast_status_checks, status_code, answers, loses_executions
+async def test_one_subscription_serves_concurrent_executions(
+    executor, sandbox_intake, fake_redis_service
 ):
-    """One subscription per execution would otherwise outlive the call and pile up
-    for the process's lifetime."""
-    sandbox_intake.status_code = status_code
-    sandbox_intake.loses_executions = loses_executions
-    redis_service = FakeRedisMessagingService(sandbox_intake, answers=answers)
-    executor = PythonCodeExecutorService(redis_service, sandbox_intake.client())
+    results = await asyncio.wait_for(
+        asyncio.gather(*(executor.run_code(build_python_code_data(), inputs={}) for _ in range(3))),
+        timeout=5,
+    )
 
+    submitted_ids = sorted(body["execution_id"] for body in sandbox_intake.bodies)
+    assert sorted(result["execution_id"] for result in results) == submitted_ids
+    assert len(set(submitted_ids)) == 3
+    assert len(fake_redis_service.subscriptions) == 1
+
+
+class UnparseableFirstSubscription(AnsweringResultSubscription):
+    async def listen(self):
+        yield {"type": "message", "data": "not a result"}
+        async for message in super().listen():
+            yield message
+
+
+class UnparseableFirstRedisMessagingService(FakeRedisMessagingService):
+    async def async_subscribe(self, channel: str):
+        return UnparseableFirstSubscription(self.intake)
+
+
+@pytest.mark.asyncio
+async def test_a_result_that_does_not_parse_is_dropped_and_listening_goes_on(
+    sandbox_intake, listening
+):
+    redis_service = UnparseableFirstRedisMessagingService(sandbox_intake)
+    executor = listening(PythonCodeExecutorService(redis_service, sandbox_intake.client()))
+
+    result = await asyncio.wait_for(executor.run_code(build_python_code_data(), inputs={}), timeout=5)
+
+    assert result["result_data"] == "ok"
+
+
+@pytest.mark.asyncio
+async def test_the_subscription_is_closed_when_listening_stops(fake_redis_service, sandbox_intake):
+    executor = PythonCodeExecutorService(fake_redis_service, sandbox_intake.client())
+    listener = asyncio.create_task(executor.listen_for_results())
     await asyncio.wait_for(executor.run_code(build_python_code_data(), inputs={}), timeout=5)
 
-    [subscription] = redis_service.subscriptions
+    listener.cancel()
+    await asyncio.gather(listener, return_exceptions=True)
+
+    [subscription] = fake_redis_service.subscriptions
     assert subscription.closed
 
 

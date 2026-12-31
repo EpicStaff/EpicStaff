@@ -7,15 +7,16 @@ from import_export.constants import DEPENDENCY_ORDER, NODE_ENTITY_TYPES, NODE_MA
 from import_export.enums import EntityType
 from import_export.hooks import (
     ImportGuardContext,
-    run_import_exclusions,
+    ImportSetupContext,
     run_import_guards,
-    run_import_pre_transforms,
+    run_import_opening_steps,
+    run_import_setups,
 )
 from import_export.id_mapper import IDMapper
 from import_export.import_context import ImportContext
 from import_export.preparation import (
     convert_to_current_version,
-    leave_out_skipped_entities,
+    leave_out_entries_not_imported,
     prepare_import_data,
 )
 from import_export.registry import EntityRegistry
@@ -27,6 +28,7 @@ from rbac.models.enums import Permission
 from rest_framework import serializers
 from rest_framework.exceptions import PermissionDenied, ValidationError
 
+from tables.import_export.secret_names import names_given_to_created
 from tables.import_export.strategies.graph import GraphStrategy
 from tables.models import Graph
 from tables.models.base_models import BaseGlobalNode
@@ -57,6 +59,30 @@ def pasted_node_entries(export_data: dict) -> list[dict]:
     return nodes
 
 
+def pasted_dependency_types(export_data: dict) -> list[EntityType]:
+    """The entity types a partial import takes from the file beside its nodes, in dependency order."""
+    return [
+        entity_type
+        for entity_type in DEPENDENCY_ORDER
+        if entity_type not in _NODE_ENTITY_TYPES
+        and entity_type != EntityType.GRAPH
+        and entity_type in export_data
+    ]
+
+
+def pasted_data(export_data: dict) -> dict:
+    """Return the entries of `export_data` a partial import takes: its nodes and their dependencies.
+
+    By entity type, as in the file; a flow, a start or end node and the edges are not in it.
+    """
+    pasted_types = (*_NODE_ENTITY_TYPES, *pasted_dependency_types(export_data))
+    return {
+        entity_type: export_data[entity_type]
+        for entity_type in pasted_types
+        if entity_type in export_data
+    }
+
+
 @dataclass(frozen=True)
 class PartialImportResult:
     """Outcome of a partial import.
@@ -73,6 +99,18 @@ class PartialImportResult:
 
     id_mapper: IDMapper
     content: dict
+    registry: EntityRegistry
+
+    def summary(self) -> dict:
+        """Return the dependencies created and reused per entity type, and the `Secret` entry.
+
+        See `IDMapper.get_import_summary`; the names left without a secret are `missing_secrets()`.
+        """
+        return self.id_mapper.get_import_summary(self.registry)
+
+    def missing_secrets(self) -> list[dict]:
+        """Return the names the nodes and dependencies give that were left without a secret."""
+        return self.id_mapper.secret_binder.missing_secrets()
 
 
 class PartialImportService:
@@ -104,14 +142,18 @@ class PartialImportService:
 
         The target graph is left untouched: no nodes, edges, node numbers, version or
         last edit. Dependencies created here stay even if the client discards the
-        returned content.
+        returned content, and so do the placeholder secrets created for names the
+        organization lacked: each node's `python_code.secrets` and bot key in `content`
+        already show them. The returned IDMapper's `secret_binder` lists those secrets, the
+        existing secrets the file names and the names left without one.
 
         Args:
             graph: Graph the nodes are prepared for. Nodes are validated against it
                 and numbered from its counter, but not added to it.
             effective_permissions: `None` means a trusted internal caller: the
                 permission checks (CREATE on new dependencies, and the import guards'
-                Run for trigger nodes and for approvers) are skipped.
+                Run for trigger nodes and for approvers, USE on secrets for a file naming
+                them) are skipped, and no placeholder secret is created.
             serializer_context: Context for the read serializers rendering
                 `content`, normally the view's serializer context.
             archive: The uploaded `.zip`, open, when the file is one; strategies read
@@ -121,6 +163,8 @@ class PartialImportService:
             ValidationError: The file's version is not a whole number, is newer than
                 this release reads, or has no conversion path; or the file is
                 malformed.
+            CodeWithSecretsRequiresSecretsUsePermissionError: The nodes or dependencies
+                name a secret, in whatever way, and the caller lacks USE on secrets.
         """
         # Brought to the current version first, like a full import. A file without a
         # version is converted from version 1: node files carried none until now, so
@@ -129,11 +173,11 @@ class PartialImportService:
         export_data = convert_to_current_version(export_data)
         # Nodes are collected from the prepared bundle: preparation may repoint
         # their surface lists, and the default model choices may set their own config.
-        export_data = run_import_pre_transforms(
-            prepare_import_data(export_data, organization_id=org_id), organization_id=org_id
+        export_data, skipped = leave_out_entries_not_imported(
+            prepare_import_data(export_data, organization_id=org_id),
+            self.registry,
+            organization_id=org_id,
         )
-        export_data, skipped = leave_out_skipped_entities(export_data, self.registry)
-        export_data, excluded = run_import_exclusions(export_data)
         nodes_data = pasted_node_entries(export_data)
         if not nodes_data:
             raise ValidationError({"detail": "No nodes found in the import file."})
@@ -141,7 +185,7 @@ class PartialImportService:
         # The file is mapped only onto items the importer may view; the pasted nodes are
         # checked again when the flow is saved, the persisted dependencies here.
         id_mapper = IDMapper._for_importer(_entity_permissions_of(effective_permissions, org_id))
-        id_mapper.skipped = [*skipped, *excluded]
+        id_mapper.skipped = skipped
         # Refused here, before the transaction opens, so nothing is written. A pasted
         # trigger node is live once saved into `graph`, and pasted approvers decide how it
         # runs, so each needs Run on that flow; only the collected node entries are
@@ -164,6 +208,12 @@ class PartialImportService:
             approver_change_access.assert_may_paste(
                 id_mapper._entity_permissions, graph, nodes_data
             )
+        run_import_setups(
+            id_mapper,
+            ImportSetupContext(
+                effective_permissions=effective_permissions, user=user, organization_id=org_id
+            ),
+        )
 
         # What strategies create outside the transaction (in other services, in object
         # storage); a rollback has to undo it by hand.
@@ -172,6 +222,7 @@ class PartialImportService:
         try:
             with id_mapper._writing():
                 lock_org_checked_saves(org_id)
+                run_import_opening_steps(id_mapper, pasted_data(export_data))
                 # Step 1: import non-node dependencies (LLM configs, tools, etc.)
                 # into the active org, enforcing per-resource CREATE permission.
                 created_dependencies = self._import_dependencies(
@@ -184,6 +235,15 @@ class PartialImportService:
                     archive=archive,
                 )
                 record_last_edits(created_dependencies, user)
+                # Placeholder secrets for the names the nodes' code declares and the nodes link
+                # are created here, with the dependencies: the nodes get their secrets in the
+                # block below, which is rolled back, and a placeholder made there would be
+                # rolled back with it.
+                id_mapper.secret_binder.resolve(
+                    name
+                    for node_data in nodes_data
+                    for name in names_given_to_created(node_data["node_type"], node_data)
+                )
 
                 # Step 2: create the nodes and edges in the target graph, render them, then
                 # roll them back. Creating them runs every node strategy's validation,
@@ -218,7 +278,7 @@ class PartialImportService:
             import_context.discard_created()
             raise
 
-        return PartialImportResult(id_mapper=id_mapper, content=content)
+        return PartialImportResult(id_mapper=id_mapper, content=content, registry=self.registry)
 
     @staticmethod
     def _serialize_content(graph: Graph, new_node_ids: set[int], context: dict) -> dict:
@@ -257,13 +317,11 @@ class PartialImportService:
 
         Each new row needs CREATE on its ResourceType, gets the active org, and existing
         rows of that org are reused; denials are raised once, inside the caller's atomic
-        block, so nothing persists. Returns the created rows that record their last edit.
+        block, so nothing persists. Virtual environments and custom libraries, which are
+        written to the sandbox, are refused at once by their strategies. Returns the created
+        rows that record their last edit.
         """
-        dep_types = [
-            et
-            for et in DEPENDENCY_ORDER
-            if et not in _NODE_ENTITY_TYPES and et != EntityType.GRAPH and et in export_data
-        ]
+        dep_types = pasted_dependency_types(export_data)
 
         denied_resources = set()
         created_resources: list[LastEditTrackedModel] = []
@@ -279,7 +337,9 @@ class PartialImportService:
             strategy = self.registry.get_strategy(entity_type)
             for entity_data in export_data.get(entity_type, []):
                 old_id = entity_data["id"]
-                existing = strategy._find_reusable(entity_data, id_mapper, org_id=org_id)
+                existing = strategy.find_reused(
+                    entity_data, id_mapper, is_main=False, org_id=org_id
+                )
                 was_created = existing is None
 
                 if was_created and effective_permissions is not None:

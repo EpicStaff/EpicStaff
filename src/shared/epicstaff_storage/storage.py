@@ -60,7 +60,8 @@ _REQUIRED_ACTIONS: dict[str, tuple[str, ...]] = {
 # agent's tool, a flow node, a test run.
 _NO_STORAGE_ACCESS_MESSAGE = (
     "Access denied: this run has no access to file storage. For an agent's tool, the files "
-    "must be allowed by the agent's surface and, in a flow, also be attached to the flow. "
+    "must be allowed by the agent's surface and, in a flow, also be allowed by the flow's "
+    "Flow files. "
     "If they already are, storage access could not be set up for this run."
 )
 
@@ -317,7 +318,7 @@ class EpicStaffStorage:
                     raise StoragePermissionError(
                         f"Access denied: storage refused {storage_operation} on '{path}'. "
                         "The storage account of this run is not allowed to do this; "
-                        "check the Files permissions of the user who started it."
+                        "check the flow's Flow files and the agent's surfaces."
                     ) from error
         except ImportError:
             pass

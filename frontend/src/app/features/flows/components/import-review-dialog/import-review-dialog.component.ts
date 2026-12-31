@@ -26,6 +26,13 @@ import { ImportSummaryTabsComponent } from './components/import-summary-tabs/imp
 import { ReviewNavigatorComponent } from './components/review-navigator/review-navigator.component';
 import { ReviewSessionStore } from './review-session.store';
 import { getEntityTypeResult, getTotalItemsCount, getVisibleEntityTypes } from './utils/entity-result.util';
+import {
+    reviewedSecretNames,
+    secretsGeneralNote,
+    secretsPlaceholderWarning,
+    withSecretsEntry,
+} from './utils/review-secrets.util';
+import { unreviewedImportCaution } from './utils/unreviewed-import-caution.util';
 
 @Component({
     selector: 'app-import-review-dialog',
@@ -57,6 +64,10 @@ export class ImportReviewDialogComponent {
     public readonly totalItemsCount: number;
     public readonly isSingleGroup: boolean;
     public readonly nodeTypeLabels = FLOW_NODE_TYPE_LABELS;
+    /** Without the outcomes of the secret names the file holds: what the import does about a missing secret. */
+    public readonly secretsGeneralNote: string | null;
+    /** The secrets the import will create with a placeholder value; null when it creates none. */
+    public readonly secretsPlaceholderWarning: string | null;
 
     public readonly highlightedGroup = signal<string | null>(null);
     private highlightTimeout: ReturnType<typeof setTimeout> | null = null;
@@ -67,11 +78,15 @@ export class ImportReviewDialogComponent {
         public dialogRef: DialogRef<ImportReviewDialogCloseResult>,
         @Inject(DIALOG_DATA) public data: ImportReviewDialogData
     ) {
-        this.importResult = data.importResult;
+        const reviewItems = data.reviewItems ?? [];
+        // The preview is read from the file's entities; the secrets come from its inspection.
+        this.importResult = withSecretsEntry(data.importResult, reviewedSecretNames(data));
         this.visibleEntityTypes = getVisibleEntityTypes(this.importResult);
         this.totalItemsCount = getTotalItemsCount(this.importResult);
         this.isSingleGroup = this.visibleEntityTypes.length <= 1;
-        this.store.init(data.reviewItems ?? [], data.allFlowNodes ?? {});
+        this.secretsGeneralNote = secretsGeneralNote(data);
+        this.secretsPlaceholderWarning = secretsPlaceholderWarning(data.secretOutcomes);
+        this.store.init(reviewItems, data.allFlowNodes ?? {}, data.secretOutcomes);
     }
 
     public getEntityTypeResult(entityType: string): EntityTypeResult {
@@ -103,18 +118,17 @@ export class ImportReviewDialogComponent {
         if (this.isImporting()) return;
 
         if (!this.store.isReviewComplete()) {
-            const unreviewed = this.store.unreviewedEntriesCount();
+            const unreviewed = this.store.unreviewedEntries();
             const total = this.store.reviewableEntries.length;
-            const isSingular = unreviewed === 1;
 
             this.confirmationDialogService
                 .confirm({
-                    title: 'Import without reviewing all code?',
-                    message: `${unreviewed} of ${total} code block${total === 1 ? '' : 's'} ${
-                        isSingular ? "hasn't" : "haven't"
-                    } been opened yet.`,
+                    title: 'Import without reviewing everything?',
+                    message: `${unreviewed.length} of ${total} item${total === 1 ? '' : 's'} ${
+                        unreviewed.length === 1 ? "hasn't" : "haven't"
+                    } been reviewed yet.`,
                     cautionTitle: 'Attention',
-                    caution: 'After import, this code runs in your organization.',
+                    caution: unreviewedImportCaution(unreviewed),
                     confirmText: 'Import',
                     cancelText: 'Continue review',
                     type: 'warning',

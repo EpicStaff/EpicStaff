@@ -1,7 +1,7 @@
 """HTTP intake client for the sandbox code-execution service.
 
 django_app submits a code execution over HTTP (`POST /executions`) and receives
-its result back on the Redis result channel, unchanged. The request body mirrors
+its result back on its own Redis result channel, unchanged. The request body mirrors
 the sandbox's own submit schema: the venv is addressed by `venv_id` or, for
 built-in code, by `system_venv` (neither means the sandbox's default venv), and the storage credentials django mints for the run
 are handed over here -- the sandbox mints none of its own and rejects a storage
@@ -12,7 +12,7 @@ from typing import Any
 
 from django.conf import settings
 from foundation.transport.http import Client
-from src.shared.models import CodeTaskData, sandbox_scope
+from src.shared.models import CodeResultRecipient, CodeTaskData, sandbox_scope
 
 
 class SandboxExecutionClient(Client):
@@ -67,5 +67,7 @@ def _submit_body(code_task_data: CodeTaskData) -> dict[str, Any]:
             storage_credentials.model_dump() if storage_credentials is not None else None
         ),
         "timeout": code_task_data.execution_timeout,
+        # The result comes back on django_app's own channel (`code_results_handler`).
+        "reply_to": CodeResultRecipient.DJANGO,
         "scope": sandbox_scope(code_task_data.org_id),
     }

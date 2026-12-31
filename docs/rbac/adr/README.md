@@ -5,7 +5,7 @@ Decisions behind item rules on flows, agents, tools, knowledge sources, secrets,
 | ADR | Decision |
 |---|---|
 | [0001](0001-item-rule-replaces-future-permissions.md) | An item rule replaces the role's future permissions for that one item; every permission needs View. |
-| [0002](0002-new-items-and-the-apply-to-new-switch.md) | Superseded by 0016. |
+| [0002](0002-new-items-follow-the-future-permissions.md) | A new item gets no rule and follows each role's future permissions; a group that must not see another group's new items works in a separate organization. |
 | [0003](0003-file-rules-inherit-down-the-folder-tree.md) | File rules inherit down the folder tree; pass-through folders and drop boxes. |
 | [0004](0004-hidden-items-answer-404-and-show-only-their-names.md) | A hidden item answers 404 and `id: null`; references show its name through `reference_names`; the dashboard is organization-wide, so the Dashboard permission shows every flow's name and numbers. |
 | [0005](0005-one-refusal-owner-and-the-refusal-body.md) | One refusal owner; `denied_entities` (at most 20 items), `more_denied_count` ("… and N more."), `has_hidden_denied_entities` ("It also affects some items you don't have access to."; hidden items are never counted). |
@@ -19,19 +19,19 @@ Decisions behind item rules on flows, agents, tools, knowledge sources, secrets,
 | [0013](0013-one-query-per-page.md) | Per-item access is computed in SQL: one query per list page, no cache. |
 | [0014](0014-telegram-registration-after-commit.md) | Telegram trigger registration runs after the save commits. |
 | [0015](0015-future-permissions-changes-keep-existing-items.md) | A change of the future permissions keeps the permissions of existing items; the top row changes every item; "Item-specific" means "differs from the future permissions". |
-| [0016](0016-new-items-follow-the-future-permissions.md) | A new item gets no rule and follows each role's future permissions; a group that must not see another group's new items works in a separate organization. |
 
 ## HTTP status by case
 
 | Case | Status and code | ADR |
 |---|---|---|
 | The role holds the permission on no item of the resource type (type gate) | `403 permission_denied` | 0001, 0004 |
-| The item is hidden from the caller, in another organization, in the recycle bin or missing | `404` (answered like a missing item; `POST /api/run-python-code/` answers `400` on its id field) | 0004 |
+| The item is hidden from the caller, in another organization, in the recycle bin or missing | `404` (answered like a missing item; endpoints that take the item in the body answer `400`, as they do for a missing one: `POST /api/run-python-code/` on its id field, storage rename, move, copy and ZIP on the path) | 0004 |
 | The caller can view the item but lacks the permission | `403 entity_permission_denied` with `denied_entities`, `has_hidden_denied_entities`, `more_denied_count` | 0005 |
 | A save references a hidden item | `400`, "not found" on that field | 0004, 0006 |
 | A save references a viewable item without the reference permission (View; Use for a secret; Run for a subflow) | `403 entity_permission_denied` naming it | 0006 |
-| A copy, create-from-version or version restore would reference an item the actor cannot reference | `403 entity_permission_denied`, "Can't copy: …" | 0006 |
-| A role save or an assignment gives more than the caller holds | `403 permission_escalation_denied` (with `denied_entities` (at most 20), `has_hidden_denied_entities`, `more_denied_count`) | 0007 |
+| A copy would reference an item the actor cannot reference | `403 entity_permission_denied`, "Can't copy: …" | 0006 |
+| A version restore, or a flow created from a version, would newly reference a viewable item without the reference permission | `403 entity_permission_denied` naming it (an item the actor cannot view is left out with a warning, like a missing one) | 0006 |
+| A role save, duplicate or assignment, or the delete of a role with holders, gives more than the caller holds | `403 permission_escalation_denied` (with `denied_entities` (at most 20), `has_hidden_denied_entities`, `more_denied_count`) | 0007 |
 | A role save breaks validation: a permission without View, a permission a rule cannot hold, a hidden or missing item in `entity_permission_changes` ("Not found."), more than 5000 changes | `400`, one field error per entry | 0001 |
 | A Flow files change (a tick, or removing a row that kept an item closed), a new pick, or an agent or task node's surfaces that give a file permission the saver does not hold, or give up a deny that held it back | `403 entity_permission_denied` (for a Flow files change, `attr` is `storage_file_permissions`) | 0008 |
 | Any change of a node whose file access the saver does not fully hold, except its canvas metadata, its connections and deleting it | `403 entity_permission_denied`, "You can't change this node: it uses files your role doesn't have full access to.", then one sentence per permission the saver lacks on a file they can view | 0008 |

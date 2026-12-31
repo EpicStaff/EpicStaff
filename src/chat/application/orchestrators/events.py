@@ -1,15 +1,24 @@
 import json
 from collections.abc import Mapping
 from datetime import datetime
+from uuid import UUID
 
 from common.utils import new_id, utc_today, utcnow
-from domain.enums import Role, Stream
-from domain.models import Conversation, ConversationEvent, Message
+from domain.enums import Channel, DeliveryType, Role, Stream
+from domain.models import Binding, Conversation, ConversationEvent, Delivery, Message
 from loguru import logger
 
 from application.ports import AbstractFanout, AbstractUnitOfWork
 
 PREVIEW_LENGTH = 160
+# The conversation-stream events a desk's bot is pushed, and under which push type.
+PUSHED_EVENTS = {
+    "message.created": DeliveryType.MESSAGE_CREATED,
+    "mode.changed": DeliveryType.MODE_CHANGED,
+    "conversation.closed": DeliveryType.CLOSED,
+}
+# A bot is pushed what its user did not write: the user's own messages come from the bot.
+PUSHED_ROLES = frozenset({Role.ASSISTANT.value, Role.OPERATOR.value, Role.SYSTEM.value})
 
 
 def message_payload(message: Message) -> dict:
@@ -27,6 +36,24 @@ def message_payload(message: Message) -> dict:
         "visible_name": message.visible_name,
         "created_at": message.created_at.isoformat(),
     }
+
+
+def push_data(delivery_type: DeliveryType, payload: dict) -> dict | None:
+    """A push's `data`, from the conversation-stream event it reports; None when the bot is not
+    pushed this one (a user message).
+
+    `visible_name` goes only on an operator's message, the only one that has it.
+    """
+    if delivery_type == DeliveryType.MODE_CHANGED:
+        return {"mode": payload["mode"]}
+    if delivery_type == DeliveryType.CLOSED:
+        return {"reason": payload["close_reason"]}
+    if payload["role"] not in PUSHED_ROLES:
+        return None
+    message = {key: payload[key] for key in ("id", "role", "content", "actions", "created_at")}
+    if payload["role"] == Role.OPERATOR.value:
+        message["visible_name"] = payload["visible_name"]
+    return {"message": message}
 
 
 def _isoformat(value: datetime | None) -> str | None:
@@ -81,16 +108,66 @@ def conversation_summary(conversation: Conversation, names: Mapping[int, str]) -
 
 
 class Emitter:
-    """Writes event rows in the open transaction; `flush()` after commit wakes the streams."""
+    """Writes event rows in the open transaction; `flush()` after commit wakes the streams.
+
+    It also keeps the outbox of the desks' bots: every conversation-stream event a bot is
+    pushed (`PUSHED_EVENTS`) on a bot conversation of a desk pushed that type
+    (`Binding.pushes_type`: a Telegram desk only messages) writes a `delivery` row in the same
+    transaction, in event order. The delivery loop sends it.
+    """
 
     def __init__(self, uow: AbstractUnitOfWork, fanout: AbstractFanout):
         self._uow = uow
         self._fanout = fanout
         self._pending: list[tuple[str, dict]] = []
+        # The desks this transaction pushed for, read once each.
+        self._desks: dict[UUID, Binding | None] = {}
 
     async def conversation(self, conversation: Conversation, type: str, payload: dict) -> None:
         await self._add(
             Stream.CONVERSATION, conversation, type, payload, f"chat:conversation:{conversation.id}"
+        )
+        await self._push(conversation, type, payload)
+
+    async def _push(self, conversation: Conversation, type: str, payload: dict) -> None:
+        """Write the delivery row for a conversation-stream event, when the desk's bot gets one."""
+        delivery_type = PUSHED_EVENTS.get(type)
+        # The channel first: a widget conversation never reads its desk here.
+        if delivery_type is None or conversation.channel != Channel.BOT:
+            return
+        data = push_data(delivery_type, payload)
+        if data is None:
+            return
+        if conversation.binding_id not in self._desks:
+            self._desks[conversation.binding_id] = await self._uow.bindings.get(
+                conversation.binding_id
+            )
+        desk = self._desks[conversation.binding_id]
+        # A type the desk is not pushed gets no row: an unsendable row would hold up the
+        # conversation's later ones until the deliverer dropped it.
+        if desk is None or not desk.pushes_type(delivery_type):
+            return
+        delivery_id, now = new_id(), utcnow()
+        await self._uow.deliveries.add(
+            Delivery(
+                id=delivery_id,
+                binding_id=desk.id,
+                conversation_id=conversation.id,
+                type=delivery_type,
+                payload={
+                    "id": str(delivery_id),
+                    "type": delivery_type.value,
+                    "binding_id": str(desk.id),
+                    "conversation_id": str(conversation.id),
+                    "chat_user_id": conversation.chat_user_id,
+                    "created_at": now.isoformat(),
+                    "data": data,
+                },
+                attempts=0,
+                # The repository sets it: due at once only as the conversation's first row.
+                next_attempt_at=None,
+                created_at=now,
+            )
         )
 
     async def inbox(self, conversation: Conversation, type: str, payload: dict) -> None:

@@ -130,7 +130,7 @@ def _show_only_viewable_files(rows: Iterable[dict], resolver) -> None:
     """Set `storage_file` to None, in place, on each row whose file the reader cannot view.
 
     For rows a response builds itself; serialized rows do it per row
-    (`_HiddenStorageFileReadsAsNullMixin`). The path a row may carry stays (spec 6.4).
+    (`_HiddenStorageFileReadsAsNullMixin`). The path a row may carry stays (ADR-0004).
     One query; no rows, no query.
 
     Args:

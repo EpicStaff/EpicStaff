@@ -8,12 +8,7 @@ decision-makers: Artur Drohomeretskyi
 
 ## Context and Problem Statement
 
-An item's permissions are its rule, else the role's future permissions (ADR-0001). Until now a change of the future permissions therefore reached every existing item without a rule. Admins who tested the role editor read the future permissions as "what a new item gets" and were surprised twice:
-
-- Ticking Create on Flows also ticks View (every permission needs View), and all 50 existing flows became visible to the role.
-- Unticking View in the future permissions took View from every flow that had no rule of its own.
-
-The top row of a resource type in the role editor did three jobs at once: it showed the state of all items, it edited the future permissions, and its untick removed a permission everywhere. Once the items differed, the future permissions could not be read at all.
+An item's permissions are its rule, else the role's future permissions (ADR-0001). If a change of the future permissions reached every item without a rule, ticking Create on Flows (which also ticks View) would show every existing flow to the role, and unticking View would take it from every flow without a rule. One row that shows all items, edits the future permissions and removes a permission everywhere would do three jobs at once.
 
 What does a change of the future permissions do to existing items, and how does an admin change all items at once?
 
@@ -21,12 +16,12 @@ What does a change of the future permissions do to existing items, and how does 
 
 - A change must do what its row says: no existing item changes unless the admin asked for every item.
 - A future permissions change must never open an existing flow or secret.
-- The access check on the hot path stays `rule, else future permissions`; who created an item is never read (ADR-0016).
+- The access check on the hot path stays `rule, else future permissions`; who created an item is never read (ADR-0002).
 - One behaviour for the role editor and for the API.
 
 ## Considered Options
 
-1. **Live default (as before):** items without a rule follow every change of the future permissions.
+1. **Live default:** items without a rule follow every change of the future permissions.
 2. **Live default limited by a setting:** the access check reads "all items / only items this role created", and each item stores which role created it.
 3. **Kept permissions:** a change of the future permissions leaves every existing item with the permissions it had.
 
@@ -59,11 +54,11 @@ Every reset reaches only items the saver can view: a named reset of a hidden ite
 
 Creating a role follows the same rule: the permissions sent as `permissions` are its future permissions and give nothing on existing items; the create dialog's top row sends `give_actions_everywhere` with them. Duplicating a role copies its future permissions and rules as they are (ADR-0007).
 
-A new item gets no rule and follows the future permissions (ADR-0016). A folder rule still covers everything inside the folder, existing and new. Changing the future permissions of Storage Files changes no existing item: a top-level item without a rule gets one holding the permissions it had, and what is inside a folder follows that folder.
+A new item gets no rule and follows the future permissions (ADR-0002). A folder rule still covers everything inside the folder, existing and new. Changing the future permissions of Storage Files changes no existing item: a top-level item without a rule gets one holding the permissions it had, and what is inside a folder follows that folder.
 
 ### Consequences
 
-- Good, because ticking Create no longer shows 50 flows to the role, and unticking a future permission removes nothing from existing items.
+- Good, because ticking Create shows no existing flow to the role, and unticking a future permission removes nothing from existing items.
 - Good, because a future permissions change cannot widen access to an existing item, items in the recycle bin included: they are kept like any other item, so a restored flow or secret is exactly as it was, and so is a restored file or folder that returns to the folder it was in. One case is not covered: a file binned on its own whose folder is binned separately afterwards is restored under a folder that is created anew without a rule, and then follows the future permissions of that moment, as a moved file follows its new folder (ADR-0003). The escalation ceiling therefore finds no gain on existing items for such a change and judges it on future items; for files it also judges it at the saver's own file rules, because a file can later be moved or restored to a place where it follows the future permissions (ADR-0007).
 - Good, because the access check and the stored data keep their shape: no migration.
 - Bad, because a change of the future permissions alone stores one rule per existing item of that type (files: per top-level file and folder), and every such item then shows "Item-specific".
@@ -75,7 +70,7 @@ A new item gets no rule and follows the future permissions (ADR-0016). A folder 
 ### 1. Live default
 
 - Good, because few rules are stored and one tick manages a whole type.
-- Bad, because it is the behaviour the admins reported as wrong twice.
+- Bad, because one tick changes items the admin did not name.
 
 ### 2. Live default limited by a setting
 

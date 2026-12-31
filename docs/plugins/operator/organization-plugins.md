@@ -99,9 +99,10 @@ a listing, though ([A plugin no Store page shows](#a-plugin-no-store-page-shows)
 
 ### The access ceiling
 
-Nobody can give a plugin more than they hold themselves. Adding a plugin gives its backend the
-access its manifest declares in the organization, for example `flows: delete`, so EpicStaff checks
-that the adder's own role in the organization has every permission the plugin declares.
+Adding a plugin gives its backend the access its manifest declares, on every item of that type in
+the organization, for example `flows: delete`. So EpicStaff checks that the future permissions of
+the adder's own role in the organization include every permission the plugin declares. Permissions
+set on single items are not compared, in either direction.
 
 The built-in Org Admin holds every permission a plugin can declare, so it always passes. The ceiling
 binds a custom role with Edit on Organizations that lacks some access the plugin declares, for

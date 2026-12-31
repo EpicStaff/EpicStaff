@@ -3,8 +3,13 @@
 from rest_framework.exceptions import ValidationError
 from src.shared.models import InvalidInputTypeError
 
-from import_export.constants import SOURCE_DEFAULT_LLM_CONFIG_KEY, UNSUPPORTED_ENTITY_TYPES
+from import_export.constants import (
+    SECRET_NAMES_KEY,
+    SOURCE_DEFAULT_LLM_CONFIG_KEY,
+    UNSUPPORTED_ENTITY_TYPES,
+)
 from import_export.enums import EntityType, ImportSkipReason
+from import_export.hooks import run_import_exclusions, run_import_pre_transforms
 from import_export.registry import EntityRegistry, entity_registry
 from import_export.utils import import_values
 from import_export.version_conversions.base import VersionConverter
@@ -59,6 +64,26 @@ def prepare_import_data(export_data: dict, *, organization_id: int | None) -> di
     for strategy in entity_registry.strategies():
         export_data = strategy.prepare(export_data, organization_id=organization_id)
     return export_data
+
+
+def leave_out_entries_not_imported(
+    export_data: dict, registry: EntityRegistry, *, organization_id: int | None
+) -> tuple[dict, list[dict]]:
+    """Split off every entry an import into `organization_id` does not take.
+
+    Runs the owner apps' pre-transforms, `leave_out_skipped_entities`, then the owner apps'
+    exclusions. Both import services run it on the prepared bundle. What tells, outside an
+    import, what an import would do runs it on a file that only passed the version and
+    shape checks. The input is not modified.
+
+    Returns:
+        The bundle to import, and the entries the last two steps left out, as
+        `leave_out_skipped_entities` returns them.
+    """
+    export_data = run_import_pre_transforms(export_data, organization_id=organization_id)
+    export_data, skipped = leave_out_skipped_entities(export_data, registry)
+    export_data, excluded = run_import_exclusions(export_data)
+    return export_data, [*skipped, *excluded]
 
 
 def leave_out_skipped_entities(
@@ -173,6 +198,9 @@ _REFERENCE_FIELDS = (
     "data_type",
     SOURCE_DEFAULT_LLM_CONFIG_KEY,
 )
+# Read before the transaction opens (the secrets:USE guard), so a value of another
+# shape is refused here rather than taken for no names.
+_STRING_LIST_FIELDS = (SECRET_NAMES_KEY,)
 # A 400 lists this many shape errors at most; its body is stored on a TransferJob too.
 _MAX_SHAPE_ERRORS = 20
 
@@ -188,7 +216,8 @@ def _shape_errors(export_data: dict) -> list[str]:
 
     Every entity-type key and every flow's `nodes` must hold a list of objects,
     and the fields of each entry, and of the objects nested in it, must have the
-    shape the module-level field rules name (null allowed for all but the lists).
+    shape the module-level field rules name (null allowed for all but the lists and
+    `_STRING_LIST_FIELDS`).
     The strategy of each entity type the file holds adds its own `before_conversion`
     checks, listed after that type's list errors. Other fields are left to the import
     serializers. Past `_MAX_SHAPE_ERRORS`, the rest are counted in one closing line.
@@ -256,11 +285,18 @@ def _field_errors(label: str, entry: dict) -> list[str]:
     for field_name in _REFERENCE_FIELDS:
         if isinstance(entry.get(field_name), (dict, list)):
             errors.append(f"{label}: {field_name} must not be an object or a list.")
+    for field_name in _STRING_LIST_FIELDS:
+        if field_name in entry and not _is_string_list(entry[field_name]):
+            errors.append(f"{label}: {field_name} must be a list of strings.")
     if "labels" in entry:
         label_ids = entry["labels"]
         if not isinstance(label_ids, list) or not all(_is_int(label_id) for label_id in label_ids):
             errors.append(f"{label}: labels must be a list of whole numbers.")
     return errors
+
+
+def _is_string_list(value) -> bool:
+    return isinstance(value, list) and all(isinstance(item, str) for item in value)
 
 
 def _args_schema_errors(label: str, args_schema: dict) -> list[str]:

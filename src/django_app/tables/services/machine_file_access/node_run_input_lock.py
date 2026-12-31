@@ -57,20 +57,20 @@ from tables.services.machine_file_access.rows import _INLINE_SURFACE_ROWS, _surf
 from tables.services.machine_file_access.tool_lock import node_machines
 
 # What a save may change on an agent definition that a node locked for the saver runs on:
-# its description, its client data (metadata), its group, and its default surfaces, which
+# its description, its client data (metadata), its labels, and its default surfaces, which
 # reach its realtime chat and are judged there (`_assert_agent_default_surfaces_may_be_set`).
 # Its name is locked: the agent's prompt carries it. Every other field the save sends is
 # locked, so a field added later is locked without anyone listing it.
 AGENT_DEFINITION_FIELDS_FREE_OF_THE_LOCK = frozenset(
-    {"description", "metadata", "group", "default_surfaces"}
+    {"description", "metadata", "labels", "default_surfaces"}
 )
 
 # What a save may change on a stored surface that a node locked for the saver lists: its
-# name and its group, which no run reads. Its file rows and its owner agent are judged by
+# name and its labels, which no run reads. Its file rows and its owner agent are judged by
 # the surface's own checks (`_assert_surface_rows_may_be_set`). Everything else the surface
 # renders is locked: its instructions, python and MCP tools, knowledge, and a field added
 # later.
-SURFACE_FIELDS_FREE_OF_THE_LOCK = frozenset({"name", "group"})
+SURFACE_FIELDS_FREE_OF_THE_LOCK = frozenset({"name", "labels"})
 _SURFACE_FIELDS_JUDGED_ELSEWHERE = frozenset({"storage_items", "owner_agent"})
 
 # What a save may change on an LLM config that a node locked for the saver runs on: its

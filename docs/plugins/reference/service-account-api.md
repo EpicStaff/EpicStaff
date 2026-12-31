@@ -97,8 +97,9 @@ X-EpicStaff-On-Behalf-Of: 17            (optional: see below)
   delete the old one.
 - **Models.** A service account cannot set or change where a model sends requests (`base_url`,
   `deployment_id`), on its own models or the organization's, and agent nodes always send to the
-  model's endpoint. An import that carries a model endpoint is refused with `400`. A model's other
-  fields stay editable with `llm_configs: update`.
+  model's endpoint. The same holds for the `base_url` of an OpenAI voice configuration. An import
+  that carries a model endpoint or such a `base_url` is refused with `400`. The other fields of a
+  model or a voice configuration stay editable with `llm_configs: update`.
 - **Rate.** Each organization's service account may make `requests_per_minute` calls a minute,
   every endpoint counted; over it, `429 throttled` with `Retry-After` ([Limits](limits.md)).
 - **What it creates is the plugin's.** EpicStaff records every flow, secret, LLM, embedding or
@@ -167,6 +168,10 @@ A person who may use the plugin in the service account's organization:
   the shape of `GET /api/permissions/me/`'s `permissions`: every resource type of the catalog is a
   key. Never `"*"`: a SuperAdmin's membership role counts, and the built-in Superadmin role of a
   current SuperAdmin reads as Org Admin.
+  A permission listed for `flows`, `agents`, `tools`, `knowledge_sources`, `secrets` or `files`
+  means the person holds it on at least one item. A role can hide single items or limit them, and
+  this answer does not say which. Your service account sees every item of the types it declares,
+  so do not show or change an item for a person on this answer alone.
 - Anyone who may not use the plugin there is `404 person_not_found`: members without `read`,
   inactive users, other organizations' people and unknown ids alike.
 

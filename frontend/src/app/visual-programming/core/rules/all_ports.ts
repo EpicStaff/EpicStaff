@@ -13,14 +13,12 @@ import { DEFAULT_SUBGRAPH_NODE_PORTS } from './subgraph-ports/subgraph-node-defa
 import { DEFAULT_TABLE_NODE_PORTS } from './table-ports/table-ports';
 import { DEFAULT_TASK_NODE_PORTS } from './task-ports/task-node-defaults-ports';
 import { DEFAULT_TELEGRAM_TRIGGER_NODE_PORTS } from './telegram-trigger-ports/telegram-trigger-default-ports';
-import { DEFAULT_TOOL_NODE_PORTS } from './tool-ports/tool-node-default-ports';
 import { DEFAULT_WEBHOOK_TRIGGER_NODE_PORTS } from './webhook-trigger-ports/webhook-trigger-default-ports';
 
 export const PORTS_DICTIONARY: { [role: string]: BasePort } = Object.fromEntries(
     [
         ...DEFAULT_TASK_NODE_PORTS,
         ...DEFAULT_AGENT_NODE_PORTS,
-        ...DEFAULT_TOOL_NODE_PORTS,
         ...DEFAULT_PYTHON_NODE_PORTS,
         ...DEFAULT_START_NODE_PORTS,
         ...DEFAULT_TABLE_NODE_PORTS,

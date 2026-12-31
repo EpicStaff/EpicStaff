@@ -501,11 +501,6 @@ export class ConsoleService implements OnDestroy {
     private setupClient(): void {
         if (!this.client) return;
 
-        // Configure transcription
-        this.client.updateSession({
-            input_audio_transcription: { model: 'whisper-1' },
-        });
-
         // Configure turn detection
         this.client.updateSession({
             turn_detection: { type: 'server_vad' },

@@ -8,6 +8,7 @@ from application.ports import (
     OPERATOR_NAME_MAX_LENGTH,
     AbstractFlowRunner,
     AbstractIdentityProvider,
+    AbstractSecretSource,
     AbstractUserActionRecorder,
     CallerCredentials,
     DeskAction,
@@ -22,6 +23,8 @@ from domain.errors import (
     InvalidTokenError,
     NotMemberError,
     RunNotFoundError,
+    SecretUseForbiddenError,
+    UnknownSecretError,
     UpstreamUnavailableError,
 )
 from settings import Settings
@@ -45,7 +48,9 @@ def _display_name(value: object) -> str | None:
 DESK_TARGET_TYPE = "desk"
 
 
-class DjangoClient(AbstractFlowRunner, AbstractIdentityProvider, AbstractUserActionRecorder):
+class DjangoClient(
+    AbstractFlowRunner, AbstractIdentityProvider, AbstractSecretSource, AbstractUserActionRecorder
+):
     """Django's REST API over httpx. System-key calls carry `X-Api-Key`; user calls carry the user's JWT."""
 
     def __init__(self, settings: Settings, transport: httpx.AsyncBaseTransport | None = None):
@@ -191,6 +196,26 @@ class DjangoClient(AbstractFlowRunner, AbstractIdentityProvider, AbstractUserAct
                 start_variables=start_variables,
                 output_map=(end_nodes[0].get("output_map") or {}) if end_nodes else None,
             )
+
+    async def sealed_value(self, caller: CallerCredentials, secret_id: int) -> str:
+        response = await self._request(
+            "POST",
+            "/api/internal/secrets/sealed-value/",
+            json={"token": caller.bearer_token, "org_id": caller.org_id, "secret_id": secret_id},
+            headers=self._system_headers,
+        )
+        if response.status_code == 401:
+            raise InvalidTokenError("EpicStaff rejected the bearer token.")
+        if response.status_code == 403:
+            raise SecretUseForbiddenError()
+        if response.status_code == 404:
+            raise UnknownSecretError()
+        self._fail_on_error(response)
+        with self._parsing(response):
+            value = response.json()["value"]
+            if not isinstance(value, str):
+                raise TypeError("value is not a string")
+            return value
 
     async def record_desk_action(self, desk_action: DeskAction) -> None:
         body = {

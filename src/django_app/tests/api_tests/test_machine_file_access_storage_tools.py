@@ -1,4 +1,4 @@
-"""Allowing a storage tool on a machine needs every file action that machine has (spec 8.2).
+"""Allowing a storage tool on a machine needs every file action that machine has (ADR-0008).
 
 Every python tool runs with the file rows of every machine it is allowed in, so allowing
 it anew counts as handing its code all of them, as a code change does. On an agent or task

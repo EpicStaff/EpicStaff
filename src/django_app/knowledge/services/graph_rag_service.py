@@ -2,7 +2,7 @@ from typing import Any
 
 from ai_models.models import EmbeddingConfig, LLMConfig
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import Q, QuerySet
 from loguru import logger
 from rest_framework.exceptions import ValidationError
 from src.shared.enums.knowledge_new import RAGStrategy
@@ -528,19 +528,20 @@ class GraphRagService:
             rag.save(update_fields=updated_fields)
 
     @staticmethod
-    def get_documents_for_graph_rag(graph_rag_id: int) -> list[DocumentMetadata]:
+    def get_documents_for_graph_rag(graph_rag_id: int) -> QuerySet[GraphRagDocument]:
         """
-        Get all documents linked to GraphRag.
+        Get the document links of a GraphRag as an unevaluated queryset, to be paged.
 
         Args:
             graph_rag_id: ID of GraphRag
 
         Returns:
-            List of DocumentMetadata
+            Links with their document, in the order they were created
         """
         graph_rag = GraphRagService.get_graph_rag(graph_rag_id)
-        documents = graph_rag.graph_rag_documents.select_related("document").all()
-        return list(documents)
+        return graph_rag.graph_rag_documents.select_related("document").order_by(
+            "graph_rag_document_id"
+        )
 
     @staticmethod
     @transaction.atomic

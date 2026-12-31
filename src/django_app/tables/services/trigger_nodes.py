@@ -136,8 +136,7 @@ class TriggerNodeAccess:
             user, org_id, TriggerNodeInspector.graphs_attached_to_webhook_trigger(webhook_trigger)
         )
 
-    # NOTE: private until a public name is approved (proposed: `assert_may_recreate_into`);
-    # version restore, the replacing import and the partial import ask it.
+    # Version restore, the replacing import and the partial import ask it.
     def _assert_may_recreate_into(self, resolver: EntityPermissionResolver, flow: Graph) -> None:
         """Assert the caller may bring trigger nodes back into `flow`, which exists already.
 
@@ -338,7 +337,7 @@ _TRIGGER_NODE_PYTHON_CODE_FIELDS: tuple[tuple[type, str], ...] = tuple(
 )
 
 
-# NOTE: private until a public name is approved; run-python-code reads both.
+# Read by run-python-code.
 # How a PythonCode reaches the flow of each node type that can hold one.
 _PYTHON_CODE_HOLDER_FLOW_PATHS: tuple[str, ...] = (
     "pythonnode__graph",

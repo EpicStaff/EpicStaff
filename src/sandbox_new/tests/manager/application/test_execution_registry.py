@@ -8,6 +8,7 @@ something queued or running counts toward it.
 
 import pytest
 
+from common.result_recipients import ResultRecipient
 from manager.application.registry import ExecutionRegistry
 from manager.domain.enums import ExecutionStatus
 from manager.domain.errors import ExecutionNotFoundError
@@ -78,7 +79,7 @@ def test_an_unknown_execution_raises_not_found(registry):
 def assign(registry: ExecutionRegistry, execution_id: str, *, boot_id: str = "boot-1") -> None:
     registry.reserve(execution_id)
     registry.mark_queued(execution_id)
-    registry.mark_assigned(execution_id, boot_id=boot_id)
+    registry.mark_assigned(execution_id, boot_id=boot_id, reply_to=ResultRecipient.AGENT)
 
 
 def test_an_assigned_execution_still_reports_queued(registry):
@@ -125,22 +126,22 @@ def test_assignments_of_other_worker_runs_are_released(registry):
 def test_a_released_assignment_carries_its_result_routing_hints(registry):
     registry.reserve("exec-1")
     registry.mark_queued("exec-1")
-    registry.mark_assigned("exec-1", boot_id="boot-1", session_id=7, reply_to_crew_channel=True)
+    registry.mark_assigned("exec-1", boot_id="boot-1", session_id=7, reply_to=ResultRecipient.CREW)
 
     released = registry.release_assignments_not_from("boot-2")
 
-    assert released == [("exec-1", 7, True)]
+    assert released == [("exec-1", 7, ResultRecipient.CREW)]
 
 
 def test_an_assignment_unreported_twice_is_released_with_its_hints(registry, clock):
     registry.reserve("exec-1")
     registry.mark_queued("exec-1")
-    registry.mark_assigned("exec-1", boot_id="boot-1", session_id=7, reply_to_crew_channel=True)
+    registry.mark_assigned("exec-1", boot_id="boot-1", session_id=7, reply_to=ResultRecipient.CREW)
     clock.advance(31.0)
 
     assert registry.release_unreported_assignments("boot-1", set(), min_age=30.0) == []
     assert registry.release_unreported_assignments("boot-1", set(), min_age=30.0) == [
-        ("exec-1", 7, True)
+        ("exec-1", 7, ResultRecipient.CREW)
     ]
 
 
@@ -365,8 +366,28 @@ def test_only_the_last_twenty_completions_are_kept(registry, clock):
 def test_an_assigned_execution_tells_how_long_its_worker_has_had_it(registry, clock):
     registry.reserve("exec-1")
     registry.mark_queued("exec-1")
-    registry.mark_assigned("exec-1", boot_id="boot-1")
+    registry.mark_assigned("exec-1", boot_id="boot-1", reply_to=ResultRecipient.AGENT)
     clock.advance(2.5)
 
     assert registry.assignment_age("exec-1") == 2.5
     assert registry.assignment_age("exec-unknown") is None
+
+
+def test_a_queued_or_running_execution_keeps_its_venv_in_use(registry):
+    registry.reserve("exec-1")
+    registry.mark_queued("exec-1", venv_hash="1abc")
+    assert registry.venv_hashes_in_use() == {"1abc"}
+
+    registry.mark_assigned("exec-1", boot_id="boot-1", reply_to=ResultRecipient.AGENT)
+    assert registry.venv_hashes_in_use() == {"1abc"}
+
+
+def test_a_finished_or_forgotten_execution_frees_its_venv(registry):
+    for execution_id in ("exec-1", "exec-2"):
+        registry.reserve(execution_id)
+        registry.mark_queued(execution_id, venv_hash=f"hash-{execution_id}")
+
+    registry.finish("exec-1", ran=True)
+    registry.forget("exec-2")
+
+    assert registry.venv_hashes_in_use() == set()

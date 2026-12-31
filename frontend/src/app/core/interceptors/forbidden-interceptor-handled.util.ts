@@ -21,8 +21,9 @@ const BUSINESS_RULE_FORBIDDEN_CODES = new Set<string>([
     // A copy, import, partial import or version restore / new flow from a version of a flow with trigger nodes,
     // without Run on flows; UsePermissionRefusalService shows it.
     'flow_with_trigger_nodes_requires_use_permission',
-    // A copy, version restore or new flow from a version holding code that reads secrets, without Secrets:Use;
-    // UsePermissionRefusalService shows it (tool copy shows it in its own error banner or toast).
+    // A copy, import, partial import, version restore or new flow from a version holding code that reads secrets
+    // (for an import, also settings that name them), without Secrets:Use; UsePermissionRefusalService shows it
+    // (tool copy shows it in its own error banner or toast).
     'code_with_secrets_requires_secrets_use_permission',
     // An agent copy that would clone the surfaces the agent owns, without Surfaces:Create; the duplicate's own
     // error handling shows it.
@@ -36,6 +37,9 @@ const BUSINESS_RULE_FORBIDDEN_CODES = new Set<string>([
     'approvers_need_run_permission',
     // The same, with Flows:Use but without Members:Read; shown the same way.
     'approvers_need_member_view_permission',
+    // A desk's Telegram connect with a secret's bot token, without Secrets:Use; the desk's settings show it under the
+    // field, which a session refresh would close.
+    'secret_use_forbidden',
 ]);
 
 /**

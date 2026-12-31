@@ -30,12 +30,12 @@ Where are per-item permissions computed, and what may they cost?
 Chosen: **option 1**.
 
 - One access query (`EntityPermissionResolver.with_actions`) is the single source of truth for lists, single-item checks, exports and references. It filters by organization (own rows plus shared built-in rows), then annotates each row with the role's mask: `COALESCE(item rule, future permissions)` for flat kinds.
-- Files: the mask is one `CASE` branch per file rule of the role, matched by path prefix on the `(org, path)` index. Up to 1000 rules (`_CASE_RULE_CEILING`); measured on 35,000 stored items, listing 100 rows took 16 ms with 1000 rules. Past the ceiling each row finds its nearest rule in a correlated subquery: correct, not fast (1.8 s for 100 rows). If roles ever reach this many file rules, keep the rule paths in a table of their own and join it.
+- Files: the mask is one `CASE` branch per file rule of the role, matched by path prefix on the `(org, path)` index. Up to 1000 rules (`_CASE_RULE_CEILING`); measured on 35,000 stored items, listing 100 rows took 16 ms with 1000 rules. Past the ceiling each row finds its nearest rule in a correlated subquery: correct, not fast (1.8 s for 100 rows, measured with 210 rules). If roles ever reach this many file rules, keep the rule paths in a table of their own and join it.
 - Budgets:
   - a single item: one more indexed query;
   - a list: one query per page, whatever the page size;
   - a refusal over many items: one query, plus one to name and count when something is refused (ADR-0005);
-  - escalation ceiling: one query per resource type;
+  - escalation ceiling: one query per kind of item (one more for files when a compared rule is on a binned folder);
   - references, copy and version restore: one query per target kind; the file-list ceiling: one query for all restored rows;
   - editing a python tool's code or libraries: a fixed number of queries, whatever the number of agents using it; not run for other edits or for lists;
   - role audit lines come from the diff the save already computes.

@@ -167,8 +167,8 @@ class WheelSourceAlreadyUploadedError(ConflictError):
 class CustomLibraryInUseError(ConflictError):
     code: ClassVar[str] = "custom_library_in_use"
     default_message: str = (
-        "CustomLibrary(id={custom_library_id}) is used by {venv_count} virtual "
-        "environment(s). Remove it from them before deleting it."
+        "CustomLibrary(id={custom_library_id}) '{library_name}' is used by the virtual "
+        "environments {venv_names}."
     )
 
 

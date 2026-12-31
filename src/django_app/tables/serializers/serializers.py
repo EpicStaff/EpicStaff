@@ -15,7 +15,6 @@ from tables.services.delete_services.usage import SkipReason
 from tables.services.machine_file_access.ceiling import _render_file_access_warning
 from tables.services.trigger_test_run.registry import TEST_RUN_STRATEGIES
 from tables.validators.trigger_payload_validator import validate_trigger_payload
-from tools.models import McpTool, PythonCodeTool, PythonCodeToolConfig
 from utils.dry_run import DryRunQuerySerializer
 
 
@@ -145,33 +144,6 @@ class SessionTestRunSerializer(serializers.Serializer):
 
 class GetUpdatesSerializer(serializers.Serializer):
     session_id = serializers.IntegerField(required=True)
-
-
-class BaseToolSerializer(serializers.Serializer):
-    unique_name = serializers.CharField(required=True)  # type + id
-    data = serializers.DictField(required=True)
-
-    def to_representation(self, instance):  # instance is a Tool instance
-        from tools.serializers import (
-            McpToolSerializer,
-            PythonCodeToolConfigSerializer,
-            PythonCodeToolSerializer,
-        )
-
-        repr = {}
-        if isinstance(instance, PythonCodeTool):
-            repr["unique_name"] = f"python-code-tool:{instance.pk}"
-            repr["data"] = PythonCodeToolSerializer(instance, context=self.context).data
-        elif isinstance(instance, McpTool):
-            repr["unique_name"] = f"mcp-tool:{instance.pk}"
-            repr["data"] = McpToolSerializer(instance, context=self.context).data
-        elif isinstance(instance, PythonCodeToolConfig):
-            repr["unique_name"] = f"python-code-tool-config:{instance.pk}"
-            repr["data"] = PythonCodeToolConfigSerializer(instance, context=self.context).data
-        else:
-            raise TypeError(f"Unsupported tool type for serialization: {type(instance)}")
-
-        return repr
 
 
 class BulkDeleteQuerySerializer(DryRunQuerySerializer):

@@ -9,6 +9,7 @@ export const RECYCLE_BIN_SOURCES: RecycleBinSourceDefinitions = {
     surface: { path: 'surfaces/', kind: 'Surface', pluralKind: 'Surfaces' },
     python_tool: { path: 'python-code-tool/', kind: 'Python tool', pluralKind: 'Python tools' },
     mcp_tool: { path: 'mcp-tools/', kind: 'MCP tool', pluralKind: 'MCP tools' },
+    venv: { path: 'venvs/', kind: 'Virtual environment', pluralKind: 'Virtual environments' },
     collection: { path: 'source-collections/', kind: 'Collection', pluralKind: 'Collections' },
     key_value_table: { path: 'key-value-tables/', kind: 'Key-value table', pluralKind: 'Key-value tables' },
     secret: { path: 'secrets/', kind: 'Secret', pluralKind: 'Secrets' },

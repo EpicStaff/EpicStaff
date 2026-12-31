@@ -30,10 +30,13 @@ def sandbox_refusal(detail: str) -> ClientValidationError:
 
 class FakeSandbox:
     """Holds the environments it was told about, hands out ids of its own, and
-    records every removal so a rollback can be checked."""
+    records every create request and removal: one shows that nothing started
+    building, the other that a rollback cleaned up."""
 
     def __init__(self, venvs: dict | None = None):
         self.venvs = dict(venvs or {})
+        # Every payload it was asked to create, the refused ones included.
+        self.create_requests: list[dict] = []
         self.removed: list[str] = []
         # Venv name -> what the sandbox says when it refuses to create it.
         self.refusals: dict[str, str] = {}
@@ -49,6 +52,7 @@ class FakeSandbox:
         return False
 
     def create(self, data: dict) -> dict:
+        self.create_requests.append(data)
         refusal = self.refusals.get(data["name"])
         if refusal is not None:
             raise sandbox_refusal(refusal)
@@ -76,6 +80,12 @@ class FakeSandbox:
 
     def remove(self, venv_id: str) -> None:
         self.removed.append(venv_id)
+
+    def stop_build(self, venv_id: str) -> dict:
+        venv = self.venvs[int(venv_id)]
+        if venv.get("status") in ("declared", "waiting"):
+            venv["status"] = "stopped"
+        return venv
 
 
 def upstream_venv(sandbox, org, *, name="scraper-venv", libs=None, status="completed", venv_id):

@@ -77,8 +77,8 @@ FAILED_ROW_RETRY_SECONDS = 3600
 FAILED_ROW_CACHE_KEY = "plugins:purge:failed:{pk}"
 # Ownable models with no recycle bin, other than files: purged after the files and
 # collections and before key-value tables and secrets, configurations before the models they
-# use (an LLM or embedding model that a config still uses cannot be deleted), and venvs after
-# the tools and flows whose code runs in them and before the custom libraries they name (the
+# use (an LLM or embedding model that a config still uses cannot be deleted), and custom
+# libraries after the venvs that name them, which the bin order places with the tools (the
 # sandbox refuses to delete a library a venv still names).
 EXTRA_PURGE_ORDER: tuple[str, ...] = (
     "ai_models.DecisionConfig",
@@ -89,16 +89,13 @@ EXTRA_PURGE_ORDER: tuple[str, ...] = (
     "realtime.GeminiRealtimeConfig",
     "ai_models.LLMModel",
     "ai_models.EmbeddingModel",
-    "proxies.SandboxVenvBinding",
     "proxies.SandboxCustomLibraryBinding",
 )
 # Ownable roots that bind a resource the sandbox holds: the service that pairs the two
 # deletes both, as a person's delete through the gateway does.
-PROXIED_ROOT_SERVICES: Mapping[str, type[VenvService | CustomLibraryService]] = MappingProxyType(
-    {
-        "proxies.SandboxVenvBinding": VenvService,
-        "proxies.SandboxCustomLibraryBinding": CustomLibraryService,
-    }
+# A venv is a recycle-bin root: its bin's purge removes it from the sandbox.
+PROXIED_ROOT_SERVICES: Mapping[str, type[CustomLibraryService]] = MappingProxyType(
+    {"proxies.SandboxCustomLibraryBinding": CustomLibraryService}
 )
 # Model rows and the configurations that use them; the configurations RESTRICT the rows.
 _CONFIGS_OF_MODEL = {
@@ -351,7 +348,8 @@ class OwnedResourcePurger:
             return None
         venv_ids = sorted({object_id for _pk, kind, object_id in rows if kind == venv_type})
         library_ids = sorted({object_id for _pk, kind, object_id in rows if kind == library_type})
-        venv_count = SandboxVenvBinding.objects.filter(
+        # all_objects: a plugin's venv a person moved to the bin is still the plugin's.
+        venv_count = SandboxVenvBinding.all_objects.filter(
             pk__in=venv_ids, org_id=organization_id
         ).count()
         libraries = list(
@@ -479,8 +477,11 @@ def _locked_bindings(
 ) -> list | None:
     """The organization's bindings of `ids`, locked, in pk order; None when one is missing."""
     ids = set(ids)
+    # The base manager: a binned venv is still in the sandbox and still the plugin's.
     bindings = list(
-        model.objects.select_for_update().filter(pk__in=ids, org_id=organization_id).order_by("pk")
+        model._base_manager.select_for_update()
+        .filter(pk__in=ids, org_id=organization_id)
+        .order_by("pk")
     )
     return bindings if len(bindings) == len(ids) else None
 
@@ -640,17 +641,16 @@ def _delete_root(
     if model is StorageFile:
         _purge_file(root, organization_id, actor)
         return True
+    # A venv or library still in use waits for the plugin's own code or venvs to go; what
+    # still uses it once nothing else is left is the organization's (`hand_over`).
+    if isinstance(root, SandboxVenvBinding):
+        if _owned_code().filter(venv=root).exists():
+            return False
+        # Runs nowhere and nothing else reclaims it: it goes as its venv does.
+        PythonCodeCleanupService.delete_orphaned(root.python_codes.values_list("pk", flat=True))
     proxied_service = PROXIED_ROOT_SERVICES.get(model._meta.label)
     if proxied_service is not None:
-        # A venv or library still in use waits for the plugin's own code or venvs to go;
-        # what still uses it once nothing else is left is the organization's (`hand_over`).
-        if isinstance(root, SandboxVenvBinding):
-            if _owned_code().filter(venv=root).exists():
-                return False
-            # Code no tool or node owns any more still PROTECTs the venv, yet runs nowhere,
-            # and nothing else reclaims it: it goes as its last owner's delete takes it.
-            PythonCodeCleanupService.delete_orphaned(root.python_codes.values_list("pk", flat=True))
-        elif library_usage.in_use(root, organization_id):
+        if library_usage.in_use(root, organization_id):
             return False
         _delete_proxied(root, proxied_service(), actor)
         return True
@@ -700,10 +700,8 @@ def _purge_file(file: StorageFile, organization_id: int, actor: str) -> None:
     )
 
 
-def _delete_proxied(
-    binding: Model, service: VenvService | CustomLibraryService, actor: str
-) -> None:
-    """Delete the sandbox's venv or custom library (its wheels with it), then its binding.
+def _delete_proxied(binding: Model, service: CustomLibraryService, actor: str) -> None:
+    """Delete the sandbox's custom library (its wheels with it), then its binding.
 
     Runs in the row's transaction, under the organization's lock, sandbox calls included: the
     binding goes only where its resource was removed, and the `ClientNotFoundError` branch

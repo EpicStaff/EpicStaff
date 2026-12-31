@@ -1,5 +1,5 @@
 import { NgTemplateOutlet } from '@angular/common';
-import { ChangeDetectionStrategy, Component, inject, input, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, inject, input, signal } from '@angular/core';
 import { AppSvgIconComponent, StatusBadgeComponent } from '@shared/components';
 import { NodeType } from '@shared/models';
 
@@ -7,6 +7,7 @@ import { EntityTypeResult, ImportResultItem } from '../../../../../../core/model
 import { ENTITY_DISPLAY_FIELDS } from '../../constants/import-review.constants';
 import { ReviewSessionStore } from '../../review-session.store';
 import { getEntityTypeLabel, getGroupIconColor } from '../../utils/entity-icon.util';
+import { SECRET_ENTITY_TYPE, SecretOutcomePill, secretOutcomePill } from '../../utils/review-secrets.util';
 import { EntityFieldEntry, EntityFieldsListComponent } from '../entity-fields-list/entity-fields-list.component';
 import { EntityIconComponent } from '../entity-icon/entity-icon.component';
 import { FlowReviewNodesComponent } from '../flow-review-nodes/flow-review-nodes.component';
@@ -37,6 +38,9 @@ export class EntityGroupComponent {
     public readonly isSingleGroup = input<boolean>(false);
     public readonly highlighted = input<boolean>(false);
     public readonly nodeTypeLabels = input.required<Partial<Record<NodeType, string>>>();
+
+    /** Whether this group lists the secrets the file names, each row with what the import will do with it. */
+    protected readonly isSecretGroup = computed(() => this.entityType() === SECRET_ENTITY_TYPE);
 
     protected readonly getEntityTypeLabel = getEntityTypeLabel;
     protected readonly getGroupIconColor = getGroupIconColor;
@@ -110,6 +114,11 @@ export class EntityGroupComponent {
 
     public hasExpandableFields(item: ImportResultItem): boolean {
         return this.getEntityFields(item).length > 0;
+    }
+
+    /** What the import will do with a secret, as a state pill; null outside the Secret group or when it is not known. */
+    public secretOutcomePill(item: ImportResultItem): SecretOutcomePill | null {
+        return this.isSecretGroup() ? secretOutcomePill(item.name, this.store.secretOutcomes()) : null;
     }
 
     public toolTransport(item: ImportResultItem): string | null {

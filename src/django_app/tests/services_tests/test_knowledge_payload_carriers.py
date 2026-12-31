@@ -7,13 +7,12 @@ plaintext slot or SecretResolver raises.
 
 import pytest
 
-from src.shared.models.agents import AgentData, RealtimeAgentChatData
+from src.shared.models.agents import RealtimeAgentChatData
 from src.shared.models.knowledge import ProcessRagIndexingMessage
 
 CARRIERS = [
     (ProcessRagIndexingMessage, "embedder_api_key_secret_id", "embedder_api_key"),
     (ProcessRagIndexingMessage, "llm_api_key_secret_id", "llm_api_key"),
-    (AgentData, "rag_embedder_api_key_secret_id", "rag_embedder_api_key"),
     (RealtimeAgentChatData, "rag_embedder_api_key_secret_id", "rag_embedder_api_key"),
     (RealtimeAgentChatData, "rag_llm_api_key_secret_id", "rag_llm_api_key"),
 ]

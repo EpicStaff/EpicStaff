@@ -129,6 +129,33 @@ class SubmitState(StrEnum):
     BUDGET_EXHAUSTED = "budget_exhausted"
     # The visitor stopped the run before or while it started: the message is stored, no reply comes.
     STOPPED = "stopped"
+    # Bot channel only: a run was in flight, so the message waits for the run after it.
+    QUEUED = "queued"
+
+
+class Channel(StrEnum):
+    """Where a conversation's end user writes from; each channel has its own open conversation
+    per subject, so a widget visitor and a bot user with the same id never share one."""
+
+    WIDGET = "widget"
+    # A customer's own bot, through the desk's bot API; replies are pushed to its delivery URL.
+    BOT = "bot"
+
+
+class BotSourceMode(StrEnum):
+    """Which addresses may call a desk's bot API."""
+
+    ANY = "any"
+    # Only `bot_allowed_source_cidrs`.
+    LIST = "list"
+
+
+class DeliveryType(StrEnum):
+    """What a push to a desk's bot reports."""
+
+    MESSAGE_CREATED = "message.created"
+    MODE_CHANGED = "conversation.mode_changed"
+    CLOSED = "conversation.closed"
 
 
 TERMINAL_RUN_STATUSES = frozenset({"end", "error", "stop", "expired"})

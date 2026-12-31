@@ -13,7 +13,7 @@ Related focused docs: [auth_endpoints.md](auth_endpoints.md),
 
 ## 1. Mental model
 
-Every request passes through four independent layers. When you build a new endpoint you
+Every request passes through five independent layers. When you build a new endpoint you
 must decide, for each layer, which mechanism applies:
 
 ```
@@ -29,10 +29,15 @@ must decide, for each layer, which mechanism applies:
 │ 3. VERB GATE        Does this role hold this permission on this        │
 │    resource type? HasOrgPermission / assert_org_permission             │
 │    (resource_type × permission bit vs. the role's bitmask)   → 403     │
+│    For a type with item rules: "on at least one item"                  │
 ├────────────────────────────────────────────────────────────────────────┤
 │ 4. ROW SCOPE        Which rows may the caller see/touch?               │
 │    OrgScoped*Mixin queryset filters + OrgScoped/OrgVisible PK fields   │
 │    Cross-org rows behave as nonexistent               → 404 / 400      │
+├────────────────────────────────────────────────────────────────────────┤
+│ 5. ITEM RULES       May this role do this on THIS item? (§6A)          │
+│    Flows, agents, tools, knowledge sources, secrets, files             │
+│    Hidden item → 404 / 400; viewable without the permission → 403      │
 └────────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -59,7 +64,8 @@ lives under `src/django_app/rbac/`; see §10 for the full file index.
 | `Organization` | `rbac_organization` | `rbac/models/organization.py` | Tenant. `name` (case-insensitive unique via `LOWER(name)` index), `value` (soft deactivation), `is_default` (partial unique constraint — at most one default org). |
 | `OrganizationUser` | `rbac_organization_user` | `rbac/models/organization_user.py` | Membership: (`user`, `org`) unique, carries exactly one `role`. Deleting the row revokes access. |
 | `Role` | `rbac_role` | `rbac/models/role.py` | `is_built_in=True, org=NULL` for the four built-ins (immutable); custom roles carry `org`. |
-| `RolePermission` | `rbac_role_permission` | `rbac/models/role.py` | One row per (role, resource_type) with an integer permission **bitmask**. |
+| `RolePermission` | `rbac_role_permission` | `rbac/models/role.py` | One row per (role, resource_type). `permissions` is the bitmask for future items; `allowed_permissions` is computed from it and the role's item rules, and is what the verb gate reads (§6A). |
+| `Role<Kind>EntityPermission` | `rbac_role_<kind>_entity_permission` | `rbac/models/entity_permission.py` | A role's rule on one item: seven tables, one per kind of item, on the abstract `RoleEntityPermissionBase`. |
 | `ApiKey` | — | `rbac/models/api_key.py` | Service-to-service auth. Stores a plain SHA-256 hash + 12-char `es-` prefix; `key_type` is `system` or `user`. System keys (no owner, no org) resolve to `SystemServicePrincipal` (superadmin-equivalent); user keys resolve to their owning user and are bound to one org (`org` FK, `CASCADE`; required for `user` keys by the `api_key_type_invariants` constraint). No scopes field — see [api_keys.md](api_keys.md) for detail. |
 | `PasswordResetToken` | `rbac_password_reset_token` | `rbac/models/password_reset_token.py` | Single-use reset grant, TTL `PASSWORD_RESET_TOKEN_TTL` (default 900 s). Stores only `token_hash` (SHA-256 of a `secrets.token_urlsafe(32)` value) — the raw token exists once, in the emailed link, so a read of this table is not replayable. The row's existence *is* the grant: consuming or superseding one deletes it, so there is no `is_used` flag and no accumulation of spent verifiers. Generation, hashing and deletion live in `PasswordResetTokenRepository`. |
 | `OrgScopedModel` | abstract | `rbac/models/org_scoped.py` | Adds `org` FK (+ index) and `created_by` FK to any resource model. `org` is declared nullable in Python; NOT NULL is enforced per-table at the DB layer after backfill. |
@@ -105,7 +111,7 @@ class Permission(IntFlag):
     UPDATE = 4
     DELETE = 8
     EXPORT = 16  # 32 retired (was DOWNLOAD, folded into EXPORT)
-    USE = 64  # catalog action of `secrets`, `flows` and `chats`; see the table below
+    USE = 64  # catalog permission of `secrets`, `flows` and `chats`; see the table below
     LIST = 128  # reserved — not in the catalog, checked nowhere
 ```
 
@@ -384,7 +390,8 @@ Sessions have no org column; they are children of their graph. Non-ViewSet sessi
 surfaces (SSE stream, get-updates, stop) authorize via
 `get_accessible_session(user, session_id, action, *, api_key_org_id)`
 (`tables/services/session_access.py`): 404 when the session has no graph, then
-membership + FLOWS bit check against `session.graph.org_id`. Reading a session (SSE,
+the permission on the session's own flow: a flow the caller cannot View answers 404 like a
+missing session, a viewable one without the permission 403 `entity_permission_denied`. Reading a session (SSE,
 get-updates) needs `READ`; stopping one needs `USE`, as starting one does
 (`get_runnable_graph`).
 
@@ -400,11 +407,11 @@ The graph co-editing WebSocket (`ws/graphs/<id>/edit/`, `tables/graph_collab/con
 follows the same pattern: the ticket carries the user (and a USER key's org, which
 `TicketAuthMiddleware` puts in `scope["api_key_org_id"]`), so `connect()` calls
 `assert_graph_readable(user, graph_id, api_key_org_id=...)` from the same module, which takes the org from the
-graph row and needs FLOWS `READ` — the same bit that opens the graph over HTTP. A missing
-graph, a binned one and another org's graph all close with `4404`; a member without the bit
-closes with `4403`. The check runs before the socket joins the graph's group or presence,
-so a refused caller never sees the editors and is never announced to them. Access is
-checked at connect only: an open socket is not closed when the membership is revoked.
+graph row and needs View on that flow — what opens the graph over HTTP. A missing graph, a
+binned one, another org's graph and a flow the caller cannot View all close with `4404`; `4403`
+is kept for any other refusal. The check runs before the socket joins the graph's group or
+presence, so a refused caller never sees the editors and is never announced to them. It is
+repeated while the socket is open (§3).
 
 `USE` on `flows` also gates writing a trigger node (webhook, Telegram, schedule), because one starts
 runs by itself. Which node types are triggers is declared once, by `starts_runs=True` on
@@ -424,8 +431,10 @@ derives everything else from them:
   re-keying, re-pathing or switching it Online can bring those nodes live; flows the caller
   cannot view are never named nor counted: they set `has_hidden_denied_entities`.
   `GET /api/webhook-triggers/{id}/flows/` (`flows_using_trigger`, webhooks READ) names
-  those flows in advance, every one by name, with a null `id` for a flow the caller
-  cannot view, and always returns the count.
+  up to 50 of those flows in advance, with a null `id` for a flow the caller cannot view,
+  and always returns the count of all of them.
+  Changing a secret's value (`PUT /api/secrets/{id}/value/`) goes through
+  `assert_run_on_every_flow` over `TriggerNodeInspector.graphs_using_secret`.
 - Recreating trigger nodes raises `FlowWithTriggerNodesRequiresUsePermissionError`
   (403 `flow_with_trigger_nodes_requires_use_permission`). Into a flow that exists —
   version restore, an import replacing the flow (`GraphStrategy._assert_may_replace`),
@@ -504,10 +513,11 @@ transactions with `SELECT FOR UPDATE`:
 - **the escalation ceiling** — `assert_within_ceiling`
   (`rbac/access/asserts.py`) over
   `EffectivePermissions.covers`: you cannot grant authority you do not hold.
-  One comparison, two call paths — authoring a custom role
-  (`RoleManagementService.create_role` / `update_role`, the bits written in) and
-  assigning any role (`MembershipManagementService.add_member` / `change_role`,
-  the bits it grants). It never inspects `is_built_in`, so built-in Org Admin
+  It compares the permissions for future items wherever a role lands on a member
+  (`MembershipManagementService.add_member` / `change_role`, deleting a role that has holders);
+  `assert_role_assignment_allowed` follows it with the check of every single item. Saving or
+  duplicating a role is held by `EntityPermissionCeiling`
+  (`rbac/access/entity_permissions/ceiling.py`), per item. `assert_within_ceiling` never inspects `is_built_in`, so built-in Org Admin
   and an over-ceiling custom role are refused identically, and it compares only
   the catalog's grantable permission bits per resource (`grantable_bits_for`) so a stored bit
   that is not a permission of its resource cannot block a legitimate grant. Superadmin bypasses
@@ -527,11 +537,12 @@ invariant.
 
 ---
 
-### 5.6 Write-point checks — `secrets:USE` on what a write does with secrets
+### 5.6 Write-point checks — Use on each secret a write affects
 
 One check is neither a verb gate nor a structural invariant: whether this write changes
-**which secrets a resource uses, or where it sends them**. It needs `secrets:USE` on top of
-the endpoint's own permission.
+**which secrets a resource uses, where it sends them, or the code that reads them**. It needs Use
+on **each** of those secrets, by the caller's role and its item rules, on top of the endpoint's
+own permission.
 
 **Serializers never check permissions.** They validate shape. The rule lives in
 `SecretUseService` (`tables/services/secrets/secret_use_service.py`), which knows nothing
@@ -540,12 +551,12 @@ entity in `tables/services/secrets/secret_use_checks.py`. `instance` is the pers
 (`None` on create); `data` is `serializer.validated_data`, and a key absent from it means
 "unchanged". The write point calls the check **after** validation and **before** the write.
 
-**The four rules.** Each compares "after this write" with "persisted now", so a resend of the
+**The rules.** Each compares "after this write" with "persisted now", so a resend of the
 stored value is free — that is what makes `graph/{id}/save`, which resubmits the whole graph
 on every save, usable without `USE`.
 
-1. **Reference change** — the set of secret ids a FK/M2M links to changes (including
-   clearing it, and any value on create). Binned secrets the row already links to count as
+1. **New reference** — a FK/M2M links to a secret it does not link to now (any value on
+   create). Keeping or clearing a link is free. Binned secrets the row already links to count as
    linked (`tables/services/secrets/linked_ids.py`).
 2. **New marker** — an LLM or embedding config's `extra_headers` or `connection` gains an
    `epicstaff_secret(<name>)` name it does not have now. Keeping or removing markers is free.
@@ -555,7 +566,8 @@ on every save, usable without `USE`.
      (`parameter_registry.yaml`) for the config's provider before or after the write: a base
      URL, an Azure deployment, an AWS / OCI / Vertex region, a Vertex / watsonx project or an
      OCI compartment. A key no provider declares counts too. Reported as
-     `connection.<field>`. Model rows hold no endpoint, so switching `model` is free.
+     `connection.<field>`. Switching `model`, or renaming a model, counts when the request is
+     then routed elsewhere (`_check_model_switch`, `_check_model_destination`).
    - `OpenAIRealtimeConfig`: `base_url`, when either API-key secret is set.
    - `McpTool`: `transport` (the URL the agent connects to, sending `auth_secret`), when
      `auth_secret` is set. A PUT that resends the stored `transport` is not a change. A PUT
@@ -564,6 +576,9 @@ on every save, usable without `USE`.
 
    "Carries a secret" means an API-key secret reference or any marker in `extra_headers` or
    `connection`.
+4. **Code change** — code that declares secrets after the write changes what it runs or runs
+   with: its code, entrypoint, venv or global kwargs, a tool's variables, a venv's libraries
+   (`check_code`).
 
 The provider and an Azure `api_version` choose between vendor hosts or API versions, not a
 host the caller picks, so they are not destinations. `None`, `""` and a missing key are the
@@ -591,6 +606,10 @@ principal implementing `PinnedOrgPrincipal` is held to the rules in
   endpoint; the model import strategies still call `assert_endpoints_untouched` on the endpoint
   keys an older export file may carry. `ModelEndpointNotSettableError` renders as a 400 keyed by
   each field (`connection.base_url`); the import strategies re-raise it as a `ValidationError`.
+  The same holds for an `OpenAIRealtimeConfig`'s `base_url`, whether or not the config has a key
+  (`check_openai_realtime_config_write`, reported as `base_url`). Every such check calls
+  `refuse_destination_change_by_principal`. `McpTool.transport` is not covered: it is mandatory,
+  and a plugin may set it.
 - A run or indexing job it starts is refused with `409 secret_marker_not_referenceable` when a
   marker it would resolve names a secret it may not reference (`assert_may_resolve_markers`,
   called by the plugin run guard and `process-rag-indexing/`).
@@ -598,8 +617,8 @@ principal implementing `PinnedOrgPrincipal` is held to the rules in
   refused with 403 (`IncompletePluginCredentialError`, a Django `PermissionDenied`) by
   `actor_from_request` (`pinned_principal_of_request`), never taken for a person.
 
-`actor_from_request` keeps one `SecretActor` per request, so `USE` is resolved at most once per
-request, however many nodes a bulk save checks.
+`actor_from_request` keeps one `SecretActor` per request, so the caller's role and secrets are read
+at most once per request, however many nodes a bulk save checks.
 
 **Concurrent writes.** Every rule reads only the row it writes, and a save writes the whole
 row, so of two concurrent writes of one config the later one wins entirely; neither leaves a
@@ -616,18 +635,28 @@ check and the save in one `transaction.atomic()`.
 | Graph bulk save | `NodeTypeConfig.secret_use_check` in `tables/services/graph_bulk_save_service/registry.py`; run per node after its serializer validates |
 | Classification decision table node | `ClassificationDecisionTableNodeService.create_or_update` calls `check_cdt_node_write` |
 | Quickstart | `QuickstartView.post` calls `check_quickstart` before `quickstart_service.quickstart` |
-| Config import | `BaseConfigStrategy` calls the strategy's `secret_use_check` (`check_llm_config_write` / `check_embedding_config_write`, as the API does) on every config it creates; actor from the importing user |
+| Config import | `BaseConfigStrategy` calls the strategy's `secret_use_check` (`check_llm_config_write` / `check_embedding_config_write`, as the API does) on every config it creates; actor from the importing user. `OpenAIRealtimeConfigStrategy` does the same with `check_openai_realtime_config_write` |
 
 PythonCode is always nested: each parent's check calls `check_python_code_write` with the
 attribute it nests it under.
 
-**Error shape.** A check raises the domain error `SecretUseDeniedError(field_path, message)`
-and the write point lets it propagate (rolling back any open transaction).
-`custom_exception_handler` (`utils/exception_handler.py`) renders it as a `ValidationError`
+**Import by name.** An export file carries secrets by name. The import's `SecretDeclarationBinder`
+(`tables/services/secrets/declaration_binder.py`, reached through `IDMapper.secret_binder`)
+decides each name for the importer: it links only a secret the importer holds Use on; one the
+importer can only view is reported as `not_referenceable`, a hidden one as `not_found`. It creates
+a placeholder only when the importer's permissions for future secrets hold View, Create and Use.
+
+**Error shape.** A secret the caller can view but not use → `EntityPermissionDeniedError`
+(403 `entity_permission_denied`), naming every such secret of the write once
+(`SecretUseService.one_write`). A secret the caller cannot view, or one that does not exist →
+`SecretUseDeniedError(field_path, message)`, whose answer never tells the two apart; so does a
+binned secret without Use, a caller who may act on no secret, and a plugin principal's refusal.
+The write point lets either propagate (rolling back any open transaction).
+`custom_exception_handler` (`utils/exception_handler.py`) renders `SecretUseDeniedError` as a `ValidationError`
 of `denial.field_errors()`, nested along `field_path`: the usual 400 envelope with the field
 as the item's `attr`, e.g. `("python_code", "secret_ids")` → `attr` `python_code.secret_ids`.
 Graph bulk save catches it and reports it per node, with `attr`
-`<list_key>.<index>.python_code.secret_ids`. The config import strategy also
+`<list_key>.<index>.python_code.secret_ids`; the 403 refuses the whole save. The config import strategy also
 catches it and raises the same `ValidationError`, like every other rejection in that strategy
 (its callers and unit tests handle one kind of error). Because the check runs after
 validation, a shape error (an undeclared `get_secret`) wins over a `USE` denial.
@@ -649,20 +678,18 @@ validation, a shape error (an undeclared `get_secret`) wins over a `USE` denial.
 
 **Deliberately ungated.**
 
-- **PythonCode content.** `USE` is needed only to *declare* secrets (`secret_ids`). Editing
-  the `code` or `venv_id` of a PythonCode that already declares secrets is free: the
-  declaration is what grants the access.
-- **Copy, graph-version restore, graph-import key re-link** reproduce an existing reference
-  inside one org rather than choosing a new one (pinned by `TestUngatedPathsStayUngated`
-  and `tests/graph_versioning_tests/test_secret_declarations.py`). An edit of the copy is
-  checked as usual.
+- **Deleting a node that declares secrets** in the bulk save: it only drops the declaration
+  (pinned by `TestUngatedPathsStayUngated`).
 - **No user-chosen destination**: the Telegram bot key (always the Telegram Bot API), the
   ElevenLabs and Gemini realtime configs (fixed provider hosts), the Twilio channel token
   (only verifies inbound signatures). Only their reference rule applies.
 - **Quickstart** names no destination: it prefers the built-in catalog model, and refuses an
   org's custom model of the same name that has its own `base_url`
-  (`QuickstartService._get_or_create_model`), so it never attaches the key to a URL the
+  (`QuickstartService._model`), so it never attaches the key to a URL the
   caller chose.
+
+Copying code that declares secrets, restoring a version and creating a flow from a version need Use
+on each of them (`EntityReferenceGuard`); a recycle-bin restore asks `SecretCodeAccess`.
 
 Kept links to binned secrets are not a permission rule: `KeptLinkPrimaryKeyRelatedField`
 reads "what the row links to now" from `tables/serializers/utils/persisted_links.py`
@@ -695,14 +722,16 @@ Queryset scoping protects reads; **FK references in writes** are protected by de
 fields (`rbac/scoping/fields.py`):
 
 - `OrgScopedPrimaryKeyRelatedField(queryset=..., org_lookup="org_id")` — strict targets
-  (AgentDefinition, Graph, LLMConfig, OpenAIRealtimeConfig, McpTool, PythonCodeToolConfig…).
+  without item rules (LLMConfig, OpenAIRealtimeConfig, Label…).
   `org_lookup` accepts paths like `"graph__org_id"`.
-- `OrgVisiblePrimaryKeyRelatedField(queryset=...)` — hybrid targets (LLMModel,
-  EmbeddingModel, PythonCodeTool): built-ins (`built_in=True` /
-  `is_custom=False`) OR own-org rows. Use this one for hybrid targets, otherwise built-ins
+- `OrgVisiblePrimaryKeyRelatedField(queryset=...)` — hybrid targets without item
+  rules (LLMModel, EmbeddingModel): built-ins (`is_custom=False`) OR own-org rows. Use this one for hybrid targets, otherwise built-ins
   become unreferenceable.
 - `org_visible_q(model, org_id)` / `org_visible_queryset(model, org_id)` — the same rule
   for non-serializer code paths (e.g. string-encoded `tool_ids` resolution).
+
+A reference to a flow, agent, Python or MCP tool, knowledge source, secret or file uses
+`EntityPermissionRelatedField` instead (§6A); it applies the org scope too.
 
 Both fields **require `context={"request": request}`**. Without it they deny all pks
 (empty queryset) and log a warning — fail-safe, not fail-open. Services that construct
@@ -713,11 +742,68 @@ Serializer rules for org-scoped models:
 
 1. `read_only_fields = ["org", "created_by"]` always (the mixin stamps them; the client
    never chooses the org).
-2. Every writable FK/M2M pointing at an org-scoped model must use one of the two fields
+2. Every writable FK/M2M pointing at an org-scoped model must use one of the fields
    above — a plain `PrimaryKeyRelatedField` (or an implicit one from `fields="__all__"`)
    validates against the unfiltered table and is a cross-org injection hole.
 3. Prefer explicit `fields = [...]` over `fields = "__all__"` so a new FK added to the
    model cannot silently ship unscoped.
+
+---
+
+## 6A. Per-item layer
+
+Flows, agents, Python tools, MCP tools, knowledge sources, secrets, and files and folders can carry a
+rule per role and item. For these kinds the verb gate only says "the role holds this permission on
+at least one item"; the item itself must be checked too.
+
+**Two masks.** `RolePermission.permissions` holds the future permissions (what a new item gets).
+`allowed_permissions` is computed: the future permissions plus everything the role's item rules give.
+`EffectivePermissions.can()` reads the computed mask (the gate); `can_by_default()` and `covers()`
+read the future permissions. Ask `can_by_default()` for anything about an item that does not exist yet.
+
+**Answers.** A hidden item → 404 (as a reference: 400 "object does not exist"), exactly like a missing
+one. A viewable item without the permission → 403 `entity_permission_denied`, naming it. Never count
+a hidden item; the refusal only says that some are affected.
+
+| You write | Use |
+|---|---|
+| A viewset of the items | `EntityPermissionQuerysetMixin` **before** the org mixin, `entity_permission_kind = "flow"`, `HasOrgPermission`. `get_object()` then checks the item. |
+| A viewset of rows that belong to an item | The same, plus `entity_permission_root_path = "graph"` (its first step is the parent field of `org_filter_path`) and `rbac_action_map = CONTENT_FOLLOWS_ROOT_ACTION_MAP`: every write needs Edit on the item. |
+| An action that takes ids | `self.assert_entity_action(ids, Permission.X)` |
+| An `APIView` or service view | `self.get_in_active_org_or_404(Model, pk, entity_action=Permission.X)` (it asks the verb gate too), or `EntityPermissionResolver.for_request(request).assert_can(kind_for("flow"), ids, Permission.X, not_found=NotFound())`. `assert_org_permission` alone is not enough. |
+| A change that reaches items the caller did not name (every flow using a trigger) | `resolver.assert_can_on_every(kind, items, Permission.X)` |
+| A list, count or report outside a viewset | `resolver.accessible(kind)` |
+| A serializer field that references an item | `EntityPermissionRelatedField(kind="agent")`: View on a new reference (a secret: Use too; a subflow: Run too); an unchanged one is free. A secret that may be binned while still linked uses `KeptLinkPrimaryKeyRelatedField`, and `SecretUseService` decides Use (§5.6). |
+| References set without a serializer (import, copy, version restore) | `EntityReferenceGuard(resolver).assert_may_reference(...)`; in an import, `IDMapper` maps only onto items the importer may view and checks the references when its `_writing()` block ends. |
+| The item's serializer | `EntityActionsAllowedSerializerMixin`: `entity_actions_allowed` for the UI. |
+| A save that checks file access, or Use on secrets in code | First `lock_org_checked_saves(org_id)` inside the transaction, before any row lock (409 `org_save_in_progress` after 10 s). |
+
+The mixin is in `rbac/scoping/entity_permission_mixins.py`, the field in
+`rbac/scoping/entity_permission_fields.py`, the rest in `rbac/access/entity_permissions/`.
+
+Three tests hold new code to this: a new route must be classified in
+`tests/api_tests/test_entity_permission_hidden_sweep.py`, a new reference field must pass
+`tests/api_tests/test_entity_permission_serializer_guard.py`, and a check on the resource type alone
+for one of these kinds must be listed with a reason in
+`tests/services_tests/test_entity_permission_lint.py`.
+
+**Adding a kind of item.**
+
+1. An entry in `_KINDS` (`rbac/access/entity_permissions/registry.py`): its permissions, the
+   permission a reference needs, its rule model.
+2. The rule model in `rbac/models/entity_permission.py`, with the item link in
+   `soft_delete_kept_link_fields` (a binned item keeps its rules), and its migration.
+3. For a new resource type, its words in `_FUTURE_ROW_WORDS` (`_wording.py`).
+4. The viewsets, serializers and reference fields above; if it is exported, its entry in
+   `_ENTITY_PERMISSION_KINDS` (`import_export/permissions.py`).
+5. Frontend: `EntityKind` (`roles.model.ts`), `FLAT_ENTITY_KINDS_OF_RESOURCE` and
+   `ITEM_NOUNS_OF_RESOURCE` (`role-access.util.ts`), `ENTITY_KIND_LABELS`
+   (`denied-entities-message.util.ts`).
+6. Tests: `test_entity_permission_kinds.py` and the hidden-item sweep.
+
+The decisions behind this are in [adr/README.md](adr/README.md); start with
+[0001](adr/0001-item-rule-replaces-future-permissions.md) and
+[0002](adr/0002-new-items-follow-the-future-permissions.md).
 
 ---
 
@@ -765,6 +851,8 @@ to that module — never raw `Response({"error": ...})`.
 
 ### 8.1 New top-level org-owned resource
 
+If the resource is, or belongs to, a kind with item rules, follow §6A as well.
+
 1. **Model** — inherit the mixin first: `class Widget(OrgScopedModel, models.Model)`.
    If the model had a globally-unique `name`, drop `unique=True` and add a per-org
    `UniqueConstraint(fields=["org", "name"])`.
@@ -802,6 +890,8 @@ to that module — never raw `Response({"error": ...})`.
 
 ### 8.2 New child resource (no own org column)
 
+If the resource is, or belongs to, a kind with item rules, follow §6A as well.
+
 No model change. ViewSet: `OrgScopedChildViewSetMixin` + `org_filter_path`
 (`"graph__org_id"`, `"agent_node__graph__org_id"`, `"session__graph__org_id"`, …) + `HasOrgPermission` with the
 parent's resource type. The mixin already blocks creating a child under another org's
@@ -829,7 +919,7 @@ References to it from other serializers: `OrgVisiblePrimaryKeyRelatedField`.
 `org` explicitly, and must state a *precedence* when both a built-in and an own-org row can
 match: `org_visible_queryset(...)` returns both, and `.first()` on it has no `ORDER BY`, so
 the result is whatever Postgres feels like returning. See
-`QuickstartService._get_or_create_model` for the pattern (the built-in wins; the org's own
+`QuickstartService._model` for the pattern (the built-in wins; the org's own
 row is used only when it has no `base_url`, see §5.6), and
 `upload_models.py` for the built-ins-only form (`org__isnull=True`) — Django strips
 `__`-lookups from `get_or_create`/`update_or_create` create params, so that filter narrows
@@ -837,12 +927,16 @@ the lookup without leaking into the created row.
 
 ### 8.4 Plain APIView / service-delegating endpoint
 
+For an item with rules, fetch it with `entity_action` (§6A):
+
 ```python
-class MyView(OrgScopedResolverMixin, APIView):          # or OrgScopedServiceViewSetMixin
-    def post(self, request):
+class MyView(OrgScopedServiceViewSetMixin, APIView):
+    def post(self, request, pk):
         org_id = self.get_active_org_id()
-        assert_org_permission(request.user, org_id, ResourceType.FLOWS, Permission.CREATE)
-        obj = self.get_in_active_org_or_404(Graph, pk)   # if fetching by raw id
+        # Asks the verb gate, then Edit on this flow; a hidden flow is a 404.
+        flow = self.get_in_active_org_or_404(Graph, pk, entity_action=Permission.UPDATE)
+        # A resource without item rules: assert_org_permission(request.user, org_id,
+        # ResourceType.X, Permission.Y), then get_in_active_org_or_404(Model, pk).
         service.do_thing(org_id=org_id, ...)             # pass org_id explicitly
 ```
 
@@ -874,6 +968,9 @@ services) must receive the resolved `org_id` from the view layer and stamp it on
 created row (see `tables/import_export/strategies/graph.py::create_entity` and
 `GraphCopyService`). Never look up the default org as a fallback for a request-driven
 path — the default org is only for bootstrap and data migrations.
+
+References such code sets to items with rules go through `EntityReferenceGuard`, and a write that
+checks file access or secrets takes `lock_org_checked_saves` first (§6A).
 
 ---
 
@@ -919,7 +1016,8 @@ path — the default org is only for bootstrap and data migrations.
 | Membership management (cross-org, MEMBERSHIPS-gated, assignment ceiling) + assignable-user lookup | `rbac/governance/memberships.py`, `rbac/views/memberships.py` |
 | User account admin (superadmin: create / grant-revoke SA / activate-deactivate) | `rbac/governance/users.py`, `rbac/governance/guards.py`, `rbac/views/users.py` |
 | Roles CRUD + authoring ceiling + immutability guard + `?assignable_org_ids=` filter + the org-scoped `assigned_count` | `rbac/governance/roles.py`, `rbac/views/roles.py` |
-| Escalation ceiling (shared by authoring and assignment) | `rbac/access/asserts.py` (`assert_within_ceiling`), `rbac/access/effective.py` (`covers`, `bits_of`) |
+| Escalation ceiling on future permissions (assignment; the per-item one is in `entity_permissions/ceiling.py`) | `rbac/access/asserts.py` (`assert_within_ceiling`), `rbac/access/effective.py` (`covers`, `bits_of`) |
+| Item rules: kinds, resolver, role editor, per-item ceiling, reference guard | `rbac/access/entity_permissions/`, `rbac/scoping/entity_permission_mixins.py`, `rbac/scoping/entity_permission_fields.py`, `rbac/serializers/entity_permission_fields.py` |
 | API key management (cross-org, API_KEYS-gated: list/revoke/delete members' keys, scoped by the key's own org) | `rbac/governance/api_keys.py`, `rbac/views/api_keys_admin.py` |
 | Self-service API keys (one org per key, cap 5 per user and org) + key-org lookup | `rbac/identity/api_keys/service.py`, `rbac/views/api_keys.py`, `rbac/access/principals.py` (`user_api_key_org_id`) |
 | Admin read limit for a USER API key | `rbac/views/cross_org_base.py` (`CrossOrgAdminViewSet.requested_org_ids`, `key_org_ids`, `require_key_org`) |

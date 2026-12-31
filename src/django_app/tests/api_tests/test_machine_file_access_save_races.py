@@ -1,4 +1,4 @@
-"""Two saves of one python tool, flow node, surface or agent in flight at once (spec 8.2).
+"""Two saves of one python tool, flow node, surface or agent in flight at once (ADR-0008).
 
 The second save reads the row before the first commits. It must still be checked, and
 must write, against what the first one left: otherwise it can restore a tool column, a

@@ -4,10 +4,10 @@ from django.db.models import Q
 from import_export.enums import EntityType
 from import_export.id_mapper import IDMapper
 from import_export.preparation import lookup_entry_errors
-from import_export.strategies.base import EntityImportExportStrategy
 from import_export.utils import compared_values, create_filters, import_values
 from rbac.authorship import resolve_author
 from rbac.models.enums import ResourceType
+from tables.import_export.linked_secrets import LinkedSecretsStrategy
 from tables.import_export.utils import attach_labels
 from tables.models import Label
 from utils.naming import ensure_unique_identifier, filter_by_name_or_renamed_copy
@@ -22,8 +22,10 @@ from tools.models import McpTool
 COMPARED_FIELDS = ("transport", "tool_name", "timeout", "init_timeout")
 
 
-class McpToolStrategy(EntityImportExportStrategy):
+class McpToolStrategy(LinkedSecretsStrategy):
     entity_type = EntityType.MCP_TOOL
+    linked_secret_fields = ("auth_secret",)
+    owner_name_field = "name"
     resource_type = ResourceType.TOOLS
     serializer_class = McpToolImportSerializer
 
@@ -36,10 +38,11 @@ class McpToolStrategy(EntityImportExportStrategy):
         *,
         stage: Literal["before_conversion", "after_conversion"],
     ) -> list[str]:
-        """After conversion: the values the reuse lookup compares."""
+        """After conversion: the secret's name and the values the reuse lookup compares."""
+        errors = super().shape_errors(export_data, stage=stage)
         if stage != "after_conversion":
-            return []
-        return [
+            return errors
+        return errors + [
             error
             for entry in export_data.get(self.entity_type, [])
             for error in lookup_entry_errors(
@@ -63,12 +66,12 @@ class McpToolStrategy(EntityImportExportStrategy):
         }
 
     def export_entity(self, instance: McpTool) -> dict:
-        data = self.serializer_class(instance).data
+        data = {**self.serializer_class(instance).data, **self.exported_secret_names(instance)}
         data["labels"] = list(instance.labels.values_list("id", flat=True))
         return data
 
     def export_entity_org_scoped(self, instance: McpTool, org_id: int) -> dict:
-        data = self.serializer_class(instance).data
+        data = {**self.serializer_class(instance).data, **self.exported_secret_names(instance)}
         data["labels"] = list(instance.labels.filter(org_id=org_id).values_list("id", flat=True))
         return data
 
@@ -81,6 +84,7 @@ class McpToolStrategy(EntityImportExportStrategy):
         org_id = kwargs.get("org_id")
         import_labels = kwargs.get("import_labels", True)
         labels_data = data.pop("labels", [])
+        linked_secrets = self.linked_secrets(data, id_mapper)
         if "name" in data:
             existing_names = McpTool.objects.filter(org_id=org_id).values_list("name", flat=True)
             data["name"] = ensure_unique_identifier(
@@ -91,7 +95,7 @@ class McpToolStrategy(EntityImportExportStrategy):
 
         serializer = self.serializer_class(data={**data, "org": org_id})
         serializer.is_valid(raise_exception=True)
-        mcp_tool = serializer.save(created_by=resolve_author(kwargs.get("user")))
+        mcp_tool = serializer.save(created_by=resolve_author(kwargs.get("user")), **linked_secrets)
 
         if import_labels and labels_data:
             attach_labels(mcp_tool, id_mapper, labels_data, Label.Scope.TOOL)

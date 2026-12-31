@@ -50,16 +50,16 @@ What each file operation needs:
 |---|---|
 | List, preview, info, search, tree | View |
 | Download a file | Export on it |
-| Download a folder as ZIP | partial: what the actor may Export is packed; viewable files without Export are skipped and reported in the `X-Download-Manifest` header (`{"skipped": {"count", "names"}}`, names cut at 2 KB); hidden files are never packed, named or counted |
+| Download a folder as ZIP | partial: what the actor may Export is packed; viewable files without Export are skipped and reported in the `X-Download-Manifest` header (`{"skipped": {"count", "names"}}`, names cut at 2 KB); hidden files are never packed, named or counted; a ZIP of one file needs Export on it, else 403 |
 | Upload, new folder | Create on the destination folder; replacing a file also needs Edit on it |
 | Rename | Edit on the item |
 | Move (or rename into another folder) | Edit on the item + Create on the destination folder; a folder move needs Edit on everything inside, all or nothing |
 | Copy | View on the source + Create on the destination folder; a folder copy copies only what the actor may View |
-| Delete a folder | Delete on everything inside, all or nothing; visible blockers named, hidden ones counted |
+| Delete a folder | Delete on everything inside, all or nothing; viewable blockers named (at most 20, the rest counted), hidden ones only said to exist |
 | Import a file into a knowledge source | Export on each file; a folder reached import skips viewable files without Export (reason `export_not_allowed`) and leaves hidden ones out |
 
 - A request path ending with "/" means the folder only. Without "/", the file at that path wins, else the folder.
-- The recycle bin lists a binned file or folder only if the role could View it (its own rule, an inherited rule or the future permissions, ignoring the bin mark). Rules of binned items reach only within their batch.
+- The recycle bin lists a binned file or folder only if the role could View it (its own rule, an inherited rule or the future permissions, ignoring the bin mark). A rule of a binned item never reaches a stored item. Inside the bin it decides for its own batch; a rule on a binned folder also takes permissions away from items of other batches binned below that folder, and never adds any.
 - The role editor shows a folder ☑/☐ for itself plus "items inside differ" when a visible item inside has a different rule. A folder reset resets only the folder, with an option to also remove the rules inside it on items the saver can view (`include_inside`); the reset does not remove rules on items hidden from the saver (ADR-0015); like any rule, one is dropped once it holds exactly what its item then inherits, which changes no permission.
 
 ### Consequences
