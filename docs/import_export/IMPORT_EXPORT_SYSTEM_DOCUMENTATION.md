@@ -98,23 +98,28 @@ callers that do not pass an org are unaffected.
 
 **Secrets the file names.** Python code entries carry `secret_names`, the names of the secrets
 the code may read. Model configs (`extra_headers`, `connection`) and the Python tool connections of
-surfaces (`settings`) name secrets with `epicstaff_secret(<name>)` markers. A file with any name
+surfaces (`settings`) name secrets with `epicstaff_secret(<name>)` markers. An entity that links a
+secret by foreign key carries that secret's name under `<foreign key>_name`
+(`LinkedSecretsStrategy`): a config's `api_key_secret_name`, an MCP tool's `auth_secret_name`, a
+webhook trigger's `auth_kind` and `auth_secret_name`, a Telegram trigger node's
+`telegram_bot_api_key_secret_name`. A file with any name
 needs `secrets:USE` for the importing user
 (`403 code_with_secrets_requires_secrets_use_permission`, nothing written), whether the import
 would create or reuse the entry. Each name is looked up among the importing organization's live
 secrets; a name with none creates a placeholder secret when the user has `secrets:CREATE`, and is
-otherwise reported in `missing_secrets`. Code is bound to the secret found; a marker is only text,
-so it is stored as written. The result's `Secret` entry, shaped like the other entity types, lists
+otherwise reported in `missing_secrets`. Code is bound to the secret found, and a created entity is
+linked to it; a marker is only text, so it is stored as written. The result's `Secret` entry, shaped like the other entity types, lists
 the placeholders created and the existing secrets found; it is absent when there are none, while
 `missing_secrets` is always present. The import review answers, per name the import would decide,
-what it would do with it (`secret_outcomes`; a custom tool the import would reuse binds nothing, so
-its names are left out) and whether it would create placeholders (`creates_missing_secrets`). The
+what it would do with it (`secret_outcomes`; an entity the import would reuse keeps its own secrets,
+so the names of its code and links are left out) and whether it would create placeholders (`creates_missing_secrets`). `secret_names`
+lists the file's names for every caller, also one who may not learn the outcomes. The
 rules are in [docs/secrets/secret_usage.md](../secrets/secret_usage.md), "Import and export".
 
 **Secret use checks of configs.** `BaseConfigStrategy.create_entity` also runs the strategy's
 `secret_use_check`, the same check the API write path runs (`check_llm_config_write` /
 `check_embedding_config_write`). It still refuses, with a `400` that rolls the import back, a new
-config with a marker when no user imports it, and a plugin credential that sets an endpoint field
+config with a marker or a linked API key when no user imports it, and a plugin credential that sets an endpoint field
 of `connection` or names a secret it may not reference.
 
 **Model catalog.** An LLM or embedding config's `parameters` and `connection` are fitted to its

@@ -1,13 +1,13 @@
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from typing import Any, Protocol
 
 
 class SecretBinder(Protocol):
-    """Decides the secret names an import file gives and binds imported code to them.
+    """Decides the secret names an import file gives and gives the secrets to what it imports.
 
     One serves one import. The framework knows no secret or code model: the app that owns
     them sets the binder on the import's IDMapper (see `hooks.register_import_setup`).
@@ -22,6 +22,15 @@ class SecretBinder(Protocol):
 
     def bind(self, python_code: Any, names: list[str], *, owner: Any) -> None:
         """Bind the saved `python_code` to the secrets `names` resolve to."""
+
+    def link(
+        self, name: str, *, owner: Any, is_suitable: Callable[[Any], bool] | None = None
+    ) -> Any | None:
+        """Return the secret `name` resolves to, for a created entity to link, or None.
+
+        `is_suitable` tells whether an existing secret can serve the link; one that cannot
+        is reported as missing. A placeholder is never asked about.
+        """
 
     def require(self, named_secrets: Iterable[tuple[Any, list[str]]]) -> None:
         """Make sure the secrets named by text the import stores as it is exist, linking nothing.
@@ -59,13 +68,14 @@ class IDMapper:
             then those an import exclusion left out (`hooks.run_import_exclusions`), each
             in file order.
         secret_binder: Binds each saved code object to the secrets its `secret_names`
-            name, decides the names the file gives in text, and collects what it created
-            and what is missing. Every caller that runs strategies saving PythonCode must
-            choose one: both import services get a `SecretDeclarationBinder` from their
-            import setup; a version restore and a flow created from a version set
-            `NoSecretBinding`, as they re-link the code's recorded secrets afterwards.
-            None means nobody chose, and `create_imported_python_code` refuses it rather
-            than silently dropping the file's bindings.
+            name, finds the secret a created entity links to, decides the names the file
+            gives in text, and collects what it created and what is missing. Every caller
+            that runs strategies saving PythonCode or linking secrets must choose one:
+            both import services get a `SecretDeclarationBinder` from their import setup;
+            a version restore and a flow created from a version set `NoSecretBinding`, as
+            they re-link the recorded secrets afterwards. None means nobody chose, and
+            `chosen_secret_binder` refuses it rather than silently dropping the secrets
+            the file names.
     """
 
     def __init__(self):

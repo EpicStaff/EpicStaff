@@ -6,6 +6,7 @@ from loguru import logger
 from tables.models.graph_models import TelegramTriggerNode
 from tables.models.webhook_models import WebhookTriggerAuthKind
 from tables.services.recycle_bin.restoring import is_restoring
+from tables.services.telegram_bot_key_linking import registers_after_commit
 from tables.services.telegram_trigger_service import TelegramTriggerService
 from tables.signals.webhook_signals import cleanup_orphaned_auth_if_unclaimed
 
@@ -50,8 +51,8 @@ def _retire_webhook_after_commit(instance: TelegramTriggerNode) -> None:
     )
 
 
-def _register_restored_node(id_: int) -> None:
-    """Register a restored node's bot once the restore has committed, if it's still live."""
+def _register_committed_node(id_: int) -> None:
+    """Register the bot of a restored or imported node after the commit, if it's still live."""
     node = TelegramTriggerNode.objects.filter(pk=id_).first()
     if node is None:
         return
@@ -66,7 +67,7 @@ def telegram_trigger_post_save_handler(sender, instance: TelegramTriggerNode, **
     if is_restoring(instance):
         # A restore only flips the soft-delete fields, so there's no old trigger to
         # clean up: registering is all that's left, and it waits for the commit.
-        transaction.on_commit(lambda: _register_restored_node(id_))
+        transaction.on_commit(lambda: _register_committed_node(id_), robust=True)
         return
 
     if not instance.active:
@@ -90,6 +91,9 @@ def telegram_trigger_post_save_handler(sender, instance: TelegramTriggerNode, **
     if old_trigger_id is not None and old_trigger_id != new_trigger_id:
         _cleanup_orphaned_telegram_node_auth(old_trigger_id)
 
+    if registers_after_commit(instance):
+        transaction.on_commit(lambda: _register_committed_node(id_), robust=True)
+        return
     TelegramTriggerService().register_and_log(instance)
 
 

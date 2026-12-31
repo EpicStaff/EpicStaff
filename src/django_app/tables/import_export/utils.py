@@ -2,7 +2,7 @@ from typing import TYPE_CHECKING
 
 from import_export.constants import SECRET_NAMES_KEY
 from import_export.enums import EntityType
-from import_export.id_mapper import IDMapper
+from import_export.id_mapper import IDMapper, SecretBinder
 from proxies.import_export.python_code_venv import remap_python_code_venv
 
 from tables.import_export.serializers.python_code import PythonCodeImportSerializer
@@ -29,6 +29,21 @@ def attach_labels(instance, id_mapper: IDMapper, label_ids: list, scope: str) ->
         instance.labels.add(*Label.objects.filter(id__in=new_label_ids, scope=scope))
 
 
+def chosen_secret_binder(id_mapper: IDMapper) -> SecretBinder:
+    """Return the import's `secret_binder`, refusing an import for which nobody chose one.
+
+    Raises:
+        RuntimeError: `id_mapper` has none: the caller forgot to choose one, and going on
+            would silently drop the secrets the file names.
+    """
+    if id_mapper.secret_binder is None:
+        raise RuntimeError(
+            "IDMapper.secret_binder is not set: give the import a SecretDeclarationBinder, "
+            "or NoSecretBinding when the caller re-links the secrets itself."
+        )
+    return id_mapper.secret_binder
+
+
 def create_imported_python_code(
     python_code_data: dict, id_mapper: IDMapper, *, owner: "SecretBindingOwner"
 ) -> "PythonCode":
@@ -43,15 +58,9 @@ def create_imported_python_code(
     Raises:
         ValidationError: The code object is invalid.
         ValueError: The code names a venv the file does not carry.
-        RuntimeError: `id_mapper` has no `secret_binder`: the caller forgot to choose
-            one, and saving unbound code would silently drop the file's bindings.
+        RuntimeError: Nobody chose the import's `secret_binder` (`chosen_secret_binder`).
     """
-    secret_binder = id_mapper.secret_binder
-    if secret_binder is None:
-        raise RuntimeError(
-            "IDMapper.secret_binder is not set: give the import a SecretDeclarationBinder, "
-            "or NoSecretBinding when the caller re-links the code's secrets itself."
-        )
+    secret_binder = chosen_secret_binder(id_mapper)
     serializer = PythonCodeImportSerializer(
         data=remap_python_code_venv(python_code_data, id_mapper)
     )

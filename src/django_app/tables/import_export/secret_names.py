@@ -1,17 +1,21 @@
 """The secret names an import file gives, read straight from the file.
 
-A file names secrets in two ways:
+A file names secrets in three ways:
 
 - declared by code: each code object (`python_code`, and a classification decision table
   node's `pre_python_code` and `post_python_code`) may carry `secret_names`, the names of
   the secrets it may read. The import binds the saved code to them;
+- linked by foreign key: a model config's API key, an MCP tool's or webhook trigger's auth
+  and a Telegram trigger node's bot key travel as the name of their secret
+  (`LinkedSecretsStrategy`). The import links the secret to the entity it creates;
 - in an `epicstaff_secret(<name>)` marker, in the text of a model config's headers or
   connection, or of the settings a surface gives a python tool. The import stores that text
   as it is and binds nothing, but the secret has to exist.
 
 The secrets:USE gate, the import review and the import itself all read the names here, so
 they agree on what a file names. The names are read from the entries as the file has them:
-a name counts even if the import later drops the field or the connection holding it.
+a name counts even if the import later drops the field or the connection holding it. Which
+of them an import decides is `names_given_to_created`'s and `marked_secret_names`' answer.
 
 The file is untrusted: a value of the wrong shape names nothing, never raises.
 """
@@ -21,9 +25,13 @@ from collections.abc import Iterable, Iterator
 from agents.import_export.constants import OWNED_SURFACE_ENTRIES_KEY
 from import_export.constants import SECRET_NAMES_KEY
 from import_export.enums import EntityType
-from import_export.preparation import leave_out_entries_not_imported
+from import_export.preparation import (
+    leave_out_entries_not_imported,
+    leave_out_skipped_entities,
+)
 from import_export.registry import entity_registry
 
+from tables.import_export.linked_secrets import LinkedSecretsStrategy
 from tables.services.secrets.declaration_binder import SecretBindingOwner
 from tables.services.secrets.secret_resolver import extract_secret_marker_names
 
@@ -63,6 +71,37 @@ def code_secret_names(python_code) -> list[str]:
     return []
 
 
+def names_given_to_created(entity_type: str | None, entry: dict) -> list[str]:
+    """Return the sorted names an import decides only when it creates the entry.
+
+    Those its code declares and those of the secrets it links. A reused entity keeps its own.
+    """
+    strategy = _linking_strategy(entity_type)
+    linked_names = strategy.used_secret_names(entry).values() if strategy is not None else ()
+    return sorted({*declared_secret_names(entry), *linked_names})
+
+
+def names_used_when_created(entity_type: str | None, entry: dict) -> list[str]:
+    """Return the sorted names of the secrets the entity an import creates from `entry` uses.
+
+    What the review shows of the entry: `names_given_to_created` and those in its markers.
+    """
+    return sorted({*names_given_to_created(entity_type, entry), *_marked_names(entity_type, entry)})
+
+
+def entry_secret_names(entity_type: str | None, entry: dict) -> list[str]:
+    """Return the sorted names one file entry gives in any way, used by the import or not."""
+    strategy = _linking_strategy(entity_type)
+    linked_names = strategy.named_secrets(entry).values() if strategy is not None else ()
+    return sorted(
+        {*declared_secret_names(entry), *linked_names, *_marked_names(entity_type, entry)}
+    )
+
+
+def _marked_names(entity_type: str | None, entry: dict) -> set[str]:
+    return {name for _, names in marked_secret_names([(entity_type, entry)]) for name in names}
+
+
 def marked_secret_names(
     entries: Iterable[tuple[str | None, dict]],
 ) -> Iterator[tuple[SecretBindingOwner, list[str]]]:
@@ -97,9 +136,25 @@ def export_entries(export_data: dict) -> Iterator[tuple[str | None, dict]]:
 
 
 def names_a_secret(export_data: dict) -> bool:
-    """Return whether any code or marker of a shape-checked export file names a secret."""
-    return any(declared_secret_names(entry) for _, entry in export_entries(export_data)) or any(
-        names for _, names in marked_secret_names(export_entries(export_data))
+    """Return whether any entry of a shape-checked export file names a secret."""
+    return any(
+        entry_secret_names(entity_type, entry) for entity_type, entry in export_entries(export_data)
+    )
+
+
+def importable_secret_names(export_data: dict) -> list[str]:
+    """Return the sorted, distinct names an import of a shape-checked file may decide anywhere.
+
+    Read from the file alone, so it tells nothing about an organization: it leaves out only
+    what no import takes (`leave_out_skipped_entities`), and a reused entity's names count.
+    """
+    imported_data, _ = leave_out_skipped_entities(export_data, entity_registry)
+    return sorted(
+        {
+            name
+            for entity_type, entry in export_entries(imported_data)
+            for name in names_used_when_created(entity_type, entry)
+        }
     )
 
 
@@ -121,6 +176,15 @@ def imported_data_naming_secrets(export_data: dict, *, organization_id: int | No
         export_data, entity_registry, organization_id=organization_id
     )
     return imported_data
+
+
+def _linking_strategy(entity_type: str | None) -> LinkedSecretsStrategy | None:
+    """Return the strategy of `entity_type` when its entities link secrets by foreign key."""
+    # A flow's node gives its type itself, so it may be anything, unhashable values too.
+    if not isinstance(entity_type, str) or not entity_registry.has_strategy(entity_type):
+        return None
+    strategy = entity_registry.get_strategy(entity_type)
+    return strategy if isinstance(strategy, LinkedSecretsStrategy) else None
 
 
 def _marker_fields(

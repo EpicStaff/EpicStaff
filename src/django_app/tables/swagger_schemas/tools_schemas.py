@@ -272,7 +272,7 @@ def _import_post_schema(*, model_name: str) -> dict:
                     "`reused` (`count` + `items`). The `Secret` entry, in the same shape "
                     "with items `{id, name}`, lists the placeholder secrets created for "
                     "secret names the organization lacked (`created`) and the existing "
-                    "secrets the file names (`reused`), in its code or in an "
+                    "secrets the file names (`reused`), in its code, as an API key or auth, or in an "
                     "`epicstaff_secret(<name>)` marker; it is absent when neither happened. "
                     "Also `skipped`, not an entity type: the file's "
                     "entries left out, each `{entity_type, entity_id, name, reason}` with "
@@ -280,8 +280,9 @@ def _import_post_schema(*, model_name: str) -> dict:
                     "one also has `provider_name`). Beside the entity types, "
                     "`missing_secrets` (`{entity_type, name, field, "
                     "secret_name, reason}` per name left without a secret; reason `not_found`, "
-                    "`invalid_name` or `not_referenceable`; without secrets:READ, "
-                    "`not_referenceable` is reported as `not_found`; an empty list when "
+                    "`invalid_name`, `not_referenceable` or `unsuitable_value` (the secret's "
+                    "value cannot authenticate the webhook trigger); without secrets:READ, the "
+                    "last two are reported as `not_found`; an empty list when "
                     "every name has one)."
                 ),
             ),

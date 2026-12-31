@@ -90,10 +90,10 @@ def refuse_approvers_without_change_access(context: ImportGuardContext) -> None:
 def refuse_named_secrets_without_use(context: ImportGuardContext) -> None:
     """Refuse an import whose file names a secret when the caller lacks secrets:USE.
 
-    Code bound to a secret, and a config or tool connection whose text names one, get its
-    value when they run. So naming any secret needs the right, whether or not the
-    organization has a secret of that name, and whether the import would create the entity
-    naming it or reuse it. Entries the import leaves out do not count.
+    Code bound to a secret, an entity linked to one, and a config or tool connection whose
+    text names one, get its value when they run. So naming any secret needs the right,
+    whether or not the organization has a secret of that name, and whether the import would
+    create the entity naming it or reuse it. Entries the import leaves out do not count.
     """
     if not _checks_file_to_write(context):
         return

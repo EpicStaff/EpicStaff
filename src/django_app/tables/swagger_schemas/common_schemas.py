@@ -174,8 +174,9 @@ FLOW_WITH_TRIGGER_NODES_OR_SECRET_CODE_403_RESPONSE = OpenApiResponse(
         "The flow, file or snapshot holds a trigger node (webhook, Telegram, schedule) and "
         "the caller lacks USE on flows, or its code declares a secret (existing or not) and "
         "the caller lacks USE on secrets; nothing was written. A file is also refused for "
-        "want of USE on secrets when a model config's `extra_headers` or `connection`, or the "
-        "`settings` of a surface's Python tool connection, holds an "
+        "want of USE on secrets when it names the secret of a config's API key, an MCP tool's "
+        "or webhook trigger's auth or a Telegram node's bot key, or when a model config's "
+        "`extra_headers` or `connection`, or the `settings` of a surface's Python tool connection, holds an "
         "`epicstaff_secret(<name>)` marker. Also returned as the standard `permission_denied` "
         "403 when the caller lacks the endpoint's own permission."
     ),

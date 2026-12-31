@@ -60,8 +60,8 @@ class ImportService:
         models whose provider this server lacks and the configs on them; the returned
         IDMapper's `skipped` lists them.
 
-        Each code's `secret_names` are bound to the organization's secrets of those names
-        by the returned IDMapper's `secret_binder` (see `register_import_setup`). It also
+        The secrets that code declares and that entities link are bound to the organization's
+        secrets of those names by the returned IDMapper's `secret_binder` (see `register_import_setup`). It also
         decides the names in the file's secret markers, before the first strategy runs
         (see `register_import_opening_step`), and lists the placeholder secrets it created,
         the existing secrets it found and the names left without one.

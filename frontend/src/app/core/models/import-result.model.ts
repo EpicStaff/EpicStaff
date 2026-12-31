@@ -62,13 +62,19 @@ export interface SkippedImportEntry {
     provider_name?: string | null;
 }
 
-/** Why the import found no secret for a name the file holds, in its code or settings. */
-export type MissingImportSecretReason = 'not_found' | 'invalid_name' | 'not_referenceable';
+/**
+ * Why the import left a name the file holds, in its code or settings, without a secret. `unsuitable_value`: the secret
+ * exists, but its value cannot authenticate the webhook trigger naming it.
+ */
+export type MissingImportSecretReason = 'not_found' | 'invalid_name' | 'not_referenceable' | 'unsuitable_value';
 
 /** A secret name the file holds, in its code or settings, that the import left without a secret. */
 export interface MissingImportSecret {
     entity_type: string;
-    /** The name of the node, tool, config or surface naming the secret; the file is untrusted, so it may be missing. */
+    /**
+     * The name of the node, tool, config or surface naming the secret, or the path of the webhook trigger; the file is
+     * untrusted, so it may be missing.
+     */
     name: string | null;
     field: string;
     secret_name: string;

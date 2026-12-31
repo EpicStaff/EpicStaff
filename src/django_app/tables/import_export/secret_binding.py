@@ -3,8 +3,9 @@
 Registered from `TablesConfig.ready()`: `choose_secret_binder` with `register_import_setup`,
 so every import has a binder before it writes, and `require_marked_secrets` with
 `register_import_opening_step`, so the secrets that markers name exist before the first
-strategy runs. The names code declares are bound later, by the strategy that saves the code
-(`create_imported_python_code`).
+strategy runs. The names code declares and those of linked secrets are decided later, by the
+strategy that creates the entity (`create_imported_python_code`,
+`LinkedSecretsStrategy.linked_secrets`).
 """
 
 from import_export.hooks import ImportSetupContext

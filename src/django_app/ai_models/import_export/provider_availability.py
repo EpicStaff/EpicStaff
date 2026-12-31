@@ -11,6 +11,16 @@ _CONFIG_TYPE_BY_MODEL_TYPE = {
 }
 
 
+def available_provider_names() -> set[str]:
+    # All names, not only the file's: its text may be one the database refuses (a NUL).
+    return set(Provider.objects.values_list("name", flat=True))
+
+
+def has_available_provider(model: dict, available_names: set[str]) -> bool:
+    provider_name = model.get("provider_name")
+    return isinstance(provider_name, str) and provider_name in available_names
+
+
 def leave_out_models_of_missing_providers(export_data: dict) -> tuple[dict, list[dict]]:
     """Split off the LLM and embedding models whose provider has no row here, and their configs.
 
@@ -26,8 +36,7 @@ def leave_out_models_of_missing_providers(export_data: dict) -> tuple[dict, list
     """
     if not any(export_data.get(model_type) for model_type in _CONFIG_TYPE_BY_MODEL_TYPE):
         return export_data, []
-    # All names, not only the file's: its text may be one the database refuses (a NUL).
-    available_names = set(Provider.objects.values_list("name", flat=True))
+    available_names = available_provider_names()
     kept = dict(export_data)
     skipped = []
 
@@ -41,10 +50,10 @@ def leave_out_models_of_missing_providers(export_data: dict) -> tuple[dict, list
         kept_models = []
         provider_name_by_model_id = {}
         for model in export_data.get(model_type, []):
-            provider_name = model.get("provider_name")
-            if isinstance(provider_name, str) and provider_name in available_names:
+            if has_available_provider(model, available_names):
                 kept_models.append(model)
                 continue
+            provider_name = model.get("provider_name")
             provider_name = None if provider_name is None else str(provider_name)
             provider_name_by_model_id[model.get("id")] = provider_name
             leave_out(model_type, model, provider_name)

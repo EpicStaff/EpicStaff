@@ -32,6 +32,7 @@ import {
     secretsPlaceholderWarning,
     withSecretsEntry,
 } from './utils/review-secrets.util';
+import { unreviewedImportCaution } from './utils/unreviewed-import-caution.util';
 
 @Component({
     selector: 'app-import-review-dialog',
@@ -79,11 +80,11 @@ export class ImportReviewDialogComponent {
     ) {
         const reviewItems = data.reviewItems ?? [];
         // The preview is read from the file's entities; the secrets come from its inspection.
-        this.importResult = withSecretsEntry(data.importResult, reviewedSecretNames(reviewItems, data.secretOutcomes));
+        this.importResult = withSecretsEntry(data.importResult, reviewedSecretNames(data));
         this.visibleEntityTypes = getVisibleEntityTypes(this.importResult);
         this.totalItemsCount = getTotalItemsCount(this.importResult);
         this.isSingleGroup = this.visibleEntityTypes.length <= 1;
-        this.secretsGeneralNote = secretsGeneralNote(reviewItems, data.secretOutcomes, data.createsMissingSecrets);
+        this.secretsGeneralNote = secretsGeneralNote(data);
         this.secretsPlaceholderWarning = secretsPlaceholderWarning(data.secretOutcomes);
         this.store.init(reviewItems, data.allFlowNodes ?? {}, data.secretOutcomes);
     }
@@ -117,18 +118,17 @@ export class ImportReviewDialogComponent {
         if (this.isImporting()) return;
 
         if (!this.store.isReviewComplete()) {
-            const unreviewed = this.store.unreviewedEntriesCount();
+            const unreviewed = this.store.unreviewedEntries();
             const total = this.store.reviewableEntries.length;
-            const isSingular = unreviewed === 1;
 
             this.confirmationDialogService
                 .confirm({
-                    title: 'Import without reviewing all code?',
-                    message: `${unreviewed} of ${total} code block${total === 1 ? '' : 's'} ${
-                        isSingular ? "hasn't" : "haven't"
-                    } been opened yet.`,
+                    title: 'Import without reviewing everything?',
+                    message: `${unreviewed.length} of ${total} item${total === 1 ? '' : 's'} ${
+                        unreviewed.length === 1 ? "hasn't" : "haven't"
+                    } been reviewed yet.`,
                     cautionTitle: 'Attention',
-                    caution: 'After import, this code runs in your organization.',
+                    caution: unreviewedImportCaution(unreviewed),
                     confirmText: 'Import',
                     cancelText: 'Continue review',
                     type: 'warning',

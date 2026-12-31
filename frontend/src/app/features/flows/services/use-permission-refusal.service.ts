@@ -48,8 +48,8 @@ const REFUSAL_COPY: Record<UsePermissionRefusalOperation, { source: string; acti
     unpack: { source: 'This subflow', action: '<strong>Unpacking</strong> it' },
 };
 
-/** What uses the secrets in the refused content: an import file may also name them in its settings (a model config,
- *  a tool connection of a surface); every other operation is refused over code only. */
+/** What uses the secrets in the refused content: an import file may also name them in its settings (such as a
+ *  model config, an MCP tool or a webhook trigger); every other operation is refused over code only. */
 const SECRETS_REFUSAL_CONTENT: Record<UsePermissionRefusalOperation, string> = {
     copy: 'code that reads secrets',
     import: 'code or settings that use secrets',

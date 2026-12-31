@@ -27,7 +27,7 @@ from rbac.models.enums import Permission
 from rest_framework import serializers
 from rest_framework.exceptions import PermissionDenied, ValidationError
 
-from tables.import_export.secret_names import declared_secret_names
+from tables.import_export.secret_names import names_given_to_created
 from tables.import_export.strategies.graph import GraphStrategy
 from tables.models import Graph
 from tables.serializers.model_serializers.graph_serializers import GraphSerializer
@@ -137,8 +137,8 @@ class PartialImportService:
         The target graph is left untouched: no nodes, edges, node numbers, version or
         last edit. Dependencies created here stay even if the client discards the
         returned content, and so do the placeholder secrets created for names the
-        organization lacked: each node's `python_code.secrets` in `content` already
-        shows them. The returned IDMapper's `secret_binder` lists those secrets, the
+        organization lacked: each node's `python_code.secrets` and bot key in `content`
+        already show them. The returned IDMapper's `secret_binder` lists those secrets, the
         existing secrets the file names and the names left without one.
 
         Args:
@@ -158,7 +158,7 @@ class PartialImportService:
                 this release reads, or has no conversion path; or the file is
                 malformed.
             CodeWithSecretsRequiresSecretsUsePermissionError: The nodes or dependencies
-                name a secret, in code or in a marker, and the caller lacks USE on secrets.
+                name a secret, in whatever way, and the caller lacks USE on secrets.
         """
         # Brought to the current version first, like a full import. A file without a
         # version is converted from version 1: node files carried none until now, so
@@ -217,11 +217,14 @@ class PartialImportService:
                     archive=archive,
                 )
                 record_last_edits(created_dependencies, user)
-                # Placeholder secrets for the names the nodes' code declares are created
-                # here, with the dependencies: that code is bound in the block below, which is
-                # rolled back, and a placeholder made there would be rolled back with it.
+                # Placeholder secrets for the names the nodes' code declares and the nodes link
+                # are created here, with the dependencies: the nodes get their secrets in the
+                # block below, which is rolled back, and a placeholder made there would be
+                # rolled back with it.
                 id_mapper.secret_binder.resolve(
-                    name for node_data in nodes_data for name in declared_secret_names(node_data)
+                    name
+                    for node_data in nodes_data
+                    for name in names_given_to_created(node_data["node_type"], node_data)
                 )
 
                 # Step 2: create the nodes and edges in the target graph, render them, then

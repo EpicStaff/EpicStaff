@@ -24,6 +24,7 @@ export const MISSING_SECRET_REASON_TEXT: Record<MissingImportSecretReason, strin
     not_found: 'no secret with this name',
     invalid_name: 'the name is not allowed',
     not_referenceable: 'this credential may not use it',
+    unsuitable_value: 'its value cannot be used for this webhook trigger',
 };
 
 /** A reason a newer server sends that this frontend does not know yet. */
@@ -105,7 +106,7 @@ function isObject(value: unknown): value is Record<string, unknown> {
     return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-/** The node, tool, config or surface naming the secret; the file is untrusted, so the name may be missing or empty. */
+/** The entity naming the secret; the file is untrusted, so the name may be missing or empty. */
 function missingSecretOwner(entry: MissingImportSecret): string {
     const owner = entry.name || importEntityTypeLabel(entry.entity_type);
     if (entry.entity_type !== CLASSIFICATION_DECISION_TABLE_NODE) return owner;

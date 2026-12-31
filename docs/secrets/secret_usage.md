@@ -390,8 +390,8 @@ is exactly what the declaration records.
 
 ## 5. Graph versioning
 
-Version snapshots are built through the **import/export** serializers, which deliberately
-exclude every `Secret` reference (`python_tools.py`: `exclude = ["id", "secrets"]`). Saving
+Version snapshots are built through the **import/export** strategies, which never write a
+`Secret` id, only names that a restore ignores (`NoSecretBinding`). Saving
 and restoring a version therefore used to wipe every declaration on the graph — and with the
 allow-list enforcing at session start, a restored flow came back refusing to run.
 
@@ -434,14 +434,30 @@ gate, the lookup, the result and the review below apply to them too. A marker is
 linked: the import makes sure that the secret exists (`SecretDeclarationBinder.require`), also for
 a config or surface it reuses, which holds the same markers.
 
+A secret linked by foreign key travels as its name, under `<foreign key>_name`
+(`tables/import_export/linked_secrets.py`):
+
+| Entity | Keys in the file |
+|---|---|
+| LLM, embedding, decision and voice configs | `api_key_secret_name`; an OpenAI voice config also `transcription_api_key_secret_name` |
+| MCP tool | `auth_secret_name` |
+| Webhook trigger | `auth_kind` and `auth_secret_name`, both null without a secret to name |
+| Telegram trigger node | `telegram_bot_api_key_secret_name` |
+
+The value is null for no secret, a binned or a system one; a file without the keys imports as
+before. The names are decided only for an entity the import creates: a reused one keeps its own
+secret. A decision config that an LLM answers, or whose provider this server lacks, takes no key.
+The gate, the lookup, the result and the review below apply to these names too; `field` in
+`missing_secrets` is then the foreign key (`api_key_secret`). `TwilioChannel` is not exported.
+
 - **Export.** Each code entry has `secret_names`: the sorted names of the live secrets it
   declares. Never an id or a value, and never a system secret or one in the recycle bin.
 - **Why not parse the code on import.** The declaration is an allow-list, so a computed name
   (`get_secret(f"KEY_{env}")`) works at run time but is invisible to the parser, and parsing
   would let the file decide which secrets a node may read without the gate below.
-- **Gate.** A bound secret hands the importer code that reads it, and a marker sends it to the
-  address the file gives. A file with any name needs `secrets:USE`; without it the import is refused with
-  `403 code_with_secrets_requires_secrets_use_permission` before anything is written. This
+- **Gate.** A bound secret hands the importer code that reads it, and a marker or a linked API
+  key sends it to the address the file gives. A file with any name needs `secrets:USE`; without
+  it the import is refused with `403 code_with_secrets_requires_secrets_use_permission` before anything is written. This
   holds for a file import, an import job (at upload and when it runs) and pasted nodes. A file
   with no names needs nothing.
 - **Binding.** Each name is resolved in the importing organization only:
@@ -453,34 +469,46 @@ a config or surface it reuses, which holds the same markers.
   | none, and the importer lacks `secrets:CREATE` or is a plugin's service account | not bound, reason `not_found` |
   | a name `validate_secret_name` rejects | not bound, reason `invalid_name` |
   | a secret a plugin's service account did not create | not bound, reason `not_referenceable` |
+  | a live secret whose value cannot authenticate the webhook trigger naming it | not linked, the trigger is created without auth, reason `unsuitable_value` |
 
   A secret in the recycle bin counts as none; restoring it after the import created one of the
   same name renames it (`<name>-2`). An importer without `secrets:READ` gets `not_found` in place of
-  `not_referenceable`, so names guessed in a file do not reveal which secrets exist.
+  `not_referenceable` and `unsuitable_value`, so names guessed in a file do not reveal which
+  secrets exist.
 
 - **Result.** The import summary has a `Secret` entry, shaped like every other entity type
   (`total`, `created`, `reused`, items carrying only `id` and `name`). `created` lists the
   placeholder secrets the import created. `reused` lists, sorted by name and once each, the
-  secrets that already existed and that the import bound to code or that a marker names, including a
-  secret another request created between the lookup and the placeholder insert. The entry is
+  secrets that already existed and that the import bound to code or linked, or that a marker
+  names, including a secret another request created between the lookup and the placeholder insert. The entry is
   absent when the import created and found nothing. Beside it, `missing_secrets` is always
   present (`entity_type`, `name`, `field`, `secret_name`, `reason`). Pasted nodes put the
   `Secret` entry inside `summary` and `missing_secrets` beside `summary`. A created secret
   holds the placeholder until someone enters the real value in the Secrets list, where
   `is_placeholder` shows it with a "Needs value" badge until then; a flow that runs before that
-  sends the placeholder.
+  sends the placeholder. Triggers do not: with a placeholder as its auth secret a webhook trigger
+  answers 401 to every request, and a Telegram node with a placeholder bot key or trigger secret is
+  not registered (blocker `secret_needs_value`). Setting the real value turns both on. An import that
+  replaces a flow in place does not put a placeholder over a bot key that works: the node keeps the
+  key it had.
 - **Review.** The import review (`import/inspect/`) lists a flow node's names per code field
   (`{"pre_python_code": [...], "post_python_code": [...]}`) and a tool's as one list. It also
   answers `creates_missing_secrets` (whether this caller's import would create placeholders:
   only with `secrets:USE` and `secrets:CREATE`, never for a plugin's service account) and
   `secret_outcomes`: for every name the import would decide, what it would do with it right now
   (`bound`, `created`, or one of the reasons above), decided by the same rules as the binding
-  and writing nothing. The names of a custom tool the import would reuse are left out, by the
-  same reuse rule as the import (see "Reused tools" below). `secret_outcomes` is `null` for a
-  caller without `secrets:READ` or `secrets:USE`. The review never refuses for a missing
-  secrets permission; the import does.
-- **Reused tools.** A custom tool the import reuses is not written, so it keeps the
-  declarations it has.
+  and writing nothing. The names of the code and links of an entity the import would reuse are
+  left out, by the same reuse rule as the import (see "Reused entities" below). `bound` says that
+  the secret exists, not that its value suits: `unsuitable_value` is known only on import. `secret_outcomes` is `null` for a
+  caller without `secrets:READ` or `secrets:USE`. `secret_names` lists, for every caller, the names
+  the file's entries give, less those of entries no import takes; it is read from the file alone, so
+  it tells nothing about which secrets exist. In the dialog an MCP tool or a config that names
+  secrets needs a review, as code does: importing before everything was reviewed asks for a
+  confirmation. The entry shown when the dialog opens counts as reviewed. The review never refuses
+  for a missing secrets permission; the import does.
+- **Reused entities.** A custom tool, config, MCP tool or webhook trigger the import reuses is
+  not written, so it keeps the declarations and the secret it has. Importing over a flow recreates
+  its Telegram nodes: a node takes the key the file names, else the one of the node it replaces.
 
 ---
 
