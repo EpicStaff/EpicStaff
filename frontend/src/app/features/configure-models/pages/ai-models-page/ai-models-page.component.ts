@@ -48,6 +48,7 @@ import {
     ResourceCode,
 } from '@shared/models';
 import {
+    BinnedModelConfigsService,
     BulkDeleteService,
     DecisionConfigStorageService,
     DefaultModelsStorageService,
@@ -64,7 +65,7 @@ import { LoadingState } from '../../../../core/enums/loading-state.enum';
 import { AI_MODELS_DEFAULTS_FRAGMENT } from '../../../../core/guards/settings.guard';
 import { PermissionsService } from '../../../../services/auth/permissions.service';
 import { ConfigService } from '../../../../services/config';
-import { ToastService } from '../../../../services/notifications';
+import { RecycleBinSettingsService } from '../../../../services/recycle-bin';
 import { DefaultLlmsSectionComponent } from '../../components/default-llms-section/default-llms-section.component';
 import {
     LlmLibraryCardComponent,
@@ -221,12 +222,13 @@ export class AiModelsPageComponent implements OnInit {
     private readonly decisionConfigStorage = inject(DecisionConfigStorageService);
     private readonly authorshipDetailsDialog = inject(AuthorshipDetailsDialogService);
     private readonly defaultModelsStorageService = inject(DefaultModelsStorageService);
+    private readonly binnedModelConfigs = inject(BinnedModelConfigsService);
     private readonly bulkDeleteService = inject(BulkDeleteService);
     private readonly destroyRef = inject(DestroyRef);
     private readonly dialog = inject(Dialog);
     private readonly injector = inject(Injector);
     private readonly permissions = inject(PermissionsService);
-    private readonly toast = inject(ToastService);
+    private readonly recycleBinSettings = inject(RecycleBinSettingsService);
     private readonly route = inject(ActivatedRoute);
     private readonly router = inject(Router);
     // `?configType=&configId=`, taken from the URL at init and opened after the first load
@@ -272,7 +274,7 @@ export class AiModelsPageComponent implements OnInit {
      *  the same sources it uses — not the raw `selectedKeys` size, which can include stale keys
      *  for items a preview already evicted (see F3). */
     public readonly selectedCount = computed(() => {
-        const groups = llmLibraryBulkDeleteGroups(this.selectedKeys(), this.bulkDeleteSources());
+        const groups = this.bulkDeleteGroups(this.selectedKeys());
         return groups.reduce((sum, group) => sum + group.items.length, 0);
     });
     public readonly hasSelection = computed(() => this.selectedCount() > 0);
@@ -428,7 +430,9 @@ export class AiModelsPageComponent implements OnInit {
             });
     }
 
+    /** Reloads the kind's live configs, and the names of its binned ones with them. */
     private sourceFor(key: LibraryLoadKey): Observable<unknown> {
+        this.binnedModelConfigs.load(key, true).pipe(takeUntilDestroyed(this.destroyRef)).subscribe();
         switch (key) {
             case 'llm':
                 return this.llmLibraryService.loadLlmData();
@@ -438,7 +442,8 @@ export class AiModelsPageComponent implements OnInit {
                 // Never from the cache: the review reasons also change with keys, LLM configs and the organization limit.
                 return this.decisionConfigStorage.getAllConfigs(true);
             default:
-                return this.voiceProviders.find((p) => p.key === key)!.storage.getAllConfigs();
+                // Never from the cache: a config restored from the recycle bin is not in it.
+                return this.voiceProviders.find((p) => p.key === key)!.storage.getAllConfigs(true);
         }
     }
 
@@ -515,14 +520,8 @@ export class AiModelsPageComponent implements OnInit {
     }
 
     onDeleteConfig(provider: VoiceProvider, config: RealtimeConfig): void {
-        const group: BulkDeleteGroup = {
-            target: provider.storage,
-            label: provider.deleteLabel,
-            items: [{ id: config.id, name: config.custom_name }],
-        };
-
         this.bulkDeleteService
-            .run([group])
+            .run(this.singleDeleteGroups(provider.key, config.id))
             .pipe(
                 tap((outcomes) => this.refreshAfterDelete(outcomes)),
                 tap(() => this.focusAddAfterDelete()),
@@ -540,12 +539,13 @@ export class AiModelsPageComponent implements OnInit {
     }
 
     onDeleteDecisionConfig(config: DecisionConfig): void {
-        const group: BulkDeleteGroup = {
-            target: this.decisionConfigStorage,
-            label: DECISION_BULK_DELETE_LABEL,
-            items: [{ id: config.id, name: config.custom_name }],
-        };
-        this.bulkDeleteService.run([group]).pipe(takeUntilDestroyed(this.destroyRef)).subscribe();
+        this.bulkDeleteService
+            .run(this.singleDeleteGroups('decision', config.id))
+            .pipe(
+                tap((outcomes) => this.refreshAfterDelete(outcomes)),
+                takeUntilDestroyed(this.destroyRef)
+            )
+            .subscribe();
     }
 
     protected toggleSection(key: PageSectionKey): void {
@@ -630,7 +630,7 @@ export class AiModelsPageComponent implements OnInit {
 
     public onDelete(model: LlmLibraryModel): void {
         this.bulkDeleteService
-            .run([this.buildModelGroup(model)])
+            .run(this.singleDeleteGroups(this.kindForModel(model), model.id))
             .pipe(
                 tap((outcomes) => this.refreshAfterDelete(outcomes)),
                 tap(() => this.focusAddAfterDelete()),
@@ -702,7 +702,7 @@ export class AiModelsPageComponent implements OnInit {
     }
 
     protected deleteSelected(): void {
-        const groups = llmLibraryBulkDeleteGroups(this.selectedKeys(), this.bulkDeleteSources());
+        const groups = this.bulkDeleteGroups(this.selectedKeys());
         if (groups.length === 0) return;
 
         this.isDeleting.set(true);
@@ -968,9 +968,16 @@ export class AiModelsPageComponent implements OnInit {
         return { label: provider.deleteLabel, target: provider.storage, configs: provider.storage.configs() };
     }
 
-    private buildModelGroup(model: LlmLibraryModel): BulkDeleteGroup {
-        const source = this.bulkDeleteSources()[this.kindForModel(model)];
-        return { target: source.target, label: source.label, items: [{ id: model.id, name: model.customName }] };
+    private bulkDeleteGroups(selectionKeys: ReadonlySet<string>): BulkDeleteGroup[] {
+        return llmLibraryBulkDeleteGroups(
+            selectionKeys,
+            this.bulkDeleteSources(),
+            this.recycleBinSettings.retentionDays()
+        );
+    }
+
+    private singleDeleteGroups(kind: LlmLibrarySelectionKind, id: number): BulkDeleteGroup[] {
+        return this.bulkDeleteGroups(new Set([llmLibrarySelectionKey(kind, id)]));
     }
 
     /** Unticking the last selected card ends select mode; entering it from the Select menu starts at 0 and stays. */
@@ -988,30 +995,32 @@ export class AiModelsPageComponent implements OnInit {
         }
     }
 
-    /** Reloads what the server changed itself when it deleted configs, since the caches still hold the old values. */
+    /**
+     * A binned config stays linked where it is used, so default roles keep it, and pickers name it as binned. Only a
+     * decision model config changes: the server adds a review reason once its linked LLM config is in the recycle bin.
+     */
     private refreshAfterDelete(outcomes: BulkDeleteOutcome[]): void {
-        // The server clears the default roles that used a deleted LLM or embedding config.
-        const hasDefaultModelChange = outcomes.some(
-            (outcome) =>
-                (outcome.group.target === this.llmConfigStorageService ||
-                    outcome.group.target === this.embeddingConfigStorage) &&
-                (outcome.response?.deleted_count ?? 0) > 0
-        );
-        if (hasDefaultModelChange) {
-            this.defaultModelsStorageService
-                .reloadDefaultModels()
-                .pipe(takeUntilDestroyed(this.destroyRef))
-                .subscribe({
-                    error: () =>
-                        this.toast.error('Failed to reload default models; the defaults shown may be out of date.'),
-                });
-        }
-        // The server clears the LLM link of a decision model config whose LLM config was deleted.
+        this.nameAsBinned(outcomes);
         const deletedLlmConfig = outcomes.some(
             (outcome) =>
                 outcome.group.target === this.llmConfigStorageService && (outcome.response?.deleted_count ?? 0) > 0
         );
         if (deletedLlmConfig) this.reloadDecisionConfigs();
+    }
+
+    private nameAsBinned(outcomes: BulkDeleteOutcome[]): void {
+        const sources = this.bulkDeleteSources();
+        const kinds = Object.keys(sources) as LlmLibrarySelectionKind[];
+        for (const { group, response } of outcomes) {
+            const kind = kinds.find((candidate) => sources[candidate].target === group.target);
+            const deletedIds = new Set(response?.deleted_ids);
+            if (kind && deletedIds.size > 0) {
+                this.binnedModelConfigs.add(
+                    kind,
+                    group.items.filter(({ id }) => deletedIds.has(id))
+                );
+            }
+        }
     }
 
     private reloadDecisionConfigs(): void {

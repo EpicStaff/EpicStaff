@@ -58,6 +58,7 @@ class ClassificationDecisionTableNodeService:
             serializer_class=ClassificationDecisionTablePromptSerializer,
             raw=raw_prompt_configs,
             request=request,
+            cdt_node=instance,
         )
         sections_data = self._validate_children(
             serializer_class=ClassificationConditionGroupSectionSerializer,
@@ -104,13 +105,15 @@ class ClassificationDecisionTableNodeService:
         return node, None if children_untouched else condition_groups_data
 
     @staticmethod
-    def _validate_children(serializer_class, raw, request):
+    def _validate_children(serializer_class, raw, request, **context):
         """Field-level validation only; prompt resolution happens later in sync.
         Returns None if raw is None (untouched), else the validated list
         (including [] to remove all)."""
         if raw is None:
             return None
-        child = serializer_class(data=raw, many=True, partial=True, context={"request": request})
+        child = serializer_class(
+            data=raw, many=True, partial=True, context={"request": request, **context}
+        )
         child.is_valid(raise_exception=True)
         return child.validated_data
 

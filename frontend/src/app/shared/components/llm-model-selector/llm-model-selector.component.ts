@@ -34,6 +34,7 @@ import {
     defaultConfigDetail,
     DefaultConfigNames,
     DefaultConfigOption,
+    effectiveLlmConfigId,
     LlmConfigSelection,
     ResourceCode,
     USE_DEFAULT_CONFIG,
@@ -41,6 +42,7 @@ import {
     useDefaultConfigLabel,
 } from '@shared/models';
 import {
+    BinnedModelConfigsService,
     DropdownManagerService,
     FullDecisionConfigService,
     FullEmbeddingConfigService,
@@ -50,6 +52,7 @@ import { getProviderIconPath, isFocusWithinOrLost, providerDisplayName } from '@
 import { catchError, EMPTY, finalize, Observable } from 'rxjs';
 
 import { AppSvgIconComponent } from '../app-svg-icon/app-svg-icon.component';
+import { BinnedModelConfigNoteComponent } from '../binned-model-config-note/binned-model-config-note.component';
 import { ButtonComponent } from '../buttons/button/button.component';
 import { dialogShellConfig } from '../dialog-shell/dialog-shell.config';
 import { ModelConfigDialogComponent, ModelConfigDialogData } from '../llm-dialogs';
@@ -60,6 +63,8 @@ import {
 } from './llm-model-item/llm-model-item.component';
 
 export type ModelSelectorKind = 'llm' | 'embedding' | 'decision';
+
+const BINNED_DEFAULT_HINT = "The organization's default model is in the recycle bin, so it can't be used.";
 
 /** Search row + "Create LLM Model" need more room than a narrow trigger (e.g. side-by-side fallbacks). */
 const PANEL_MIN_WIDTH_PX = 280;
@@ -77,6 +82,7 @@ const CREATE_BUTTON_LABELS: Record<ModelSelectorKind, string> = {
         OverlayModule,
         CdkTrapFocus,
         AppSvgIconComponent,
+        BinnedModelConfigNoteComponent,
         ButtonComponent,
         LlmModelItemComponent,
         HasPermissionDirective,
@@ -120,7 +126,7 @@ const CREATE_BUTTON_LABELS: Record<ModelSelectorKind, string> = {
                     [attr.aria-labelledby]="triggerLabelledBy()"
                     matTooltipClass="multiline-tooltip"
                     [matTooltip]="selectedReviewText() || placeholder"
-                    [matTooltipDisabled]="followsDefault()"
+                    [matTooltipDisabled]="followsDefault() || !!binnedLabel()"
                     (click)="toggleDropdown($event)"
                 >
                     <ng-container *ngTemplateOutlet="selectedModel" />
@@ -199,7 +205,7 @@ const CREATE_BUTTON_LABELS: Record<ModelSelectorKind, string> = {
                             </button>
                         </div>
 
-                        @if (defaultConfigOption(); as option) {
+                        @if (defaultConfigOption()) {
                             <div class="default-option">
                                 <button
                                     type="button"
@@ -207,8 +213,8 @@ const CREATE_BUTTON_LABELS: Record<ModelSelectorKind, string> = {
                                     data-test="llm-model-selector-default-option"
                                     [class.selected]="followsDefault()"
                                     [attr.aria-pressed]="followsDefault()"
-                                    [attr.aria-describedby]="option.configId === null ? defaultHintId : null"
-                                    [disabled]="option.configId === null"
+                                    [attr.aria-describedby]="isDefaultUnavailable() ? defaultHintId : null"
+                                    [disabled]="isDefaultUnavailable()"
                                     [matTooltip]="defaultOptionLabel()"
                                     appTooltipOnOverflow
                                     (click)="selectDefault()"
@@ -218,12 +224,12 @@ const CREATE_BUTTON_LABELS: Record<ModelSelectorKind, string> = {
                                         <span class="custom-name">{{ detail }}</span>
                                     }
                                 </button>
-                                @if (option.configId === null) {
+                                @if (isDefaultUnavailable()) {
                                     <span
                                         class="default-option__hint"
                                         data-test="llm-model-selector-default-hint"
                                         [id]="defaultHintId"
-                                        >{{ option.unavailableHint }}</span
+                                        >{{ defaultUnavailableHint() }}</span
                                     >
                                 }
                             </div>
@@ -273,6 +279,12 @@ const CREATE_BUTTON_LABELS: Record<ModelSelectorKind, string> = {
                 </ng-template>
             }
         </div>
+        <app-binned-model-config-note
+            [kind]="kind()"
+            [configId]="binnedConfigId()"
+            [isDefault]="followsDefault()"
+            [readonly]="readonly()"
+        />
 
         <ng-template #selectedModel>
             @if (isLoading) {
@@ -293,6 +305,17 @@ const CREATE_BUTTON_LABELS: Record<ModelSelectorKind, string> = {
                         @if (defaultOptionDetail(); as detail) {
                             <span class="custom-name">{{ detail }}</span>
                         }
+                    </span>
+                </span>
+            } @else if (binnedLabel() && !isLoading) {
+                <span class="model-info">
+                    <!-- The trigger's own tooltip is off here, so only this one shows, once the ellipsis cuts the name. -->
+                    <span
+                        class="model-text"
+                        [matTooltip]="binnedLabel()"
+                        appTooltipOnOverflow=".model-name"
+                    >
+                        <span class="model-name">{{ binnedLabel() }}</span>
                     </span>
                 </span>
             } @else if (selectedConfig() && !isLoading) {
@@ -642,8 +665,8 @@ export class LlmModelSelectorComponent implements OnInit, OnDestroy, ControlValu
 
     /**
      * Offers "Use Default" above the configs, following the organization's default of one role; its value is
-     * `USE_DEFAULT_CONFIG`. Disabled, with the hint, while the role has no default; selectable without a hint while the
-     * default is not known yet. Null leaves the option out.
+     * `USE_DEFAULT_CONFIG`. Disabled, with a hint, while the role has no default or it is in the recycle bin;
+     * selectable without a hint while the default is not known yet. Null leaves the option out.
      */
     readonly defaultConfigOption = input<DefaultConfigOption | null>(null);
 
@@ -664,6 +687,7 @@ export class LlmModelSelectorComponent implements OnInit, OnDestroy, ControlValu
     private readonly fullLLMConfigService = inject(FullLLMConfigService);
     private readonly fullEmbeddingConfigService = inject(FullEmbeddingConfigService);
     private readonly fullDecisionConfigService = inject(FullDecisionConfigService);
+    private readonly binnedModelConfigsService = inject(BinnedModelConfigsService);
     private readonly destroyRef = inject(DestroyRef);
     private readonly dropdownManager = inject(DropdownManagerService);
     private readonly dialog = inject(Dialog);
@@ -717,7 +741,31 @@ export class LlmModelSelectorComponent implements OnInit, OnDestroy, ControlValu
     });
 
     protected readonly followsDefault = computed<boolean>(() => this.selectedConfigId() === USE_DEFAULT_CONFIG);
-    protected readonly hasSelection = computed<boolean>(() => this.followsDefault() || !!this.selectedConfig());
+    /** The config the field runs with: the selected one, or the default it follows. */
+    protected readonly effectiveConfigId = computed<number | null>(() =>
+        effectiveLlmConfigId(this.selectedConfigId(), this.defaultConfigOption()?.configId ?? null)
+    );
+    /** The selected config's name while it is in the recycle bin, where the list lacks it; null otherwise. */
+    protected readonly binnedLabel = computed<string | null>(() =>
+        this.followsDefault() ? null : this.binnedLabelOf(this.effectiveConfigId())
+    );
+    /** The config the field runs with while it is in the recycle bin; null otherwise. */
+    protected readonly binnedConfigId = computed<number | null>(() =>
+        this.binnedLabelOf(this.effectiveConfigId()) === null ? null : this.effectiveConfigId()
+    );
+    protected readonly hasSelection = computed<boolean>(
+        () => this.followsDefault() || !!this.binnedLabel() || !!this.selectedConfig()
+    );
+    /**
+     * Why "Use Default" can't be picked: there is no default, or it is in the recycle bin (the server refuses both).
+     * Null while it can.
+     */
+    protected readonly defaultUnavailableHint = computed<string | null>(() => {
+        const option = this.defaultConfigOption();
+        if (option?.configId === null) return option.unavailableHint;
+        return this.binnedLabelOf(option?.configId) === null ? null : BINNED_DEFAULT_HINT;
+    });
+    protected readonly isDefaultUnavailable = computed<boolean>(() => this.defaultUnavailableHint() !== null);
 
     protected readonly useDefaultLabel = USE_DEFAULT_CONFIG_LABEL;
     /**
@@ -731,6 +779,8 @@ export class LlmModelSelectorComponent implements OnInit, OnDestroy, ControlValu
     protected readonly defaultOptionLabel = computed<string>(() => useDefaultConfigLabel(this.defaultConfigNames()));
     private readonly defaultConfigNames = computed<DefaultConfigNames>(() => {
         const defaultId = this.defaultConfigOption()?.configId ?? null;
+        const binnedLabel = this.binnedLabelOf(defaultId);
+        if (binnedLabel) return { configName: binnedLabel };
         const defaultConfig = defaultId == null ? null : this.configs().find((config) => config.id === defaultId);
         return { modelName: defaultConfig?.modelDetails?.name, configName: defaultConfig?.custom_name };
     });
@@ -804,6 +854,7 @@ export class LlmModelSelectorComponent implements OnInit, OnDestroy, ControlValu
                 takeUntilDestroyed(this.destroyRef)
             )
             .subscribe();
+        this.binnedModelConfigsService.load(this.kind()).pipe(takeUntilDestroyed(this.destroyRef)).subscribe();
 
         // Subscribe to dropdown manager to close this dropdown when another opens
         this.dropdownManager.activeDropdown$.pipe(takeUntilDestroyed(this.destroyRef)).subscribe((activeId) => {
@@ -884,8 +935,7 @@ export class LlmModelSelectorComponent implements OnInit, OnDestroy, ControlValu
     }
 
     selectDefault(): void {
-        const option = this.defaultConfigOption();
-        if (!option || option.configId === null) return;
+        if (!this.defaultConfigOption() || this.isDefaultUnavailable()) return;
         this.selectedConfigId.set(USE_DEFAULT_CONFIG);
         this.onChange(USE_DEFAULT_CONFIG);
         this.onTouched();
@@ -925,6 +975,12 @@ export class LlmModelSelectorComponent implements OnInit, OnDestroy, ControlValu
 
     setDisabledState(isDisabled: boolean): void {
         void isDisabled;
+    }
+
+    /** A config in the live list is not binned, whatever the names say: they may have been loaded before a restore. */
+    private binnedLabelOf(configId: number | null | undefined): string | null {
+        if (this.configs().some((config) => config.id === configId)) return null;
+        return this.binnedModelConfigsService.labelOf(this.kind(), configId);
     }
 
     private closeToTrigger(): void {

@@ -75,7 +75,8 @@ class PreparedVersion:
             unsupported nodes, plus the edges touching them, removed.
         available_dependencies: Dependency ids that still exist, keyed by
             ``EntityType.value``.
-        filter_warnings: Warnings produced while filtering.
+        filter_warnings: Warnings produced while filtering, and one per link kept to a model
+            config in the recycle bin.
     """
 
     converted_snapshot: dict
@@ -199,8 +200,8 @@ class GraphVersioningService:
 
         Returns:
             ``snapshot``: the filtered snapshot, with the version's original node ids.
-            ``warnings``: the dependency-filtering and secret-declaration warnings, keyed
-            by those same ids.
+            ``warnings``: the dependency-filtering, recycle-bin config and
+            secret-declaration warnings, keyed by those same ids.
             ``node_authorship``: each recorded node's author and last editor with their
             times, keyed by the version's original node ids (see
             ``GraphVersioningManager.resolve_node_authorship``); empty for a version
@@ -372,6 +373,11 @@ class GraphVersioningService:
             converted_snapshot,
             dependencies_validation["missing"],
             dependencies_validation["available"],
+        )
+        filter_warnings.extend(
+            self._manager.binned_config_warnings(
+                filtered_snapshot["nodes"], dependencies_validation["available"]
+            )
         )
         return PreparedVersion(
             converted_snapshot=converted_snapshot,

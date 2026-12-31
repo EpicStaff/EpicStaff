@@ -28,7 +28,7 @@
             >
             @if (isLoadingConfigs()) {
                 <div class="form-loading">Loading configurations…</div>
-            } @else if (llmConfigs().length === 0) {
+            } @else if (llmConfigs().length === 0 && binnedOptions().length === 0) {
                 <div class="form-empty-state">
                     No model configurations found. Create one on the AI Models page first.
                 </div>
@@ -48,6 +48,14 @@
                     @for (cfg of llmConfigs(); track cfg.id) {
                         <option [ngValue]="cfg.id">{{ cfg.custom_name }}</option>
                     }
+                    @for (option of binnedOptions(); track option.value) {
+                        <option
+                            [ngValue]="option.value"
+                            disabled
+                        >
+                            {{ option.name }}
+                        </option>
+                    }
                 </select>
                 @if (isDefaultUnavailable()) {
                     <span
@@ -57,6 +65,11 @@
                     >
                 }
             }
+            <app-binned-model-config-note
+                kind="llm"
+                [configId]="binnedConfigId()"
+                [isDefault]="selectedConfigId() === null"
+            />
         </div>
 
         <div class="settings-actions">

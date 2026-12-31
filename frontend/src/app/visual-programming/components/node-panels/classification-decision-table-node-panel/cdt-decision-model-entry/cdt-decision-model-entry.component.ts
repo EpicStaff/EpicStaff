@@ -16,7 +16,7 @@ import {
     TooltipComponent,
 } from '@shared/components';
 import { DecisionConfig, DecisionQuestion } from '@shared/models';
-import { DecisionConfigStorageService, FullLLMConfigService } from '@shared/services';
+import { BinnedModelConfigsService, DecisionConfigStorageService, FullLLMConfigService } from '@shared/services';
 import { deepEqual, providerDisplayName } from '@shared/utils';
 
 import { PromptConfig } from '../../../../core/models/classification-decision-table.model';
@@ -153,15 +153,19 @@ export class CdtDecisionModelEntryComponent implements OnInit {
         input_map: new FormArray<FormGroup<{ key: FormControl<string | null>; value: FormControl<string | null> }>>([]),
         test_input: new FormArray<FormGroup>([]),
     });
-    /** How a diff tooltip names a config: by its name and model, else as "Decision model configuration #id" (deleted since). */
+    /**
+     * How a diff tooltip names a config: by its name and model (in the recycle bin: its name), else as "Decision model
+     * configuration #id" (permanently deleted since).
+     */
     protected readonly configFormat = linkedEntityFormat('Decision model configuration', (id) => {
         const config = this.configStorage.configs().find((candidate) => candidate.id === id);
-        return config ? this.configLabel(config) : undefined;
+        return config ? this.configLabel(config) : this.binnedModelConfigs.labelOf('decision', Number(id));
     });
 
     private readonly destroyRef = inject(DestroyRef);
     private readonly configStorage = inject(DecisionConfigStorageService);
     private readonly llmConfigs = inject(FullLLMConfigService);
+    private readonly binnedModelConfigs = inject(BinnedModelConfigsService);
     private readonly panelDiff = inject(NODE_PANEL_DIFF);
     private nextRowUid = 0;
 
@@ -341,7 +345,9 @@ export class CdtDecisionModelEntryComponent implements OnInit {
     private configLabel(config: DecisionConfig): string {
         if (config.provider === 'llm') {
             const llm = this.llmConfigs.fullLLMConfigs().find((candidate) => candidate.id === config.llm_config);
-            const llmName = llm ? llm.custom_name || `LLM #${llm.id}` : '';
+            const llmName = llm
+                ? llm.custom_name || `LLM #${llm.id}`
+                : this.binnedModelConfigs.labelOf('llm', config.llm_config);
             return llmName ? `${config.custom_name} — LLM: ${llmName}` : `${config.custom_name} — LLM`;
         }
         const provider = providerDisplayName(config.provider) || 'No provider';

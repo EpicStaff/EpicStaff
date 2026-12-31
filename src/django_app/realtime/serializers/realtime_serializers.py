@@ -67,15 +67,15 @@ class RealtimeAgentDefinitionSerializer(serializers.ModelSerializer):
             )
         ],
     )
-    openai_config = OrgScopedPrimaryKeyRelatedField(
+    openai_config = KeptLinkPrimaryKeyRelatedField(
         queryset=OpenAIRealtimeConfig.objects.all(), required=False, allow_null=True
     )
-    elevenlabs_config = OrgScopedPrimaryKeyRelatedField(
+    elevenlabs_config = KeptLinkPrimaryKeyRelatedField(
         queryset=ElevenLabsRealtimeConfig.objects.all(),
         required=False,
         allow_null=True,
     )
-    gemini_config = OrgScopedPrimaryKeyRelatedField(
+    gemini_config = KeptLinkPrimaryKeyRelatedField(
         queryset=GeminiRealtimeConfig.objects.all(), required=False, allow_null=True
     )
 

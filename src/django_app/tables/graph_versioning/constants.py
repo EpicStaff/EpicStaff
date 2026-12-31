@@ -52,6 +52,13 @@ _DEPENDENCY_MODELS = {
     EntityType.DECISION_CONFIG.value: DecisionConfig,
 }
 
+#: Dependencies a restore links again, with a warning, while they are in the recycle bin.
+#: Maps each to its label in that warning.
+_BINNED_CONFIG_LABELS = {
+    EntityType.LLM_CONFIG.value: "LLM",
+    EntityType.DECISION_CONFIG.value: "Decision model",
+}
+
 
 def _node_type_for_model(model: type) -> NodeType | None:
     """Resolve the NodeType whose Graph relation is served by this model."""

@@ -13,7 +13,7 @@ import {
     JsonEditorComponent,
 } from '@shared/components';
 import { ActionCode, GetDefaultModelsResponse, NodeType, ResourceCode } from '@shared/models';
-import { FullLLMConfig, FullLLMConfigService } from '@shared/services';
+import { BinnedModelConfigsService, FullLLMConfig, FullLLMConfigService } from '@shared/services';
 import { Observable, of } from 'rxjs';
 
 import { PermissionsService } from '../../../../services/auth/permissions.service';
@@ -1151,5 +1151,87 @@ describe('ClassificationDecisionTableNodePanelComponent — the fallback LLM', (
         });
 
         expect(field.classList).toContain('diff-field-mark--shown');
+    });
+});
+
+describe('ClassificationDecisionTableNodePanelComponent — model configurations in the recycle bin', () => {
+    function renderLinkedTable(): {
+        fixture: ComponentFixture<ClassificationDecisionTableNodePanelComponent>;
+        node: ClassificationDecisionTableNodeModel;
+    } {
+        configurePanelTestBed();
+        const binned = TestBed.inject(BinnedModelConfigsService);
+        binned.add('llm', [
+            { id: 4, name: 'Old chat' },
+            { id: 5, name: 'Old backup' },
+        ]);
+        binned.add('decision', [{ id: 9, name: 'Old judge' }]);
+        const prompt = { prompt_text: '', output_schema: null, result_variable: 'spam', variable_mappings: {} };
+        const node = tableNode();
+        const linked = {
+            ...node,
+            data: {
+                ...node.data,
+                table: {
+                    ...node.data.table,
+                    default_llm_config: 4,
+                    fallback_llm_config: 5,
+                    prompts: {
+                        ask: { ...prompt, llm_config: 4 },
+                        judge: { ...prompt, kind: 'decision', llm_config: null, decision_config: 9 },
+                        live: { ...prompt, llm_config: 6 },
+                    },
+                },
+            },
+        } as ClassificationDecisionTableNodeModel;
+        return { fixture: renderPanel(linked), node: linked };
+    }
+
+    it('sends every link to them unchanged when the table is saved, also after the node moved on the canvas', () => {
+        const { fixture, node } = renderLinkedTable();
+        fixture.componentRef.setInput('node', { ...node, position: { x: 50, y: 50 } });
+        fixture.detectChanges();
+
+        const sent = sentTableItem(fixture.componentInstance.onSaveSilently()!);
+
+        expect(sent).toMatchObject({ default_llm_config: 4, use_default_llm_config: false, fallback_llm_config: 5 });
+        expect(sent['prompt_configs']).toEqual([
+            expect.objectContaining({ prompt_key: 'ask', llm_config: 4 }),
+            expect.objectContaining({ prompt_key: 'judge', decision_config: 9 }),
+            expect.objectContaining({ prompt_key: 'live', llm_config: 6 }),
+        ]);
+    });
+
+    // A save clears them on a table that undo brought back; the open panel must not put them back.
+    it('drops the links a save cleared on the canvas, keeping the live one and the unsaved edits', () => {
+        const { fixture, node } = renderLinkedTable();
+        const nameInput = (fixture.nativeElement as HTMLElement).querySelector<HTMLInputElement>(
+            '[formControlName="node_name"] input, input[formControlName="node_name"]'
+        )!;
+        nameInput.value = 'Triage renamed';
+        nameInput.dispatchEvent(new Event('input'));
+        fixture.componentInstance.updatePrompt('ask', 'prompt_text', 'Is it spam?');
+        fixture.detectChanges();
+
+        const table = structuredClone(node.data.table);
+        table.default_llm_config = null;
+        table.fallback_llm_config = null;
+        table.prompts!['ask'].llm_config = null;
+        table.prompts!['judge'].decision_config = null;
+        fixture.componentRef.setInput('node', { ...node, data: { ...node.data, table } });
+        fixture.detectChanges();
+
+        const sent = sentTableItem(fixture.componentInstance.onSaveSilently()!);
+        expect(sent).toMatchObject({
+            node_name: 'Triage renamed',
+            default_llm_config: null,
+            use_default_llm_config: false,
+            fallback_llm_config: null,
+        });
+        expect(sent['prompt_configs']).toEqual([
+            expect.objectContaining({ prompt_key: 'ask', llm_config: null, prompt_text: 'Is it spam?' }),
+            expect.objectContaining({ prompt_key: 'judge', decision_config: null }),
+            expect.objectContaining({ prompt_key: 'live', llm_config: 6 }),
+        ]);
     });
 });

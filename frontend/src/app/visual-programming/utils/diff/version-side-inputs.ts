@@ -42,7 +42,8 @@ const VENV_PATHS: ReadonlyMap<string, string> = new Map<string, string>([
  * - `decision_config_ref_cleared`: the config of the Classification Decision Table prompt it names (`prompt_key`)
  *   and `missing_id`
  *
- * `secret_in_recycle_bin` is deliberately not a missing reference: a restore links the binned secret.
+ * `secret_in_recycle_bin` and `config_in_recycle_bin` are deliberately not missing references: a restore links the
+ * binned secret or model config.
  */
 export function buildVersionWarningReferences(
     warnings: readonly RestoreWarning[],

@@ -70,6 +70,28 @@ def test_configs_of_another_organization_are_counted_never_named(
 
 
 @pytest.mark.parametrize(("url", "model_class", "provider_field", "config_class"), KINDS)
+def test_a_binned_config_still_holds_its_custom_model_and_is_named_as_binned(
+    client, acme, provider, url, model_class, provider_field, config_class
+):
+    custom = model_class.objects.create(
+        name="mine", org=acme, is_custom=True, **{provider_field: provider}
+    )
+    config = config_class.objects.create(custom_name="Old config", model=custom, org=acme)
+    configs_url = url.replace("-models/", "-configs/")
+    assert client.delete(f"{configs_url}{config.id}/").status_code == 204
+
+    response = client.delete(f"{url}{custom.id}/")
+
+    assert response.status_code == 403, response.content
+    assert error_codes(response.data) == ["in_use_restricted"]
+    assert "Old config (in the recycle bin)" in error_text(response.data)
+    assert error_text(response.data).endswith(
+        "Restore or permanently delete the ones in the recycle bin first."
+    )
+    assert model_class.objects.filter(id=custom.id).exists()
+
+
+@pytest.mark.parametrize(("url", "model_class", "provider_field", "config_class"), KINDS)
 def test_unused_custom_model_is_deleted(
     client, acme, provider, url, model_class, provider_field, config_class
 ):

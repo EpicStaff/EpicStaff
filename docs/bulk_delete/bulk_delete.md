@@ -176,9 +176,10 @@ one flow.
 
 This is deliberate. The guard exists to prevent **information disclosure** —
 you may not delete what you cannot see — not to protect you from your own
-choices. If you can see every reference, the delete proceeds, and the
-referencing rows keep existing with the field cleared (every relationship here
-is `SET_NULL`).
+choices. If you can see every reference, the delete proceeds and the
+referencing rows keep existing. A deleted flow is cleared from them. A deleted
+config stays linked while it is in the recycle bin, and is cleared only when it
+is permanently deleted.
 
 **The server does not enforce a confirmation step.** There is no `force` flag
 and no confirmation token: nothing stops a client from deleting without looking
@@ -232,7 +233,7 @@ Three buckets, each merged from several sources:
   collection.
 
 When a config fills one of the organization's LLM defaults (`DefaultModels`),
-deleting it empties that default, so whatever runs on the default is counted
+whatever runs on that default stops working when it is deleted, so it is counted
 too, in the same buckets and under the same visibility rule:
 
 - agent default (`agent_llm_config`) — every agent with
@@ -271,7 +272,7 @@ One bucket, `agents`:
 **Past voice sessions (`RealtimeAgentChat`) do not count.** A session records
 which config it used, but it is a snapshot: it keeps its own copy of the voice,
 language, wake word and the rest precisely so it survives the config being
-deleted. Once the config is gone, a past session no longer shows which model it
+deleted. Once the config is permanently deleted, a past session no longer shows which model it
 used — the model name lives on the config — but it keeps its link to the agent.
 
 ---
@@ -285,15 +286,15 @@ turn soft delete on or off: it is a property of the model.
 |---|---|
 | Flow (`Graph`) | Moved to the recycle bin, restorable for the retention period (`DJANGO_RECYCLE_BIN_RETENTION_DAYS`). |
 | Flow version (`GraphVersion`) | Soft-deleted. It has no recycle-bin tab, so it cannot be restored from the UI. |
-| LLM, embedding and voice configs | Deleted permanently. |
+| LLM, embedding and voice configs | Moved to the recycle bin, restorable for the same period. Whatever uses the config stays linked to it but can't run on it until it is restored or another one is chosen. |
 
-A bulk-deleted flow is binned exactly as a single `DELETE` bins it, through
+A bulk-deleted flow or config is binned exactly as a single `DELETE` bins it, through
 `move_to_recycle_bin`: the requesting user is recorded as who deleted it, so the
 bin's "Deleted by" shows the same thing for both paths. A dry run deletes and
 records nothing. Flow versions have no bin entry, so no deleter is recorded for
 them.
 
-Flows are binned one at a time, each in its own savepoint, so a row the database
+Rows are binned one at a time, each in its own savepoint, so a row the database
 refuses to delete is reported as `skipped` with reason `protected` without losing
 the rest of the batch. A delete that would reach another organization's rows
 (`CrossOrgCascadeError`) is different: it means the data holds a link no API path

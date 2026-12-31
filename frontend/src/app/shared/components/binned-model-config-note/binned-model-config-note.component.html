@@ -1,0 +1,9 @@
+@if (isBinned()) {
+    <app-warning-note class="binned-model-config-note">
+        {{ isDefault() ? "The organization's default model" : 'This model configuration' }} is in the recycle bin, so it
+        can't be used.
+        @if (!readonly()) {
+            Restore it from the Recycle Bin, or pick another one.
+        }
+    </app-warning-note>
+}

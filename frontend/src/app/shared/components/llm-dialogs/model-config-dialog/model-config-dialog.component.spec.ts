@@ -1482,6 +1482,17 @@ describe('ModelConfigDialogComponent', () => {
             expect({ ...STORED_LLM, ...body }).toEqual({ ...STORED_LLM, llm_config: 8 });
         });
 
+        it('keeps the link to an LLM configuration in the recycle bin on a rename', () => {
+            const rendered = renderStored(STORED_LLM);
+            answer(rendered, '/api/llm-configs/', listOf([]));
+            answer(rendered, '/api/llm-configs/recycle-bin/', listOf([{ id: 7, name: 'gpt-judge' }]));
+
+            typeName(rendered.fixture, 'Judge 2');
+
+            const body = save(rendered, `${URL}11/`, 'PATCH');
+            expect({ ...STORED_LLM, ...body }).toEqual({ ...STORED_LLM, custom_name: 'Judge 2' });
+        });
+
         it('is not saved while the required base URL is empty', () => {
             const rendered = renderNew();
             chooseModel(rendered, CLOUDFLARE, 'cloudflare/clef', REQUIRED_BASE_URL);

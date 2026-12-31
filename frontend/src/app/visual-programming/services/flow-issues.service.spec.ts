@@ -1,9 +1,11 @@
 import { provideHttpClient } from '@angular/common/http';
-import { provideHttpClientTesting } from '@angular/common/http/testing';
+import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
 import { NodeType } from '@shared/models';
+import { BinnedModelConfigsService, DefaultModelsStorageService, LlmConfigStorageService } from '@shared/services';
 
 import { provideLoadedExecutionTimeoutLimits } from '../../shared/services/execution-timeout-limits/execution-timeout-limits.testing';
+import { GetClassificationDecisionTableNodeRequest } from '../core/models/classification-decision-table-node.model';
 import { ConnectionModel } from '../core/models/connection.model';
 import { GetHumanApprovalNodeRequest } from '../core/models/human-approval-node.model';
 import {
@@ -14,8 +16,9 @@ import {
     NodeModel,
     StartNodeModel,
 } from '../core/models/node.model';
+import { mapClassificationDecisionTableNodeToModel } from '../utils/load/nodes/classification-decision-table-node.mapper';
 import { mapHumanApprovalNodeToModel } from '../utils/load/nodes/human-approval-node.mapper';
-import { liveHumanApproval } from '../utils/testing/live-graph.fixture';
+import { liveClassificationTable, liveHumanApproval } from '../utils/testing/live-graph.fixture';
 import { FlowService } from './flow.service';
 import { FlowIssuesService } from './flow-issues.service';
 
@@ -46,6 +49,20 @@ const knowledge: KnowledgeRetrieverNodeModel = {
     data: { source_collection: null, rag_type: null, rag_id: null, query: ' ' } as KnowledgeRetrieverNodeModel['data'],
 };
 
+type PromptDto = GetClassificationDecisionTableNodeRequest['prompt_configs'][number];
+
+function promptDto(fields: Partial<PromptDto>): PromptDto {
+    return {
+        id: 1,
+        prompt_text: '',
+        llm_config: null,
+        output_schema: null,
+        result_variable: 'spam',
+        variable_mappings: {},
+        ...fields,
+    } as PromptDto;
+}
+
 describe('FlowIssuesService', () => {
     let service: FlowIssuesService;
 
@@ -74,6 +91,66 @@ describe('FlowIssuesService', () => {
         service.runRefusal.set('File Extractor node "Extract #3" has no input file in flow "Child".');
 
         expect(service.issues().at(-1)).toMatchObject({ id: 'run-refusal', path: undefined });
+    });
+
+    describe('a classification table with model configurations in the recycle bin', () => {
+        const LIVE_LLM = 3;
+        const BINNED_LLM = 7;
+        const BINNED_DECISION = 9;
+
+        // They stay linked, so they are named as binned, not reported as missing or deleted.
+        it.each<[string, Partial<GetClassificationDecisionTableNodeRequest>, string[]]>([
+            [
+                'its own LLMs and decision config, each once',
+                {
+                    default_llm_config: BINNED_LLM,
+                    fallback_llm_config: BINNED_LLM,
+                    prompt_configs: [
+                        promptDto({ prompt_key: 'ask' }),
+                        promptDto({ prompt_key: 'judge', kind: 'decision', decision_config: BINNED_DECISION }),
+                    ],
+                },
+                ['Old chat', 'Old judge'],
+            ],
+            [
+                'the default it follows for a prompt without its own LLM',
+                { use_default_llm_config: true, prompt_configs: [promptDto({ prompt_key: 'ask' })] },
+                ['Old chat'],
+            ],
+            [
+                'nothing when no prompt needs the default it follows',
+                {
+                    use_default_llm_config: true,
+                    prompt_configs: [promptDto({ prompt_key: 'ask', llm_config: LIVE_LLM })],
+                },
+                [],
+            ],
+        ])('names %s', (_case, fields, expected) => {
+            const http = TestBed.inject(HttpTestingController);
+            TestBed.inject(LlmConfigStorageService).getAllConfigs().subscribe();
+            http.expectOne((request) => request.url.endsWith('llm-configs/')).flush({
+                count: 1,
+                next: null,
+                previous: null,
+                results: [{ id: LIVE_LLM, custom_name: 'Live chat' }],
+            });
+            TestBed.inject(DefaultModelsStorageService).updateModelsInStorage({
+                id: 1,
+                agent_llm_config: null,
+                flow_assistant_llm_config: null,
+                cdt_llm_config: BINNED_LLM,
+                embedding_config: null,
+            });
+            const binned = TestBed.inject(BinnedModelConfigsService);
+            binned.add('llm', [{ id: BINNED_LLM, name: 'Old chat' }]);
+            binned.add('decision', [{ id: BINNED_DECISION, name: 'Old judge' }]);
+
+            const errors = service.cdtErrors(
+                mapClassificationDecisionTableNodeToModel({ ...liveClassificationTable, ...fields })
+            );
+
+            expect(errors.map((error) => /"(.+)"/.exec(error)?.[1] ?? error)).toEqual(expected);
+        });
     });
 
     describe('Start and End nodes', () => {

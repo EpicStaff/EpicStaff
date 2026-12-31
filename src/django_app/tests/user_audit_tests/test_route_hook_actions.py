@@ -768,7 +768,7 @@ def test_session_bulk_delete_records_each_session_deleted_under_its_flow(
     [(True, status.HTTP_200_OK), (False, status.HTTP_204_NO_CONTENT)],
     ids=["bulk-delete", "single-delete"],
 )
-def test_a_config_deleted_for_good_is_recorded_by_name(
+def test_a_config_moved_to_the_recycle_bin_is_recorded_by_name(
     bulk, expected_status, admin_client, acme, sent_events, django_capture_on_commit_callbacks
 ):
     llm_config_id = _llm_config(acme).id
@@ -792,7 +792,7 @@ def test_a_config_deleted_for_good_is_recorded_by_name(
     assert response.status_code == expected_status, response.content
     assert not LLMConfig.objects.filter(id=llm_config_id).exists()
     assert [_target(event) for event in _hook_events(sent_events)] == [
-        ("deleted", "LLM config", str(llm_config_id), "Writer LLM")
+        ("moved_to_recycle_bin", "LLM config", str(llm_config_id), "Writer LLM")
     ]
 
 

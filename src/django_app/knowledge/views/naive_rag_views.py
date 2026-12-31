@@ -170,7 +170,8 @@ class NaiveRagViewSet(OrgScopedServiceViewSetMixin, viewsets.GenericViewSet):
 
         embedder_id = serializer.validated_data["embedder_id"]
         # The body names the embedder: one from another org is refused like a missing one.
-        if not EmbeddingConfig.objects.filter(
+        # The service refuses one in the recycle bin that the RAG does not already use.
+        if not EmbeddingConfig.all_objects.filter(
             pk=embedder_id, org_id=self.get_active_org_id()
         ).exists():
             raise EmbedderNotFoundException(embedder_id)

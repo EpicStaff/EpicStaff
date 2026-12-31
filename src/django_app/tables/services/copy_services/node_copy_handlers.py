@@ -37,7 +37,11 @@ from tables.models.graph_models import (
 )
 from tables.models.knowledge_node_search_config_models import KNOWLEDGE_NODE_SEARCH_CONFIG_MODELS
 from tables.node_types import NodeType
-from tables.services.copy_services.helpers import copy_python_code, get_base_node_fields
+from tables.services.copy_services.helpers import (
+    copy_python_code,
+    get_base_node_fields,
+    live_link,
+)
 from tables.services.copy_services.inline_surface_copy_helpers import (
     copy_agent_node_tasks,
     copy_node_inline_surface,
@@ -337,6 +341,10 @@ def copy_classification_decision_table_node(
     node_number: int | None,
     actor: SecretActor | None,
 ) -> ClassificationDecisionTableNode:
+    """Copy the node with its code, prompts, sections and groups.
+
+    Links to model configurations in the recycle bin are left empty (`live_link`).
+    """
     new_pre_code = (
         copy_python_code(node.pre_python_code, actor=actor) if node.pre_python_code else None
     )
@@ -355,9 +363,9 @@ def copy_classification_decision_table_node(
         post_python_code=new_post_code,
         post_input_map=node.post_input_map,
         post_output_variable_path=node.post_output_variable_path,
-        default_llm_config=node.default_llm_config,
+        default_llm_config=live_link(node.default_llm_config),
         use_default_llm_config=node.use_default_llm_config,
-        fallback_llm_config=node.fallback_llm_config,
+        fallback_llm_config=live_link(node.fallback_llm_config),
         default_next_node_id=node.default_next_node_id,
         next_error_node_id=node.next_error_node_id,
         metadata=node.metadata,
@@ -370,16 +378,16 @@ def copy_classification_decision_table_node(
                 cdt_node=new_node,
                 prompt_key=pc.prompt_key,
                 prompt_text=pc.prompt_text,
-                llm_config_id=pc.llm_config_id,
+                llm_config=live_link(pc.llm_config),
                 kind=pc.kind,
-                decision_config_id=pc.decision_config_id,
+                decision_config=live_link(pc.decision_config),
                 questions=pc.questions,
                 input_map=pc.input_map,
                 output_schema=pc.output_schema,
                 result_variable=pc.result_variable,
                 variable_mappings=pc.variable_mappings,
             )
-            for pc in node.prompt_configs.all()
+            for pc in node.prompt_configs.select_related("llm_config", "decision_config")
         ]
     )
     new_prompt_map = {p.prompt_key: p for p in new_prompts}

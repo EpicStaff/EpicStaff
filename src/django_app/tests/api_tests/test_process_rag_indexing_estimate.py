@@ -1,6 +1,7 @@
 import httpx
 import pytest
 
+from ai_models.models import EmbeddingConfig
 from knowledge.models import SourceCollection
 from knowledge.models import (
     BaseRagType,
@@ -76,6 +77,28 @@ def test_naive_estimate_forwards_to_knowledge_and_returns_response_unchanged(
     assert knowledge_calls[0]["url"] == f"rags/naive/{rag_id}/index-estimate/"
     assert sorted(knowledge_calls[0]["json"]["document_ids"]) == [3, 4]
     assert knowledge_calls[0]["json"]["chunking_overrides"] == []
+
+
+@pytest.mark.django_db
+def test_an_estimate_is_still_shown_while_the_embedder_is_binned(
+    acme_client, admin_acme, acme, knowledge_calls
+):
+    rag_id = _rag(acme, BaseRagType.RagType.NAIVE)
+    embedder = EmbeddingConfig.objects.create(custom_name="Old embedder", org=acme)
+    NaiveRag.objects.filter(pk=rag_id).update(embedder=embedder)
+    embedder_id = embedder.pk
+    embedder.delete()
+    # Binned, the embedder is still the collection's own.
+    assert NaiveRag.objects.get(pk=rag_id).embedder_id == embedder_id
+
+    response = acme_client(admin_acme).post(
+        URL,
+        {"rag_id": rag_id, "rag_type": "naive", "document_config_ids": [3]},
+        format="json",
+    )
+
+    assert response.status_code == 200, response.content
+    assert response.json() == ESTIMATE
 
 
 @pytest.mark.django_db

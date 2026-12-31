@@ -39,8 +39,8 @@ class RealtimeAppConfig(AppConfig):
 
         Unconditional: `ready()` runs once per process, so a feature switch cannot be
         honoured here; whatever must depend on one is gated where it is called. With
-        REALTIME_ENABLED off (`realtime_enabled`), the voice-channel bin is not served
-        by the bin API, an import and its review leave the voice configs out and
+        REALTIME_ENABLED off (`realtime_enabled`), the voice bins are not served by the
+        bin API, an import and its review leave the voice configs out and
         quickstart creates none; organization deletion, secret usage, retention and
         plugin purges still see the voice rows.
         """
@@ -50,7 +50,7 @@ class RealtimeAppConfig(AppConfig):
         from rbac.governance.organization_deletion import register_participant
         from tables.services.converter_service import ConverterService
         from tables.services.quickstart_service import register_quickstart_bundle_extension
-        from tables.services.recycle_bin.registry import register_bin
+        from tables.services.recycle_bin.registration import register_bin
         from tables.services.redis_service import RedisService
         from tables.services.run_resources import register_run_references
         from tables.services.secrets.usage_sources import register_usage_sources
@@ -74,6 +74,7 @@ class RealtimeAppConfig(AppConfig):
             REALTIME_CHANNEL_BIN_EMPTIES_AFTER,
             REALTIME_CHANNEL_BIN_PRESENTATION,
             REALTIME_CHANNEL_BIN_RESOURCE,
+            VOICE_CONFIG_BINS,
         )
         from realtime.services.run_resources import (
             REALTIME_RUN_REFERENCES,
@@ -92,6 +93,14 @@ class RealtimeAppConfig(AppConfig):
             empties_after=REALTIME_CHANNEL_BIN_EMPTIES_AFTER,
             is_enabled=realtime_enabled,
         )
+        for key, resource, presentation, empties_after in VOICE_CONFIG_BINS:
+            register_bin(
+                key,
+                resource,
+                presentation,
+                empties_after=empties_after,
+                is_enabled=realtime_enabled,
+            )
         entity_registry.register(OpenAIRealtimeConfigStrategy(), is_enabled=realtime_enabled)
         entity_registry.register(ElevenLabsRealtimeConfigStrategy(), is_enabled=realtime_enabled)
         entity_registry.register(GeminiRealtimeConfigStrategy(), is_enabled=realtime_enabled)

@@ -11,6 +11,7 @@ import {
     inject,
     Injector,
     input,
+    OnInit,
     output,
     signal,
     viewChildren,
@@ -25,6 +26,7 @@ import {
 } from '@shared/components';
 import { HasPermissionDirective } from '@shared/directives';
 import { ActionCode, ResourceCode } from '@shared/models';
+import { BinnedModelConfigsService } from '@shared/services';
 import { isFocusLost } from '@shared/utils';
 import { filter, switchMap } from 'rxjs/operators';
 
@@ -48,7 +50,7 @@ import { RagDeleteRegistryService } from '../../../../../services/rag-delete-reg
     imports: [AppSvgIconComponent, MatTooltip, HasPermissionDirective, StatusBadgeComponent],
     changeDetection: ChangeDetectionStrategy.OnPush,
 })
-export class CollectionRagsComponent {
+export class CollectionRagsComponent implements OnInit {
     private dialog = inject(Dialog);
     private destroyRef = inject(DestroyRef);
     private toast = inject(ToastService);
@@ -57,6 +59,7 @@ export class CollectionRagsComponent {
     private ragDeleteRegistry = inject(RagDeleteRegistryService);
     private naiveRagDocumentsStorage = inject(NaiveRagDocumentsStorageService);
     private graphRagDocumentsStorage = inject(GraphRagDocumentsStorageService);
+    private readonly binnedModelConfigs = inject(BinnedModelConfigsService);
     private readonly injector = inject(Injector);
     private readonly document = inject(DOCUMENT);
 
@@ -73,11 +76,24 @@ export class CollectionRagsComponent {
         }
         return detailsByType;
     });
+    /** Each RAG's embedder as the list names it; one in the recycle bin says so. */
+    protected readonly embedderLabels = computed(() => {
+        const labelsByType: Partial<Record<RagType, string>> = {};
+        for (const config of this.collection().rag_configurations) {
+            labelsByType[config.rag_type] =
+                this.binnedModelConfigs.labelOf('embedding', Number(config.embedder_id)) ?? config.embedder_name;
+        }
+        return labelsByType;
+    });
     /** RAG types whose usage details are open; each row toggles on its own, all start collapsed. */
     protected readonly expandedUsageTypes = signal<ReadonlySet<RagType>>(new Set());
 
     ragTypeConfig = RAG_TYPE_CONFIG;
     ragStatusConfig = RAG_STATUS_CONFIG;
+
+    ngOnInit(): void {
+        this.binnedModelConfigs.load('embedding').pipe(takeUntilDestroyed(this.destroyRef)).subscribe();
+    }
 
     onConfigureRag(type: RagType): void {
         const ragConfigurations = this.collection().rag_configurations;

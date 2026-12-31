@@ -33,15 +33,15 @@ class LLMConfigDeleteService(BaseDeleteService):
     parent into one reference.
 
     A config that fills one of the organization's LLM defaults is also used by
-    everything that runs on that default, and deleting it empties the default
-    (`SET_NULL`), so those lose their model. They are counted in the existing
+    everything that runs on that default: those can't run while it is binned, and a purge
+    empties the default (`SET_NULL`). They are counted in the existing
     buckets: agents with `use_default_llm_config` (agent default) in AGENTS, and
     in FLOWS the flows holding a Classification Decision Table node with the
     flag (Classification Decision Table default) or a Flow Assistant without its
     own `llm_config` (Flow Assistant default).
 
-    LLM_CONFIGS holds the decision model configs linked to the config: deleting it clears
-    their link. A flow that reaches the config only through one of them is not in FLOWS.
+    LLM_CONFIGS holds the decision model configs linked to the config. A flow that
+    reaches the config only through one of them is not in FLOWS.
 
     Deliberately not counted: the `DefaultModels` row itself, which has no
     ViewSet or resource type to check the caller's visibility against.

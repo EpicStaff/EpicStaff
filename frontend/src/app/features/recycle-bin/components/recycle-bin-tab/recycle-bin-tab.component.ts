@@ -9,12 +9,25 @@ import {
     SearchComponent,
 } from '@shared/components';
 import { ActionCode } from '@shared/models';
-import { SecretsStorageService } from '@shared/services';
+import {
+    AppStorageService,
+    BinnedModelConfigsService,
+    DecisionConfigStorageService,
+    DefaultModelsStorageService,
+    EmbeddingConfigStorageService,
+    LlmConfigStorageService,
+    SecretsStorageService,
+    StorageService,
+} from '@shared/services';
 import { debounceTime, defer, filter, finalize, Observable, skip, Subject, Subscription, switchMap } from 'rxjs';
 
 import { PermissionsService } from '../../../../services/auth/permissions.service';
+import { ConfigService } from '../../../../services/config';
 import { ToastOptions, ToastService } from '../../../../services/notifications';
 import { RecycleBinSettingsService } from '../../../../services/recycle-bin';
+import { ElevenLabsRealtimeConfigStorageService } from '../../../configure-models/services/llms/elevenlabs-realtime-config-storage.service';
+import { GeminiRealtimeConfigStorageService } from '../../../configure-models/services/llms/gemini-realtime-config-storage.service';
+import { OpenAIRealtimeConfigStorageService } from '../../../configure-models/services/llms/openai-realtime-config-storage.service';
 import { RECYCLE_BIN_TAB_BY_KEY } from '../../constants/recycle-bin-tabs.constants';
 import {
     RecycleBinItem,
@@ -51,7 +64,7 @@ import {
     toListQuery,
 } from '../../utils/recycle-bin-query.util';
 import { isExpandableItem } from '../../utils/recycle-bin-rows.util';
-import { recycleBinTabShowsKind } from '../../utils/visible-recycle-bin-tabs.util';
+import { recycleBinTabShowsKind, withAvailableSources } from '../../utils/visible-recycle-bin-tabs.util';
 import { RecycleBinTableComponent } from '../recycle-bin-table/recycle-bin-table.component';
 
 /** How long typing pauses before the list asks the server again. */
@@ -69,7 +82,7 @@ const RESTORE_TOAST_DURATION_MS = 10_000;
  * restore can bring back parent folders or owned surfaces, and a folder purge can take other
  * rows with it.
  *
- * The list is paged, searched, sorted and filtered on the server. A tab with two bins (Tools) shows one
+ * The list is paged, searched, sorted and filtered on the server. A tab with several bins (Tools, AI models) shows one
  * at a time, picked by its Kind switch. Bulk actions apply to the selected rows of the page shown;
  * emptying everything is the page's "Empty recycle bin".
  */
@@ -88,13 +101,16 @@ export class RecycleBinTabComponent implements OnInit {
 
     // Declared above the state on purpose: the fields below read their signals while the class initializes.
     private readonly storage = inject(RecycleBinStorageService);
+    private readonly configService = inject(ConfigService);
     private readonly recycleBinSettings = inject(RecycleBinSettingsService);
     /** Absent outside the page (the tab's own specs). */
     private readonly reloadRequests = inject(RecycleBinReloadService, { optional: true });
 
     private readonly table = viewChild(RecycleBinTableComponent);
 
-    protected readonly tab = computed(() => RECYCLE_BIN_TAB_BY_KEY[this.recycleBinTab()]);
+    protected readonly tab = computed(() =>
+        withAvailableSources(RECYCLE_BIN_TAB_BY_KEY[this.recycleBinTab()], this.configService.isRealtimeEnabled)
+    );
     protected readonly showKind = computed(() => recycleBinTabShowsKind(this.tab()));
     protected readonly countLabel = computed(() => this.tab().countColumn?.label ?? null);
     protected readonly contentGroups = computed(() => this.tab().contentGroups ?? []);
@@ -166,6 +182,18 @@ export class RecycleBinTabComponent implements OnInit {
     private readonly confirmationDialog = inject(ConfirmationDialogService);
     private readonly destroyRef = inject(DestroyRef);
     private readonly secretsStorage = inject(SecretsStorageService);
+    private readonly appStorage = inject(AppStorageService);
+    private readonly defaultModelsStorage = inject(DefaultModelsStorageService);
+    /** All kinds together: a decision model config also changes with the LLM config it links to. */
+    private readonly modelConfigStorages: StorageService[] = [
+        inject(BinnedModelConfigsService),
+        inject(LlmConfigStorageService),
+        inject(EmbeddingConfigStorageService),
+        inject(DecisionConfigStorageService),
+        inject(OpenAIRealtimeConfigStorageService),
+        inject(ElevenLabsRealtimeConfigStorageService),
+        inject(GeminiRealtimeConfigStorageService),
+    ];
     private readonly router = inject(Router);
     private readonly serverSearches = new Subject<string>();
     private loadSubscription: Subscription | null = null;
@@ -186,6 +214,7 @@ export class RecycleBinTabComponent implements OnInit {
                 .subscribe(() => {
                     this.reload();
                     this.refreshSecretPickers();
+                    this.refreshPurgedModelConfigs();
                 });
         }
     }
@@ -357,6 +386,7 @@ export class RecycleBinTabComponent implements OnInit {
         if (failure !== null) this.toastService.error(failure);
         this.reload();
         if (this.tab().sources.includes('secret')) this.refreshSecretPickers();
+        if (this.tab().key === 'ai-models') this.dropCachedModelConfigs();
     }
 
     /** A restore that created one flow links to it; with several, the Flows list shows them. */
@@ -377,12 +407,27 @@ export class RecycleBinTabComponent implements OnInit {
         if (failure !== null) this.toastService.error(failure);
         this.reload();
         if (this.tab().sources.includes('secret')) this.refreshSecretPickers();
+        if (this.tab().key === 'ai-models') this.refreshPurgedModelConfigs();
     }
 
     /** Secret pickers name binned secrets from a cached list; a restore or purge here changes it. */
     private refreshSecretPickers(): void {
         this.secretsStorage
             .getSecrets(true)
+            .pipe(takeUntilDestroyed(this.destroyRef))
+            .subscribe({ error: () => undefined });
+    }
+
+    /** Model pickers read cached lists of configs, live and binned; they load them again when they next open. */
+    private dropCachedModelConfigs(): void {
+        this.appStorage.invalidate(this.modelConfigStorages);
+    }
+
+    /** A permanent delete also clears the default roles that pointed at the config. */
+    private refreshPurgedModelConfigs(): void {
+        this.dropCachedModelConfigs();
+        this.defaultModelsStorage
+            .reloadDefaultModels()
             .pipe(takeUntilDestroyed(this.destroyRef))
             .subscribe({ error: () => undefined });
     }

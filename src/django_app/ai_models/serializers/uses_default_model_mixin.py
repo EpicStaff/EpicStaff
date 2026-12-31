@@ -29,6 +29,7 @@ class UsesDefaultModelConfigSerializerMixin:
       whose flag is off) needs a default of the model's role in the entity's organization,
       else 400 on the flag. Resending true on an entity whose flag is already on always
       saves, even when the default was removed since, so unrelated edits are not blocked.
+      A default in the recycle bin does not count as one.
     - Create with neither key in the request: the flag is turned on when the organization
       has a default of the role, otherwise the entity is created without a model.
     - Anything else (the flag false, the own config null, or neither on update) is stored
@@ -84,4 +85,4 @@ class UsesDefaultModelConfigSerializerMixin:
         if org_id is None:
             return False
         role = self.Meta.model.default_model_role
-        return DefaultModels.objects.filter(org_id=org_id, **{f"{role}__isnull": False}).exists()
+        return DefaultModels.objects.filter(org_id=org_id, **{f"{role}__active": True}).exists()

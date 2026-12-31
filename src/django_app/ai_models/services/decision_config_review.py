@@ -1,7 +1,11 @@
 """What makes a stored decision model config need review, and which of it stops a run."""
 
 from src.shared.decision_models.base import LLM_PROVIDER
-from tables.exceptions import ConfigNeedsReviewError, ModelNotAllowedError
+from tables.exceptions import (
+    ConfigInRecycleBinError,
+    ConfigNeedsReviewError,
+    ModelNotAllowedError,
+)
 
 from ai_models.domain.specs import ModelKind, ProviderSpec
 from ai_models.models import DecisionConfig
@@ -78,12 +82,15 @@ class DecisionConfigReviewService:
         return [reason for reason, stops_run in self._problems(config) if stops_run]
 
     def assert_can_run(self, config: DecisionConfig) -> None:
-        """Refuse a run with a config that is blocked or lacks something it needs.
+        """Refuse a run with a config that is binned, blocked or lacks something it needs.
 
         Raises:
+            ConfigInRecycleBinError: The config is in the recycle bin.
             ModelNotAllowedError: The organization's limit forbids the model or the LLM option.
             ConfigNeedsReviewError: `run_problems` names something.
         """
+        if not config.active:
+            raise ConfigInRecycleBinError("Decision model", config.custom_name)
         block_reason = self.block_reason(config)
         if block_reason is not None:
             raise ModelNotAllowedError(
@@ -125,11 +132,14 @@ class DecisionConfigReviewService:
         llm_config = config.llm_config
         if llm_config is None:
             return [("No LLM configuration is linked.", True)]
+        reasons = config_review_reasons(
+            ModelKind.LLM, llm_config, self._access, self._missing_secrets
+        )
+        if not llm_config.active:
+            reasons.insert(0, "It is in the recycle bin.")
         return [
             (f'Linked LLM configuration "{llm_config.custom_name}": {reason}', False)
-            for reason in config_review_reasons(
-                ModelKind.LLM, llm_config, self._access, self._missing_secrets
-            )
+            for reason in reasons
         ]
 
     def _model_problems(self, config: DecisionConfig) -> list[tuple[str, bool]]:

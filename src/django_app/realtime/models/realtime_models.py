@@ -1,3 +1,5 @@
+from typing import ClassVar
+
 from django.core.exceptions import ValidationError
 from django.db import models
 from django.utils import timezone
@@ -5,6 +7,7 @@ from rbac.models.last_edit import LastEditTrackedModel
 from rbac.models.org_scoped import OrgScopedModel
 from tables.models.base_models import (
     SoftDeleteFields,
+    SoftDeleteMixin,
     soft_delete_consistency_constraint,
 )
 
@@ -26,10 +29,16 @@ class AudioFormatChoices(models.TextChoices):
 # duplicates first.
 
 
-class OpenAIRealtimeConfig(OrgScopedModel, LastEditTrackedModel, models.Model):
+class OpenAIRealtimeConfig(OrgScopedModel, LastEditTrackedModel, SoftDeleteMixin):
     class Meta(OrgScopedModel.Meta):
         abstract = False
+        default_manager_name = "objects"
+        base_manager_name = "all_objects"
         db_table = "openai_realtime_config"
+        constraints = [soft_delete_consistency_constraint()]
+
+    # Rows that use the config keep their link while it's in the recycle bin.
+    soft_delete_keeps_references: ClassVar[bool] = True
 
     custom_name = models.CharField(max_length=250)
     api_key_secret = models.ForeignKey(
@@ -61,10 +70,16 @@ class OpenAIRealtimeConfig(OrgScopedModel, LastEditTrackedModel, models.Model):
         return self.custom_name
 
 
-class ElevenLabsRealtimeConfig(OrgScopedModel, LastEditTrackedModel, models.Model):
+class ElevenLabsRealtimeConfig(OrgScopedModel, LastEditTrackedModel, SoftDeleteMixin):
     class Meta(OrgScopedModel.Meta):
         abstract = False
+        default_manager_name = "objects"
+        base_manager_name = "all_objects"
         db_table = "elevenlabs_realtime_config"
+        constraints = [soft_delete_consistency_constraint()]
+
+    # Rows that use the config keep their link while it's in the recycle bin.
+    soft_delete_keeps_references: ClassVar[bool] = True
 
     custom_name = models.CharField(max_length=250)
     api_key_secret = models.ForeignKey(
@@ -90,10 +105,16 @@ class ElevenLabsRealtimeConfig(OrgScopedModel, LastEditTrackedModel, models.Mode
         return self.custom_name
 
 
-class GeminiRealtimeConfig(OrgScopedModel, LastEditTrackedModel, models.Model):
+class GeminiRealtimeConfig(OrgScopedModel, LastEditTrackedModel, SoftDeleteMixin):
     class Meta(OrgScopedModel.Meta):
         abstract = False
+        default_manager_name = "objects"
+        base_manager_name = "all_objects"
         db_table = "gemini_realtime_config"
+        constraints = [soft_delete_consistency_constraint()]
+
+    # Rows that use the config keep their link while it's in the recycle bin.
+    soft_delete_keeps_references: ClassVar[bool] = True
 
     custom_name = models.CharField(max_length=250)
     api_key_secret = models.ForeignKey(

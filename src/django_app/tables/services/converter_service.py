@@ -572,6 +572,7 @@ class ConverterService(metaclass=SingletonMeta):
         Raises:
             ConfigProviderMissingError: The config's model has no provider, because
                 the provider was deleted.
+            ConfigInRecycleBinError: The config is in the recycle bin.
             ModelNotAllowedError: The organization's model policy does not allow the model.
             ConfigNeedsReviewError: A stored setting is one the model does not accept.
         """
@@ -592,9 +593,9 @@ class ConverterService(metaclass=SingletonMeta):
         """Convert a fallback LLM config, or skip it when it cannot be used.
 
         A broken fallback must not stop a run that works without it, unlike the primary.
-        It is dropped when it has no model, its model lost its provider, its settings need
-        review, the organization's model policy does not allow its model or a secret it
-        references cannot be resolved in `org_id`: its API key, or
+        It is dropped when it is in the recycle bin or has no model, its model lost its
+        provider, its settings need review, the organization's model policy does not allow
+        its model or a secret it references cannot be resolved in `org_id`: its API key, or
         an `epicstaff_secret(<name>)` marker in its extra headers or connection. The
         secrets are only probed here: the payload keeps the secret id and the markers, and
         `redis_service` resolves them when the run is published.
@@ -605,11 +606,21 @@ class ConverterService(metaclass=SingletonMeta):
 
         Returns:
             The fallback payload and no warning, or no payload and a warning naming the
-            config and the error class. The warning never carries the error text, which
+            config and why it was skipped. The warning never carries the error text, which
             may quote provider or secret details.
         """
         if config is None:
             return None, None
+
+        if not config.active:
+            logger.warning(
+                "Fallback LLM config {} of {} is in the recycle bin, skipping it.",
+                config.pk,
+                owner,
+            )
+            return None, (
+                f'Fallback LLM config "{config.custom_name}" is in the recycle bin and was skipped.'
+            )
 
         try:
             fallback_llm = self.convert_llm_config_to_pydantic(config)
@@ -657,6 +668,7 @@ class ConverterService(metaclass=SingletonMeta):
             review: Shared by the entries of a run, so it reads the organization's limit once.
 
         Raises:
+            ConfigInRecycleBinError: The config or its linked LLM config is in the recycle bin.
             ModelNotAllowedError: The organization does not allow the model, the LLM option
                 or the linked LLM config's model.
             ConfigNeedsReviewError: The config lacks something it needs to run, or the
@@ -689,6 +701,7 @@ class ConverterService(metaclass=SingletonMeta):
         Issues no query when the caller selected `model__llm_provider`.
 
         Raises:
+            ConfigInRecycleBinError: The config is in the recycle bin.
             ModelNotAllowedError: The organization's model policy does not allow the model.
             ConfigNeedsReviewError: A stored setting is one the model does not accept: a
                 catalog update lowered its limit, dropped the choice or dropped the setting.
@@ -721,6 +734,7 @@ class ConverterService(metaclass=SingletonMeta):
         Raises:
             ConfigProviderMissingError: The config has no model, or its model has no
                 provider, because the model or provider was deleted.
+            ConfigInRecycleBinError: The config is in the recycle bin.
             ModelNotAllowedError: The organization's model policy does not allow the model.
             ConfigNeedsReviewError: A stored setting is one the model does not accept.
         """

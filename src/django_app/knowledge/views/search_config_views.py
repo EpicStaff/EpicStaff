@@ -69,10 +69,10 @@ def _resolve_graph_llm_ctx(collection_id: int) -> tuple[int, str, str | None, bo
             LLM nor an embedder config. Checked before the single-field cases so a
             caller missing both is not told only about one.
         GraphRagLlmNotConfiguredException: The GraphRag has no LLM config, e.g. its
-            LLM config was deleted. The graph view calls this before it fetches
+            LLM config was purged. The graph view calls this before it fetches
             metrics, so a missing LLM is reported even while the index is not ready.
         GraphRagEmbedderNotConfiguredException: The GraphRag has no embedder
-            config, e.g. its embedder was deleted. Reported before metrics for the
+            config, e.g. its embedder was purged. Reported before metrics for the
             same reason as the LLM case.
     """
     graph_rag = GraphRagService.get_or_none_graph_rag_by_collection(collection_id)

@@ -1,12 +1,15 @@
 import { inject, Injectable } from '@angular/core';
 import { ICurrentSelection } from '@foblex/flow';
 import { NodeType } from '@shared/models';
+import { BinnedModelConfigsService, DefaultModelsStorageService } from '@shared/services';
 import { generateUuid } from '@shared/utils';
 
 import { PermissionsService } from '../../services/auth/permissions.service';
 import { resetAgentTaskIds } from '../core/helpers/agent-task-ids.util';
+import { clearBinnedCdtConfigs } from '../core/helpers/cdt-default-llm.util';
 import { generatePortsForNode, parsePortId } from '../core/helpers/helpers';
 import { isNumberedNodeType } from '../core/helpers/node-number.util';
+import { loadedOrgDefaultConfigId } from '../core/helpers/org-default-models.util';
 import { capNodeStorageGrants } from '../core/helpers/storage-grants.util';
 import { CdtSection } from '../core/models/cdt-section.model';
 import { ConnectionModel } from '../core/models/connection.model';
@@ -38,6 +41,8 @@ export class ClipboardService {
     private clipboard: ClipboardData | null = null;
 
     private readonly permissions = inject(PermissionsService);
+    private readonly binnedModelConfigs = inject(BinnedModelConfigsService);
+    private readonly defaultModelsStorage = inject(DefaultModelsStorageService);
 
     constructor(private flowService: FlowService) {}
 
@@ -136,6 +141,7 @@ export class ClipboardService {
         });
 
         const newNumberByOldId = this.assignNewNodeNumbers(clipboardNodes);
+        const cdtOrgDefaultConfigId = loadedOrgDefaultConfigId(this.defaultModelsStorage, 'cdt_llm_config');
 
         // Create new nodes with backendId: null for diff-save support
         const newNodes: NodeModel[] = clipboardNodes.map((oldNode, index) => {
@@ -148,6 +154,7 @@ export class ClipboardService {
             // CDT sections must get fresh ids on paste so they don't collide with the
             // copied node's sections within the same graph.
             this.regenerateCdtSectionIds(oldNode.type, newData);
+            clearBinnedCdtConfigs(oldNode.type, newData, this.binnedModelConfigs, cdtOrgDefaultConfigId);
             resetAgentTaskIds(oldNode.type, newData);
             // The copy is a new schedule: it must not fire until the user turns it on, and the source's runs,
             // next run and missed run are not its own.

@@ -2,7 +2,7 @@ import { AfterViewInit, ChangeDetectionStrategy, ChangeDetectorRef, Component, i
 import { FormsModule } from '@angular/forms';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { TooltipOnOverflowDirective } from '@shared/directives';
-import { DecisionConfigStorageService } from '@shared/services';
+import { BinnedModelConfigsService, DecisionConfigStorageService } from '@shared/services';
 import { ICellEditorParams } from 'ag-grid-community';
 
 import { PromptConfig } from '../../../../../core/models/classification-decision-table.model';
@@ -316,6 +316,7 @@ interface PromptIdEditorParams extends ICellEditorParams {
 export class PromptIdCellEditorComponent extends BaseCellEditor<PromptIdEditorParams> implements AfterViewInit {
     private cdr = inject(ChangeDetectorRef);
     private readonly decisionConfigs = inject(DecisionConfigStorageService);
+    private readonly binnedModelConfigs = inject(BinnedModelConfigsService);
 
     public value: string = '';
     public searchText: string = '';
@@ -398,6 +399,8 @@ export class PromptIdCellEditorComponent extends BaseCellEditor<PromptIdEditorPa
     }
 
     modelLabel(config: PromptConfig): string {
-        return resolvePromptModelLabel(config, this.llmOptions, this.decisionConfigs.configs());
+        return resolvePromptModelLabel(config, this.llmOptions, this.decisionConfigs.configs(), (kind, id) =>
+            this.binnedModelConfigs.labelOf(kind, id)
+        );
     }
 }

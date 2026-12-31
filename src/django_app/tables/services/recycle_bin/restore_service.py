@@ -15,7 +15,8 @@ from tables.services.copy_services.helpers import (
     name_lock_key,
     next_copy_name,
 )
-from tables.services.recycle_bin.registry import BinResource, bin_resource_for, bin_resources
+from tables.services.recycle_bin.registration import BinResource
+from tables.services.recycle_bin.registry import bin_resource_for, bin_resources
 from tables.services.recycle_bin.restoring import mark_restoring
 from tables.services.recycle_bin.venv_access import assert_code_venvs_live
 from user_audit.recorder import record_user_action

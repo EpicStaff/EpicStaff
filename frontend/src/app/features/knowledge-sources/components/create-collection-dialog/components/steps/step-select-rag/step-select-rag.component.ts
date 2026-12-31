@@ -14,7 +14,12 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
 import { HelpTooltipComponent, LlmModelSelectorComponent } from '@shared/components';
 import { LlmConfigSelection } from '@shared/models';
-import { DefaultModelsStorageService, EmbeddingConfigStorageService, LLMConfigService } from '@shared/services';
+import {
+    BinnedModelConfigsService,
+    DefaultModelsStorageService,
+    EmbeddingConfigStorageService,
+    LLMConfigService,
+} from '@shared/services';
 import { of } from 'rxjs';
 import { catchError, map } from 'rxjs/operators';
 
@@ -75,6 +80,7 @@ export class StepSelectRagComponent implements OnInit {
     private destroyRef = inject(DestroyRef);
     private toastService = inject(ToastService);
     private readonly embeddingConfigStorage = inject(EmbeddingConfigStorageService);
+    private readonly binnedModelConfigs = inject(BinnedModelConfigsService);
     private readonly defaultModelsStorage = inject(DefaultModelsStorageService);
     private llmConfigService = inject(LLMConfigService);
     private readonly tourActions = inject(CreateKnowledgeTourActions);
@@ -82,7 +88,7 @@ export class StepSelectRagComponent implements OnInit {
     protected readonly isKnowledgeTourLockingNaive = this.tourActions.isNaiveRagCardLockedByTour;
 
     ngOnInit() {
-        // Forces a fresh list; the selector reuses this request or the cache, so no second request is sent.
+        // Forces fresh lists; the selector reuses these requests or the cache, so no second ones are sent.
         this.reloadEmbeddingConfigs();
         // The step is rebuilt each time the user goes back to it; an Embedder already chosen needs no default.
         if (this.selectedEmbedder() === null) this.loadDefaultModels();
@@ -100,6 +106,7 @@ export class StepSelectRagComponent implements OnInit {
     }
 
     private reloadEmbeddingConfigs(): void {
+        this.binnedModelConfigs.load('embedding', true).pipe(takeUntilDestroyed(this.destroyRef)).subscribe();
         this.embeddingConfigStorage
             .getAllConfigs(true)
             .pipe(takeUntilDestroyed(this.destroyRef))

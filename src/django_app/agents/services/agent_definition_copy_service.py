@@ -10,6 +10,7 @@ from tables.models.label_models import Label
 from tables.services.copy_services.base_copy_service import BaseCopyService
 from tables.services.copy_services.helpers import (
     copy_name_family,
+    live_link,
     name_lock_key,
     next_copy_name,
 )
@@ -27,7 +28,9 @@ class AgentDefinitionCopyService(BaseCopyService):
     Shared surfaces are re-linked; every live surface the agent owns is cloned for
     the copy, content included, and a default-surface row pointing at an owned
     surface points at its clone. Tools, LLM configs, labels and the realtime
-    provider config are re-linked, never cloned, so no code or secret is copied.
+    provider config are re-linked, never cloned, so no code or secret is copied. A
+    model configuration in the recycle bin is left out: the copy has none there until
+    the user picks one.
     """
 
     def __init__(self, resolver: PermissionResolver | None = None):
@@ -46,8 +49,9 @@ class AgentDefinitionCopyService(BaseCopyService):
         Names follow the copy rule: the agent gets `name` (or the source's name)
         and each cloned surface its source's name, numbered " #N" when taken. A
         base name too long to take a suffix is cut first (see `_fitting_base_name`).
-        The realtime settings are copied unchanged, wake word included, so the
-        source and the copy answer to the same wake word until one is edited.
+        The realtime settings are copied, wake word included, so the source and the
+        copy answer to the same wake word until one is edited. Without their provider
+        config (in the recycle bin) the copy can't start a voice chat until one is picked.
 
         Args:
             org_id: The caller's active organization, for the `BaseCopyService`
@@ -78,6 +82,7 @@ class AgentDefinitionCopyService(BaseCopyService):
             owned_surfaces=owned_surfaces,
             org_id=org_id,
         )
+        llm_config = live_link(agent.llm_config)
         new_agent = AgentDefinition.objects.create(
             name=agent_name,
             org_id=org_id,
@@ -85,14 +90,14 @@ class AgentDefinitionCopyService(BaseCopyService):
             description=agent.description,
             instruction_list=agent.instruction_list,
             metadata=agent.metadata,
-            llm_config_id=agent.llm_config_id,
+            llm_config=llm_config,
             use_default_llm_config=agent.use_default_llm_config,
-            # A fallback needs a primary (the own config or the organization default):
-            # deleting the primary config leaves the fallback behind, and the copy must
-            # not inherit that broken pair.
-            fallback_llm_config_id=(
-                agent.fallback_llm_config_id
-                if agent.llm_config_id is not None or agent.use_default_llm_config
+            # A fallback needs a primary (the own config or the organization default). The
+            # source may have none (its config was purged), or the copy may have just lost
+            # a binned one, so a copy without a primary gets no fallback either.
+            fallback_llm_config=(
+                live_link(agent.fallback_llm_config)
+                if llm_config is not None or agent.use_default_llm_config
                 else None
             ),
             max_iter=agent.max_iter,
@@ -194,10 +199,10 @@ class AgentDefinitionCopyService(BaseCopyService):
         source_realtime = RealtimeAgentDefinition.objects.filter(agent_definition=agent).first()
         if source_realtime is None:
             return
-        RealtimeAgentDefinition.objects.create(
-            agent_definition=new_agent,
-            **copied_field_values(source_realtime, exclude={"agent_definition"}),
-        )
+        values = copied_field_values(source_realtime, exclude={"agent_definition"})
+        for provider_field in ("openai_config", "elevenlabs_config", "gemini_config"):
+            values[provider_field] = live_link(values[provider_field])
+        RealtimeAgentDefinition.objects.create(agent_definition=new_agent, **values)
 
 
 def _fitting_base_name(model, base_name: str) -> str:

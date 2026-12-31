@@ -1,6 +1,6 @@
 import { inject, Injectable } from '@angular/core';
 import { CustomPythonCode, NodeType } from '@shared/models';
-import { DefaultModelsStorageService } from '@shared/services';
+import { BinnedModelConfigsService, DefaultModelsStorageService } from '@shared/services';
 import { generateUuid } from '@shared/utils';
 import { map, Observable, of } from 'rxjs';
 
@@ -25,8 +25,8 @@ import { FlowSettingsService } from './flow-settings.service';
 /** What a new node starts with that has to be loaded first; `whenReadyToCreate` emits it for `createNode`. */
 export interface NodeCreationDefaults {
     /**
-     * A classification decision table: the organization's default config for it, null when there is none or the
-     * defaults failed to load. Absent for every other type, and for a table it means none.
+     * A classification decision table: the organization's default config for it, null when there is none, it is in
+     * the recycle bin or the defaults failed to load. Absent for every other type, and for a table it means none.
      */
     cdtOrgDefaultConfigId?: number | null;
 }
@@ -37,6 +37,7 @@ export class NodeFactoryService {
     private readonly flowSettings = inject(FlowSettingsService);
     private readonly codePreferences = inject(UserPreferencesService).section('code');
     private readonly defaultModelsStorage = inject(DefaultModelsStorageService);
+    private readonly binnedModelConfigs = inject(BinnedModelConfigsService);
 
     /**
      * Emits once the data a new node of `type` starts with is known: at once (synchronously) for most types; for a
@@ -47,7 +48,7 @@ export class NodeFactoryService {
      */
     whenReadyToCreate(type: NodeType): Observable<NodeCreationDefaults> {
         if (type !== NodeType.CLASSIFICATION_TABLE) return of({});
-        return orgDefaultConfigIdWhenLoaded(this.defaultModelsStorage, 'cdt_llm_config').pipe(
+        return orgDefaultConfigIdWhenLoaded(this.defaultModelsStorage, this.binnedModelConfigs, 'cdt_llm_config').pipe(
             map((cdtOrgDefaultConfigId) => ({ cdtOrgDefaultConfigId }))
         );
     }

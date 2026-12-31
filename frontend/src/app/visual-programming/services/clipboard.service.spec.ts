@@ -1,9 +1,16 @@
 import { TestBed } from '@angular/core/testing';
 import { ActionCode, NodeType, ResourceCode } from '@shared/models';
+import { BinnedModelConfigsService, DefaultModelsStorageService } from '@shared/services';
 
 import { PermissionsService } from '../../services/auth/permissions.service';
+import { ClassificationDecisionTableData, PromptConfig } from '../core/models/classification-decision-table.model';
 import { ConnectionModel } from '../core/models/connection.model';
-import { AgentNodeModel, NodeModel, ScheduleTriggerNodeModel } from '../core/models/node.model';
+import {
+    AgentNodeModel,
+    ClassificationDecisionTableNodeModel,
+    NodeModel,
+    ScheduleTriggerNodeModel,
+} from '../core/models/node.model';
 import { mapPythonNodeToModel } from '../utils/load/nodes/python-node.mapper';
 import { mapScheduleTriggerNodeToModel } from '../utils/load/nodes/schedule-trigger-node.mapper';
 import { LIVE_NODE_UUID, liveGraph, livePython } from '../utils/testing/live-graph.fixture';
@@ -234,6 +241,120 @@ describe('ClipboardService paste', () => {
                 }),
             ]);
         });
+    });
+});
+
+describe('ClipboardService paste of a decision table with a model configuration in the recycle bin', () => {
+    const BINNED_LLM = 7;
+    const LIVE_LLM = 3;
+    const BINNED_DECISION = 9;
+
+    function prompt(fields: Partial<PromptConfig>): PromptConfig {
+        return {
+            prompt_text: 'Is it spam?',
+            llm_config: null,
+            output_schema: null,
+            result_variable: 'spam',
+            variable_mappings: {},
+            ...fields,
+        };
+    }
+
+    function pastedTable(
+        table: Partial<ClassificationDecisionTableData>,
+        cdtOrgDefault: number | null = null
+    ): { copy: ClassificationDecisionTableData; source: ClassificationDecisionTableData } {
+        const binned = TestBed.inject(BinnedModelConfigsService);
+        binned.add('llm', [{ id: BINNED_LLM, name: 'Old chat' }]);
+        binned.add('decision', [{ id: BINNED_DECISION, name: 'Old judge' }]);
+        TestBed.inject(DefaultModelsStorageService).updateModelsInStorage({
+            id: 1,
+            agent_llm_config: null,
+            flow_assistant_llm_config: null,
+            cdt_llm_config: cdtOrgDefault,
+            embedding_config: null,
+        });
+        const node = canvasNode('cdt-1', NodeType.CLASSIFICATION_TABLE, {
+            data: { table: { condition_groups: [], default_next_node: null, next_error_node: null, ...table } },
+        } as Partial<NodeModel>);
+        const flowService = TestBed.inject(FlowService);
+        const clipboard = TestBed.inject(ClipboardService);
+        flowService.setFlow({ nodes: [node], connections: [] });
+        clipboard.copy({ fNodeIds: ['cdt-1'], fConnectionIds: [], fGroupIds: [] });
+        const [copy] = clipboard.paste({ x: 400, y: 400 }).newNodes;
+        const tableOf = (candidate: NodeModel): ClassificationDecisionTableData =>
+            (candidate as ClassificationDecisionTableNodeModel).data.table;
+        return { copy: tableOf(copy), source: tableOf(flowService.nodes().find(({ id }) => id === 'cdt-1')!) };
+    }
+
+    function links(table: ClassificationDecisionTableData): object {
+        return {
+            default: table.default_llm_config,
+            fallback: table.fallback_llm_config,
+            prompts: Object.values(table.prompts!).map(({ llm_config, decision_config }) => [
+                llm_config,
+                decision_config,
+            ]),
+        };
+    }
+
+    // The server refuses a new node that links to a binned config, so keeping one would block the whole save.
+    it('empties every link to a binned config, and leaves the source linked', () => {
+        const { copy, source } = pastedTable({
+            default_llm_config: BINNED_LLM,
+            fallback_llm_config: BINNED_LLM,
+            prompts: {
+                ask: prompt({ llm_config: BINNED_LLM }),
+                judge: prompt({ kind: 'decision', decision_config: BINNED_DECISION }),
+            },
+        });
+
+        expect(links(copy)).toEqual({
+            default: null,
+            fallback: null,
+            prompts: [
+                [null, undefined],
+                [null, null],
+            ],
+        });
+        expect(links(source)).toEqual({
+            default: BINNED_LLM,
+            fallback: BINNED_LLM,
+            prompts: [
+                [BINNED_LLM, undefined],
+                [null, BINNED_DECISION],
+            ],
+        });
+    });
+
+    it('keeps the links to live configs, also a decision one with the id of a binned LLM', () => {
+        const { copy } = pastedTable({
+            default_llm_config: LIVE_LLM,
+            fallback_llm_config: BINNED_DECISION,
+            prompts: {
+                ask: prompt({ llm_config: LIVE_LLM }),
+                judge: prompt({ kind: 'decision', decision_config: BINNED_LLM }),
+            },
+        });
+
+        expect(links(copy)).toEqual({
+            default: LIVE_LLM,
+            fallback: BINNED_DECISION,
+            prompts: [
+                [LIVE_LLM, undefined],
+                [null, BINNED_LLM],
+            ],
+        });
+    });
+
+    it.each([
+        { orgDefault: 'binned', id: BINNED_LLM, follows: false },
+        { orgDefault: 'live', id: LIVE_LLM, follows: true },
+    ])("follows the organization's $orgDefault default: $follows", ({ id, follows }) => {
+        const { copy, source } = pastedTable({ default_llm_config: null, use_default_llm_config: true }, id);
+
+        expect(copy.use_default_llm_config).toBe(follows);
+        expect(source.use_default_llm_config).toBe(true);
     });
 });
 

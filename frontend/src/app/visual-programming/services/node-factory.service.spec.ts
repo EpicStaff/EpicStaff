@@ -3,12 +3,18 @@ import { HttpTestingController, provideHttpClientTesting } from '@angular/common
 import { signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { CustomPythonCode, GetMeResponse, NodeType } from '@shared/models';
+import { BinnedModelConfigsService } from '@shared/services';
 
 import { ProfileService } from '../../services/auth/profile.service';
 import { API_URL, memberOf, ORGANIZATION_A } from '../../services/auth/testing/current-user-fixtures';
 import { ConfigService } from '../../services/config';
 import { DEFAULT_NODE_DATA } from '../core/constants/default-node-data';
-import { NodeModel, PythonNodeModel, ScheduleTriggerNodeModel } from '../core/models/node.model';
+import {
+    ClassificationDecisionTableNodeModel,
+    NodeModel,
+    PythonNodeModel,
+    ScheduleTriggerNodeModel,
+} from '../core/models/node.model';
 import { ScheduleTriggerNodeData } from '../core/models/schedule-trigger.model';
 import { FlowService } from './flow.service';
 import { FlowViewOverrideService } from './flow-view-override.service';
@@ -142,6 +148,39 @@ describe('NodeFactoryService', () => {
         expect(created.data.startDateTime).toBe('2026-07-01T12:00:00');
         expect(created.data.runMode).toBe('repeat');
         expect(created.data.isActive).toBe(true);
+    });
+});
+
+describe('NodeFactoryService classification decision table', () => {
+    // The server refuses a new table that follows a binned default.
+    it.each([
+        { orgDefault: 'live', binnedIds: [], follows: true },
+        { orgDefault: 'binned', binnedIds: [6], follows: false },
+    ])("starts on the organization's $orgDefault default: $follows", ({ binnedIds, follows }) => {
+        signIn();
+        TestBed.inject(BinnedModelConfigsService).add(
+            'llm',
+            binnedIds.map((id) => ({ id, name: 'Old chat' }))
+        );
+        const factory = TestBed.inject(NodeFactoryService);
+        let created!: ClassificationDecisionTableNodeModel;
+
+        factory.whenReadyToCreate(NodeType.CLASSIFICATION_TABLE).subscribe((defaults) => {
+            created = factory.createNode(
+                NodeType.CLASSIFICATION_TABLE,
+                undefined,
+                defaults
+            ) as ClassificationDecisionTableNodeModel;
+        });
+        TestBed.inject(HttpTestingController).expectOne('/api/default-models/').flush({
+            id: 1,
+            agent_llm_config: null,
+            flow_assistant_llm_config: null,
+            cdt_llm_config: 6,
+            embedding_config: null,
+        });
+
+        expect(created.data.table).toMatchObject({ default_llm_config: null, use_default_llm_config: follows });
     });
 });
 

@@ -26,6 +26,7 @@ from rest_framework.exceptions import ValidationError as FieldValidationError
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.viewsets import ModelViewSet
 from tables.exceptions import InUseRestrictedError
+from tables.services.recycle_bin.sources import RecycleBinSource
 from tables.services.secrets.secret_use_checks import (
     check_decision_config_write,
     check_embedding_config_write,
@@ -39,6 +40,7 @@ from tables.swagger_schemas.bulk_delete_schemas import (
     LLM_CONFIG_BULK_DELETE_POST,
 )
 from tables.views.mixins import BulkDeleteActionMixin
+from tables.views.recycle_bin_mixins import RECYCLE_BIN_ACTION_MAP, RecycleBinActionsMixin
 from tables.views.secret_use import SecretUseCheckedViewSetMixin
 from utils.logger import logger
 
@@ -132,21 +134,28 @@ class BasePredefinedRestrictedViewSet(ModelViewSet):
         except RestrictedError as error:
             # Only configs restrict a model row. Configs of another organization can use it
             # too (ones stored before configs were scoped): those are counted, never named.
+            own_configs = [
+                config for config in error.restricted_objects if config.org_id == instance.org_id
+            ]
             own_names = sorted(
                 config.custom_name
-                for config in error.restricted_objects
-                if config.org_id == instance.org_id
+                if config.active
+                else f"{config.custom_name} (in the recycle bin)"
+                for config in own_configs
             )
-            other_count = len(error.restricted_objects) - len(own_names)
+            other_count = len(error.restricted_objects) - len(own_configs)
             users = [", ".join(own_names)] if own_names else []
             if other_count:
                 users.append(
                     f"{other_count} config{'s' if other_count > 1 else ''} of another organization"
                 )
-            raise InUseRestrictedError(
+            message = (
                 f"This model is used by these configs: {' and '.join(users)}. "
                 "Choose another model for them before deleting it."
-            ) from None
+            )
+            if not all(config.active for config in own_configs):
+                message += " Restore or permanently delete the ones in the recycle bin first."
+            raise InUseRestrictedError(message) from None
 
 
 class CustomModelPolicyMixin:
@@ -184,12 +193,21 @@ class CustomModelPolicyMixin:
 
 @extend_schema_view(bulk_delete=extend_schema(**LLM_CONFIG_BULK_DELETE_POST))
 class LLMConfigReadWriteViewSet(
-    SecretUseCheckedViewSetMixin, OrgScopedViewSetMixin, BulkDeleteActionMixin, ModelViewSet
+    SecretUseCheckedViewSetMixin,
+    OrgScopedViewSetMixin,
+    BulkDeleteActionMixin,
+    RecycleBinActionsMixin,
+    ModelViewSet,
 ):
     permission_classes = [IsAuthenticated, HasOrgPermission]
     rbac_resource_type = ResourceType.LLM_CONFIGS
-    rbac_action_map = {**DEFAULT_ACTION_MAP, "bulk_delete": Permission.DELETE}
+    rbac_action_map = {
+        **DEFAULT_ACTION_MAP,
+        **RECYCLE_BIN_ACTION_MAP,
+        "bulk_delete": Permission.DELETE,
+    }
     delete_service_class = LLMConfigDeleteService
+    recycle_bin_resource_key = RecycleBinSource.LLM_CONFIG
     secret_use_check = check_llm_config_write
     # The check locks the model rows it reads; see SecretUseCheckedViewSetMixin.
     secret_use_check_locks_rows = True
@@ -307,12 +325,21 @@ class EmbeddingModelReadWriteViewSet(
     partial_update=extend_schema(**EMBEDDING_CONFIG_UPDATE),
 )
 class EmbeddingConfigReadWriteViewSet(
-    SecretUseCheckedViewSetMixin, OrgScopedViewSetMixin, BulkDeleteActionMixin, ModelViewSet
+    SecretUseCheckedViewSetMixin,
+    OrgScopedViewSetMixin,
+    BulkDeleteActionMixin,
+    RecycleBinActionsMixin,
+    ModelViewSet,
 ):
     permission_classes = [IsAuthenticated, HasOrgPermission]
     rbac_resource_type = ResourceType.LLM_CONFIGS
-    rbac_action_map = {**DEFAULT_ACTION_MAP, "bulk_delete": Permission.DELETE}
+    rbac_action_map = {
+        **DEFAULT_ACTION_MAP,
+        **RECYCLE_BIN_ACTION_MAP,
+        "bulk_delete": Permission.DELETE,
+    }
     delete_service_class = EmbeddingConfigDeleteService
+    recycle_bin_resource_key = RecycleBinSource.EMBEDDING_CONFIG
     secret_use_check = check_embedding_config_write
     # The check locks the model rows it reads; see SecretUseCheckedViewSetMixin.
     secret_use_check_locks_rows = True
@@ -347,12 +374,21 @@ class EmbeddingConfigReadWriteViewSet(
 
 @extend_schema_view(bulk_delete=extend_schema(**DECISION_CONFIG_BULK_DELETE_POST))
 class DecisionConfigReadWriteViewSet(
-    SecretUseCheckedViewSetMixin, OrgScopedViewSetMixin, BulkDeleteActionMixin, ModelViewSet
+    SecretUseCheckedViewSetMixin,
+    OrgScopedViewSetMixin,
+    BulkDeleteActionMixin,
+    RecycleBinActionsMixin,
+    ModelViewSet,
 ):
     permission_classes = [IsAuthenticated, HasOrgPermission]
     rbac_resource_type = ResourceType.LLM_CONFIGS
-    rbac_action_map = {**DEFAULT_ACTION_MAP, "bulk_delete": Permission.DELETE}
+    rbac_action_map = {
+        **DEFAULT_ACTION_MAP,
+        **RECYCLE_BIN_ACTION_MAP,
+        "bulk_delete": Permission.DELETE,
+    }
     delete_service_class = DecisionConfigDeleteService
+    recycle_bin_resource_key = RecycleBinSource.DECISION_CONFIG
     secret_use_check = check_decision_config_write
     queryset = DecisionConfig.objects.select_related(
         "api_key_secret", "llm_config__model__llm_provider"

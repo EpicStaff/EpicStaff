@@ -60,6 +60,8 @@ describe('QuickstartSectionComponent activation', () => {
     beforeEach(() => vi.stubGlobal('ResizeObserver', ResizeObserverStub));
     afterEach(() => {
         vi.unstubAllGlobals();
+        // The names of binned configs, which only the last test is about.
+        backend.match((request) => request.url.endsWith('/recycle-bin/'));
         backend.verify();
     });
 
@@ -269,19 +271,28 @@ describe('QuickstartSectionComponent activation', () => {
     });
 
     it.each([
-        { voice: 'off', isRealtimeEnabled: false, voiceConfigReads: [] },
+        {
+            voice: 'off',
+            isRealtimeEnabled: false,
+            configReads: ['/api/embedding-configs/recycle-bin/', '/api/llm-configs/recycle-bin/'],
+        },
         {
             voice: 'on',
             isRealtimeEnabled: true,
-            voiceConfigReads: [
+            configReads: [
                 '/api/elevenlabs-realtime-configs/',
+                '/api/elevenlabs-realtime-configs/recycle-bin/',
+                '/api/embedding-configs/recycle-bin/',
                 '/api/gemini-realtime-configs/',
+                '/api/gemini-realtime-configs/recycle-bin/',
+                '/api/llm-configs/recycle-bin/',
                 '/api/openai-realtime-configs/',
+                '/api/openai-realtime-configs/recycle-bin/',
             ],
         },
     ])(
-        'after an activation reads the voice configs again only with voice $voice',
-        ({ isRealtimeEnabled, voiceConfigReads }) => {
+        'after an activation reads the binned configs again, and with voice $voice only what voice allows',
+        ({ isRealtimeEnabled, configReads }) => {
             const fixture = render(NO_QUICKSTART, isRealtimeEnabled);
 
             activate(fixture);
@@ -289,9 +300,9 @@ describe('QuickstartSectionComponent activation', () => {
             backend.expectOne({ method: 'POST', url: '/api/quickstart/apply/' }).flush(APPLIED_DEFAULTS);
             backend.expectOne({ method: 'GET', url: '/api/quickstart/' }).flush(SYNCED_QUICKSTART);
 
-            const voiceReads = backend.match((request) => request.url.includes('realtime-configs'));
-            expect(voiceReads.map((request) => request.request.url).sort()).toEqual(voiceConfigReads);
-            voiceReads.forEach((request) => request.flush({ results: [] }));
+            const reads = backend.match((request) => request.url.includes('-configs/'));
+            expect(reads.map((request) => request.request.url).sort()).toEqual(configReads);
+            reads.forEach((request) => request.flush({ results: [] }));
         }
     );
 });

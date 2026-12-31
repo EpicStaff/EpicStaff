@@ -87,6 +87,10 @@
                                     [ariaDescribedby]="fieldErrorId('llm_config')"
                                     [items]="llmConfigItems()"
                                 />
+                                <app-binned-model-config-note
+                                    kind="llm"
+                                    [configId]="form.controls.llm_config.value"
+                                />
                                 <app-hint-message>
                                     @if (hasNoLlmConfigs()) {
                                         No LLM configurations yet. Create one in the LLM section first.

@@ -48,7 +48,7 @@ from tables.services.recycle_bin.presentation import (
     HiddenContents,
     may_read,
 )
-from tables.services.recycle_bin.registry import BinResource
+from tables.services.recycle_bin.registration import BinResource
 
 # A row lists at most this many contents; `contents_total` has the full count.
 CONTENTS_LIMIT = 100

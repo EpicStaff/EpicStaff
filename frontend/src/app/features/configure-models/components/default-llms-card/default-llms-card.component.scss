@@ -59,7 +59,8 @@
 
     &__controls {
         display: flex;
-        align-items: center;
+        // The select can carry a note below it; the button stays beside the select.
+        align-items: flex-start;
         gap: 8px;
     }
 

@@ -25,7 +25,7 @@ import {
     NodeType,
     ResourceCode,
 } from '@shared/models';
-import { LlmConfigStorageService } from '@shared/services';
+import { BinnedModelConfigsService, LlmConfigStorageService } from '@shared/services';
 import { BehaviorSubject, Observable, of, Subject, throwError } from 'rxjs';
 
 import { UnsavedChangesRegistry } from '../../../../core/services/unsaved-changes-registry.service';
@@ -78,6 +78,7 @@ import { FLOW_EDITOR_STATE_PROVIDERS } from '../../../../visual-programming/core
 import { FlowGraphComponent } from '../../../../visual-programming/flow-graph/flow-graph.component';
 import { CdtExplanationStoreService } from '../../../../visual-programming/services/cdt-explanation-store.service';
 import { CdtExplanationsApiService } from '../../../../visual-programming/services/cdt-explanations-api.service';
+import { ClipboardService } from '../../../../visual-programming/services/clipboard.service';
 import { FlowService } from '../../../../visual-programming/services/flow.service';
 import { FlowIssuesService } from '../../../../visual-programming/services/flow-issues.service';
 import { FlowSettingsService } from '../../../../visual-programming/services/flow-settings.service';
@@ -2392,6 +2393,54 @@ describe('FlowVisualProgrammingComponent', () => {
             };
         }
 
+        /** A table that links to the configs `binConfigs` puts in the recycle bin, and to the live LLM config 3. */
+        function linkedCdtDto(id: number, name: string, routeCode: string): GetClassificationDecisionTableNodeRequest {
+            const prompt = {
+                prompt_text: '',
+                kind: 'llm' as const,
+                llm_config: null,
+                decision_config: null,
+                questions: {},
+                input_map: {},
+                output_schema: null,
+                result_variable: 'spam',
+                variable_mappings: {},
+            };
+            return {
+                ...cdtDto(id, name, routeCode),
+                default_llm_config: 7,
+                fallback_llm_config: 3,
+                prompt_configs: [
+                    { ...prompt, id: 1, prompt_key: 'ask', llm_config: 7 },
+                    { ...prompt, id: 2, prompt_key: 'judge', kind: 'decision', decision_config: 9 },
+                    { ...prompt, id: 3, prompt_key: 'live', llm_config: 3 },
+                ],
+            };
+        }
+
+        function binConfigs(): void {
+            const binned = TestBed.inject(BinnedModelConfigsService);
+            binned.add('llm', [{ id: 7, name: 'Old chat' }]);
+            binned.add('decision', [{ id: 9, name: 'Old judge' }]);
+        }
+
+        /** The tables of the last save, by name. */
+        function sentTables(): Map<unknown, Record<string, unknown>> {
+            const payload = flowsApi['bulkSaveGraph'].mock.lastCall![1] as Record<string, Record<string, unknown>[]>;
+            const tables = payload['classification_decision_table_node_list'];
+            return new Map(tables.map((sent) => [sent['node_name'], sent]));
+        }
+
+        /** A sent `linkedCdtDto` table whose links to the binned configs are gone and whose live ones are kept. */
+        function expectOnlyLiveLinksSent(sent: Record<string, unknown> | undefined): void {
+            expect(sent).toMatchObject({ default_llm_config: null, fallback_llm_config: 3 });
+            expect(sent!['prompt_configs']).toEqual([
+                expect.objectContaining({ prompt_key: 'ask', llm_config: null }),
+                expect.objectContaining({ prompt_key: 'judge', decision_config: null }),
+                expect.objectContaining({ prompt_key: 'live', llm_config: 3 }),
+            ]);
+        }
+
         const CDT_GRAPH = graphDto({
             save_version: 1,
             node_number_seq: 22,
@@ -3074,6 +3123,21 @@ describe('FlowVisualProgrammingComponent', () => {
                 expect(flowsStorage.bulkDelete).toHaveBeenCalledWith([9]);
             });
 
+            // The unpacked table is a new node, which the server refuses to link to a binned config.
+            it('saves an unpacked table without its links to configs in the recycle bin, keeping the live ones', () => {
+                binConfigs();
+                flowsApi['getGraphById'].mockReturnValue(
+                    of({
+                        ...INNER_FLOW,
+                        classification_decision_table_node_list: [linkedCdtDto(31, 'Inner', 'inner')],
+                    })
+                );
+
+                component.onUnpackSubflow(subgraphNodeOnCanvas()!.id);
+
+                expectOnlyLiveLinksSent(sentTables().get('Inner'));
+            });
+
             it('numbers the inlined nodes after the parent graph counter', () => {
                 component.onUnpackSubflow(subgraphNodeOnCanvas()!.id);
 
@@ -3114,6 +3178,134 @@ describe('FlowVisualProgrammingComponent', () => {
                 const flowsInNodeMenu = liveCanvas()!.availableFlows();
                 expect(flowsInNodeMenu.map((flow) => flow.id)).toEqual(listedFlowIds);
             });
+        });
+
+        // The server takes such a table as a new node, which it refuses to link to a config in the recycle bin.
+        describe('undo of the saved delete of two tables linked to model configurations', () => {
+            const LINKED_TABLES = [linkedCdtDto(21, 'Triage', 'spam'), linkedCdtDto(22, 'Refunds', 'refund')].map(
+                (dto) => ({ ...dto, uuid: `00000000-0000-4000-8000-0000000000${dto.id}` })
+            );
+
+            function save(): void {
+                component.onGraphSave(flowService.getFlowState());
+            }
+
+            function namedTable(name: string): ClassificationDecisionTableNodeModel {
+                return flowService
+                    .nodes()
+                    .find((node) => node.node_name === name) as ClassificationDecisionTableNodeModel;
+            }
+
+            /** Moves the tables, deletes them, saves, and undoes the delete: undoing the move is still possible. */
+            function deleteSaveAndUndo(): void {
+                flowsApi['getGraphById'].mockReturnValue(
+                    of({ ...CDT_GRAPH, classification_decision_table_node_list: LINKED_TABLES })
+                );
+                component.refreshCurrentFlow();
+                const undoRedo = TestBed.inject(UndoRedoService);
+                undoRedo.stateChanged();
+                makeLiveFlowDirty();
+                undoRedo.stateChanged();
+                flowService.deleteSelections({
+                    fNodeIds: [namedTable('Triage').id, namedTable('Refunds').id],
+                    fConnectionIds: [],
+                });
+                flowsApi['bulkSaveGraph'].mockReturnValue(of(graphDto({ save_version: 2, node_number_seq: 22 })));
+                save();
+                undoRedo.onUndo();
+            }
+
+            it('clears the links to binned ones on the canvas and in the save, naming each table once', () => {
+                deleteSaveAndUndo();
+                binConfigs();
+                const warnings = (): string[] => toast['warning'].mock.calls.map(([message]) => String(message));
+                toast['warning'].mockClear();
+
+                flowsApi['bulkSaveGraph'].mockReturnValue(
+                    throwError(() => new HttpErrorResponse({ status: 500, statusText: 'Server Error' }))
+                );
+                save();
+
+                for (const name of ['Triage', 'Refunds']) {
+                    expectOnlyLiveLinksSent(sentTables().get(name));
+                    const { default_llm_config, fallback_llm_config, prompts } = namedTable(name).data.table;
+                    expect({ default_llm_config, fallback_llm_config }).toEqual({
+                        default_llm_config: null,
+                        fallback_llm_config: 3,
+                    });
+                    expect(prompts).toMatchObject({
+                        ask: { llm_config: null },
+                        judge: { decision_config: null },
+                        live: { llm_config: 3 },
+                    });
+                }
+                expect(warnings()).toEqual([expect.stringContaining('Triage'), expect.stringContaining('Refunds')]);
+
+                flowsApi['bulkSaveGraph'].mockReturnValue(
+                    of(
+                        graphDto({
+                            save_version: 3,
+                            node_number_seq: 22,
+                            classification_decision_table_node_list: LINKED_TABLES.map((dto) => ({
+                                ...dto,
+                                id: dto.id + 20,
+                                default_llm_config: null,
+                            })),
+                        })
+                    )
+                );
+                save();
+
+                expectOnlyLiveLinksSent(sentTables().get('Triage'));
+                expect(warnings()).toHaveLength(2);
+
+                // The step before the delete still holds the table as it was.
+                TestBed.inject(UndoRedoService).onUndo();
+                expect(namedTable('Triage').data.table).toMatchObject({
+                    default_llm_config: 7,
+                    prompts: { ask: { llm_config: 7 }, judge: { decision_config: 9 } },
+                });
+            });
+
+            it('keeps the links and says nothing while none of the configurations is binned', () => {
+                deleteSaveAndUndo();
+                toast['warning'].mockClear();
+
+                save();
+
+                expect(sentTables().get('Triage')).toMatchObject({ default_llm_config: 7, fallback_llm_config: 3 });
+                expect(toast['warning']).not.toHaveBeenCalled();
+            });
+        });
+
+        it('keeps the link of a pasted table to a config that was restored elsewhere before the page was opened again', () => {
+            vi.useRealTimers();
+            const http = TestBed.inject(HttpTestingController);
+            const answerLlmBin = (...results: { id: number; name: string }[]): void =>
+                http
+                    .match((request) => request.url === '/api/llm-configs/recycle-bin/')
+                    .filter((request) => !request.cancelled)
+                    .forEach((request) =>
+                        request.flush({ count: results.length, next: null, previous: null, results })
+                    );
+            flowsApi['getGraphById'].mockReturnValue(
+                of({
+                    ...CDT_GRAPH,
+                    classification_decision_table_node_list: [linkedCdtDto(21, 'Triage', 'spam')],
+                })
+            );
+            answerLlmBin({ id: 7, name: 'Old chat' });
+            expect(TestBed.inject(BinnedModelConfigsService).nameOf('llm', 7)).toBe('Old chat');
+
+            fixture.destroy();
+            fixture = TestBed.createComponent(FlowVisualProgrammingComponent);
+            fixture.detectChanges();
+            answerLlmBin();
+            const clipboard = TestBed.inject(ClipboardService);
+            clipboard.copy({ fNodeIds: [table(21).id], fConnectionIds: [], fGroupIds: [] });
+            const [pasted] = clipboard.paste({ x: 0, y: 0 }).newNodes;
+
+            expect((pasted as ClassificationDecisionTableNodeModel).data.table.default_llm_config).toBe(7);
         });
 
         it('resolves a single-node save’s references to neighbours by backend id, never a temp id', () => {

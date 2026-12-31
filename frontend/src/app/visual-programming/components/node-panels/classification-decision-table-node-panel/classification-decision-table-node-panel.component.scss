@@ -55,7 +55,7 @@
     padding: 20px 16px;
     border-bottom: 1px solid var(--white-alpha-7);
     overflow: hidden;
-    max-height: 160px;
+    max-height: 320px; /* only a cap for the collapse animation: fits a model select with its recycle bin note */
     transition:
         max-height 0.2s ease,
         padding 0.2s ease,

@@ -21,6 +21,7 @@ describe('visibleRecycleBinTabs', () => {
         [ResourceCode.Tools, ['tools']],
         [ResourceCode.Venvs, ['virtual-environments']],
         [ResourceCode.Files, ['files']],
+        [ResourceCode.LlmConfigs, ['ai-models']],
         [ResourceCode.KnowledgeSources, ['knowledge-sources']],
         [ResourceCode.KeyValueTables, ['key-value-tables']],
         [ResourceCode.Secrets, ['secrets']],
@@ -47,6 +48,42 @@ describe('visibleRecycleBinTabs', () => {
 
         expect(visibleKeys(can)).toEqual(['tools', 'virtual-environments', 'files']);
     });
+
+    it('places AI models right before Knowledge collections', () => {
+        const can = canFrom([
+            [ResourceCode.Files, ActionCode.Read],
+            [ResourceCode.LlmConfigs, ActionCode.Read],
+            [ResourceCode.KnowledgeSources, ActionCode.Read],
+        ]);
+
+        expect(visibleKeys(can)).toEqual(['files', 'ai-models', 'knowledge-sources']);
+    });
+
+    it.each([
+        {
+            isRealtimeEnabled: true,
+            kinds: [
+                'llm_config',
+                'embedding_config',
+                'decision_config',
+                'openai_realtime_config',
+                'elevenlabs_realtime_config',
+                'gemini_realtime_config',
+            ],
+        },
+        { isRealtimeEnabled: false, kinds: ['llm_config', 'embedding_config', 'decision_config'] },
+    ])(
+        'keeps the AI models tab with its voice kinds only while voice is on (voice on: $isRealtimeEnabled)',
+        ({ isRealtimeEnabled, kinds }) => {
+            const can = canFrom([[ResourceCode.LlmConfigs, ActionCode.Read]]);
+
+            const tabs = visibleRecycleBinTabs(can, isRealtimeEnabled);
+
+            expect(tabs.map((tab) => ({ key: tab.key, sources: tab.sources }))).toEqual([
+                { key: 'ai-models', sources: kinds },
+            ]);
+        }
+    );
 
     it('hides Voice channels while voice is off, whatever the access to voice', () => {
         const can = canFrom([

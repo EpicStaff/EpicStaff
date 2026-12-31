@@ -125,7 +125,12 @@ export function buildCdtExplainBlocks(input: CdtDecisionTreeInput): ReadonlyMap<
                 block: 'prompt',
                 rule_name: name,
                 prompt_key: row.prompt_id,
-                model: resolvePromptModelLabel(prompt, input.llmConfigOptions, input.decisionConfigs ?? []),
+                model: resolvePromptModelLabel(
+                    prompt,
+                    input.llmConfigOptions,
+                    input.decisionConfigs ?? [],
+                    input.nameBinned
+                ),
                 result_variable: prompt.result_variable,
                 result_mappings: prompt.variable_mappings ?? {},
                 answer_schema: Object.keys(prompt.output_schema ?? {}).length > 0,
@@ -165,7 +170,7 @@ export function buildCdtExplainTable(input: CdtDecisionTreeInput): CdtExplainTab
         node_name: input.nodeName,
         default_next_node: input.defaultNextNode ? resolveNodeName(input.defaultNextNode, input.nodes) : null,
         error_next_node: input.errorNextNode ? resolveNodeName(input.errorNextNode, input.nodes) : null,
-        default_model: resolveLlmLabel(input.defaultLlmConfig, input.llmConfigOptions),
+        default_model: resolveLlmLabel(input.defaultLlmConfig, input.llmConfigOptions, input.nameBinned),
         rules,
     };
 }

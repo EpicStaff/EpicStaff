@@ -135,9 +135,10 @@ def test_llm_backed_config_carries_its_llm_data(org, node, default_llm):
 
 
 @pytest.mark.django_db
-def test_entry_whose_config_was_deleted_converts_with_no_config(node, typesafe_config):
+def test_entry_whose_config_was_purged_converts_with_no_config(node, typesafe_config):
     add_entry(node, typesafe_config)
-    typesafe_config.delete()
+    # The base manager deletes for good, as a purge does.
+    DecisionConfig._base_manager.filter(pk=typesafe_config.pk).delete()
 
     entry = convert(node).prompts["company_check"]
 

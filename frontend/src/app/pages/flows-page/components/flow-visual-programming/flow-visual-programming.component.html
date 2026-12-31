@@ -32,8 +32,7 @@
                     icon="alert-circle"
                     size="1rem"
                 />
-                {{ activeRestoreWarnings().length }} missing
-                {{ activeRestoreWarnings().length === 1 ? 'dependency' : 'dependencies' }}
+                {{ restoreWarningsLabel() }}
             </button>
         }
         <!-- The live canvas is removed while previewing, so the preview never touches its (root) state. -->

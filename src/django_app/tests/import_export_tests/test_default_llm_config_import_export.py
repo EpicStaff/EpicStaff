@@ -185,6 +185,30 @@ def test_an_agent_on_the_default_stays_on_it_or_owns_the_carried_config(
 
 
 @pytest.mark.django_db
+def test_a_binned_target_default_counts_as_none_and_the_carried_config_is_used(
+    agent_on_the_default, source_default, export_service, acme_client, acme, gpt_4o_llm
+):
+    target_default = _give_defaults(acme, gpt_4o_llm, "acme default")
+    target_default_id = target_default.pk
+    target_default.delete()
+    # The organization keeps the link; it just does not count as a default.
+    assert DefaultModels.objects.get(org=acme).agent_llm_config_id == target_default_id
+    data = _export(
+        export_service, EntityType.AGENT_DEFINITION, agent_on_the_default.id, agent_on_the_default.org
+    )
+
+    _import_agent(acme_client, data)
+
+    imported = AgentDefinition.objects.get(org=acme)
+    assert _model_choice(imported, "llm_config") == (
+        False,
+        "source org default",
+        "gpt-3.5-turbo",
+        "Acme-xorg",
+    )
+
+
+@pytest.mark.django_db
 def test_an_agent_carrying_no_config_stays_on_the_default_in_an_org_without_one(
     agent_on_the_default, export_service, acme_client, acme
 ):

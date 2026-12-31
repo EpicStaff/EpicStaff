@@ -103,6 +103,7 @@ export const CDT_HEADER_EXPAND_AT = 8;
  * ~96px of header height back to the scroller, raising clientHeight and lowering maxScroll by the
  * same amount — so unless the overflow clears CDT_HEADER_EXPAND_AT + 96 = 104, collapsing would
  * clamp scrollTop under the expand threshold and flip the header straight back. 104 is the floor;
- * 120 carries margin for a taller header.
+ * 120 carries margin. A header that measures taller than that (a note under a model select) raises
+ * the minimum to its own height + CDT_HEADER_EXPAND_AT, see `applyHeaderCollapse`.
  */
 export const CDT_HEADER_COLLAPSE_MIN_SCROLLABLE = 120;

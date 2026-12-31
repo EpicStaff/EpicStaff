@@ -33,12 +33,6 @@ from plugins.ownership.request_scope import CreatedRoot, current_scope
 
 # Organization-owned roots outside the recycle bin that a service account can create.
 EXTRA_OWNABLE_MODELS = (
-    "ai_models.LLMConfig",
-    "ai_models.EmbeddingConfig",
-    "ai_models.DecisionConfig",
-    "realtime.OpenAIRealtimeConfig",
-    "realtime.ElevenLabsRealtimeConfig",
-    "realtime.GeminiRealtimeConfig",
     "ai_models.LLMModel",
     "ai_models.EmbeddingModel",
     "tables.StorageFile",

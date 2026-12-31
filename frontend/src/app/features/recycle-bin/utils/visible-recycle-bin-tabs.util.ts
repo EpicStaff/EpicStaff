@@ -1,25 +1,28 @@
 import { ActionCode } from '@shared/models';
 
+import { RECYCLE_BIN_SOURCES } from '../constants/recycle-bin-sources.constants';
 import { RECYCLE_BIN_TABS } from '../constants/recycle-bin-tabs.constants';
 import { CanFunction, RecycleBinTabDefinition } from '../models/recycle-bin.model';
 
-/** Whether the caller may see the tab: it needs READ on its resource, and a voice tab needs voice on. */
-export function isRecycleBinTabVisible(
+/** The tab with only the bins that exist now: the voice ones need voice on. */
+export function withAvailableSources(
     tab: RecycleBinTabDefinition,
-    can: CanFunction,
     isRealtimeEnabled: boolean
-): boolean {
-    return (isRealtimeEnabled || !tab.requiresRealtime) && can(tab.resource, ActionCode.Read);
+): RecycleBinTabDefinition {
+    if (isRealtimeEnabled) return tab;
+    return { ...tab, sources: tab.sources.filter((source) => !RECYCLE_BIN_SOURCES[source].requiresRealtime) };
 }
 
-/** Tabs the caller may see, in page order. */
+/** Tabs the caller may see, in page order: READ on the resource, and at least one bin that exists now. */
 export function visibleRecycleBinTabs(can: CanFunction, isRealtimeEnabled: boolean): RecycleBinTabDefinition[] {
-    return RECYCLE_BIN_TABS.filter((tab) => isRecycleBinTabVisible(tab, can, isRealtimeEnabled));
+    return RECYCLE_BIN_TABS.map((tab) => withAvailableSources(tab, isRealtimeEnabled)).filter(
+        (tab) => tab.sources.length > 0 && can(tab.resource, ActionCode.Read)
+    );
 }
 
 /**
- * A Kind column where the tab has kinds to tell apart: storage rows (file / folder), or the bins of Tools,
- * whose column header holds the switch between them.
+ * A Kind column where the tab has kinds to tell apart: storage rows (file / folder), or the bins of Tools
+ * and AI models, whose column header holds the switch between them.
  */
 export function recycleBinTabShowsKind(tab: RecycleBinTabDefinition): boolean {
     return tab.sources.length > 1 || tab.sources.includes('storage');

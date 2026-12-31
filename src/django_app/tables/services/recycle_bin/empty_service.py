@@ -6,11 +6,8 @@ from dataclasses import dataclass, field
 from tables.services.recycle_bin.bin_service import RecycleBinService
 from tables.services.recycle_bin.bulk_results import BulkFailure, BulkPurgeResult
 from tables.services.recycle_bin.bulk_service import RecycleBinBulkService
-from tables.services.recycle_bin.registry import (
-    bin_is_enabled,
-    bin_resources,
-    registered_bins,
-)
+from tables.services.recycle_bin.registration import bin_is_enabled, registered_bins
+from tables.services.recycle_bin.registry import bin_resources
 from tables.services.recycle_bin.sources import RecycleBinSource
 from tables.services.storage_service import get_storage_manager
 from tables.services.storage_service.recycle_bin import StorageRecycleBinService
@@ -28,6 +25,9 @@ TABLES_EMPTY_ORDER = (
     RecycleBinSource.MCP_TOOL,
     RecycleBinSource.STORAGE,
     RecycleBinSource.COLLECTION,
+    RecycleBinSource.DECISION_CONFIG,
+    RecycleBinSource.LLM_CONFIG,
+    RecycleBinSource.EMBEDDING_CONFIG,
     RecycleBinSource.KEY_VALUE_TABLE,
     RecycleBinSource.SECRET,
     RecycleBinSource.WEBHOOK_TRIGGER,

@@ -548,6 +548,28 @@ class ConfigNeedsReviewError(CustomAPIExeption):
         )
 
 
+class ConfigInRecycleBinError(ConfigNeedsReviewError):
+    """Raised when a run would use a model config that is in the recycle bin.
+
+    Links to a binned config are kept, so following one still reaches it. A subclass, so
+    whatever already handles a config that cannot run handles this one too.
+    """
+
+    default_detail = "The config is in the recycle bin."
+    default_code = "config_in_recycle_bin"
+
+    def __init__(self, config_kind: str, config_name: str):
+        self.config_kind = config_kind
+        self.config_name = config_name
+        # Skips the parent's `__init__`: its message sends the user to edit the config.
+        CustomAPIExeption.__init__(
+            self,
+            f"{config_kind} config '{config_name}' is in the recycle bin. "
+            "Restore it from the Recycle Bin or choose another one, and try again.",
+            code=self.default_code,
+        )
+
+
 class ModelNotAllowedError(CustomAPIExeption):
     """Raised when a run would use a config whose model the organization's policy does not allow.
 

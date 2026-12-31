@@ -2,6 +2,7 @@ import { CommonModule } from '@angular/common';
 import { ChangeDetectionStrategy, Component, computed, input, output } from '@angular/core';
 import { FormGroup, ReactiveFormsModule } from '@angular/forms';
 import {
+    BinnedModelConfigNoteComponent,
     CustomInputComponent,
     RadioButtonComponent,
     SelectComponent,
@@ -17,6 +18,7 @@ import { catalogVoices, REALTIME_PROVIDERS, RealtimeProvider } from '../../../..
     imports: [
         CommonModule,
         ReactiveFormsModule,
+        BinnedModelConfigNoteComponent,
         SelectComponent,
         VoiceSelectorComponent,
         RadioButtonComponent,

@@ -7,6 +7,7 @@ import { permissionGuard } from '../../core/guards/workspace.guard';
 import { PermissionsService } from '../../services/auth/permissions.service';
 import { ConfigService } from '../../services/config';
 import { RecycleBinTabComponent } from './components/recycle-bin-tab/recycle-bin-tab.component';
+import { RECYCLE_BIN_SOURCES } from './constants/recycle-bin-sources.constants';
 import { RECYCLE_BIN_TABS } from './constants/recycle-bin-tabs.constants';
 import { RecycleBinPageComponent } from './pages/recycle-bin-page/recycle-bin-page.component';
 import { visibleRecycleBinTabs } from './utils/visible-recycle-bin-tabs.util';
@@ -32,7 +33,9 @@ export const RECYCLE_BIN_ROUTES: Routes = [
             ...RECYCLE_BIN_TABS.map((tab) => ({
                 path: tab.key,
                 component: RecycleBinTabComponent,
-                canActivate: tab.requiresRealtime ? [realtimeEnabledGuard, permissionGuard] : [permissionGuard],
+                canActivate: tab.sources.every((source) => RECYCLE_BIN_SOURCES[source].requiresRealtime)
+                    ? [realtimeEnabledGuard, permissionGuard]
+                    : [permissionGuard],
                 data: { permission: [tab.resource, ActionCode.Read], recycleBinTab: tab.key },
             })),
         ],

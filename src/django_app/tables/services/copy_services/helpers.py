@@ -3,6 +3,7 @@ from collections.abc import Collection
 
 from django.db import connection, models
 from django.db.models import Q
+from tables.models.base_models import SoftDeleteMixin
 from tables.models.python_models import PythonCode
 from tables.services.secrets.secret_code_inspector import secret_code_access
 from tables.services.secrets.secret_use_service import SecretActor
@@ -184,6 +185,14 @@ def copy_python_code(python_code: PythonCode, *, actor: SecretActor | None) -> P
     )
     duplicate.secrets.set(declared_secrets)
     return duplicate
+
+
+def live_link(linked: SoftDeleteMixin | None) -> SoftDeleteMixin | None:
+    """Return what a copy links to in place of `linked`: nothing when it is in the recycle bin.
+
+    A copy is a new object, so it starts without a model configuration that can't be used.
+    """
+    return linked if linked is not None and linked.active else None
 
 
 def get_base_node_fields(node) -> dict:

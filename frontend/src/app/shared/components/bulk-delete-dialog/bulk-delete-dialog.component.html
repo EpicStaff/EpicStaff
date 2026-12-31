@@ -10,12 +10,12 @@
         @if (!isEmpty) {
             <p class="summary-message">{{ summaryText }}</p>
         }
-        @if (hasItemInUse) {
+        @for (usageNote of usageNotes; track usageNote) {
             <app-hint-message
                 class="usage-banner"
                 tone="warning"
             >
-                Where these are used, the reference will be removed.
+                {{ usageNote }}
             </app-hint-message>
         }
         @for (section of sections; track section.id) {

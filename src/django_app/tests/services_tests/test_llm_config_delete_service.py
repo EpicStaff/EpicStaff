@@ -137,8 +137,7 @@ def test_an_agent_the_caller_cannot_see_blocks(org_a):
 
 
 @pytest.mark.django_db
-def test_unreferenced_configs_are_removed_on_the_queryset_path(org_a):
-    """LLMConfig is not a soft-delete root, so the whole batch goes in one delete."""
+def test_unreferenced_configs_are_all_removed(org_a):
     first, second = _config(org_a, "a"), _config(org_a, "b")
 
     result = LLMConfigDeleteService(

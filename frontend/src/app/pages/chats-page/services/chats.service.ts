@@ -1,5 +1,7 @@
+import { HttpErrorResponse } from '@angular/common/http';
 import { computed, inject, Injectable, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { BinnedModelConfigsService } from '@shared/services';
 import { catchError, EMPTY, Observable, Subject, switchMap } from 'rxjs';
 
 import {
@@ -20,6 +22,7 @@ type RealtimeConfigStorage =
 
 /** The provider config an agent uses. Config ids are per provider, so the storage is part of the key. */
 interface ActiveConfigReference {
+    provider: RealtimeProvider;
     storage: RealtimeConfigStorage;
     configId: number;
 }
@@ -46,6 +49,7 @@ export class ChatsService {
     private readonly openaiStorage = inject(OpenAIRealtimeConfigStorageService);
     private readonly elevenLabsStorage = inject(ElevenLabsRealtimeConfigStorageService);
     private readonly geminiStorage = inject(GeminiRealtimeConfigStorageService);
+    private readonly binnedModelConfigs = inject(BinnedModelConfigsService);
     private readonly configLoads = new Subject<ActiveConfigReference | null>();
 
     constructor() {
@@ -65,7 +69,8 @@ export class ChatsService {
     }
 
     /**
-     * The active provider config's custom name, else its model name, read from that provider's config storage.
+     * The active provider config's custom name, else its model name, read from that provider's config storage; one in
+     * the recycle bin is named as such.
      * Null while the config loads, and stays null when it could not be loaded, so the fallback text shows only
      * for an agent that has no provider config at all.
      */
@@ -74,19 +79,26 @@ export class ChatsService {
         if (!reference) return NO_REALTIME_MODEL_CAPTION;
 
         const config = reference.storage.configs().find((candidate) => candidate.id === reference.configId);
-        if (!config) return null;
+        if (!config) return this.binnedModelConfigs.labelOf(reference.provider, reference.configId);
         return config.custom_name || config.model_name || null;
     }
 
-    /** Loads the config into its storage's cache; a failed load leaves the cache, and so the caption, as it was. */
+    /**
+     * Loads the config into its storage's cache. The server answers 404 for one in the recycle bin, so the binned names
+     * are loaded then; any other failure leaves the caption as it was.
+     */
     private loadConfig(reference: ActiveConfigReference): Observable<unknown> {
         const load: Observable<unknown> = reference.storage.getConfig(reference.configId);
-        return load.pipe(catchError(() => EMPTY));
+        return load.pipe(
+            catchError((error: HttpErrorResponse) =>
+                error.status === 404 ? this.binnedModelConfigs.load(reference.provider, true) : EMPTY
+            )
+        );
     }
 
     private activeConfigReference(agent: ChatAgent): ActiveConfigReference | null {
         const active = activeRealtimeConfig(agent.realtime);
-        return active ? { storage: this.storageFor(active.provider), configId: active.configId } : null;
+        return active ? { ...active, storage: this.storageFor(active.provider) } : null;
     }
 
     private storageFor(provider: RealtimeProvider): RealtimeConfigStorage {

@@ -41,3 +41,10 @@ def _client_for(django_user_model, org, email, role):
     client.force_authenticate(user=user)
     client.credentials(HTTP_X_ORGANIZATION_ID=str(org.id))
     return client
+
+
+def binned_ids(client, route: str) -> set[int]:
+    """The ids the recycle bin of `/api/<route>/` lists."""
+    response = client.get(f"/api/{route}/recycle-bin/")
+    assert response.status_code == 200, response.content
+    return {entry["id"] for entry in response.json()["results"]}

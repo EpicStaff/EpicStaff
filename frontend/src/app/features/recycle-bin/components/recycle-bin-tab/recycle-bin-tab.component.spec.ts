@@ -11,13 +11,23 @@ import {
     SearchComponent,
 } from '@shared/components';
 import { ActionCode, ResourceCode } from '@shared/models';
+import {
+    BinnedModelConfigsService,
+    DecisionConfigStorageService,
+    EmbeddingConfigStorageService,
+    LlmConfigStorageService,
+} from '@shared/services';
 import { Observable, of } from 'rxjs';
 
 import { PermissionsService } from '../../../../services/auth/permissions.service';
 import { ConfigService } from '../../../../services/config';
 import { ToastService } from '../../../../services/notifications';
 import { RecycleBinSettingsService } from '../../../../services/recycle-bin';
+import { ElevenLabsRealtimeConfigStorageService } from '../../../configure-models/services/llms/elevenlabs-realtime-config-storage.service';
+import { GeminiRealtimeConfigStorageService } from '../../../configure-models/services/llms/gemini-realtime-config-storage.service';
+import { OpenAIRealtimeConfigStorageService } from '../../../configure-models/services/llms/openai-realtime-config-storage.service';
 import { GetRecycleBinDetailResponse, RecycleBinTabKey } from '../../models/recycle-bin.model';
+import { RecycleBinReloadService } from '../../services/recycle-bin-reload.service';
 import { RecycleBinTableComponent } from '../recycle-bin-table/recycle-bin-table.component';
 import { RecycleBinTabComponent } from './recycle-bin-tab.component';
 
@@ -122,7 +132,7 @@ describe('RecycleBinTabComponent', () => {
                 provideHttpClient(),
                 provideHttpClientTesting(),
                 provideRouter([{ path: 'flows/:id', component: FlowPageStub }]),
-                { provide: ConfigService, useValue: { apiUrl: API_URL } },
+                { provide: ConfigService, useValue: { apiUrl: API_URL, isRealtimeEnabled: false } },
                 {
                     provide: PermissionsService,
                     useValue: {
@@ -141,6 +151,8 @@ describe('RecycleBinTabComponent', () => {
                 { provide: ToastService, useValue: toast },
                 { provide: ConfirmationDialogService, useValue: { confirm } },
                 { provide: RecycleBinSettingsService, useValue: { retentionDays: signal(7) } },
+                // The page provides it, for its "Empty recycle bin".
+                RecycleBinReloadService,
             ],
         });
         httpTesting = TestBed.inject(HttpTestingController);
@@ -342,6 +354,116 @@ describe('RecycleBinTabComponent', () => {
         httpTesting.expectOne(listUrl(secretsBin)).flush(page([]));
         httpTesting.expectOne(`${API_URL}secrets/`).flush({ results: [] });
         httpTesting.expectOne(`${secretsBin}?limit=100&offset=0`).flush(page([]));
+    });
+
+    describe('AI models tab', () => {
+        const LLM_BIN = `${API_URL}llm-configs/recycle-bin/`;
+        /** The lists the pickers read: the live ones, and the binned names (`…/recycle-bin/`). */
+        const PICKER_LISTS = [
+            'llm-configs/',
+            'embedding-configs/',
+            'decision-configs/',
+            'openai-realtime-configs/',
+            'elevenlabs-realtime-configs/',
+            'gemini-realtime-configs/',
+            'llm-configs/recycle-bin/',
+        ];
+
+        /** What pickers opened before and after the action read. */
+        function loadPickerLists(): void {
+            TestBed.inject(LlmConfigStorageService).getAllConfigs().subscribe();
+            TestBed.inject(EmbeddingConfigStorageService).getAllConfigs().subscribe();
+            TestBed.inject(DecisionConfigStorageService).getAllConfigs().subscribe();
+            TestBed.inject(OpenAIRealtimeConfigStorageService).getAllConfigs().subscribe();
+            TestBed.inject(ElevenLabsRealtimeConfigStorageService).getAllConfigs().subscribe();
+            TestBed.inject(GeminiRealtimeConfigStorageService).getAllConfigs().subscribe();
+            TestBed.inject(BinnedModelConfigsService).load('llm').subscribe();
+        }
+
+        /** Answers the picker lists that were asked for, and names them. */
+        function answerPickerLists(): string[] {
+            // One of the services writes its query into the URL itself.
+            const pathOf = (url: string): string => url.slice(API_URL.length).split('?')[0];
+            return httpTesting
+                .match((request) => PICKER_LISTS.includes(pathOf(request.url)))
+                .map((request) => {
+                    request.flush(page([]));
+                    return pathOf(request.request.url);
+                });
+        }
+
+        /** The tab on one binned LLM config, with every picker list already cached. */
+        function openWithCachedLists(): HTMLElement {
+            loadPickerLists();
+            answerPickerLists();
+            loadPickerLists();
+            expect(answerPickerLists()).toEqual([]);
+            const element = open('ai-models');
+            httpTesting.expectOne(listUrl(LLM_BIN)).flush(page([entry(3, 'Main')]));
+            fixture.detectChanges();
+            return element;
+        }
+
+        function expectPickerListsLoadAgain(): void {
+            loadPickerLists();
+            expect(answerPickerLists().sort()).toEqual([...PICKER_LISTS].sort());
+        }
+
+        it('lets the pickers load their lists again after a restore, the defaults staying as they are', () => {
+            grant(ResourceCode.LlmConfigs, ActionCode.Create);
+            const element = openWithCachedLists();
+
+            click(element, ROW_RESTORE);
+            httpTesting.expectOne({ method: 'POST', url: `${LLM_BIN}restore/` }).flush({
+                restored: [{ id: 3, name: 'Main', renamed_from: null, links_restored: true }],
+                failed: [],
+            });
+            httpTesting.expectOne(listUrl(LLM_BIN)).flush(page([]));
+
+            expectPickerListsLoadAgain();
+        });
+
+        // Only a permanent delete clears the default roles that used the config.
+        it.each([
+            {
+                action: 'purge',
+                act: (element: HTMLElement): void => {
+                    click(element, ROW_DELETE);
+                    httpTesting
+                        .expectOne({ method: 'POST', url: `${LLM_BIN}purge/` })
+                        .flush({ purged: [3], failed: [] });
+                },
+            },
+            {
+                action: '"Empty recycle bin" of the page',
+                act: (): void => {
+                    TestBed.inject(RecycleBinReloadService).request();
+                    fixture.detectChanges();
+                    // It empties the secrets too, whose pickers load again.
+                    httpTesting.match((request) => request.url.startsWith(`${API_URL}secrets/`));
+                },
+            },
+        ])('also reloads the default models after a $action', ({ act }) => {
+            superadmin.set(true);
+            const element = openWithCachedLists();
+
+            act(element);
+
+            httpTesting.expectOne(listUrl(LLM_BIN)).flush(page([]));
+            httpTesting.expectOne(`${API_URL}default-models/`).flush({});
+            expectPickerListsLoadAgain();
+        });
+
+        // While voice is off the server has no voice bins and answers 404 for them.
+        it('opens a link to a voice kind on the LLM bin while voice is off', () => {
+            grant(ResourceCode.LlmConfigs);
+            fixture = TestBed.createComponent(RecycleBinTabComponent);
+            fixture.componentRef.setInput('recycleBinTab', 'ai-models');
+            fixture.componentRef.setInput('kind', 'openai_realtime_config');
+            fixture.detectChanges();
+
+            httpTesting.expectOne(listUrl(LLM_BIN)).flush(page([]));
+        });
     });
 
     it('reloads after a 404, since the item is gone from the bin', () => {

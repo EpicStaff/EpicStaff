@@ -2,8 +2,10 @@ import uuid
 
 from django.conf import settings
 from django.core.exceptions import ValidationError
+from django.db import transaction
 from django.shortcuts import get_object_or_404
 from src.shared.models import RealtimeAgentChatData
+from tables.exceptions import ConfigInRecycleBinError
 from tables.services.converter_service import ConverterService
 from tables.services.redis_service import RedisService
 from tables.services.secrets import secret_resolver
@@ -27,6 +29,13 @@ from realtime.services.chat_converter import RealtimeChatConverter
 # a request can never name another one, and run admission sees every secret the
 # session uses.
 _ALLOWED_CONFIG_OVERRIDE_KEYS = frozenset({"input_audio_format", "output_audio_format"})
+
+# Keyed by `RealtimeAgentDefinition.provider_name`.
+_VOICE_CONFIG_KINDS = {
+    "openai": "OpenAI voice",
+    "elevenlabs": "ElevenLabs voice",
+    "gemini": "Gemini voice",
+}
 
 
 def _apply_config_overrides(rt_agent_chat_data, config: dict) -> None:
@@ -71,11 +80,16 @@ class RealtimeService(metaclass=SingletonMeta):
         return rt_agent_definition
 
     def validate_rt_agent_definition(self, rt_agent_definition: RealtimeAgentDefinition):
-        if rt_agent_definition.active_provider_config is None:
+        voice_config = rt_agent_definition.active_provider_config
+        if voice_config is None:
             raise ValidationError(
                 f"RealtimeAgentDefinition ID {rt_agent_definition.pk} has no "
                 "provider config set. Assign an openai_config, "
                 "elevenlabs_config, or gemini_config."
+            )
+        if not voice_config.active:
+            raise ConfigInRecycleBinError(
+                _VOICE_CONFIG_KINDS[rt_agent_definition.provider_name], voice_config.custom_name
             )
 
     def generate_connection_key(self):
@@ -125,11 +139,12 @@ class RealtimeService(metaclass=SingletonMeta):
         user_id: int | None = None,
     ) -> str:
         rt_agent_definition = self.get_rt_agent_definition(agent_definition_id=agent_definition_id)
-        rt_agent_chat = self.create_rt_agent_definition_chat(rt_agent_definition)
-
-        rt_agent_chat_data = self.chat_converter.convert(
-            rt_agent_chat=rt_agent_chat, user_id=user_id
-        )
+        # A chat the conversion refuses (its LLM or embedder can't be used) leaves no row.
+        with transaction.atomic():
+            rt_agent_chat = self.create_rt_agent_definition_chat(rt_agent_definition)
+            rt_agent_chat_data = self.chat_converter.convert(
+                rt_agent_chat=rt_agent_chat, user_id=user_id
+            )
         # Override with provided config (whitelisted keys only, see
         # _apply_config_overrides)
         _apply_config_overrides(rt_agent_chat_data, config)

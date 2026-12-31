@@ -12,6 +12,7 @@ import { DecisionConfig } from '@shared/models';
 
 import { PromptConfig } from '../../../../core/models/classification-decision-table.model';
 import { ConditionGroup } from '../../../../core/models/decision-table.model';
+import { BinnedConfigNaming } from '../cdt-llm-label.util';
 
 // ---------------------------------------------------------------------------
 // Input snapshot
@@ -111,6 +112,8 @@ export interface CdtDecisionTreeInput {
     readonly llmConfigOptions: readonly CdtTreeLlmOption[];
     /** Names the config of a decision model entry; without it such an entry reads "No config". */
     readonly decisionConfigs?: readonly DecisionConfig[];
+    /** Names a config in the recycle bin, which the two lists above lack; without it the prompt reads the default. */
+    readonly nameBinned?: BinnedConfigNaming;
     /**
      * The editor's read-only state when the dialog opened (no Flows:Update, or a
      * version preview). Stored explanations still show; generating one is not

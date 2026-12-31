@@ -77,10 +77,8 @@ export class BulkDeleteDialogComponent {
      *  as a single plain line instead of repeating a one-item list. */
     protected readonly isSingleItemNoUsage =
         this.totalItems === 1 && this.totalDeletable === 1 && this.groups[0].deletable[0].usage.length === 0;
-    /** Some item that will be deleted is used somewhere: one banner says what happens to those references. */
-    protected readonly hasItemInUse = this.groups.some((group) =>
-        group.deletable.some((item) => item.usage.length > 0)
-    );
+    /** What happens where the items to delete are used: one banner per outcome, none when nothing is used. */
+    protected readonly usageNotes = this.buildUsageNotes();
 
     protected onCancel(): void {
         this.dialogRef.close(false);
@@ -159,6 +157,24 @@ export class BulkDeleteDialogComponent {
             return recycleBinNotice(recycleBin.retentionDays, this.totalDeletable);
         }
         return "This can't be undone.";
+    }
+
+    /** Links to an item are removed, or kept until it is restored; with both outcomes, each note names its items. */
+    private buildUsageNotes(): string[] {
+        const inUse = this.groups.filter((group) => group.deletable.some((item) => item.usage.length > 0));
+        const kept = inUse.filter((group) => group.recycleBin?.keepsLinks);
+        const removed = inUse.filter((group) => !group.recycleBin?.keepsLinks);
+        const subject = (groups: BulkDeletePreviewGroup[]): string =>
+            kept.length > 0 && removed.length > 0 ? groups.map((group) => group.label.plural).join(', ') : 'these';
+
+        const notes: string[] = [];
+        if (removed.length > 0) notes.push(`Where ${subject(removed)} are used, the reference will be removed.`);
+        if (kept.length > 0) {
+            notes.push(
+                `Where ${subject(kept)} are used, they stop working until you restore them or pick another configuration.`
+            );
+        }
+        return notes;
     }
 
     private buildTitle(): string {

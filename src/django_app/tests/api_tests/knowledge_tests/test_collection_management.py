@@ -11,6 +11,7 @@ from django.urls import reverse
 from django.utils import timezone
 from rest_framework import status
 
+from ai_models.models import EmbeddingConfig, LLMConfig
 from knowledge.models import BaseRagType, DocumentMetadata, GraphRag, NaiveRag, SourceCollection
 from tests.knowledge_content import stored_document_content
 
@@ -394,3 +395,34 @@ def test_copy_with_an_explicit_name_longer_than_the_column_is_refused(auth_clien
     assert response.status_code == status.HTTP_400_BAD_REQUEST
     assert [error["attr"] for error in response.json()["errors"]] == ["new_collection_name"]
     assert SourceCollection.objects.count() == 1
+
+
+@pytest.mark.django_db
+def test_a_graph_rag_on_a_binned_llm_takes_a_new_embedder_and_is_not_ready_to_index(
+    auth_client, default_org, source_collection, document_metadata
+):
+    llm = LLMConfig.objects.create(org=default_org, custom_name="Old LLM")
+    llm_id = llm.pk
+    old_embedder, new_embedder = (
+        EmbeddingConfig.objects.create(org=default_org, custom_name=name) for name in ("Old", "New")
+    )
+    rag_url = reverse("graph-rag-collection", args=[source_collection.collection_id])
+    detail_url = reverse("sourcecollection-detail", args=[source_collection.collection_id])
+
+    def save(embedder):
+        return auth_client.post(rag_url, {"embedder_id": embedder.pk, "llm_id": llm_id}, format="json")
+
+    def stored():
+        rag = auth_client.get(rag_url).json()
+        (summary,) = auth_client.get(detail_url).json()["rag_configurations"]
+        return rag["embedder"], rag["llm"], summary["is_ready_for_indexing"]
+
+    assert save(old_embedder).status_code < 300
+    # With its document it is ready, so only the binned LLM can make it not ready.
+    assert stored() == (old_embedder.pk, llm_id, True)
+    llm.delete()
+
+    response = save(new_embedder)
+
+    assert response.status_code < 300, response.content
+    assert stored() == (new_embedder.pk, llm_id, False)

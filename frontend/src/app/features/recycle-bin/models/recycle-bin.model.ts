@@ -9,6 +9,7 @@ export type RecycleBinTabKey =
     | 'tools'
     | 'virtual-environments'
     | 'files'
+    | 'ai-models'
     | 'knowledge-sources'
     | 'key-value-tables'
     | 'secrets'
@@ -24,6 +25,12 @@ export type RecycleBinSourceKey =
     | 'python_tool'
     | 'mcp_tool'
     | 'venv'
+    | 'llm_config'
+    | 'embedding_config'
+    | 'decision_config'
+    | 'openai_realtime_config'
+    | 'elevenlabs_realtime_config'
+    | 'gemini_realtime_config'
     | 'collection'
     | 'key_value_table'
     | 'secret'
@@ -38,13 +45,15 @@ export type RecycleBinResourceSourceKey = Exclude<RecycleBinSourceKey, 'storage'
 export interface RecycleBinSourceDefinition {
     /** List URL relative to the API root; the bin endpoints hang off it. */
     path: string;
+    /** The bin exists only while voice is on (`REALTIME_ENABLED`); the backend answers 404 for it otherwise. */
+    requiresRealtime?: boolean;
 }
 
 /** A resource source's rows all share one kind; storage rows take theirs from `item_type` (STORAGE_ITEM_KINDS). */
 export interface RecycleBinResourceSourceDefinition extends RecycleBinSourceDefinition {
     /** The Kind column label: "Flow", "Python tool", … */
     kind: string;
-    /** Names the source as a whole: the Tools tab's Kind switch ("Python tools") and its empty list. */
+    /** Names the source as a whole: its tab's Kind switch ("Python tools") and its empty list. */
     pluralKind: string;
 }
 
@@ -57,16 +66,14 @@ export interface RecycleBinTabDefinition {
     label: string;
     resource: ResourceCode;
     /**
-     * The bins this tab shows, one at a time. Tools has two (Python + MCP): its Kind filter switches
-     * between them, the first by default.
+     * The bins this tab shows, one at a time. Tools has two (Python + MCP) and AI models six: their Kind
+     * filter switches between them, the first by default.
      */
     sources: readonly RecycleBinSourceKey[];
     /** Plural used in the empty state: "Deleted flows stay here for 7 days." */
     pluralNoun: string;
     /** A column with each row's `contentsTotal` (a flow's nodes, an agent's own surfaces). */
     countColumn?: { label: string };
-    /** The bin exists only while voice is on (`REALTIME_ENABLED`); the backend hides its source otherwise. */
-    requiresRealtime?: boolean;
     /**
      * Content kinds counted and listed apart from the count column, each in its own column right after it
      * and under its own heading in the opened row (a flow's versions, apart from its nodes). The count
@@ -352,7 +359,10 @@ export interface RecycleBinListQuery {
     itemType: GetStorageRecycleBinEntryResponse['item_type'] | null;
 }
 
-/** An option of a column filter: a source key (Tools) or storage item type (Kind), or a count (Nodes / Surfaces). */
+/**
+ * An option of a column filter: a source key (Tools, AI models) or storage item type (Kind), or a count
+ * (Nodes / Surfaces).
+ */
 export interface RecycleBinFilterOption {
     name: string;
     value: string;

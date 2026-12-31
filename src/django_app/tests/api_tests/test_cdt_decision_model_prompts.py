@@ -12,7 +12,7 @@ from tables.models.graph_models import (
 )
 from ai_models.models import LLMConfig, DecisionConfig
 
-from tests.error_envelope import details_by_attr
+from tests.error_envelope import details_by_attr, error_text
 from tests.rbac_cross_org_fixtures import *
 
 CDT_URL = "/api/classification-decision-table-node/"
@@ -216,15 +216,81 @@ def test_resaving_without_kind_keeps_the_stored_decision_model_fields(client_a, 
 
 
 @pytest.mark.django_db
-def test_deleting_the_config_keeps_the_entry_without_it(client_a, graph, acme_config):
+def test_deleting_the_config_keeps_the_entry_linked_to_it(client_a, graph, acme_config):
     assert bulk_save(client_a, graph, [decision_model_prompt(acme_config.id)]).status_code == 200
 
     resp = client_a.delete(f"/api/decision-configs/{acme_config.id}/")
 
     assert resp.status_code == 204, resp.content
     prompt = ClassificationDecisionTablePrompt.objects.get(prompt_key="company_check")
-    assert prompt.decision_config_id is None
+    # The config is in the recycle bin: a restore makes the entry work again.
+    assert prompt.decision_config_id == acme_config.id
     assert prompt.kind == "decision"
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("kind", ["llm", "decision"])
+def test_a_renamed_entry_keeps_its_binned_config(
+    client_a, graph, acme_config, acme_llm_config, kind
+):
+    if kind == "llm":
+        config, url, field = acme_llm_config, "/api/llm-configs/", "llm_config"
+        entry = {"prompt_key": "before", "kind": "llm", "llm_config": config.id}
+    else:
+        config, url, field = acme_config, "/api/decision-configs/", "decision_config"
+        entry = decision_model_prompt(config.id, prompt_key="before")
+    assert bulk_save(client_a, graph, [entry]).status_code == 200
+    assert client_a.delete(f"{url}{config.id}/").status_code == 204
+
+    resp = bulk_save(client_a, graph, [{**entry, "prompt_key": "after"}])
+
+    assert resp.status_code == 200, resp.content
+    [prompt] = ClassificationDecisionTablePrompt.objects.filter(cdt_node__graph=graph)
+    assert (prompt.prompt_key, getattr(prompt, f"{field}_id")) == ("after", config.id)
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("save", ["flow", "node"])
+@pytest.mark.parametrize("kind", ["llm", "decision"])
+def test_a_binned_config_of_one_nodes_entry_is_refused_on_another_node(
+    client_a, graph, acme_config, acme_llm_config, kind, save
+):
+    if kind == "llm":
+        config, field = acme_llm_config, "llm_config"
+        entry = {"prompt_key": "check", "kind": "llm", "llm_config": config.id}
+    else:
+        config, field = acme_config, "decision_config"
+        entry = decision_model_prompt(config.id, prompt_key="check")
+    linked, other = (
+        ClassificationDecisionTableNode.objects.create(graph=graph, node_name=name)
+        for name in ("linked", "other")
+    )
+    ClassificationDecisionTablePrompt.objects.create(
+        cdt_node=linked, prompt_key="check", kind=kind, **{field: config}
+    )
+    config.delete()
+
+    if save == "flow":
+        graph.refresh_from_db()
+        # The linked node is in the same payload, and its own link stays valid.
+        nodes = [
+            {"id": node.id, "graph": graph.id, "node_name": node.node_name, "prompt_configs": [entry]}
+            for node in (linked, other)
+        ]
+        resp = client_a.post(
+            f"/api/graphs/{graph.id}/save/",
+            {
+                "save_version": graph.save_version,
+                "classification_decision_table_node_list": nodes,
+            },
+            format="json",
+        )
+    else:
+        resp = client_a.patch(f"{CDT_URL}{other.id}/", {"prompt_configs": [entry]}, format="json")
+
+    assert resp.status_code == 400, resp.content
+    assert f'Invalid pk "{config.id}"' in error_text(resp.json())
+    assert not other.prompt_configs.exists()
 
 
 @pytest.mark.django_db

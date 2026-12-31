@@ -10,7 +10,7 @@ from django.db.models import QuerySet
 from rbac.models.enums import ResourceType
 from tables.exceptions import NotInRecycleBinError
 from tables.services.recycle_bin.presentation import BinDetail, BinPresentation, DetailContext
-from tables.services.recycle_bin.registry import BinResource
+from tables.services.recycle_bin.registration import BinResource
 from tables.services.recycle_bin.sources import RecycleBinSource
 
 from proxies.sandbox.models import SandboxVenvBinding

@@ -118,6 +118,54 @@ describe('BulkDeleteDialogComponent', () => {
         }
     });
 
+    describe('what happens where the deleted items are used', () => {
+        const IN_USE: BulkDeletePreviewItem[] = [
+            { id: 1, name: 'Main', usage: [{ label: 'Agents', count: 1, sampleNames: ['Writer'], hasMore: false }] },
+        ];
+        const configs = (deletable: BulkDeletePreviewItem[]): BulkDeletePreviewGroup =>
+            flowsGroup({
+                label: { singular: 'LLM config', plural: 'LLM configs' },
+                recycleBin: { retentionDays: 30, keepsLinks: true },
+                deletable,
+            });
+        const flows = (deletable: BulkDeletePreviewItem[]): BulkDeletePreviewGroup =>
+            flowsGroup({ recycleBin: { retentionDays: 30 }, deletable });
+
+        // `restorable`: the links come back with a restore, else they are removed. `named`: the groups a banner names;
+        // it names none when it holds for every item in use.
+        it.each<[string, BulkDeletePreviewGroup[], { restorable: boolean; named: string[] }[]]>([
+            [
+                'apart, each for its own items, when some links are kept and others removed',
+                [configs(IN_USE), flows(IN_USE)],
+                [
+                    { restorable: false, named: ['flows'] },
+                    { restorable: true, named: ['LLM configs'] },
+                ],
+            ],
+            [
+                'as kept when only items that keep them are in use',
+                [configs(IN_USE), flows(plainItems(1))],
+                [{ restorable: true, named: [] }],
+            ],
+            [
+                'as removed when only items that lose them are in use',
+                [configs(plainItems(1)), flows(IN_USE)],
+                [{ restorable: false, named: [] }],
+            ],
+            ['not at all when nothing is in use', [configs(plainItems(1)), flows(plainItems(1))], []],
+        ])('announces the links %s', (_case, groups, expected) => {
+            const element = renderFixture(groups).nativeElement as HTMLElement;
+
+            const banners = Array.from(element.querySelectorAll('.usage-banner'), (banner) => banner.textContent!);
+            expect(
+                banners.map((text) => ({
+                    restorable: /restore/i.test(text),
+                    named: ['flows', 'LLM configs'].filter((name) => text.includes(name)),
+                }))
+            ).toEqual(expected);
+        });
+    });
+
     it('confirms the delete only from Delete, and Cancel declines it', () => {
         const fixture = renderFixture([flowsGroup({ deletable: plainItems(2) })]);
         const element = fixture.nativeElement as HTMLElement;

@@ -1,14 +1,14 @@
 from ai_models.models import LLMConfig
-from rbac.scoping.fields import OrgScopedPrimaryKeyRelatedField
 from rest_framework import serializers
 from tables.models.flow_assistant_models import FlowAssistant, FlowAssistantConversation
+from tables.serializers.utils.soft_delete_fields import KeptLinkPrimaryKeyRelatedField
 
 
 class FlowAssistantSerializer(serializers.ModelSerializer):
     """Read + write serializer for FlowAssistant config."""
 
     system_prompt_preview = serializers.SerializerMethodField()
-    llm_config = OrgScopedPrimaryKeyRelatedField(
+    llm_config = KeptLinkPrimaryKeyRelatedField(
         queryset=LLMConfig.objects.all(), required=False, allow_null=True
     )
 

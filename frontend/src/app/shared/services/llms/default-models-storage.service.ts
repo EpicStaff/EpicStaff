@@ -51,9 +51,9 @@ export class DefaultModelsStorageService implements StorageService {
     }
 
     /**
-     * Fetches the defaults again after the server changed them itself, e.g. cleared the roles of a deleted config.
-     * The cache counts as outdated from the subscription on, so a failed reload leaves the next `loadDefaultModels()`
-     * to fetch them.
+     * Fetches the defaults again after the server changed them itself, e.g. cleared the roles of a permanently deleted
+     * config. The cache counts as outdated from the subscription on, so a failed reload leaves the next
+     * `loadDefaultModels()` to fetch them.
      */
     reloadDefaultModels(): Observable<GetDefaultModelsResponse | null> {
         return defer(() => {

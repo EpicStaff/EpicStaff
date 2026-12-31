@@ -2,7 +2,7 @@ from typing import Any
 
 from ai_models.models import EmbeddingConfig
 from django.db import models, transaction
-from django.db.models import Count, OuterRef, QuerySet, Subquery
+from django.db.models import Count, OuterRef, Q, QuerySet, Subquery
 from django.db.models.functions import Coalesce
 from loguru import logger
 from rest_framework.exceptions import ValidationError
@@ -113,10 +113,11 @@ class NaiveRagService:
             raise CollectionNotFoundException(collection_id) from e
 
     @staticmethod
-    def get_embedder(embedder_id: int) -> EmbeddingConfig:
-        """Get embedder by ID."""
+    def get_embedder(embedder_id: int, *, kept_id: int | None = None) -> EmbeddingConfig:
+        """Get embedder by ID. One in the recycle bin is found only when it is `kept_id`,
+        the embedder the RAG already has."""
         try:
-            return EmbeddingConfig.objects.get(pk=embedder_id)
+            return EmbeddingConfig.all_objects.get(Q(active=True) | Q(pk=kept_id), pk=embedder_id)
         except EmbeddingConfig.DoesNotExist as e:
             raise EmbedderNotFoundException(embedder_id) from e
 
@@ -199,7 +200,8 @@ class NaiveRagService:
 
         Args:
             collection_id: ID of source collection
-            embedder_id: ID of embedder to use
+            embedder_id: ID of embedder to use. One in the recycle bin counts as missing,
+                unless the RAG already uses it.
             user: Acting user, recorded as the collection's last editor when the RAG is
                 created or its embedder changes
 
@@ -207,8 +209,8 @@ class NaiveRagService:
             NaiveRag instance (new or updated)
         """
         collection = cls.get_collection(collection_id)
-        embedder = cls.get_embedder(embedder_id)
         rag = cls.get_or_none_naive_rag_by_collection(collection_id)
+        embedder = cls.get_embedder(embedder_id, kept_id=rag.embedder_id if rag else None)
 
         if rag is not None:
             embedder_before = rag.embedder_id

@@ -580,6 +580,43 @@ async def test_flow_assistant_surfaces_model_not_allowed(
 
 @pytest.mark.asyncio
 @pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("follows_the_default", [False, True], ids=["own-llm", "org-default"])
+async def test_flow_assistant_refuses_a_binned_llm_without_calling_it(
+    graph, llm_config, user_a, org_a, default_role, db, follows_the_default
+):
+    from asgiref.sync import sync_to_async
+
+    from tables.exceptions import LLMConfigInvalidError
+
+    if follows_the_default:
+        await sync_to_async(DefaultModels.objects.create)(
+            org=org_a, flow_assistant_llm_config=llm_config
+        )
+    conversation = await _create_conversation_for_stream(
+        graph, None if follows_the_default else llm_config, user_a, org_a, default_role, "hi"
+    )
+    await sync_to_async(llm_config.delete)()
+    # The assistant is loaded anew for each request; the test's own copy predates the delete.
+    conversation = await sync_to_async(
+        FlowAssistantConversation.objects.select_related("flow_assistant__graph", "user").get
+    )(pk=conversation.pk)
+
+    with (
+        patch("litellm.acompletion") as completion,
+        pytest.raises(LLMConfigInvalidError) as excinfo,
+    ):
+        async for _event in FlowAssistantService().stream_reply(conversation, "hi"):
+            pass
+
+    assert str(excinfo.value.detail) == (
+        f"LLM config '{llm_config.custom_name}' is in the recycle bin. Restore it from the "
+        "Recycle Bin or choose another one, and try again."
+    )
+    completion.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.django_db(transaction=True)
 async def test_stream_holds_no_database_connection_while_the_llm_replies(
     graph, llm_config, user_a, org_a, default_role, db
 ):
@@ -1372,7 +1409,7 @@ def test_get_node_classification_decision_table_lists_prompt_entries(graph, org_
 
 
 @pytest.mark.django_db
-def test_get_node_prompt_entry_whose_config_was_deleted_has_no_config(graph, org_a):
+def test_get_node_prompt_entry_whose_config_was_purged_has_no_config(graph, org_a):
     from ai_models.models import DecisionConfig
     from tables.models.graph_models import (
         ClassificationDecisionTableNode,
@@ -1387,7 +1424,8 @@ def test_get_node_prompt_entry_whose_config_was_deleted_has_no_config(graph, org
     ClassificationDecisionTablePrompt.objects.create(
         cdt_node=node, prompt_key="company_check", kind="decision", decision_config=config
     )
-    config.delete()
+    # The base manager deletes for good, as a purge does.
+    DecisionConfig._base_manager.filter(pk=config.pk).delete()
 
     [entry] = get_node(graph.pk, str(node.pk))["prompt_entries"]
 

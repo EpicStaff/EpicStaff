@@ -1,4 +1,4 @@
-"""The recycle bin of voice channels, registered into `tables.services.recycle_bin`."""
+"""The recycle bins of voice channels and voice configs, registered into `tables.services.recycle_bin`."""
 
 import uuid
 
@@ -9,21 +9,30 @@ from tables.services.recycle_bin.presentation import (
     DetailContext,
     DetailField,
 )
-from tables.services.recycle_bin.registry import BinResource
+from tables.services.recycle_bin.registration import BinResource
 from tables.services.recycle_bin.sources import RecycleBinSource
 from utils.logger import logger
 
 from realtime.exceptions import RestoreNeedsTwilioAuthTokenError, TwilioUnavailableError
-from realtime.models import RealtimeChannel, TwilioChannel
+from realtime.models import (
+    ElevenLabsRealtimeConfig,
+    GeminiRealtimeConfig,
+    OpenAIRealtimeConfig,
+    RealtimeChannel,
+    TwilioChannel,
+)
 from realtime.services.twilio_service import (
     PhoneNumberClaimRefusal,
     TwilioNoAnswerError,
     TwilioService,
 )
 
-# The API string of the bin (the empty endpoint's `source`, the frontend's
-# RecycleBinSourceKey), so it never changes.
+# The API strings of the bins (the empty endpoint's `source`, the frontend's
+# RecycleBinSourceKey), so they never change.
 REALTIME_CHANNEL_BIN = "realtime_channel"
+OPENAI_REALTIME_CONFIG_BIN = "openai_realtime_config"
+ELEVENLABS_REALTIME_CONFIG_BIN = "elevenlabs_realtime_config"
+GEMINI_REALTIME_CONFIG_BIN = "gemini_realtime_config"
 # Emptied, and purged for a plugin, after secrets and before webhook triggers.
 REALTIME_CHANNEL_BIN_EMPTIES_AFTER = RecycleBinSource.SECRET
 
@@ -143,4 +152,37 @@ REALTIME_CHANNEL_BIN_PRESENTATION = BinPresentation(
         ),
     ),
     extra_details=voice_channel_details,
+)
+
+
+def _voice_config_presentation(provider_label: str) -> BinPresentation:
+    def provider_details(ids: list[int], context: DetailContext) -> dict[int, list[BinDetail]]:
+        # Each provider has its own model, so no column names it.
+        return {config_id: [BinDetail(label="Provider", value=provider_label)] for config_id in ids}
+
+    return BinPresentation(
+        detail_fields=(DetailField("Model", ("model_name",)),), extra_details=provider_details
+    )
+
+
+# (key, resource, presentation, the bin emptied just before it), in registration order.
+VOICE_CONFIG_BINS: tuple[tuple[str, BinResource, BinPresentation, str], ...] = (
+    (
+        OPENAI_REALTIME_CONFIG_BIN,
+        BinResource(OpenAIRealtimeConfig, "custom_name", "org", ResourceType.LLM_CONFIGS),
+        _voice_config_presentation("OpenAI"),
+        RecycleBinSource.EMBEDDING_CONFIG,
+    ),
+    (
+        ELEVENLABS_REALTIME_CONFIG_BIN,
+        BinResource(ElevenLabsRealtimeConfig, "custom_name", "org", ResourceType.LLM_CONFIGS),
+        _voice_config_presentation("ElevenLabs"),
+        OPENAI_REALTIME_CONFIG_BIN,
+    ),
+    (
+        GEMINI_REALTIME_CONFIG_BIN,
+        BinResource(GeminiRealtimeConfig, "custom_name", "org", ResourceType.LLM_CONFIGS),
+        _voice_config_presentation("Gemini"),
+        ELEVENLABS_REALTIME_CONFIG_BIN,
+    ),
 )

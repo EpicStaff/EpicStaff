@@ -26,6 +26,7 @@ import {
     REASONING_EFFORT_LABELS,
 } from '@shared/models';
 import {
+    BinnedModelConfigsService,
     DecisionConfigStorageService,
     EmbeddingConfigStorageService,
     LlmConfigStorageService,
@@ -46,6 +47,7 @@ import { catchError, debounceTime, EMPTY, finalize, map, Observable, of, startWi
 import { ToastService } from '../../../../services/notifications';
 import { InputNumberComponent } from '../../app-input-number/input-number.component';
 import { ValidationErrorsComponent } from '../../app-validation-errors/validation-errors.component';
+import { BinnedModelConfigNoteComponent } from '../../binned-model-config-note/binned-model-config-note.component';
 import { BinnedSecretNoteComponent } from '../../binned-secret-note/binned-secret-note.component';
 import { ButtonComponent } from '../../buttons';
 import { DialogShellComponent } from '../../dialog-shell/dialog-shell.component';
@@ -142,6 +144,7 @@ function favoriteKey(provider: string, model: string): string {
     imports: [
         NgTemplateOutlet,
         ReactiveFormsModule,
+        BinnedModelConfigNoteComponent,
         BinnedSecretNoteComponent,
         ButtonComponent,
         CustomInputComponent,
@@ -232,6 +235,7 @@ export class ModelConfigDialogComponent implements OnInit {
 
     private readonly providerName = toSignal(this.form.controls.provider.valueChanges, { initialValue: null });
     private readonly modelName = toSignal(this.form.controls.model_name.valueChanges, { initialValue: null });
+    private readonly llmConfigId = toSignal(this.form.controls.llm_config.valueChanges, { initialValue: null });
     private readonly isFormInvalid = toSignal(
         this.form.statusChanges.pipe(
             startWith(this.form.status),
@@ -300,11 +304,12 @@ export class ModelConfigDialogComponent implements OnInit {
     protected readonly linksLlmConfig = computed(
         () => this.selectedProvider()?.links_llm_config ?? this.providerName() === LLM_OPTION
     );
-    protected readonly llmConfigItems = computed<SelectItem[]>(() =>
-        this.llmConfigStorage.configs().map((config) => ({ name: config.custom_name, value: config.id }))
-    );
+    protected readonly llmConfigItems = computed<SelectItem[]>(() => [
+        ...this.llmConfigStorage.configs().map((config) => ({ name: config.custom_name, value: config.id })),
+        ...this.binnedModelConfigs.selectedItems('llm', this.llmConfigId()),
+    ]);
     protected readonly hasNoLlmConfigs = computed(
-        () => this.llmConfigStorage.isConfigsLoaded() && this.llmConfigItems().length === 0
+        () => this.llmConfigStorage.isConfigsLoaded() && this.llmConfigStorage.configs().length === 0
     );
     protected readonly hasNoProviders = computed(() => this.providersLoaded() && this.providers().length === 0);
     protected readonly hasConnectionFields = computed(
@@ -431,6 +436,7 @@ export class ModelConfigDialogComponent implements OnInit {
     private readonly embeddingConfigStorage = inject(EmbeddingConfigStorageService);
     private readonly decisionConfigStorage = inject(DecisionConfigStorageService);
     private readonly secretsStorage = inject(SecretsStorageService);
+    private readonly binnedModelConfigs = inject(BinnedModelConfigsService);
     private readonly toast = inject(ToastService);
     private readonly destroyRef = inject(DestroyRef);
     private readonly modelSearches = new Subject<string>();
@@ -770,6 +776,7 @@ export class ModelConfigDialogComponent implements OnInit {
     /** Offers the LLM configs to link, in place of the model. */
     private openLlmConfigField(): void {
         this.form.controls.llm_config.enable();
+        this.binnedModelConfigs.load('llm').pipe(takeUntilDestroyed(this.destroyRef)).subscribe();
         this.llmConfigStorage
             .getAllConfigs()
             .pipe(takeUntilDestroyed(this.destroyRef))
