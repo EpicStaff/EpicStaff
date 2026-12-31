@@ -1,8 +1,10 @@
 # Secret Usage
 
-Deleting a secret always succeeds and breaks things silently — every FK is
-`on_delete=SET_NULL` and the `PythonCode.secrets` M2M rows just disappear. Nothing raises;
-a flow simply stops having a credential. Secret Usage exists so the UI can tell the user
+Deleting a secret always succeeds and breaks things without a warning. It moves the secret to the
+recycle bin, where it no longer resolves; the later purge clears every link to it (every FK is
+`on_delete=SET_NULL` and the `PythonCode.secrets` M2M rows disappear). While the
+secret is in the bin, the next run that needs it fails; after the purge, a config that used it
+simply has no credential. Secret Usage exists so the UI can tell the user
 what they are about to break, because the database will not.
 
 Two surfaces, backed by one registry:
@@ -40,7 +42,7 @@ and the registry disagree, the registry is right and this table is stale). One d
 | `McpTool` | `tools` | named | — | `{tools}` |
 | `TelegramTriggerNode` | `flows` | node | — (FK site) | `{flows}` |
 | `TwilioChannel` | `channels` | named | — | `{voice}` |
-| `WebhookTriggerAuth` | `channels` | named | — | `{llm_configs}` + conditional `{flows, voice}` |
+| `WebhookTriggerAuth` | `channels` | named | — | `{llm_configs}` + conditional `{flows}` |
 | `PythonNode` | `flows` | node | `python_code` | `{flows}` |
 | `WebhookTriggerNode` | `flows` | node | `python_code` | `{flows}` |
 | `ClassificationDecisionTableNode` | `flows` | node | `pre_python_code` | `{flows}` |
@@ -62,6 +64,10 @@ row's own `pk`; a source whose name comes through a relation points it at that r
 instead — `WebhookTriggerAuth` reports `trigger_id` (its name is `trigger__path`) and
 `TwilioChannel` reports `channel_id`, the parent `RealtimeChannel` (its name is
 `channel__name`). Flow sources ignore it: they are identified by graph.
+
+`epicstaff_secret(<name>)` markers bind a secret by name, not by a relation, so they have their own
+list, `MARKER_USAGE_SOURCES`: the `extra_headers` and `connection` of `LLMConfig` and
+`EmbeddingConfig`. A marker in the `settings` of a surface's Python tool is not counted.
 
 ---
 
@@ -95,7 +101,7 @@ UsageSource(
 )
 ```
 
-For 17 of the 19 sources this is the whole story: the caller sees the source if
+For 15 of the 16 sources this is the whole story: the caller sees the source if
 `readable_types & source.rbac_resource_types` is non-empty, where `readable_types` is every
 resource type the caller's `EffectivePermissions` holds READ on
 (`SecretUsageService.readable_types`).
@@ -105,8 +111,8 @@ resource type the caller's `EffectivePermissions` holds READ on
 One source, `WebhookTriggerAuth`, needs more than a static type set.
 It points at a `WebhookTrigger`, which is reachable two ways:
 
-- its own endpoint, gated `llm_configs:READ` — **unconditional**, since the row is listed
-  directly regardless of what references it
+- directly, for a caller with `llm_configs:READ` — **unconditional**, whatever references the row.
+  The trigger's own endpoint is gated `webhooks:READ`, which this source does not count
 - a graph node that references it, gated `flows:READ` — **conditional** on a live node
   actually existing
 
@@ -126,9 +132,9 @@ manager, so this has to be stated, not inherited).
 `READABLE_NEVER`, or — only when a conditional path is what grants visibility — a `Q`
 evaluated per row.
 
-### 2.4 One query, one union, one boolean column
+### 2.4 One union, one boolean column
 
-`counts()` is one combined query. Each source's `count_pairs()` projects three columns —
+`counts()` is one combined query over the sources of §1 plus a fixed three for the markers. Each source's `count_pairs()` projects three columns —
 `(secret_id, resource_key, is_readable)`:
 
 ```python
@@ -136,7 +142,7 @@ first, *rest = [
     source.count_pairs(org_id=..., secret_ids=..., readability=source.readability(...))
     for source in usage_sources()
 ]
-for secret_id, usage_key, is_readable in first.union(*rest):
+for secret_id, usage_key, is_readable in chain(first.union(*rest), *marker_pairs):
     (readable_keys if is_readable else hidden_keys)[secret_id].add(usage_key)
 ```
 
@@ -180,7 +186,7 @@ sources are two resource types, so one voice config using the secret for both ke
 
 - `secret_ids=None` → every secret in the org. One query to look them up, then the union.
   This is what the **list** endpoint wants.
-- explicit → skips the lookup entirely and narrows the union's `IN` list. **2 queries → 1.**
+- explicit → skips the lookup entirely and narrows the union's `IN` list. **One query fewer.**
 
 `count_for(secret=, effective=)` is the single-secret entry point:
 
@@ -239,7 +245,7 @@ the same pattern `SecretUseService` uses
 ([DEV_rbac_backend_guide.md](../rbac/DEV_rbac_backend_guide.md) §5.6).
 
 `SimpleLazyObject` keeps an empty page from paying for a query nothing will read. The load-
-bearing test is `test_the_usage_sweep_runs_exactly_once_per_request`: `get_usage_count` is a
+bearing test is `test_list_reports_counts_with_one_usage_sweep`: `get_usage_count` is a
 `SerializerMethodField` and runs per row, so if the memoisation broke it would be one union
 per secret instead of one per request.
 
@@ -277,7 +283,7 @@ disclose *which kind* of resource is hiding the secret to a caller who cannot se
 
 `readable_total` is the number of items actually listed across `categories`.
 `hidden_total` comes from `count_for()`'s `hidden` bucket, **not** from counting anything
-`_collect()` gathered — see §3.4 for why that costs a third query and why that cost is
+`_collect()` gathered — see §3.4 for why that costs a second sweep and why that cost is
 accepted rather than avoided.
 
 ### 3.1 `_collect` skips unreadable sources before querying, not after
@@ -302,7 +308,7 @@ database — the omission in §3 happens at the query, not by discarding rows in
 | Shape | Sources | Columns |
 |---|---|---|
 | named | up to 11 (fewer when some are `READABLE_NEVER` for this caller) | `(secret_id, category, resource_type, resource_id, name)` |
-| node | 5 | `(secret_id, node_type, graph_id, graph_name, node_name, code_field)` |
+| node | 5 | `(secret_id, node_type, graph_id, graph_name, node_id, node_number, node_name, code_field)` |
 
 Sources within a shape already share a column list, so each group unions as-is — no NULL
 padding, which is why this beats one sixteen-branch union. Per-source constants
@@ -317,12 +323,12 @@ row came from.
 ### 3.3 Ordering is explicit because `UNION` has none
 
 SQL guarantees no row order from a `UNION`, so `_flow_items` and `_named_items` sort
-explicitly — flows by `(name, id)`, nodes by `(name, node_type, code_field)`, named items by
+explicitly — flows by `(name, id)`, nodes by `(name, node_number, node_type, code_field, id)`, named items by
 `(name, type, id)`. A named item is one distinct `(type, id)`: the FK and marker rows of one
 config collapse into it, while same-named resources stay separate items. Without this, two identical calls could return differently-ordered payloads.
 `TestSummaryIsDeterministic` covers it.
 
-### 3.4 Why `summary()` costs a third query
+### 3.4 Why `summary()` costs a second sweep
 
 `_collect` only ever sees readable rows (§3.1), so it cannot supply `hidden_total` — nothing
 hidden was fetched to count. `summary()` gets it from a full `count_for()` call instead:
@@ -339,11 +345,8 @@ return {
 This is a deliberate, known trade-off, not an oversight: the alternative — running one
 unfiltered `_collect()` and partitioning the result in Python — would pull the *names* of
 hidden resources into memory to throw them away, one refactor away from a bug that serializes
-them. Paying a third query to keep those names out of process entirely is the security-
-preferred choice. `TestSummaryQueryCost` pins this at three, by name
-(`test_three_queries_for_a_secret_used_in_both_shapes`,
-`test_three_queries_for_an_unused_secret`), so a future change that reintroduces a Python-side
-partition will fail loudly rather than silently reopen this.
+them. Paying for a second sweep to keep those names out of process entirely is the security-
+preferred choice.
 
 ### 3.5 `code_field`: which block uses the secret
 
@@ -357,16 +360,16 @@ whether to look for it:
 | `null` | an FK site — `telegram-trigger` references the secret by foreign key and declares nothing in code |
 
 A decision table declares its pre and post blocks **independently**, so such a node appears
-**once per declaring block** and the two entries share a name:
+**once per declaring block** and the two entries share an `id` and a name:
 
 ```json
 "nodes": [
-  { "name": "classify", "node_type": "classification-decision-table", "code_field": "post_python_code" },
-  { "name": "classify", "node_type": "classification-decision-table", "code_field": "pre_python_code" }
+  { "id": 51, "node_number": 4, "name": "classify", "node_type": "classification-decision-table", "code_field": "post_python_code" },
+  { "id": 51, "node_number": 4, "name": "classify", "node_type": "classification-decision-table", "code_field": "pre_python_code" }
 ]
 ```
 
-`code_field` is part of the node's identity in `_flow_items`, not decoration — it is what
+`code_field` is one of the columns the `UNION` compares, not decoration — it is what
 stops those two rows from deduping into one entry that cannot say which block is involved.
 The count is unaffected (§2.5): still one flow, still one distinct key.
 
@@ -390,8 +393,8 @@ is exactly what the declaration records.
 
 ## 5. Graph versioning
 
-Version snapshots are built through the **import/export** serializers, which deliberately
-exclude every `Secret` reference (`python_tools.py`: `exclude = ["id", "secrets"]`). Saving
+Version snapshots are built through the **import/export** strategies, which never write a
+`Secret` id, only names that a restore ignores (`NoSecretBinding`). Saving
 and restoring a version therefore used to wipe every declaration on the graph — and with the
 allow-list enforcing at session start, a restored flow came back refusing to run.
 
@@ -400,8 +403,8 @@ snapshot key, and re-links them on both `restore` and `create-graph`.
 
 Four decisions worth knowing:
 
-- **Names, not ids.** Rotation is delete + recreate (`Secret.value` is `editable=False`, no
-  update endpoint), so an id would dangle on every rotation while a name survives it.
+- **Names, not ids.** A secret that was deleted and created again has a new id, so an id would
+  dangle while a name survives it.
 - **Its own snapshot key, not the export file's.** Import/export never carries a Secret PK
   (`tests/import_export_tests/test_secret_export_exclusion.py` locks that in), and it carries
   declarations by name with different rules (see "Import and export" below): live secrets
@@ -411,7 +414,7 @@ Four decisions worth knowing:
   so old snapshot ids mean nothing without remapping. (`BaseNode.node_name` has no unique
   constraint, so names are not a usable key here; node ids come from one shared sequence, so
   they are.)
-- **Fail-closed.** A secret deleted since the snapshot or a node dropped by dependency
+- **Fail-closed.** A secret purged since the snapshot or a node dropped by dependency
   filtering yields a `secret_declaration_dropped` warning
   in the response's existing `warnings` list and **no link** — never a guess. Under-declaring
   costs a precise `UndeclaredSecretError` at session start; over-declaring would authorise a
@@ -427,14 +430,37 @@ does not come back refusing to run. The five code sites share one serializer
 (`PythonCodeImportSerializer`): the Python node, the Webhook Trigger node, the pre- and
 post-computation code of the Classification Decision Table node, and the custom tool.
 
+A file also names secrets in `epicstaff_secret(<name>)` markers, exported as written: in the
+`extra_headers` and `connection` of LLM and embedding configs, the `connection` of decision
+configs, and the `settings` of the Python tool connections of surfaces and inline surfaces. The
+gate, the lookup, the result and the review below apply to them too. A marker is text, so nothing is
+linked: the import makes sure that the secret exists (`SecretDeclarationBinder.require`), also for
+a config or surface it reuses, which holds the same markers.
+
+A secret linked by foreign key travels as its name, under `<foreign key>_name`
+(`tables/import_export/linked_secrets.py`):
+
+| Entity | Keys in the file |
+|---|---|
+| LLM, embedding, decision and voice configs | `api_key_secret_name`; an OpenAI voice config also `transcription_api_key_secret_name` |
+| MCP tool | `auth_secret_name` |
+| Webhook trigger | `auth_kind` and `auth_secret_name`, both null without a secret to name |
+| Telegram trigger node | `telegram_bot_api_key_secret_name` |
+
+The value is null for no secret, a binned or a system one; a file without the keys imports as
+before. The names are decided only for an entity the import creates: a reused one keeps its own
+secret. A decision config that an LLM answers, or whose provider this server lacks, takes no key.
+The gate, the lookup, the result and the review below apply to these names too; `field` in
+`missing_secrets` is then the foreign key (`api_key_secret`). `TwilioChannel` is not exported.
+
 - **Export.** Each code entry has `secret_names`: the sorted names of the live secrets it
   declares. Never an id or a value, and never a system secret or one in the recycle bin.
 - **Why not parse the code on import.** The declaration is an allow-list, so a computed name
   (`get_secret(f"KEY_{env}")`) works at run time but is invisible to the parser, and parsing
   would let the file decide which secrets a node may read without the gate below.
-- **Gate.** A bound secret hands the importer code that reads it. A file with any
-  `secret_names` needs `secrets:USE`; without it the import is refused with
-  `403 code_with_secrets_requires_secrets_use_permission` before anything is written. This
+- **Gate.** A bound secret hands the importer code that reads it, and a marker or a linked API
+  key sends it to the address the file gives. A file with any name needs `secrets:USE`; without
+  it the import is refused with `403 code_with_secrets_requires_secrets_use_permission` before anything is written. This
   holds for a file import, an import job (at upload and when it runs) and pasted nodes. A file
   with no names needs nothing.
 - **Binding.** Each name is resolved in the importing organization only:
@@ -446,34 +472,46 @@ post-computation code of the Classification Decision Table node, and the custom 
   | none, and the importer lacks `secrets:CREATE` or is a plugin's service account | not bound, reason `not_found` |
   | a name `validate_secret_name` rejects | not bound, reason `invalid_name` |
   | a secret a plugin's service account did not create | not bound, reason `not_referenceable` |
+  | a live secret whose value cannot authenticate the webhook trigger naming it | not linked, the trigger is created without auth, reason `unsuitable_value` |
 
   A secret in the recycle bin counts as none; restoring it after the import created one of the
   same name renames it (`<name>-2`). An importer without `secrets:READ` gets `not_found` in place of
-  `not_referenceable`, so names guessed in a file do not reveal which secrets exist.
+  `not_referenceable` and `unsuitable_value`, so names guessed in a file do not reveal which
+  secrets exist.
 
 - **Result.** The import summary has a `Secret` entry, shaped like every other entity type
   (`total`, `created`, `reused`, items carrying only `id` and `name`). `created` lists the
   placeholder secrets the import created. `reused` lists, sorted by name and once each, the
-  secrets that already existed and that the import bound to at least one code, including a
-  secret another request created between the lookup and the placeholder insert. The entry is
-  absent when the import created and bound nothing. Beside it, `missing_secrets` is always
+  secrets that already existed and that the import bound to code or linked, or that a marker
+  names, including a secret another request created between the lookup and the placeholder insert. The entry is
+  absent when the import created and found nothing. Beside it, `missing_secrets` is always
   present (`entity_type`, `name`, `field`, `secret_name`, `reason`). Pasted nodes put the
   `Secret` entry inside `summary` and `missing_secrets` beside `summary`. A created secret
   holds the placeholder until someone enters the real value in the Secrets list, where
   `is_placeholder` shows it with a "Needs value" badge until then; a flow that runs before that
-  sends the placeholder.
+  sends the placeholder. Triggers do not: with a placeholder as its auth secret a webhook trigger
+  answers 401 to every request, and a Telegram node with a placeholder bot key or trigger secret is
+  not registered (blocker `secret_needs_value`). Setting the real value turns both on. An import that
+  replaces a flow in place does not put a placeholder over a bot key that works: the node keeps the
+  key it had.
 - **Review.** The import review (`import/inspect/`) lists a flow node's names per code field
   (`{"pre_python_code": [...], "post_python_code": [...]}`) and a tool's as one list. It also
   answers `creates_missing_secrets` (whether this caller's import would create placeholders:
   only with `secrets:USE` and `secrets:CREATE`, never for a plugin's service account) and
-  `secret_outcomes`: for every name the import would bind, what it would do with it right now
+  `secret_outcomes`: for every name the import would decide, what it would do with it right now
   (`bound`, `created`, or one of the reasons above), decided by the same rules as the binding
-  and writing nothing. The names of a custom tool the import would reuse are left out, by the
-  same reuse rule as the import (see "Reused tools" below). `secret_outcomes` is `null` for a
-  caller without `secrets:READ` or `secrets:USE`. The review never refuses for a missing
-  secrets permission; the import does.
-- **Reused tools.** A custom tool the import reuses is not written, so it keeps the
-  declarations it has.
+  and writing nothing. The names of the code and links of an entity the import would reuse are
+  left out, by the same reuse rule as the import (see "Reused entities" below). `bound` says that
+  the secret exists, not that its value suits: `unsuitable_value` is known only on import. `secret_outcomes` is `null` for a
+  caller without `secrets:READ` or `secrets:USE`. `secret_names` lists, for every caller, the names
+  the file's entries give, less those of entries no import takes; it is read from the file alone, so
+  it tells nothing about which secrets exist. In the dialog an MCP tool or a config that names
+  secrets needs a review, as code does: importing before everything was reviewed asks for a
+  confirmation. The entry shown when the dialog opens counts as reviewed. The review never refuses
+  for a missing secrets permission; the import does.
+- **Reused entities.** A custom tool, config, MCP tool or webhook trigger the import reuses is
+  not written, so it keeps the declarations and the secret it has. Importing over a flow recreates
+  its Telegram nodes: a node takes the key the file names, else the one of the node it replaces.
 
 ---
 
@@ -512,7 +550,8 @@ step 5, and the RBAC guide section above.
 4. `Cast(..., output_field=TextField())` any name column (§3.2).
 5. Gate the field with a secret Use check too if it is writable — see §6. A usage source
    only makes deletion-safety honest; it does not gate who may repoint the reference.
-6. Confirm `test_registry_covers_every_declared_source`, `TestDetailShapes`, and
+6. Confirm `tests/services_tests/test_secret_usage_source_coverage.py`,
+   `tests/services_tests/test_secret_usage_sources.py` and
    `tests/services_tests/test_secret_usage_permission_filtering.py` still pass — they assert
    the registry covers every declared site, that each shape's column count is consistent, and
    that the new source's readability resolves correctly for at least one role that can see it

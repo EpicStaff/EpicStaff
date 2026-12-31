@@ -66,6 +66,11 @@ const BLOCKER_DESCRIPTIONS: Readonly<Record<TelegramRegistrationBlockerCode, { p
         problem: "This webhook trigger's Telegram secret could not be read, so its webhook cannot be registered.",
         fix: 'In Settings > Webhook Triggers, edit this trigger to set its Telegram secret again, then press Check.',
     },
+    secret_needs_value: {
+        problem:
+            "The bot key or the webhook trigger's Telegram secret still has the placeholder value from an import, so this node's webhook cannot be registered.",
+        fix: 'In Settings > Secrets, change it to the real value, then press Check.',
+    },
 };
 
 /** Fixed copy for a 422 `telegram_bot_key_rejected`, from Check and Register alike; never server text. */

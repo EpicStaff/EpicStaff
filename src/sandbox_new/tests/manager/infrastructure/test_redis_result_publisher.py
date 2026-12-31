@@ -15,10 +15,12 @@ import pytest
 
 from common.contracts import ExecutionResultMessage, StorageMutationsMessage
 from common.failure_codes import SandboxFailureCode
+from common.result_recipients import ResultRecipient
 from manager.infrastructure.transport.queue_job_failure_sink import QueueJobFailureSink
 from manager.infrastructure.transport.redis_result_publisher import RedisResultPublisher
 
 RESULT_CHANNEL = "code:results"
+AGENT_RESULT_CHANNEL = "code:results:agent"
 CREW_RESULT_CHANNEL = "code:results:crew"
 MUTATION_CHANNEL = "storage:mutations"
 
@@ -49,7 +51,6 @@ def publisher(redis) -> RedisResultPublisher:
     return RedisResultPublisher(
         redis,
         result_channel=RESULT_CHANNEL,
-        crew_result_channel=CREW_RESULT_CHANNEL,
         mutation_channel=MUTATION_CHANNEL,
     )
 
@@ -61,11 +62,16 @@ async def subscribe(redis, channel):
 
 
 async def test_the_result_payload_uses_the_keys_consumers_already_read(redis, publisher):
-    pubsub = await subscribe(redis, RESULT_CHANNEL)
+    pubsub = await subscribe(redis, AGENT_RESULT_CHANNEL)
 
     await publisher.publish(
         ExecutionResultMessage(
-            execution_id="exec-1", result="42", stdout="out", stderr="err", returncode=0
+            execution_id="exec-1",
+            result="42",
+            stdout="out",
+            stderr="err",
+            returncode=0,
+            reply_to=ResultRecipient.AGENT,
         )
     )
 
@@ -97,11 +103,12 @@ async def test_the_result_payload_uses_the_keys_consumers_already_read(redis, pu
 async def test_exec_published_reports_the_outcome_and_keeps_it_off_the_payload(
     redis, publisher, checkpoints, returncode, failure_code, outcome
 ):
-    pubsub = await subscribe(redis, RESULT_CHANNEL)
+    pubsub = await subscribe(redis, AGENT_RESULT_CHANNEL)
 
     await publisher.publish(
         ExecutionResultMessage(
             execution_id="exec-1",
+            reply_to=ResultRecipient.AGENT,
             returncode=returncode,
             session_id=7,
             failure_code=failure_code,
@@ -128,12 +135,13 @@ async def test_exec_published_reports_the_outcome_and_keeps_it_off_the_payload(
 
 
 async def test_mutations_are_published_on_their_own_channel(redis, publisher):
-    results = await subscribe(redis, RESULT_CHANNEL)
+    results = await subscribe(redis, AGENT_RESULT_CHANNEL)
     mutations = await subscribe(redis, MUTATION_CHANNEL)
 
     await publisher.publish(
         ExecutionResultMessage(
             execution_id="exec-1",
+            reply_to=ResultRecipient.AGENT,
             mutations=StorageMutationsMessage(
                 org_prefix="org1", session_id=7, mutations=[{"path": "docs/a.txt"}]
             ),
@@ -152,7 +160,9 @@ async def test_mutations_are_published_on_their_own_channel(redis, publisher):
 async def test_no_mutation_message_without_mutations(redis, publisher):
     mutations = await subscribe(redis, MUTATION_CHANNEL)
 
-    await publisher.publish(ExecutionResultMessage(execution_id="exec-1"))
+    await publisher.publish(
+        ExecutionResultMessage(execution_id="exec-1", reply_to=ResultRecipient.AGENT)
+    )
 
     assert await next_payload(mutations, attempts=5) is None
 
@@ -163,6 +173,7 @@ async def test_no_mutation_message_for_an_empty_mutation_list(redis, publisher):
     await publisher.publish(
         ExecutionResultMessage(
             execution_id="exec-1",
+            reply_to=ResultRecipient.AGENT,
             mutations=StorageMutationsMessage(org_prefix="org1", session_id=7, mutations=[]),
         )
     )
@@ -170,30 +181,21 @@ async def test_no_mutation_message_for_an_empty_mutation_list(redis, publisher):
     assert await next_payload(mutations, attempts=5) is None
 
 
-async def test_a_result_flagged_for_crew_goes_only_to_the_crew_channel(redis, publisher):
-    shared = await subscribe(redis, RESULT_CHANNEL)
-    crew = await subscribe(redis, CREW_RESULT_CHANNEL)
+@pytest.mark.parametrize("recipient", list(ResultRecipient))
+async def test_a_result_goes_only_to_the_channel_of_the_service_it_names(
+    redis, publisher, recipient
+):
+    channels = {
+        other: await subscribe(redis, f"{RESULT_CHANNEL}:{other}") for other in ResultRecipient
+    }
 
     await publisher.publish(
-        ExecutionResultMessage(
-            execution_id="exec-1", result="42", returncode=0, reply_to_crew_channel=True
-        )
+        ExecutionResultMessage(execution_id="exec-1", result="42", returncode=0, reply_to=recipient)
     )
 
-    assert (await next_payload(crew))["result_data"] == "42"
-    assert await next_payload(shared, attempts=5) is None
-
-
-async def test_a_result_not_flagged_for_crew_goes_only_to_the_shared_channel(redis, publisher):
-    shared = await subscribe(redis, RESULT_CHANNEL)
-    crew = await subscribe(redis, CREW_RESULT_CHANNEL)
-
-    await publisher.publish(
-        ExecutionResultMessage(execution_id="exec-1", result="42", returncode=0)
-    )
-
-    assert (await next_payload(shared))["result_data"] == "42"
-    assert await next_payload(crew, attempts=5) is None
+    assert (await next_payload(channels.pop(recipient)))["result_data"] == "42"
+    for other_channel in channels.values():
+        assert await next_payload(other_channel, attempts=5) is None
 
 
 async def test_a_crew_result_still_reports_its_mutations_on_the_mutation_channel(redis, publisher):
@@ -202,7 +204,7 @@ async def test_a_crew_result_still_reports_its_mutations_on_the_mutation_channel
     await publisher.publish(
         ExecutionResultMessage(
             execution_id="exec-1",
-            reply_to_crew_channel=True,
+            reply_to=ResultRecipient.CREW,
             mutations=StorageMutationsMessage(
                 org_prefix="org1", session_id=7, mutations=[{"path": "docs/a.txt"}]
             ),
@@ -223,13 +225,13 @@ SERVER_ERROR = "The code couldn't run because of a server error."
 async def test_a_job_the_manager_failed_is_published_with_its_error_and_an_empty_stderr(
     redis, publisher
 ):
-    pubsub = await subscribe(redis, RESULT_CHANNEL)
+    pubsub = await subscribe(redis, AGENT_RESULT_CHANNEL)
     result_queue: asyncio.Queue[ExecutionResultMessage] = asyncio.Queue()
     await QueueJobFailureSink(result_queue).fail(
         "exec-1",
         SandboxFailureCode.VENV_FAILED,
         session_id=7,
-        reply_to_crew_channel=False,
+        reply_to=ResultRecipient.AGENT,
     )
 
     await publisher.publish(result_queue.get_nowait())
@@ -258,7 +260,7 @@ async def test_a_worker_failure_is_published_as_its_code_and_the_text_for_it(
             execution_id="exec-1",
             returncode=1,
             failure_code=failure_code,
-            reply_to_crew_channel=True,
+            reply_to=ResultRecipient.CREW,
         )
     )
 
@@ -270,11 +272,16 @@ async def test_only_the_failures_a_user_can_do_nothing_about_read_as_a_server_er
     redis, publisher
 ):
     """A new code gets a text of its own, or is added here on purpose."""
-    pubsub = await subscribe(redis, RESULT_CHANNEL)
+    pubsub = await subscribe(redis, AGENT_RESULT_CHANNEL)
     generic = set()
     for code in SandboxFailureCode:
         await publisher.publish(
-            ExecutionResultMessage(execution_id="exec-1", returncode=1, failure_code=code)
+            ExecutionResultMessage(
+                execution_id="exec-1",
+                returncode=1,
+                failure_code=code,
+                reply_to=ResultRecipient.AGENT,
+            )
         )
         error = (await next_payload(pubsub))["error"]
         assert error["code"] == code
@@ -293,10 +300,15 @@ async def test_only_the_failures_a_user_can_do_nothing_about_read_as_a_server_er
 async def test_a_result_the_sandbox_did_not_fail_is_published_without_an_error(
     redis, publisher
 ):
-    pubsub = await subscribe(redis, RESULT_CHANNEL)
+    pubsub = await subscribe(redis, AGENT_RESULT_CHANNEL)
 
     await publisher.publish(
-        ExecutionResultMessage(execution_id="exec-1", returncode=1, stderr="Traceback ...")
+        ExecutionResultMessage(
+            execution_id="exec-1",
+            returncode=1,
+            stderr="Traceback ...",
+            reply_to=ResultRecipient.AGENT,
+        )
     )
 
     payload = await next_payload(pubsub)

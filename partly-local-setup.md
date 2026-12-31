@@ -34,7 +34,7 @@ Set-ExecutionPolicy RemoteSigned
 ---
 
 ## 4. Python Setup
-You must have Python version 3.12 installed (otherwise you will encounter errors).
+You must have Python version 3.12.10 installed, the exact version every service requires (otherwise you will encounter errors).
 If you have multiple Python versions installed, make sure to use python3.12 instead of python when creating a virtual environment for each service, for example:
 
 ```powershell
@@ -57,7 +57,13 @@ pip install uv==0.13.8
 
 Create required Docker volumes:
 ```powershell
-docker volume create sandbox_venvs; docker volume create crew_pgdata; docker volume create media_data; docker volume create graph_data; docker volume create opensearch_data; docker volume create storage_data; docker network create mcp-network
+docker volume create sandbox_venvs; docker volume create crew_pgdata; docker volume create media_data; docker volume create opensearch_data; docker volume create storage_data; docker network create mcp-network
+```
+
+Create `src/.env` if it is missing (it is gitignored):
+```powershell
+pip install pyyaml==6.0.3
+python ../scripts/envtool.py --dev
 ```
 
 Start the core infrastructure containers:
@@ -73,16 +79,40 @@ After that, you can manually stop any containers you prefer to run locally:
 Alternatively, you can stop them directly from Docker Desktop.
 
 # Running Backend Services Locally  
-⚠️ **Reminder:** Each service must be started in a **new terminal**.
+⚠️ **Reminder:** Each service must be started in a **new terminal**, opened in the repository root.
+
+The compose file publishes only the ports of nginx (and of mailpit and Grafana when they run). A
+service that runs outside Docker cannot reach `crewdb`, `redis` or another container until you
+publish its port in `src/docker-compose.override.yaml` (gitignored; `docker compose up` in `src/`
+loads it by itself). Then set the matching `*_HOST` and `*_PORT` variables, such as
+`$env:DB_HOST = "localhost"`, in the terminal of the service before you start it: they win over
+the values in `src/.env`. For Django, set them after the step that loads `src/.env`.
+
+Bind each port to loopback only. The development passwords are public, and a mapping without an
+address opens the port to your whole network:
+
+```yaml
+services:
+  crewdb:
+    ports: ["127.0.0.1:5432:5432"]
+  redis:
+    ports: ["127.0.0.1:6379:6379"]
+```
+
+Every service also needs the repository root on `PYTHONPATH`, so that `from src.shared...`
+imports resolve. Set it in each terminal, from the repository root:
+```powershell
+$env:PYTHONPATH = "$PWD"
+```
 
 ---
 
 ### 🔹 1. Crew
 ```powershell
-cd crew
+cd src/crew
 uv sync --frozen --all-groups
 .venv\Scripts\activate
-python main.py --debug
+python main.py
 ```
 
 ---
@@ -112,12 +142,9 @@ uvicorn django_app.asgi:application --reload --port 8000
 ---
 
 ### 🔹 3. Knowledge
-```powershell
-cd src/knowledge
-uv sync --frozen --all-groups
-.venv\Scripts\activate
-python main.py --debug
-```
+Keep `knowledge_new` running in Docker (section 5, Start Infrastructure (Docker)). It does not run
+directly on a Windows host: its async Postgres driver needs `libpq` and refuses the event loop
+uvicorn uses there.
 
 ---
 
@@ -139,9 +166,5 @@ python run_server.py --debug
 ---
 
 ### 🔹 6. Manager
-```powershell
-cd src/manager
-uv sync --frozen --all-groups
-.venv\Scripts\activate
-python main.py --debug
-```
+The manager runs only in Docker on a Windows host: it registers Unix signal handlers when it
+starts. Keep its container running from section 5, Start Infrastructure (Docker).

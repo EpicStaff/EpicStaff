@@ -8,7 +8,7 @@ The service requires a running Redis server.
 to load variables from system environment 
 OR
 `python run.py --debug`
-to load variables from `.env` file
+to load variables from the `src/.debug.env` file
 
 ## Testing
 ### Send a Test Webhook

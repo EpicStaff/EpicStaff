@@ -235,10 +235,10 @@ class OrgScopedUniqueTogetherValidator:
 
         class Meta:
             validators = [OrgScopedUniqueTogetherValidator(
-                queryset=PythonCodeToolConfig.objects.all(),
-                fields=["tool", "name"],
+                queryset=LLMModel.objects.all(),
+                fields=["name", "llm_provider"],
                 error_field="name",
-                message="A config with this name already exists for this tool.",
+                message="A model with this name already exists for this provider.",
             )]
 
     ``fields`` are serializer field names (their model ``source`` is used for the

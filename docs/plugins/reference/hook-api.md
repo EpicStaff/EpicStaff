@@ -13,7 +13,7 @@ them with the [Python SDK](python-sdk.md#epicstaff_pluginhooks).
 
 | Kind | Path | When | Status |
 |---|---|---|---|
-| `install` | `/_epicstaff/hooks/install` | A SuperAdmin granted the plugin to an organization | Supported |
+| `install` | `/_epicstaff/hooks/install` | The plugin was granted to an organization, by a SuperAdmin or by one of its admins from the Store | Supported |
 | `upgrade` | `/_epicstaff/hooks/upgrade` | An organization moves to a new version of the plugin: after the new version started, and when a suspended organization is resumed on a version it has not run yet | Supported |
 | `org_removed` | `/_epicstaff/hooks/org-removed` | The plugin's data for an organization is to be deleted: after the grace period, when a SuperAdmin deletes it, when the organization is deleted, or when the plugin is deleted | Supported |
 
@@ -181,7 +181,7 @@ outside the runner.
 | Answer | Outcome |
 |---|---|
 | `200 {"status":"done"}` | The hook succeeded |
-| Anything else | The hook failed. With a JSON body `{"status":"failed","error":{"message":"…"}}`, the message is what the SuperAdmin sees (at most 2000 characters); otherwise they see `HTTP <status>`, `timed out after <n> s` or `could not connect: <reason>`. A failed `upgrade` or `org_removed` hook is tried again on its own, as above; a failed `install` hook waits for a SuperAdmin |
+| Anything else | The hook failed. With a JSON body `{"status":"failed","error":{"message":"…"}}`, the message is what the SuperAdmin sees (at most 2000 characters); otherwise they see `HTTP <status>`, `timed out after <n> s`, `could not connect: <reason>`, `the connection was lost: <reason>`, or that the plugin restarted or stopped during the hook. A failed `upgrade` or `org_removed` hook is tried again on its own, as above; a failed `install` hook waits for a SuperAdmin |
 
 The SDK's runner answers:
 
@@ -191,7 +191,7 @@ The SDK's runner answers:
 | The handler raised | 500 | `{"status":"failed","error":{"message":"<first line of the exception, at most 2000 characters>"}}` |
 | The call failed verification | 401 | `{"status":"failed","error":{"message":"hook assertion rejected: <reason>"}}` |
 | No handler for the kind | 501 | `{"status":"failed","error":{"message":"this plugin has no <kind> hook"}}` |
-| A method other than `POST` on a hook path | 405 | — |
+| A method other than `POST` on a hook path | 405, with `Allow: POST` | `{"status":"failed","error":{"message":"use POST"}}` |
 
 The rejection reasons are `missing`, `ambiguous`, `malformed`, `wrong_type`, `unknown_key`,
 `bad_signature`, `expired`, `not_yet_valid`, `wrong_audience`, `wrong_issuer`,

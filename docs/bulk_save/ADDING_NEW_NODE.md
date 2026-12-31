@@ -34,11 +34,11 @@ File: `tables/serializers/graph_bulk_save_serializers.py`
 from tables.serializers.model_serializers import YourNewNodeSerializer
 
 
-class YourNewNodeBulkSerializer(BulkSaveEntityMixin, YourNewNodeSerializer):
+class YourNewNodeBulkSerializer(BulkSaveNodeMixin, YourNewNodeSerializer):
     pass
 ```
 
-`BulkSaveEntityMixin` injects the optional `id` and wire-only `temp_id` fields automatically. No other changes to this class are needed.
+`BulkSaveNodeMixin` injects the optional `id` and `uuid` fields and the wire-only `temp_id` and `node_number_hint` fields automatically. No other changes to this class are needed. (Its base, `BulkSaveEntityMixin`, has no `uuid` and is used directly only by edges.)
 
 ### Step 2 — Register the node type
 
@@ -70,13 +70,18 @@ NODE_TYPE_REGISTRY: list[NodeTypeConfig] = [
 ]
 ```
 
-No `saveable_factory` argument is needed; the default factory (`DefaultNodeSaveableFactory`) is used automatically.
+No `saveable_factory` argument is needed; the default factory (`DefaultNodeSaveableFactory`) is used automatically. Two other arguments guard permissions:
 
-### Step 3 — Add a Prefetch in GraphViewSet
+- `starts_runs=True` — required for a trigger node (it starts flow runs by itself); writing one then needs `FLOWS.USE`.
+- `secret_use_check=check_<entity>_write` — required for a node that references secrets; the check lives in `tables/services/secrets/secret_use_checks.py`.
+
+**Scope every reference to the organization.** In `YourNewNodeSerializer`, declare `graph` and every other writable foreign key or many-to-many field explicitly: `OrgScopedPrimaryKeyRelatedField` (`rbac/scoping/fields.py`), `OrgVisiblePrimaryKeyRelatedField` for resources with shared built-ins, or `KeptLinkPrimaryKeyRelatedField` (`tables/serializers/utils/soft_delete_fields.py`) for a secret. The field that `ModelSerializer` generates by itself accepts ids of other organizations. Add a test that another organization's id is refused like a missing one.
+
+### Step 3 — Add the list to the graph response
 
 File: `tables/views/model_view_sets.py`, method `GraphViewSet.get_queryset()`
 
-The graph read serializer returns all node lists. Add a `Prefetch` so the refreshed graph returned after a save includes the new node type:
+The refreshed graph returned after a save comes from `GraphSerializer` (`tables/serializers/model_serializers/graph_serializers.py`). Declare the new list there (`your_new_node_list = YourNewNodeSerializer(many=True, read_only=True)`) and add its name to `Meta.fields`. Then add a `Prefetch` so it is loaded without a query per flow:
 
 ```python
 (Prefetch("your_new_node_list", queryset=YourNewNode.objects.all()),)
@@ -86,18 +91,20 @@ The `related_name` on the `graph` FK of your model must match the first argument
 
 ### Step 4 — Update the Swagger schema
 
-File: `tables/swagger_schemas/graph_bulk_save_schema.py`
+File: `tables/swagger_schemas/knowledge_schemas/graph_bulk_save_schemas.py`
 
-Add the new list key to the `request_body` properties:
+Add the new list key to the `SaveFlowRequest` fields:
 
 ```python
-"your_new_node_list": openapi.Schema(type=openapi.TYPE_ARRAY, items=_node_item),
+"your_new_node_list": drf_serializers.ListField(
+    child=drf_serializers.DictField(), required=False
+),
 ```
 
-Add the new delete key inside the `deleted` schema properties:
+Add the new delete key to the `DeletedIds` fields:
 
 ```python
-"your_new_node_ids": _id_list,
+"your_new_node_ids": _id_list_field,
 ```
 
 ---
@@ -127,7 +134,7 @@ Create `YourNewNodeBulkSerializer` in `graph_bulk_save_serializers.py`.
 File: `tables/services/graph_bulk_save_service/saveables.py`
 
 ```python
-class YourNewNodeSaveable:
+class YourNewNodeSaveable(_SerializerSaveable):
     """
     Wraps a validated YourNewNodeBulkSerializer and any extra nested data.
 
@@ -135,16 +142,12 @@ class YourNewNodeSaveable:
     """
 
     def __init__(self, serializer, nested_data, instance=None):
-        self._serializer = serializer
+        super().__init__(serializer)
         self._nested_data = nested_data
         self._instance = instance
 
     def save(self):
-        s = self._serializer
-        validated = dict(s.validated_data)
-        _clean_for_write(validated)
-
-        node = s.create(validated) if s.instance is None else s.update(s.instance, validated)
+        node = super().save()
 
         # Replace nested relations (delete old, bulk-create new).
         if self._instance is not None:
@@ -157,7 +160,7 @@ class YourNewNodeSaveable:
         return node
 ```
 
-`_clean_for_write` strips wire-only fields (e.g. `temp_id`) before the ORM write. Always call it on `validated_data`.
+Always subclass `_SerializerSaveable` and write the node row through `super().save()`: it strips wire-only fields (e.g. `temp_id`) before the ORM write and stores the node number the service assigned.
 
 ### Step 3 — Create a custom SaveableFactory
 
@@ -177,6 +180,8 @@ class YourNewNodeSaveableFactory(NodeSaveableFactory):
     def build(self, serializer, extra: dict, instance=None):
         return YourNewNodeSaveable(serializer, extra.get("your_nested_field"), instance)
 ```
+
+Problems found in `preprocess_data` go into `extra["preprocess_errors"]` (a list); the service reads no other key for errors.
 
 Re-export from `tables/services/graph_bulk_save_service/factories/__init__.py`:
 
@@ -204,7 +209,7 @@ _YOUR_NEW_FACTORY = YourNewNodeSaveableFactory()
 )
 ```
 
-### Steps 5 & 6 — Prefetch + Swagger
+### Steps 5 & 6 — Graph response + Swagger
 
 Same as Case 1 Steps 3 and 4.
 
@@ -214,10 +219,12 @@ Same as Case 1 Steps 3 and 4.
 
 ### Standard node
 
-- [ ] `graph_bulk_save_serializers.py` — add `XxxNodeBulkSerializer(BulkSaveEntityMixin, XxxNodeSerializer)`
-- [ ] `registry.py` — add `NodeTypeConfig` entry to `NODE_TYPE_REGISTRY`
+- [ ] `graph_bulk_save_serializers.py` — add `XxxNodeBulkSerializer(BulkSaveNodeMixin, XxxNodeSerializer)`
+- [ ] `XxxNodeSerializer` — every writable relation uses an org-scoped field, with a cross-org test
+- [ ] `registry.py` — add `NodeTypeConfig` entry to `NODE_TYPE_REGISTRY`; set `starts_runs` for a trigger node and `secret_use_check` for a node that references secrets
+- [ ] `graph_serializers.py` — add the `xxx_list` field to `GraphSerializer` and its `Meta.fields`
 - [ ] `model_view_sets.py` — add `Prefetch("xxx_list", ...)` in `GraphViewSet.get_queryset()`
-- [ ] `graph_bulk_save_schema.py` — add list key to request body properties and delete key to `deleted` properties
+- [ ] `graph_bulk_save_schemas.py` — add list key to the `SaveFlowRequest` fields and delete key to the `DeletedIds` fields
 
 ### Node with nested write logic (in addition to the above)
 
@@ -232,7 +239,7 @@ Same as Case 1 Steps 3 and 4.
 
 **`graph_bulk_save_serializers.py`**
 ```python
-class CommentNodeBulkSerializer(BulkSaveEntityMixin, CommentNodeSerializer):
+class CommentNodeBulkSerializer(BulkSaveNodeMixin, CommentNodeSerializer):
     pass
 ```
 
@@ -252,21 +259,28 @@ from tables.serializers.graph_bulk_save_serializers import CommentNodeBulkSerial
 )
 ```
 
+**`graph_serializers.py`** (in `GraphSerializer`; also add the name to `Meta.fields`)
+```python
+comment_node_list = CommentNodeSerializer(many=True, read_only=True)
+```
+
 **`model_view_sets.py`** (inside `get_queryset` prefetch list)
 ```python
 (Prefetch("comment_node_list", queryset=CommentNode.objects.all()),)
 ```
 
-**`graph_bulk_save_schema.py`**
+**`graph_bulk_save_schemas.py`**
 ```python
-# In request_body properties:
-"comment_node_list": openapi.Schema(type=openapi.TYPE_ARRAY, items=_node_item),
+# In the SaveFlowRequest fields:
+"comment_node_list": drf_serializers.ListField(
+    child=drf_serializers.DictField(), required=False
+),
 
-# In deleted properties:
-"comment_node_ids": _id_list,
+# In the DeletedIds fields:
+"comment_node_ids": _id_list_field,
 ```
 
-After these four changes the new node type is fully integrated: it can be created, updated, and deleted through the bulk save endpoint, and its errors come back in the standard error envelope alongside all other node types. Each error item's `attr` is the list key from `NODE_TYPE_REGISTRY`, the item's position in the submitted list and the field path, such as `comment_node_list.2.name`; nothing node-specific is needed for that.
+After these five changes bulk save fully supports the new node type: it can be created, updated, and deleted through the bulk save endpoint, and its errors come back in the standard error envelope alongside all other node types. Each error item's `attr` is the list key from `NODE_TYPE_REGISTRY`, the item's position in the submitted list and the field path, such as `comment_node_list.2.name`; nothing node-specific is needed for that.
 
 ---
 
@@ -274,11 +288,12 @@ After these four changes the new node type is fully integrated: it can be create
 
 | File | Role |
 |---|---|
-| `tables/serializers/graph_bulk_save_serializers.py` | Bulk serializer definitions; `BulkSaveEntityMixin` adds `id` and `temp_id` |
+| `tables/serializers/graph_bulk_save_serializers.py` | Bulk serializer definitions; `BulkSaveNodeMixin` adds `id`, `uuid`, `temp_id` and `node_number_hint` |
+| `tables/serializers/model_serializers/graph_serializers.py` | `GraphSerializer` — the read response after save |
 | `tables/services/graph_bulk_save_service/registry.py` | `NODE_TYPE_REGISTRY`, `NodeTypeConfig`, factory singletons |
 | `tables/services/graph_bulk_save_service/factories/base.py` | `NodeSaveableFactory` ABC, `DefaultNodeSaveableFactory` |
-| `tables/services/graph_bulk_save_service/factories/decision_table.py` | `DecisionTableNodeSaveableFactory` |
-| `tables/services/graph_bulk_save_service/saveables.py` | `_SerializerSaveable`, `DecisionTableNodeSaveable`, `_NodeSaveable`, `_EdgeSaveable` |
+| `tables/services/graph_bulk_save_service/factories/decision_table.py` | `DecisionTableNodeSaveableFactory`, an example of a factory with nested rows and routing refs |
+| `tables/services/graph_bulk_save_service/saveables.py` | `_SerializerSaveable`, one saveable per node type with nested rows or routing (`DecisionTableNodeSaveable`, …), `_NodeSaveable`, `_EdgeSaveable` |
 | `tables/services/graph_bulk_save_service/service.py` | `GraphBulkSaveService` — two-pass validation and atomic write orchestration |
 | `tables/views/model_view_sets.py` | `GraphViewSet.get_queryset()` — prefetch for the read response after save |
-| `tables/swagger_schemas/graph_bulk_save_schema.py` | Swagger schema for the `POST /api/graphs/{pk}/save/` endpoint |
+| `tables/swagger_schemas/knowledge_schemas/graph_bulk_save_schemas.py` | Swagger schema for the `POST /api/graphs/{pk}/save/` endpoint |

@@ -6,8 +6,8 @@ Monitoring is off by default. When it is on, these containers run too:
   (15 days by default). It publishes no port.
 - `grafana` shows them. It publishes `GRAFANA_PORT` (3000 by default).
 - `crewdb_exporter` and `redis_exporter` read the state of the main database and of Redis for
-  Prometheus. `chatdb_exporter` runs while Conversations is on, and `opensearch_exporter` while
-  an audit trail is on. They publish no port.
+  Prometheus. `chatdb_exporter` does it for the Conversations database, and `opensearch_exporter`
+  for the search index of the audit trails. They publish no port.
 - `node_exporter` reads the memory available on the machine and the free space of the disk
   Docker keeps its data on. It publishes no port.
 

@@ -1,10 +1,11 @@
 # Bulk Delete
 
-Bulk deletion is available for seven resources: **Flows** (`Graph`,
-`GraphVersion`), **LLM Configs**, **Embedding Configs**, and the three
-**realtime voice configs** (`OpenAIRealtimeConfig`, `ElevenLabsRealtimeConfig`,
-`GeminiRealtimeConfig`). All seven share one request contract and one response
-shape, with no per-entity variation.
+Bulk deletion is available for eight resources: **Flows** (`Graph`,
+`GraphVersion`), **LLM Configs**, **Embedding Configs**, **Decision Configs**,
+and the three **realtime voice configs** (`OpenAIRealtimeConfig`,
+`ElevenLabsRealtimeConfig`, `GeminiRealtimeConfig`). All eight share one request
+contract and one response shape; only flows add
+[sessions waiting for approval](#flows-with-sessions-waiting-for-approval).
 
 Every one of them is guarded by a permission-aware "in use" check: an entity
 referenced from somewhere the caller **cannot see** is skipped rather than
@@ -24,6 +25,7 @@ Base URL in examples: `http://localhost:8000`.
 | POST | `/api/graph-versions/bulk-delete/` | `FLOWS.DELETE` |
 | POST | `/api/llm-configs/bulk-delete/` | `LLM_CONFIGS.DELETE` |
 | POST | `/api/embedding-configs/bulk-delete/` | `LLM_CONFIGS.DELETE` |
+| POST | `/api/decision-configs/bulk-delete/` | `LLM_CONFIGS.DELETE` |
 | POST | `/api/openai-realtime-configs/bulk-delete/` | `LLM_CONFIGS.DELETE` |
 | POST | `/api/elevenlabs-realtime-configs/bulk-delete/` | `LLM_CONFIGS.DELETE` |
 | POST | `/api/gemini-realtime-configs/bulk-delete/` | `LLM_CONFIGS.DELETE` |
@@ -31,8 +33,8 @@ Base URL in examples: `http://localhost:8000`.
 `X-Organization-Id` is required on every endpoint above, same as any other
 active-context resource endpoint — see
 [roles_and_permissions.md](../rbac/roles_and_permissions.md#the-x-organization-id-header).
-The realtime configs are gated under the `LLM_CONFIGS` resource type rather
-than a type of their own.
+The embedding, decision and realtime configs are gated under the `LLM_CONFIGS`
+resource type rather than a type of their own.
 
 ---
 
@@ -147,7 +149,7 @@ usage entries always have `by_resource_type: []`.
 A real delete responds `200` when every id was handled as requested and
 `207 Multi-Status` when any id was not found or skipped — including when *every*
 id was blocked. A dry run always responds `200`; its per-id outcome is in the
-body. The same rule applies to all seven resources.
+body. The same rule applies to all eight resources.
 
 ---
 
@@ -188,7 +190,7 @@ delete. That obligation sits with the client.
 
 ### Single-object `DELETE`
 
-Single `DELETE` on any of the seven resources runs the exact same check and
+Single `DELETE` on any of the eight resources runs the exact same check and
 responds `403` (code `in_use_restricted`) when blocked. For `GraphVersion`
 the check can never fire. As in bulk, the check and the delete run in one
 transaction that holds a lock on the row, so a reference added between them
@@ -212,6 +214,14 @@ When a flow embedded as a sub-flow is bulk-deleted, the parent flow's sub-flow
 node is cleared, and restoring the sub-flow from the recycle bin does **not**
 re-link it in the parent.
 
+#### Flows with sessions waiting for approval
+
+On a dry run each flow's usage entry also has `waiting_sessions`: how many of its
+sessions wait for a human approval. They are not a reference and never put the
+flow in `skipped`. A real delete, bulk or single, stops these sessions, so it needs
+`?stop_waiting_sessions=true` in the query string; without it the whole request
+fails with `409 waiting_sessions_exist` and nothing is deleted.
+
 ### GraphVersion
 
 Nothing in the schema holds a reference to a `GraphVersion` — a `Graph` has no
@@ -221,7 +231,7 @@ check and nothing can block it.
 
 ### LLM Config
 
-Three buckets, each merged from several sources:
+Four buckets:
 
 - `agents` — `AgentDefinition.llm_config`.
 - `flows` — `ClassificationDecisionTableNode.default_llm_config` /
@@ -230,6 +240,9 @@ Three buckets, each merged from several sources:
   The sample names the containing flow, not the node, prompt or assistant row.
 - `knowledge_sources` — `GraphRag.llm`. The sample names the containing
   collection.
+- `llm_configs` — `DecisionConfig.llm_config`. The sample names the decision
+  config. A flow that reaches the LLM config only through a decision config is
+  not in `flows`.
 
 When a config fills one of the organization's LLM defaults (`DefaultModels`),
 deleting it empties that default, so whatever runs on the default is counted
@@ -244,7 +257,7 @@ too, in the same buckets and under the same visibility rule:
   Flow Assistant has no `llm_config` of its own, under `flows`.
 
 The report does not name the default itself: a bucket only holds agents,
-flows or collections.
+flows, collections or decision configs.
 
 Not counted: the `DefaultModels` row itself, which has no resource type to
 check the caller's visibility against.
@@ -261,6 +274,13 @@ Not counted: the default-model fields
 which have no resource type to check the caller's visibility against. Nothing
 runs on the embedding default either: a collection copies it when created, so
 deleting the config behind the default takes no collection's embedder.
+
+### Decision Config
+
+One bucket:
+
+- `flows` — `ClassificationDecisionTablePrompt.decision_config`. The sample names
+  the containing flow.
 
 ### Realtime voice configs (OpenAI, ElevenLabs, Gemini)
 
@@ -284,16 +304,15 @@ turn soft delete on or off: it is a property of the model.
 | Entity | Result |
 |---|---|
 | Flow (`Graph`) | Moved to the recycle bin, restorable for the retention period (`DJANGO_RECYCLE_BIN_RETENTION_DAYS`). |
-| Flow version (`GraphVersion`) | Soft-deleted. It has no recycle-bin tab, so it cannot be restored from the UI. |
-| LLM, embedding and voice configs | Deleted permanently. |
+| Flow version (`GraphVersion`) | Moved to the recycle bin (the **Flow versions** tab), restorable for the same period. |
+| LLM, embedding, decision and voice configs | Deleted permanently. |
 
-A bulk-deleted flow is binned exactly as a single `DELETE` bins it, through
-`move_to_recycle_bin`: the requesting user is recorded as who deleted it, so the
-bin's "Deleted by" shows the same thing for both paths. A dry run deletes and
-records nothing. Flow versions have no bin entry, so no deleter is recorded for
-them.
+A bulk-deleted flow or flow version is binned exactly as a single `DELETE` bins it,
+through `move_to_recycle_bin`: the requesting user is recorded as who deleted it, so
+the bin's "Deleted by" shows the same thing for both paths. A dry run deletes and
+records nothing.
 
-Flows are binned one at a time, each in its own savepoint, so a row the database
+Flows and flow versions are binned one at a time, each in its own savepoint, so a row the database
 refuses to delete is reported as `skipped` with reason `protected` without losing
 the rest of the batch. A delete that would reach another organization's rows
 (`CrossOrgCascadeError`) is different: it means the data holds a link no API path
@@ -309,8 +328,8 @@ attr, context}]}`.
 
 ### `400` — validation
 
-Empty, oversized (over 500 items) or malformed `ids`, or a `dry_run` that is not
-a boolean. Standard DRF field validation errors.
+Empty, oversized (over 500 items) or malformed `ids`, a body key other than `ids`,
+or a `dry_run` that is not a boolean. Standard DRF validation errors.
 
 ### `403 permission_denied` — missing the permission to delete
 
@@ -376,6 +395,12 @@ flow, when a row's soft delete would change another organization's rows. It
 means the data holds a link no API path creates, so it is not reported per id:
 the whole request rolls back and nothing is deleted. The message names neither
 the row nor the other organization.
+
+### `409 waiting_sessions_exist` — sessions of the flow wait for approval
+
+Raised by bulk and single `DELETE` of a flow without `?stop_waiting_sessions=true`,
+see [above](#flows-with-sessions-waiting-for-approval). `context.count` is the number
+of waiting sessions.
 
 ---
 

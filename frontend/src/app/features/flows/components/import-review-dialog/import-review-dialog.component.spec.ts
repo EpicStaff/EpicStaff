@@ -2,16 +2,18 @@ import { DIALOG_DATA } from '@angular/cdk/dialog';
 import { CUSTOM_ELEMENTS_SCHEMA, signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { FormsModule } from '@angular/forms';
-import { ConfirmationDialogService } from '@shared/components';
+import { ConfirmationDialogData, ConfirmationDialogService, ConfirmationResult } from '@shared/components';
 import { ActionCode, ActivePermissions, ResourceCode } from '@shared/models';
 import { MonacoEditorModule, provideMonacoEditor } from 'ngx-monaco-editor-v2';
 import { Subject } from 'rxjs';
+import type { Mock } from 'vitest';
 
-import { ImportResult } from '../../../../core/models/import-result.model';
+import { EntityTypeResult, ImportResult } from '../../../../core/models/import-result.model';
 import {
     FlowNodeReviewItem,
     ImportReviewDialogData,
     InspectedSecrets,
+    McpToolReviewItem,
     ModelConfigReviewItem,
     PythonCodeToolReviewItem,
     ReviewItem,
@@ -55,6 +57,7 @@ describe('ImportReviewDialogComponent', () => {
             reviewItems: [],
             allFlowNodes: {},
             importFn: () => importResponse$,
+            secretNames: [],
             secretOutcomes: {},
             createsMissingSecrets: false,
         };
@@ -98,7 +101,7 @@ describe('ImportReviewDialogComponent', () => {
     });
 });
 
-describe('ImportReviewDialogComponent secrets the code names', () => {
+describe('ImportReviewDialogComponent secrets the file names', () => {
     const PYTHON_CODE: ReviewPythonCode = {
         code: 'def main(): pass',
         entrypoint: 'main',
@@ -117,11 +120,6 @@ describe('ImportReviewDialogComponent secrets the code names', () => {
         };
     }
 
-    /** The inspect response gives a flow node's names per code field: `{ python_code: [...] }`. */
-    function perField(namesByField: Record<string, string[]>): FlowNodeReviewItem['secret_names'] {
-        return namesByField as unknown as FlowNodeReviewItem['secret_names'];
-    }
-
     function flowNodeItem(secretNames: string[]): FlowNodeReviewItem {
         return {
             kind: 'flow_node',
@@ -130,7 +128,7 @@ describe('ImportReviewDialogComponent secrets the code names', () => {
             node_name: 'Fetch',
             node_type: 'PythonNode',
             python_code: PYTHON_CODE,
-            secret_names: perField({ python_code: secretNames }),
+            secret_names: { python_code: secretNames },
         };
     }
 
@@ -144,28 +142,44 @@ describe('ImportReviewDialogComponent secrets the code names', () => {
             pre_python_code: PYTHON_CODE,
             post_python_code: PYTHON_CODE,
             expressions: [{ label: 'Condition: big', code: "variables['amount'] > 100" }],
-            secret_names: perField({ pre_python_code: ['CDT_KEY'], post_python_code: ['API_KEY', 'CDT_KEY'] }),
+            secret_names: { pre_python_code: ['CDT_KEY'], post_python_code: ['API_KEY', 'CDT_KEY'] },
         };
     }
 
-    /** A model config naming org secrets in its settings: the file decides them, but they are no code. */
-    function modelConfigItem(): ModelConfigReviewItem {
+    function mcpToolItem(secretNames: string[]): McpToolReviewItem {
+        return {
+            kind: 'mcp_tool',
+            name: 'Search',
+            transport: 'https://mcp.example/sse',
+            secret_names: secretNames,
+        };
+    }
+
+    function configItem(secretNames: string[]): ModelConfigReviewItem {
         return {
             kind: 'llm_config',
             file_index: 0,
-            name: 'Main model',
+            name: 'Prod GPT',
             provider_name: 'openai',
             model_name: 'gpt-4o',
             model_is_url: false,
             connection: {},
-            secret_names: ['OPENAI_KEY'],
+            secret_names: secretNames,
         };
     }
 
     /** Outcomes known for none of the names, and placeholders created: names show bare and no note. */
-    const NOTHING_INSPECTED: InspectedSecrets = { secretOutcomes: {}, createsMissingSecrets: true };
+    const NOTHING_INSPECTED: InspectedSecrets = { secretNames: [], secretOutcomes: {}, createsMissingSecrets: true };
 
-    beforeEach(() => vi.stubGlobal('ResizeObserver', ResizeObserverStub));
+    let importFn: Mock<() => Subject<ImportResult>>;
+    /** The user's answer to the confirmation that is open; null while none was asked for. */
+    let confirmation: { data: ConfirmationDialogData; answer$: Subject<ConfirmationResult> } | null;
+
+    beforeEach(() => {
+        vi.stubGlobal('ResizeObserver', ResizeObserverStub);
+        importFn = vi.fn(() => new Subject<ImportResult>());
+        confirmation = null;
+    });
     afterEach(() => vi.unstubAllGlobals());
 
     /** The preview of a file with one flow and one Python tool: two cards, so the Import Summary row shows its cards. */
@@ -194,7 +208,7 @@ describe('ImportReviewDialogComponent secrets the code names', () => {
             importResult,
             reviewItems,
             allFlowNodes: {},
-            importFn: () => new Subject<ImportResult>(),
+            importFn,
             ...inspected,
         };
         TestBed.configureTestingModule({
@@ -202,7 +216,15 @@ describe('ImportReviewDialogComponent secrets the code names', () => {
                 provideFakeDialogRef(),
                 { provide: DIALOG_DATA, useValue: data },
                 { provide: ToastService, useValue: { error: vi.fn() } },
-                { provide: ConfirmationDialogService, useValue: { confirm: vi.fn() } },
+                {
+                    provide: ConfirmationDialogService,
+                    useValue: {
+                        confirm: (data: ConfirmationDialogData) => {
+                            confirmation = { data, answer$: new Subject<ConfirmationResult>() };
+                            return confirmation.answer$;
+                        },
+                    },
+                },
                 {
                     provide: ProfileService,
                     useValue: { currentUserSignal: signal({ id: 1, preferences: { code: {} } }) },
@@ -258,6 +280,128 @@ describe('ImportReviewDialogComponent secrets the code names', () => {
         expect(host.querySelector('[data-test="review-item-secret-names"]')).toBeNull();
     });
 
+    it.each([
+        { case: 'with the secrets it names', secretNames: ['MCP_KEY', 'PROXY_KEY'], sendsSecrets: true },
+        { case: 'without secrets', secretNames: [], sendsSecrets: false },
+    ])('tells what an MCP tool $case sends to its address', ({ secretNames, sendsSecrets }) => {
+        const { host } = render([mcpToolItem(secretNames)]);
+
+        const details = normalized(host.querySelector('.mcp-details-panel .mcp-fields'));
+        expect(details.includes('MCP_KEY, PROXY_KEY')).toBe(sendsSecrets);
+        expect(/secrets/i.test(details)).toBe(sendsSecrets);
+        const warning = normalized(host.querySelector('.mcp-details-panel > p'));
+        expect(warning).toContain('to the address above');
+        expect(warning.includes('the secrets listed')).toBe(sendsSecrets);
+    });
+
+    describe('review before the import', () => {
+        /** A Python tool, reviewed as soon as the dialog opens on it, and the rows of what the cases add to it. */
+        function previewOfReviewed(): ImportResult {
+            const single = (id: number, name: string): EntityTypeResult => ({
+                total: 1,
+                created: { count: 1, items: [{ id, name }] },
+                reused: { count: 0, items: [] },
+            });
+            return {
+                PythonCodeTool: single(1, 'Reader tool'),
+                MCPTool: single(2, 'Search'),
+                LLMConfig: single(3, 'Prod GPT'),
+            };
+        }
+
+        function rowOf(host: HTMLElement, name: string): HTMLElement {
+            return Array.from(host.querySelectorAll<HTMLElement>('.entity-item')).find((candidate) =>
+                normalized(candidate.querySelector('.item-name')).startsWith(name)
+            )!;
+        }
+
+        function badgeOf(host: HTMLElement, name: string): string {
+            return normalized(rowOf(host, name).querySelector('app-status-badge'));
+        }
+
+        function clickImport(host: HTMLElement): void {
+            host.querySelector<HTMLElement>('[data-test="import-review-import-button"]')!.click();
+        }
+
+        it.each([
+            { item: 'an MCP tool', name: 'Search', reviewItem: mcpToolItem(['MCP_KEY']) },
+            { item: 'a config', name: 'Prod GPT', reviewItem: configItem(['OPENAI_KEY']) },
+        ])('asks to review $item that names secrets, then imports without a question', ({ name, reviewItem }) => {
+            const { host, fixture } = render([toolItem([]), reviewItem], NOTHING_INSPECTED, previewOfReviewed());
+            expect(badgeOf(host, name)).toBe('Needs review');
+
+            rowOf(host, name).click();
+            fixture.detectChanges();
+            expect(normalized(host.querySelector('.nav-counter'))).toBe('2 / 2');
+            rowOf(host, name).querySelector<HTMLElement>('app-review-status-badge button')!.click();
+            fixture.detectChanges();
+            expect(badgeOf(host, name)).toBe('Reviewed');
+
+            clickImport(host);
+            expect(confirmation).toBeNull();
+            expect(importFn).toHaveBeenCalledOnce();
+        });
+
+        it.each([
+            { item: 'an MCP tool', name: 'Search', reviewItem: mcpToolItem([]), badge: 'No code' },
+            { item: 'a config', name: 'Prod GPT', reviewItem: configItem([]), badge: '' },
+        ])('only informs about $item without secrets: it does not hold the import', ({ name, reviewItem, badge }) => {
+            const { host, fixture } = render([toolItem([]), reviewItem], NOTHING_INSPECTED, previewOfReviewed());
+            expect(badgeOf(host, name)).toBe(badge);
+            expect(normalized(host.querySelector('.nav-counter'))).toBe('1 / 1');
+
+            rowOf(host, name).click();
+            fixture.detectChanges();
+            expect(host.querySelector('.mcp-details-panel')).not.toBeNull();
+            expect(host.querySelector('.nav-counter')).toBeNull();
+
+            clickImport(host);
+            expect(confirmation).toBeNull();
+            expect(importFn).toHaveBeenCalledOnce();
+        });
+
+        const CODE_CAUTION = 'After import, this code runs in your organization.';
+        const SECRETS_CAUTION =
+            'After import, the secrets of these tools and configs are sent to the services they use.';
+
+        // The first item is reviewed as soon as the dialog opens on it.
+        it.each<{ unreviewed: string; reviewItems: ReviewItem[]; count: string; caution: string }>([
+            {
+                unreviewed: 'code',
+                reviewItems: [mcpToolItem(['MCP_KEY']), toolItem([])],
+                count: '1 of 2',
+                caution: CODE_CAUTION,
+            },
+            {
+                unreviewed: 'an MCP tool and a config with secrets',
+                reviewItems: [toolItem([]), mcpToolItem(['MCP_KEY']), configItem(['OPENAI_KEY'])],
+                count: '2 of 3',
+                caution: SECRETS_CAUTION,
+            },
+            {
+                unreviewed: 'code and a config with secrets',
+                reviewItems: [toolItem([]), flowNodeItem([]), configItem(['OPENAI_KEY'])],
+                count: '2 of 3',
+                caution: `${CODE_CAUTION} ${SECRETS_CAUTION}`,
+            },
+        ])(
+            'imports with $unreviewed not reviewed only after the user confirms what that leads to',
+            ({ reviewItems, count, caution }) => {
+                const { host } = render(reviewItems);
+
+                clickImport(host);
+                expect(confirmation?.data.message).toContain(count);
+                expect(confirmation?.data.caution).toBe(caution);
+                confirmation?.answer$.next(false);
+                expect(importFn).not.toHaveBeenCalled();
+
+                clickImport(host);
+                confirmation?.answer$.next(true);
+                expect(importFn).toHaveBeenCalledOnce();
+            }
+        );
+    });
+
     it("names only the secrets of the Classification Decision Table's code tab being viewed", () => {
         const { host, fixture } = render([decisionTableItem()]);
 
@@ -288,6 +432,7 @@ describe('ImportReviewDialogComponent secrets the code names', () => {
 
     it("shows the bare name in the code's secrets row, not what the import will do with it", () => {
         const { host } = render([toolItem(['LIVE_KEY'])], {
+            secretNames: ['LIVE_KEY'],
             secretOutcomes: { LIVE_KEY: 'created' },
             createsMissingSecrets: true,
         });
@@ -338,7 +483,7 @@ describe('ImportReviewDialogComponent secrets the code names', () => {
     ])('lists a secret in the Secret section with what the import will do with it: $outcome', ({ outcome, pill }) => {
         const { host } = render(
             [toolItem(['LIVE_KEY'])],
-            { secretOutcomes: { LIVE_KEY: outcome }, createsMissingSecrets: true },
+            { secretNames: ['LIVE_KEY'], secretOutcomes: { LIVE_KEY: outcome }, createsMissingSecrets: true },
             previewOfFlowAndTool(),
             signInReadingSecrets
         );
@@ -352,7 +497,11 @@ describe('ImportReviewDialogComponent secrets the code names', () => {
         // The backend leaves out REUSED_KEY: the tool reading it is reused, so the import binds nothing for it.
         const { host } = render(
             [toolItem(['ZETA_KEY', 'REUSED_KEY']), flowNodeItem(['ALPHA_KEY'])],
-            { secretOutcomes: { ZETA_KEY: 'bound', ALPHA_KEY: 'created' }, createsMissingSecrets: true },
+            {
+                secretNames: ['ALPHA_KEY', 'REUSED_KEY', 'ZETA_KEY'],
+                secretOutcomes: { ZETA_KEY: 'bound', ALPHA_KEY: 'created' },
+                createsMissingSecrets: true,
+            },
             previewOfFlowAndTool()
         );
 
@@ -366,34 +515,32 @@ describe('ImportReviewDialogComponent secrets the code names', () => {
         expect(summaryTotal(host)).toBe('4');
     });
 
-    it('without outcomes lists each name the reviewed code declares once, sorted, without a pill', () => {
+    it('without outcomes lists every name the file gives with the note, also one that no review item holds', () => {
+        // BOT_KEY is a Telegram node's bot key: the import creates it, but the node has no code to review.
         const { host } = render(
-            [toolItem(['ZETA_KEY', 'ALPHA_KEY']), toolItem(['ZETA_KEY']), decisionTableItem(), modelConfigItem()],
-            { secretOutcomes: null, createsMissingSecrets: true },
+            [toolItem(['TOOL_KEY'])],
+            { secretNames: ['BOT_KEY', 'TOOL_KEY'], secretOutcomes: null, createsMissingSecrets: true },
             previewOfFlowAndTool()
         );
 
-        // OPENAI_KEY is named by the model config only: no code the import binds.
         expect(secretRows(host)).toEqual([
-            { name: 'ALPHA_KEY', outcome: null },
-            { name: 'API_KEY', outcome: null },
-            { name: 'CDT_KEY', outcome: null },
-            { name: 'ZETA_KEY', outcome: null },
+            { name: 'BOT_KEY', outcome: null },
+            { name: 'TOOL_KEY', outcome: null },
         ]);
-        expect(normalized(summaryCard(host, 'Secret')?.querySelector('.summary-count') ?? null)).toBe('4');
-        expect(summaryTotal(host)).toBe('6');
+        expect(normalized(summaryCard(host, 'Secret')?.querySelector('.summary-count') ?? null)).toBe('2');
+        expect(summaryTotal(host)).toBe('4');
+        expect(host.querySelectorAll('[data-test="review-secrets-general-note"]')).toHaveLength(1);
     });
 
     it.each<{ case: string; reviewItems: ReviewItem[]; outcomes: Record<string, string> | null }>([
         { case: 'with outcomes', reviewItems: [flowNodeItem([])], outcomes: {} },
         { case: 'without outcomes', reviewItems: [flowNodeItem([])], outcomes: null },
-        { case: 'when only a model config names secrets', reviewItems: [modelConfigItem()], outcomes: null },
     ])(
         'shows no Secret card and no Secret section when the file declares no names: $case',
         ({ reviewItems, outcomes }) => {
             const { host } = render(
                 reviewItems,
-                { secretOutcomes: outcomes, createsMissingSecrets: true },
+                { secretNames: [], secretOutcomes: outcomes, createsMissingSecrets: true },
                 previewOfFlowAndTool()
             );
 
@@ -411,7 +558,11 @@ describe('ImportReviewDialogComponent secrets the code names', () => {
     ])(
         'without outcomes shows the names bare and one general note: creates missing secrets $createsMissingSecrets',
         ({ createsMissingSecrets, says }) => {
-            const { host } = render([toolItem(['LIVE_KEY'])], { secretOutcomes: null, createsMissingSecrets });
+            const { host } = render([toolItem(['LIVE_KEY'])], {
+                secretNames: ['LIVE_KEY'],
+                secretOutcomes: null,
+                createsMissingSecrets,
+            });
 
             expect(secretsShown(host)).toBe('LIVE_KEY');
             const notes = host.querySelectorAll('[data-test="review-secrets-general-note"]');
@@ -420,23 +571,22 @@ describe('ImportReviewDialogComponent secrets the code names', () => {
         }
     );
 
-    it.each<{ case: string; reviewItems: ReviewItem[]; outcomes: Record<string, string> | null }>([
-        { case: 'without outcomes, for code that declares no secret', reviewItems: [flowNodeItem([])], outcomes: null },
-        // A model config's secret names are no code the import binds.
-        {
-            case: 'without outcomes, when only a model config names secrets',
-            reviewItems: [modelConfigItem()],
-            outcomes: null,
-        },
-        { case: 'with outcomes', reviewItems: [flowNodeItem(['LIVE_KEY'])], outcomes: { LIVE_KEY: 'bound' } },
-    ])('shows no general note $case', ({ reviewItems, outcomes }) => {
-        const { host } = render(reviewItems, { secretOutcomes: outcomes, createsMissingSecrets: true });
+    it.each<{ case: string; secretNames: string[]; outcomes: Record<string, string> | null }>([
+        { case: 'without outcomes, for a file that names no secret', secretNames: [], outcomes: null },
+        { case: 'with outcomes', secretNames: ['LIVE_KEY'], outcomes: { LIVE_KEY: 'bound' } },
+    ])('shows no general note $case', ({ secretNames, outcomes }) => {
+        const { host } = render([flowNodeItem(secretNames)], {
+            secretNames,
+            secretOutcomes: outcomes,
+            createsMissingSecrets: true,
+        });
 
         expect(host.querySelector('[data-test="review-secrets-general-note"]')).toBeNull();
     });
 
     it('warns once about the secrets the import will create, sorted and unique', () => {
         const { host } = render([toolItem(['ZETA_KEY']), toolItem(['ALPHA_KEY', 'ZETA_KEY', 'LIVE_KEY'])], {
+            secretNames: ['ALPHA_KEY', 'LIVE_KEY', 'ZETA_KEY'],
             secretOutcomes: { ZETA_KEY: 'created', ALPHA_KEY: 'created', LIVE_KEY: 'bound' },
             createsMissingSecrets: true,
         });
@@ -449,6 +599,7 @@ describe('ImportReviewDialogComponent secrets the code names', () => {
 
     it('does not warn about placeholders when the import will create none', () => {
         const { host } = render([flowNodeItem(['LIVE_KEY', 'GONE_KEY'])], {
+            secretNames: ['GONE_KEY', 'LIVE_KEY'],
             secretOutcomes: { LIVE_KEY: 'bound', GONE_KEY: 'not_found' },
             createsMissingSecrets: false,
         });

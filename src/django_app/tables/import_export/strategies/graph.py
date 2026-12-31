@@ -37,6 +37,7 @@ from tables.models import (
     Graph,
     GraphOrganization,
     HumanApprovalNode,
+    Secret,
     TelegramTriggerNode,
 )
 from tables.models.graph_models import ClassificationDecisionTablePrompt
@@ -400,7 +401,7 @@ class GraphStrategy(EntityImportExportStrategy):
 
         Returns:
             (webhook trigger id, bot key id or None) of each Telegram trigger node the
-            wipe removed. Export files never carry the bot key.
+            wipe removed, for the recreated nodes the import finds no working key for.
         """
         # Deferred: graph_versioning imports this module.
         from tables.graph_versioning.services import GraphVersioningService
@@ -430,7 +431,11 @@ class GraphStrategy(EntityImportExportStrategy):
     def _restore_telegram_bot_keys(
         self, graph: Graph, replaced_keys: list[tuple[int | None, int | None]], user
     ) -> None:
-        """Give each recreated Telegram trigger node the bot key of the node it replaced.
+        """Give each recreated Telegram trigger node without a working key its predecessor's.
+
+        A node whose key the import found in the organization keeps that one. A placeholder
+        created for the file's name does not silence a bot that worked before: the old key
+        takes its place, unless that one is a placeholder too or in the recycle bin.
 
         Old and new nodes pair up by webhook trigger: a bot is registered on its
         trigger's path, and the wipe keeps the trigger, so the recreated node lands
@@ -456,6 +461,15 @@ class GraphStrategy(EntityImportExportStrategy):
             if not any(secret_ids):
                 continue
             new_nodes = new_nodes_by_trigger.get(trigger_id, [])
+            old_key_works = Secret.objects.filter(pk=secret_ids[0], is_placeholder=False).exists()
+            nodes_without_key = [
+                node
+                for node in new_nodes
+                if node.telegram_bot_api_key_secret_id is None
+                or (old_key_works and node.telegram_bot_api_key_secret.is_placeholder)
+            ]
+            if new_nodes and not nodes_without_key:
+                continue
             if trigger_id is None or len(secret_ids) > 1 or len(new_nodes) > 1:
                 logger.warning(
                     "Graph {}: cannot tell which Telegram trigger node on webhook trigger {} "
@@ -476,7 +490,7 @@ class GraphStrategy(EntityImportExportStrategy):
                     trigger_id,
                 )
                 continue
-            for node in new_nodes:
+            for node in nodes_without_key:
                 node.telegram_bot_api_key_secret_id = secret_ids[0]
                 # A real save, so the post_save signal registers the bot again.
                 node.save(update_fields=["telegram_bot_api_key_secret"])

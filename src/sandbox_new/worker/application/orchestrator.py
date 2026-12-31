@@ -29,6 +29,7 @@ import asyncio
 import shutil
 
 from common.failure_codes import SandboxFailureCode
+from common.result_recipients import ResultRecipient
 from loguru import logger
 from src.shared.bench_log import BENCH_LEVEL
 from src.shared.secret_scrubber import scrub
@@ -77,7 +78,7 @@ class ExecutionOrchestrator:
         failure: SandboxFailureCode,
         *,
         session_id: int | None,
-        reply_to_crew_channel: bool,
+        reply_to: ResultRecipient,
     ) -> None:
         """Send a failed result for a job without running it.
 
@@ -89,15 +90,15 @@ class ExecutionOrchestrator:
             failure: Why the job was failed; the code of the result's error.
             session_id: The job's session, when known; names it in the manager's BENCH
                 checkpoint.
-            reply_to_crew_channel: Echoed from the job, so the result goes to the
-                channel its producer listens on.
+            reply_to: Echoed from the job, so the result goes to the channel its
+                producer listens on.
         """
         await self._result_sink.send(
             ExecutionResult(
                 execution_id=execution_id,
                 returncode=1,
                 failure=failure,
-                reply_to_crew_channel=reply_to_crew_channel,
+                reply_to=reply_to,
                 ran=False,
                 session_id=session_id,
             )
@@ -127,7 +128,7 @@ class ExecutionOrchestrator:
             stderr=stderr,
             returncode=context.returncode if context.returncode is not None else 1,
             failure=context.failure,
-            reply_to_crew_channel=context.job.reply_to_crew_channel,
+            reply_to=context.job.reply_to,
             ran=True,
             session_id=context.job.session_id,
         )

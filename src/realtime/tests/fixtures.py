@@ -1,5 +1,7 @@
+import asyncio
 import json
 import pytest
+import pytest_asyncio
 from unittest.mock import AsyncMock
 import httpx
 from application.tool_manager_service import ToolManagerService
@@ -8,7 +10,7 @@ from infrastructure.messaging.python_code_executor_service import (
     PythonCodeExecutorService,
 )
 from infrastructure.sandbox.sandbox_client import SandboxClient
-from src.shared.models import RealtimeAgentChatData
+from src.shared.models import CodeResultData, RealtimeAgentChatData
 from tool_executors.base_tool_executor import BaseToolExecutor
 from tests.conftest import CONNECTION_KEY
 
@@ -45,6 +47,48 @@ class RecordingSandboxIntake:
             self.status_code,
             json={"execution_id": body["execution_id"], "status": "pending"},
         )
+
+
+class AnsweringResultSubscription:
+    """realtime's code-result subscription: answers every body the intake records with
+    a result for it, in order, or stays silent when `answers` is False."""
+
+    def __init__(self, intake: RecordingSandboxIntake, answers: bool = True):
+        self._intake = intake
+        self._answers = answers
+        self.closed = False
+
+    async def listen(self):
+        yield {"type": "subscribe", "data": 1}
+        answered = 0
+        while True:
+            if self._answers and answered < len(self._intake.bodies):
+                body = self._intake.bodies[answered]
+                answered += 1
+                result = CodeResultData(
+                    execution_id=body["execution_id"], result_data="ok", stderr="", stdout=""
+                )
+                yield {"type": "message", "data": result.model_dump_json()}
+            else:
+                await asyncio.sleep(0.001)
+
+    async def aclose(self):
+        self.closed = True
+
+
+@pytest_asyncio.fixture
+async def listening():
+    """Starts the result listener of each executor passed in; stops them after the test."""
+    tasks = []
+
+    def start(executor: PythonCodeExecutorService) -> PythonCodeExecutorService:
+        tasks.append(asyncio.create_task(executor.listen_for_results()))
+        return executor
+
+    yield start
+    for task in tasks:
+        task.cancel()
+    await asyncio.gather(*tasks, return_exceptions=True)
 
 
 class FakeTokenizer:

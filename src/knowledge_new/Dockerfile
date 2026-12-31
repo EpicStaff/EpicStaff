@@ -69,7 +69,8 @@ RUN /app/.venv/bin/python -c "import tiktoken; tiktoken.get_encoding('o200k_base
 # and lists an older hash, so do not take the hash from there.
 # To update: pick the newer commit, compute the sha256 of
 # packages/corpora/stopwords.zip at that commit, check it against the
-# stopwords entry in gh-pages/index.xml, and change both ARGs together.
+# stopwords entry in gh-pages/index.xml, and change both ARGs together. Then update
+# DATA_FILES in scripts/generate-python-notices.py.
 ARG NLTK_DATA_COMMIT=98e14261eaec2244af1db4ec5b282112444495aa
 ARG NLTK_STOPWORDS_SHA256=48c0e52d8b52546e827f53761fb30300c0ab94f70660d28bd65ba0a86270946b
 RUN mkdir -p /app/.cache/nltk_data/corpora \

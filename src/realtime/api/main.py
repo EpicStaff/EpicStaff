@@ -268,6 +268,8 @@ async def startup_event():
     await init_db()
     await knowledge_client.start()
     await django_auth_client.start()
+    # Before the listeners start: the code-result listener subscribes through this client.
+    await redis_service.connect()
 
     # The event loop keeps only a weak reference to tasks, so the supervisor task
     # must be held here or it can be garbage-collected and nothing restarts the listener.
@@ -276,6 +278,9 @@ async def startup_event():
     )
     app.state.pending_connection_sweeper_task = asyncio.create_task(
         _run_forever(pending_connection_sweeper.run, "pending_connection_sweeper")
+    )
+    app.state.code_result_listener_task = asyncio.create_task(
+        _run_forever(python_code_executor_service.listen_for_results, "code_result_listener")
     )
     # Every uvicorn worker runs this: each serves /metrics and /health on a port of its own.
     app.state.monitoring_task = start_monitoring_server(
@@ -289,6 +294,7 @@ async def shutdown_event():
     background_tasks = (
         app.state.redis_listener_task,
         app.state.pending_connection_sweeper_task,
+        app.state.code_result_listener_task,
     )
     for background_task in background_tasks:
         background_task.cancel()

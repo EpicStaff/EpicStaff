@@ -45,12 +45,13 @@ The `register_telegram_trigger` method:
 2. Validates that the node has an associated live, online `webhook_trigger`,
    that `WEBHOOK_PUBLIC_BASE_URL` is a public https address, and that the
    trigger has Telegram auth with a valid secret (otherwise it reports a
-   registration blocker such as `public_url_not_https` or `no_telegram_secret`;
+   registration blocker such as `public_url_not_https`, `no_telegram_secret`, or
+   `secret_needs_value` for a secret that still holds an import's placeholder value;
    see section 3).
 3. Uses `WebhookTriggerService().get_public_base_url()` to read the server's
    public address and builds the URL `<address>/webhooks/<public_id>/<path>/`.
 4. Calls the Telegram Bot API `setWebhook` endpoint to register the webhook
-   URL for the bot associated with `telegram_bot_api_key`.
+   URL for the bot whose key is in `telegram_bot_api_key_secret`.
 
 A saved node is registered once its transaction commits, so a rolled-back save
 registers nothing and the calls to Telegram hold no row locks. A failure is
@@ -63,9 +64,11 @@ The `handle_telegram_trigger` method:
 1. Receives raw webhook payloads on specific paths, managed by the
    centralized `WebhookTrigger`.
 2. Finds the relevant `TelegramTriggerNode` instances by filtering on
-   `webhook_trigger__path`.
+   `webhook_trigger__path` and the trigger's organization, live and online
+   triggers only.
 3. Identifies the target graph and entrypoint node from the matching node(s).
-4. Injects the incoming payload into the session, using
+4. Starts a session with the incoming payload in the `telegram_payload`
+   variable. When the flow runs, the node (`crew`) uses the
    `TelegramTriggerNodeField` mappings to populate graph variables.
 
 3. Webhook Authentication

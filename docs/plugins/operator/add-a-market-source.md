@@ -75,7 +75,7 @@ It is sent only as `Authorization: Bearer <token>` to addresses under the source
 to send it to an address that would leave the source's own once `..` segments are resolved, or
 that has a `%` after it.
 
-**Add, replace or remove it** on the source with **Add token…**, **Replace token…** or **Remove
+**Add, replace or remove it** on the source with **Add token**, **Replace token** or **Remove
 token**; each queues a sync at once (while a sync runs, one more runs once it ends, unlike **Sync now**). A market that refuses the token, because its operator revoked
 it, makes the sync fail with `market_access_denied` (`<url> answered HTTP 401: the market refused
 EpicStaff's read token; replace it.`). The source keeps its last good listing, its failing row
@@ -85,7 +85,7 @@ and automatic updates try again after the next sync.
 If the deployment's secrets key changes and the key the token was encrypted with is dropped from
 `SECRETS_ENCRYPTION_PREVIOUS_KEYS`, EpicStaff can no longer read the token: the sync fails with
 `market_access_denied` (`EpicStaff can no longer decrypt this source's read token (the secrets key
-changed); enter it again.`). Enter it again with **Replace token…**.
+changed); enter it again.`). Enter it again with **Replace token**.
 
 In [plugin development mode](../how-to/local-development.md), a market served over plain
 `http://` receives the token in clear; use a token issued for development there.
@@ -97,7 +97,8 @@ A company can run its market inside its own network, at an address such as
 an address for an ordinary source. Two people allow it, each for their part:
 
 1. **The server administrator** turns it on for the deployment in `src/.env`, names the networks
-   the markets are on, and restarts EpicStaff. The list is required: there is no "any private
+   the markets are on, and recreates django_app and django_jobs, which read them ([4.
+   Apply](enable-plugins.md#4-apply)). The list is required: there is no "any private
    address" setting. Name as little as you can, ideally the markets' own addresses:
 
    ```
@@ -189,7 +190,8 @@ time. A source you add is synced at once.
 the background, and the page follows it and shows its outcome when it ends. While a sync of the
 source is waiting or running, **Sync now** is disabled, and asking through the API queues no
 second one. Only one sync of a source runs at a time, and sources sync independently: a market
-that fails, or is slow, never holds up the others. Confirming a market's new key, and adding, replacing or removing a read token, are the
+that fails, or is slow, never holds up the others. Confirming a market's new key, adding, replacing or removing a read token, changing the
+internal-network mark or its CA certificates, and turning on [beta versions](#beta-versions) are the
 exceptions: while a sync runs, each queues one more for when it ends, so the change is used
 without waiting for the schedule.
 
@@ -206,7 +208,7 @@ Next to the status, the page shows what the source is doing:
 | Waiting to sync | A sync is queued and starts as soon as EpicStaff's sync worker is free |
 | Syncing… | A sync is running |
 | Next sync in *n* min | Nothing is running; the next scheduled sync is due then |
-| Scheduled sync overdue | The next scheduled sync is more than 15 minutes late. Scheduled syncs are started by the `manager` service, so it is most likely not running: check `docker compose ps`. **Sync now** still works without it |
+| Scheduled sync overdue | The next scheduled sync is more than 15 minutes late. Scheduled syncs are started by the `manager` service and run in `django_jobs`, so one of them is most likely not running: check `docker compose ps`. **Sync now** still works without `manager` |
 | Stale | The listing's index is past its `expires_at`: nothing installs from the source until a sync accepts a fresh index ([Old, expired and revoked listings](#old-expired-and-revoked-listings)) |
 
 A sync that never finishes, because its container stopped for example, is recorded as failing
@@ -409,8 +411,9 @@ Apps list of the organization you are working in). A plugin installed from an up
 installed in the Store, since it did not come from a source. Each plugin has a page with its
 description, screenshots, what it asks for in plain words (permissions, access to EpicStaff,
 outbound hosts, a database of its own), the review warnings, the market's checks and review, the
-commit it was built from, its stable versions with their changelogs (revoked versions marked),
-what data it sends where, and its links. Beta versions are not shown. Market text is shown with
+commit it was built from, its versions with their changelogs (revoked and deprecated versions marked),
+what data it sends where, and its links. Beta versions are shown only for a source that [offers
+them](#beta-versions). Market text is shown with
 the rules in [What the Store shows](../reference/market-protocol.md#what-the-store-shows): no raw
 HTML, no images inside the text, links only to `https://` and `mailto:` addresses, opening in a
 new tab.
@@ -433,10 +436,35 @@ risks](../explanation/accepted-risks.md#store-images-are-reachable-by-their-hash
 the Store, the plugin pages and the images keep working while a market cannot be reached.
 Installing needs the market, since the package is downloaded then.
 
+### Beta versions
+
+A source offers only its stable versions until a SuperAdmin turns on **Offer beta versions** for
+it, in the **Updates** column of **Sources**, and confirms (through the API, `PATCH
+/api/admin/plugin-market-sources/<id>/` with `{"include_beta": true}`). The Store then also shows
+the versions the market publishes on its `beta` channel, marked **Beta**, and a SuperAdmin may
+install one, or update a plugin to one. Turning it on queues a sync. [Automatic
+updates](#update-policy) never install a beta version.
+
+Turning it off takes the beta versions out of the Store at once. An installed one keeps running,
+and a later stable version is offered as its update.
+
+### Deprecated versions and unlisted plugins
+
+A market can deprecate a version, with a message for its users. The Store marks it, and
+**Install** takes it only when every other version is revoked or deprecated too; it is never
+offered as an update. While an installed plugin runs a deprecated version, the plugins list and the
+plugin's page say so with the market's message. This is advice only: the plugin keeps running, and
+no email is sent.
+
+A plugin its market unlists (`"listed": false`) leaves the Store and cannot be installed any
+more. One already installed from the source still gets its updates, and its page says that the
+market no longer lists it.
+
 ## Install a plugin from the Store
 
 A SuperAdmin sees, for each plugin in the Store, whether it is installed, and otherwise an
-**Install** button for its latest stable version. When the plugin's id is taken by a plugin or a
+**Install** button for its newest version that is neither revoked nor deprecated (a stable one,
+unless the source offers [beta versions](#beta-versions)). When the plugin's id is taken by a plugin or a
 package from elsewhere, **Install** is disabled and says why ([The same plugin in two
 sources](#the-same-plugin-in-two-sources)). Choosing it downloads the package from the source and, when
 every check passes, opens the same review as an uploaded package: what the plugin asks for, its
@@ -447,10 +475,11 @@ Store runs one install at a time.
 
 The package must be the one the source's listing describes, as the last good sync stored it:
 
-- **The version.** It must still be a stable version of the plugin in the listing. If a sync
+- **The version.** It must still be a stable version of the plugin in the listing, or a beta one
+  when the source offers [beta versions](#beta-versions). If a sync
   replaced the listing since the Store was loaded, the install is refused with
   `market_listing_changed`; load the Store again. A plugin the source no longer lists, or lists
-  without a stable version, is `market_listing_not_found`.
+  without such a version, is `market_listing_not_found`.
 - **The size.** A package whose listed size is above `PLUGINS_MAX_PACKAGE_MB` is refused with
   `package_too_large` before anything is downloaded. The download must then be exactly the
   listed size.
@@ -519,7 +548,7 @@ to](#the-source-a-plugin-is-bound-to)):
 - **Organizations act on the bound listing.** Only that listing's page shows the plugin's status
   in the organization and **Add to organization…**, **Remove from organization…** or **Request**.
   The other listings show no status, and their page says `Installed from <source>.`, with the link
-  **Open its page to add it to your organization** ([Add plugins to an organization](organization-plugins.md)). Either way the
+  **Open that listing** to add or request it there ([Add plugins to an organization](organization-plugins.md)). Either way the
   organization gets the one installed plugin.
 
 Members see the same listings and the same link, but not the install reasons: whether a package
@@ -538,14 +567,16 @@ version, and its page shows **Version X is available from** the source, with **R
 when all of these hold:
 
 - the plugin is installed from a source that still exists;
-- that source's listing of the plugin is listed and has a stable version;
-- one of its stable versions is newer than the installed version, or than the version an upgrade
+- that source's index still has the plugin, listed in the Store or
+  [not](#deprecated-versions-and-unlisted-plugins);
+- one of its stable versions, or beta ones when the source offers [beta
+  versions](#beta-versions), is newer than the installed version, or than the version an upgrade
   in progress moves to (SemVer order, build metadata aside: `0.1.0+2` is not newer than
-  `0.1.0`), and the source has not revoked it.
+  `0.1.0`), and the source has neither revoked nor deprecated it.
 
-The newest such version is offered. A revoked version is never offered: if the newest is
-revoked, the next newer one that is not is offered, or none. Beta versions are not offered, nor
-is anything for a plugin the source no longer lists. Only the bound source is read: another
+The newest such version is offered. A revoked or deprecated version is never offered: if the newest
+is one, the next newer one that is not is offered, or none. Nothing is offered for a plugin that is
+no longer in the source's index at all. Only the bound source is read: another
 source listing the same plugin id with a higher version offers nothing, and installing from it is
 refused with `plugin_identifier_taken`.
 
@@ -595,8 +626,9 @@ next sync; an upgrade already started goes on. Through the API, send `PATCH
 from its source](#update-a-plugin-from-its-source)).
 
 **Automatic when nothing new.** After each sync the source accepts, EpicStaff updates each
-plugin bound to it, by itself, to the version the source offers (its newest stable version that
-is not revoked), when all of these hold:
+plugin bound to it, by itself, to the source's newest release on the stable channel that is neither
+revoked nor deprecated (a pre-release such as `1.2.0-rc.1` is skipped, whatever channel the market
+put it on), when all of these hold:
 
 - the plugin is running, has no upgrade open (a failed one included) and no package waiting for
   review;
@@ -652,7 +684,7 @@ longer asks for do not hold it.
 
 | Outcome | Plugins list | What happens |
 |---|---|---|
-| Waiting for the next sync | **Update available** · *X* — installs automatically on the next sync | Nothing yet |
+| Waiting for the next sync | **Update available** · *X* — installs automatically on a coming sync | Nothing yet |
 | Started | The upgrade is marked **Started automatically** | It runs as any upgrade. The audit log names the system as the actor, marked automatic, and the plugin's activity names **Platform (automatic)** |
 | Held | **Update available** · *X* — needs review | The system rejects the package it downloaded, so nothing waits for review, and records the version as held, with its reasons, shown on the plugin's page. The plugin stays on its version. No email is sent. **Review update** installs it as any update |
 | Failed | **Automatic update to** *X* **failed** | The plugin's page shows what happened, and SuperAdmins are emailed |

@@ -55,7 +55,7 @@ order:
 
 Before any of them, the plugin itself must be up: while it is stopped for an upgrade, every path
 is answered `503 plugin_maintenance`, signed in or not. Otherwise the gateway answers instead of
-the plugin, in EpicStaff's error shape:
+the plugin, with the JSON body `{"status_code", "code", "message"}`:
 
 | Answer | Meaning | What the JS SDK does |
 |---|---|---|

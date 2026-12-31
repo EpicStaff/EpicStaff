@@ -13,6 +13,7 @@ from common.contracts import (
     StorageCredentialsMessage,
 )
 from common.failure_codes import SandboxFailureCode
+from common.result_recipients import ResultRecipient
 
 from manager.domain.models import StorageCredentials
 from manager.infrastructure.transport.queue_job_dispatcher import QueueJobDispatcher
@@ -60,6 +61,7 @@ async def test_dispatch_maps_every_field_onto_the_wire_message():
         session_id=11,
         timeout=12.5,
         queued_at=1_800_000_000.0,
+        reply_to=ResultRecipient.AGENT,
     )
 
 
@@ -86,7 +88,7 @@ async def test_the_failure_sink_produces_a_failed_result_message():
         "exec-9",
         SandboxFailureCode.VENV_FAILED,
         session_id=11,
-        reply_to_crew_channel=False,
+        reply_to=ResultRecipient.AGENT,
     )
 
     message = queue.get_nowait()
@@ -115,9 +117,9 @@ async def test_exec_queued_reports_the_queue_depth_the_job_joined_at(checkpoints
 async def test_dispatch_carries_the_crew_reply_flag_to_the_worker():
     queue: asyncio.Queue[ExecutionJobMessage] = asyncio.Queue()
 
-    await QueueJobDispatcher(queue).dispatch(make_manager_job(reply_to_crew_channel=True))
+    await QueueJobDispatcher(queue).dispatch(make_manager_job(reply_to=ResultRecipient.CREW))
 
-    assert queue.get_nowait().reply_to_crew_channel is True
+    assert queue.get_nowait().reply_to == ResultRecipient.CREW
 
 
 async def test_a_job_that_never_ran_keeps_the_crew_reply_flag_on_its_failed_result():
@@ -127,10 +129,10 @@ async def test_a_job_that_never_ran_keeps_the_crew_reply_flag_on_its_failed_resu
         "exec-9",
         SandboxFailureCode.VENV_FAILED,
         session_id=11,
-        reply_to_crew_channel=True,
+        reply_to=ResultRecipient.CREW,
     )
 
-    assert queue.get_nowait().reply_to_crew_channel is True
+    assert queue.get_nowait().reply_to == ResultRecipient.CREW
 
 
 async def test_the_credential_scope_is_put_on_the_wire():

@@ -40,13 +40,16 @@ _CREDENTIAL_NAME_RE = re.compile(
 # "token"), not credentials. Secret FKs (api_key_secret, ...) are already dropped
 # via each serializer's Meta.exclude, so they never appear. extra_headers carries
 # only `epicstaff_secret(<name>)` markers (names, not raw values) and does not
-# match the pattern, so it needs no entry here.
+# match the pattern, so it needs no entry here. The `*_secret_name` fields hold the name
+# of the linked secret, which the import looks up in its own organization, never a value.
 SAFE_CREDENTIAL_SHAPED_FIELDS = {
     "max_tokens",
     "input_cost_per_token",
     "output_cost_per_token",
     "cache_read_cost_per_token",
     "cache_write_cost_per_token",
+    "api_key_secret_name",
+    "transcription_api_key_secret_name",
 }
 
 

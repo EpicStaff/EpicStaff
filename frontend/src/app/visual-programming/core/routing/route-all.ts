@@ -49,7 +49,8 @@ const warnedConnectionIds = new Set<string>();
 
 /**
  * The nodes and ports a connection joins, or null when it can't be drawn: a node or port is
- * missing (stale), or a port is top/bottom (only TOOL has those; the router leaves them alone).
+ * missing (stale), or a port is top/bottom (the port type allows it, but the router only handles
+ * left/right ports).
  */
 export function resolveWireEnds(connection: ConnectionModel, nodesById: Map<string, NodeModel>): WireEnds | null {
     const sourceNode = nodesById.get(connection.sourceNodeId);

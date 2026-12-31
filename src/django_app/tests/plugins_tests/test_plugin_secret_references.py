@@ -581,6 +581,10 @@ def _replace_import(client, graph):
     export_data = ExportService(entity_registry).export_entities(
         EntityType.GRAPH, [graph.pk], policy=UNRESTRICTED_EXPORT_POLICY
     ).data
+    # A bot key the file names is decided by its name; only a node naming none may keep the old one.
+    for node in export_data[EntityType.GRAPH][0]["nodes"]:
+        if node["node_type"] == EntityType.TELEGRAM_TRIGGER_NODE:
+            node["telegram_bot_api_key_secret_name"] = None
     return client.post(
         reverse("graphs-import-entity"),
         {"file": data_to_json_file(data=export_data, filename="flow.json"), "preserve_uuids": True, "replace_existing": True},

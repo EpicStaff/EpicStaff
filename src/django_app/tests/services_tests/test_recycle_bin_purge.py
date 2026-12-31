@@ -6,7 +6,7 @@ from unittest import mock
 import pytest
 from django.utils import timezone
 
-from agents.models import AgentDefinition, Surface
+from agents.models import AgentDefaultSurface, AgentDefinition, Surface
 from rbac.models import Organization
 from realtime.models import RealtimeChannel, TwilioChannel
 from src.shared.enums.knowledge_new import RAGStrategy
@@ -23,7 +23,7 @@ from tables.services.storage_service.recycle_bin import StorageRecycleBinService
 from tests.rbac_cross_org_fixtures import acme, beta  # noqa: F401  -- fixtures
 from tests.storage_tests.in_memory_backend import InMemoryStorageBackend, seed_file
 from tests.knowledge_content import stored_document_content
-from tools.models import PythonCodeTool, PythonCodeToolConfig
+from tools.models import PythonCodeTool
 
 KNOWLEDGE_DELETE = "knowledge.clients.KnowledgeClient.delete"
 
@@ -300,10 +300,13 @@ class TestPurgeExpired:
         for node in nodes:
             DeleteService.delete(node)
             _backdate(TaskNode, node, 8)
-        code = PythonCode.objects.create(code="def main(): return 1", entrypoint="main")
-        tool = PythonCodeTool.objects.create(name="Other model", description="d", python_code=code, built_in=True)
-        config = PythonCodeToolConfig.objects.create(org=default_org, tool=tool, name="Other model config")
-        _bin_on_its_own(PythonCodeToolConfig, config, days_ago=8)
+        # A row of a model swept after TaskNode.
+        default_surface = AgentDefaultSurface.objects.create(
+            agent_definition=AgentDefinition.objects.create(org=default_org, name="Live agent"),
+            surface=Surface.objects.create(org=default_org, name="Live surface"),
+            place="all",
+        )
+        _bin_on_its_own(AgentDefaultSurface, default_surface, days_ago=8)
         real_per_org = CascadeOrgGuard.per_org
 
         # Only the chunk split (quiet) fails; the row-by-row pass splits each row normally.
@@ -317,7 +320,7 @@ class TestPurgeExpired:
 
         assert result["tables.TaskNode"] == 3
         assert not TaskNode.all_objects.filter(pk__in=[node.pk for node in nodes]).exists()
-        assert not PythonCodeToolConfig.all_objects.filter(pk=config.pk).exists()
+        assert not AgentDefaultSurface.all_objects.filter(pk=default_surface.pk).exists()
 
 
 def _bin_on_its_own(model, row, days_ago):

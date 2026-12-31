@@ -22,9 +22,9 @@ Every entity in the payload follows a simple rule to distinguish creates from up
 `temp_id` is a completely separate concept. It is a client-generated UUID that you assign to a **new** node so that edges in the **same request** can reference it before the node has been written to the database and received a real id.
 
 - `temp_id` is wire-only. It is stripped before any database write and is never stored.
-- A `temp_id` must be a valid UUID v4.
+- A `temp_id` must be a valid UUID.
 - You only need `temp_id` on a node when an edge in the same request must point to that node.
-- If both `id` and `temp_id` are supplied on the same node, the server ignores the `temp_id` entirely (it resolves the `id` path instead).
+- If both `id` and `temp_id` are supplied on the same node, the node is updated by its `id`; edges in the same request may still reference it by that `temp_id`.
 
 ---
 
@@ -36,7 +36,9 @@ Every entity in the payload follows a simple rule to distinguish creates from up
 
 ### Top-Level Payload Shape
 
-`save_version` is required (see [Save version](#save-version)). Every other key is optional: omitting it or passing an empty list for it means "no changes for this type."
+`save_version` is required: the flow's current `save_version` (an integer), as `GET /api/graphs/{pk}/` returns it. When the flow changed since then, the request fails with HTTP 409 `graph_version_conflict` and nothing is written (see [Save version](#save-version)).
+
+All other keys are optional. Omitting one or passing an empty list for it means "no changes for this type."
 
 ```json
 {
@@ -46,14 +48,19 @@ Every entity in the payload follows a simple rule to distinguish creates from up
   "agent_node_list":               [],
   "python_node_list":              [],
   "file_extractor_node_list":      [],
+  "key_value_node_list":           [],
   "audio_transcription_node_list": [],
   "start_node_list":               [],
   "end_node_list":                 [],
   "subgraph_node_list":            [],
   "decision_table_node_list":      [],
+  "classification_decision_table_node_list": [],
   "graph_note_list":               [],
+  "knowledge_node_list":           [],
+  "human_approval_node_list":      [],
   "webhook_trigger_node_list":     [],
   "telegram_trigger_node_list":    [],
+  "schedule_trigger_node_list":    [],
 
   "edge_list":              [],
 
@@ -62,27 +69,38 @@ Every entity in the payload follows a simple rule to distinguish creates from up
     "agent_node_ids":               [],
     "python_node_ids":              [],
     "file_extractor_node_ids":      [],
+    "key_value_node_ids":           [],
     "audio_transcription_node_ids": [],
     "start_node_ids":               [],
     "end_node_ids":                 [],
     "subgraph_node_ids":            [],
     "decision_table_node_ids":      [],
-    "graph_note_list":              [],
+    "classification_decision_table_node_ids": [],
+    "graph_note_ids":               [],
+    "knowledge_node_ids":           [],
+    "human_approval_node_ids":      [],
     "webhook_trigger_node_ids":     [],
     "telegram_trigger_node_ids":    [],
+    "schedule_trigger_node_ids":    [],
     "edge_ids":                     []
-  }
+  },
+
+  "stop_waiting_sessions": false
 }
 ```
 
+`stop_waiting_sessions: true` agrees that the save stops the flow's sessions that wait for a human approval; without it such a save is refused (see HTTP 409 below).
+
 ### Node List Items
 
-Each item in any `*_node_list` array mirrors the payload of the corresponding single-node create/update endpoint, with two extra fields added:
+Each item in any `*_node_list` array mirrors the payload of the corresponding single-node create/update endpoint, with these extra fields. An item's `graph` is ignored: the server always uses the flow in the URL.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `id` | integer | No | Omit (or send `null`) to create. Pass the DB id to update. |
-| `temp_id` | UUID string | No | Client-assigned UUID for new nodes. Used only so edges in this same request can reference the node. Never stored. |
+| `temp_id` | UUID string | No | Client-assigned UUID for new nodes. Used only so edges and routing fields in this same request can reference the node. Never stored. |
+| `uuid` | UUID string | No | The node's stable identity, unique in the flow. Generated when omitted on create; cannot be changed on update. |
+| `node_number_hint` | integer | No | The `#N` badge the editor showed for a new node. Only orders the nodes created in one save. Never stored. |
 
 All other fields follow the respective node serializer rules. See per-node notes below.
 
@@ -93,7 +111,7 @@ Regular edges connect two nodes. Each endpoint (start / end) is referenced by **
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `id` | integer | No | Omit to create a new edge; include to update an existing one. |
-| `graph` | integer | Yes | The graph id (must match `{pk}` in the URL). |
+| `graph` | integer | No | Ignored: the server always uses the flow in the URL. |
 | `start_node_id` | integer | Conditional | Real DB id of the start node. Required if `start_temp_id` is absent. |
 | `start_temp_id` | UUID string | Conditional | `temp_id` of a new node in this same request. Required if `start_node_id` is absent. |
 | `end_node_id` | integer | Conditional | Real DB id of the end node. Required if `end_temp_id` is absent. |
@@ -124,8 +142,8 @@ If any error is found anywhere, the entire request is rejected with HTTP 400 and
 **Pass 2 — Atomic write (only if Pass 1 is clean):**
 1. Delete all requested edges (before nodes).
 2. Delete all requested nodes.
-3. Save nodes (creates first, which populates the `temp_id → real id` map).
-4. Save edges (temp references resolved from the map built in step 3).
+3. Save nodes in the order of `NODE_TYPE_REGISTRY`, which populates the `temp_id → real id` map.
+4. Save edges and the nodes' deferred routing fields (temp references resolved from the map built in step 3).
 
 The entire Pass 2 runs inside a single database transaction.
 
@@ -143,11 +161,14 @@ The endpoint operates within the caller's **active organization** (the `X-Organi
 header, the same contract as every other resource endpoint). The graph in `{pk}` must belong
 to the active org; otherwise the request returns `404`.
 
-Every entity the payload **references by id** is validated against the active org:
+Every entity the payload **references by id** is validated against the active org, for example:
 
 | Reference | Must resolve to |
 |---|---|
 | `subgraph_node_list[].subgraph` | a Graph in the active org |
+| `webhook_trigger_node_list[].webhook_trigger` | a webhook trigger in the active org |
+| `knowledge_node_list[].source_collection` | a source collection in the active org |
+| `classification_decision_table_node_list[].default_llm_config` | an LLM config in the active org |
 
 A referenced id that belongs to **another** organization is rejected **exactly like a
 non-existent id**: the request fails validation with HTTP 400 and nothing is written.
@@ -169,8 +190,7 @@ the target graph — an id from another graph/org is reported as `not found in g
   "graph": 12,
   "python_code": {
     "code": "def main(input): return input.upper()",
-    "entrypoint": "main",
-    "libraries": []
+    "entrypoint": "main"
   },
   "node_name": "my_python_node",
   "input_map": {},
@@ -181,7 +201,7 @@ the target graph — an id from another graph/org is reported as `not found in g
 
 ### DecisionTableNode
 
-`condition_groups` is a nested list. On **update**, the server replaces all existing condition groups and their conditions wholesale — it does not patch them individually. Passing an empty list `[]` removes all groups.
+`condition_groups` is a nested list. On **update**, the server replaces all existing condition groups and their conditions wholesale — it does not patch them individually. Passing an empty list `[]`, or omitting the key, removes all groups.
 
 #### Node-Level Routing Fields
 
@@ -200,9 +220,10 @@ For each pair (`*_node_id` / `*_node_temp_id`), provide **at most one**. Providi
 |---|---|---|---|
 | `group_name` | string | Yes | Unique name within this DTN. |
 | `group_type` | string | Yes | `"simple"` or `"complex"`. |
-| `order` | integer | Yes | Display/evaluation order. |
+| `order` | integer | No | Display/evaluation order. Default `0`. |
 | `expression` | string \| null | No | Expression to evaluate. |
 | `manipulation` | string \| null | No | Manipulation to apply. |
+| `conditions` | list | No | The group's conditions: `condition_name` (unique within the group), `condition` and `order`. |
 | `next_node_id` | integer \| null | No | Real DB id of the target node for this group. |
 | `next_node_temp_id` | UUID string \| null | No | `temp_id` of a new node in this request. |
 
@@ -216,16 +237,17 @@ When any routing field uses a `*_temp_id`, the server writes `null` during the i
 
 ```json
 {
+  "save_version": 7,
   "python_node_list": [
     {
       "graph": 12,
       "temp_id": "aaaa0001-0001-0001-0001-aaaaaaaaaaaa",
-      "python_code": { "code": "def main(): return 1", "entrypoint": "main", "libraries": [] }
+      "python_code": { "code": "def main(): return 1", "entrypoint": "main" }
     },
     {
       "graph": 12,
       "temp_id": "aaaa0002-0002-0002-0002-aaaaaaaaaaaa",
-      "python_code": { "code": "def main(): return 2", "entrypoint": "main", "libraries": [] }
+      "python_code": { "code": "def main(): return 2", "entrypoint": "main" }
     }
   ],
   "decision_table_node_list": [
@@ -261,6 +283,7 @@ When any routing field uses a `*_temp_id`, the server writes `null` during the i
 
 ```json
 {
+  "save_version": 7,
   "decision_table_node_list": [
     {
       "id": 55,
@@ -281,7 +304,7 @@ These have unique-per-graph constraints. Only one of each may exist per graph.
 - `StartNode` fields: `graph`, `variables` (JSON, default `{}`), `metadata`.
 - `EndNode` fields: `graph`, `output_map` (JSON, defaults to `{"context": "variables"}` if empty), `metadata`.
 
-### NoteNode
+### GraphNote
 
 Simple canvas annotation. Fields: `graph`, `content` (text), `metadata`.
 
@@ -291,7 +314,7 @@ Simple canvas annotation. Fields: `graph`, `content` (text), `metadata`.
 
 ### HTTP 200 — Success
 
-Returns the full serialized graph object (same shape as `GET /api/graphs/{pk}/`) reflecting the state after all writes.
+Returns the full serialized graph object (same shape as `GET /api/graphs/{pk}/`) reflecting the state after all writes. Its `save_version` is the one to send with the next save.
 
 ```json
 {
@@ -357,9 +380,17 @@ one item per problem, across every part of the payload that failed.
 own code where it has one, and `invalid` for the rest. Read `code` and `attr`; `detail` is text
 for people and may change.
 
+### HTTP 409 — Version Conflict
+
+Returned when `save_version` is not the flow's current one. No database writes have occurred. The error's `code` is `graph_version_conflict` and its `context.current_version` is the current `save_version`. Reload the flow, apply the changes again and save with the new value.
+
+### HTTP 409 — Sessions Waiting for Approval
+
+Returned with the code `waiting_sessions_exist` when sessions of the flow wait for a human approval and the request does not carry `stop_waiting_sessions: true`; `context.count` is their number. No database writes have occurred.
+
 ### HTTP 404 — Graph Not Found
 
-Returned when `{pk}` does not match any graph in the database.
+Returned when `{pk}` does not match any graph in the active organization.
 
 ---
 
@@ -371,13 +402,13 @@ Returned when `{pk}` does not match any graph in the database.
 POST /api/graphs/12/save/
 
 {
+  "save_version": 7,
   "python_node_list": [
     {
       "graph": 12,
       "python_code": {
         "code": "def main(input): return input.strip()",
-        "entrypoint": "main",
-        "libraries": []
+        "entrypoint": "main"
       },
       "node_name": "text_cleaner",
       "input_map": { "input": "variables.raw_text" },
@@ -398,6 +429,7 @@ No `id` is present, so a new `PythonNode` and its associated `PythonCode` record
 POST /api/graphs/12/save/
 
 {
+  "save_version": 7,
   "subgraph_node_list": [
     {
       "id": 5,
@@ -422,6 +454,7 @@ POST /api/graphs/12/save/
 POST /api/graphs/12/save/
 
 {
+  "save_version": 7,
   "deleted": {
     "edge_ids": [14, 15],
     "python_node_ids": [9]
@@ -441,14 +474,14 @@ This is the primary use case for `temp_id`. The frontend assigns a UUID to the n
 POST /api/graphs/12/save/
 
 {
+  "save_version": 7,
   "python_node_list": [
     {
       "graph": 12,
       "temp_id": "aaaabbbb-1111-2222-3333-000000000001",
       "python_code": {
         "code": "def main(text): return text.lower()",
-        "entrypoint": "main",
-        "libraries": []
+        "entrypoint": "main"
       },
       "node_name": "lowercaser",
       "input_map": {},
@@ -478,13 +511,13 @@ The `start_node_id: 1` in the edge references an already-existing node (e.g. the
 POST /api/graphs/12/save/
 
 {
+  "save_version": 7,
   "python_node_list": [
     {
       "graph": 12,
       "python_code": {
         "code": "def main(): return 'hello'",
-        "entrypoint": "main",
-        "libraries": []
+        "entrypoint": "main"
       },
       "node_name": "greeter",
       "metadata": { "position": { "x": 200, "y": 300 } }
@@ -551,13 +584,13 @@ All database writes for a single request execute inside one database transaction
 
 | File | Description |
 |---|---|
-| `tables/views/model_view_sets.py` | `GraphViewSet.save_flow` action — HTTP boundary, input validation, error formatting, success response |
+| `tables/views/model_view_sets.py` | `GraphViewSet.save_flow` action — HTTP boundary, input validation, success response |
 | `tables/serializers/graph_bulk_save_serializers.py` | `GraphBulkSaveInputSerializer`, per-node bulk serializers, `EdgeBulkSerializer`, `DeletedEntitiesSerializer` |
 | `tables/services/graph_bulk_save_service/service.py` | `GraphBulkSaveService` — two-pass validation and atomic write orchestration |
 | `tables/services/graph_bulk_save_service/registry.py` | `NODE_TYPE_REGISTRY` — single source of truth mapping list keys, delete keys, models, and serializers |
-| `tables/services/graph_bulk_save_service/factories/` | `NodeSaveableFactory` ABC, `DefaultNodeSaveableFactory`, `DecisionTableNodeSaveableFactory` |
+| `tables/services/graph_bulk_save_service/factories/` | `NodeSaveableFactory` ABC, `DefaultNodeSaveableFactory`, and one factory per node type with nested data or routing (`DecisionTableNodeSaveableFactory`, …) |
 | `tables/services/graph_bulk_save_service/saveables.py` | Saveable wrapper classes for deferred node and edge writes; temp_id resolution |
 | `tables/models/graph_models.py` | All graph model definitions (`TaskNode`, `AgentNode`, `PythonNode`, `Edge`, etc.) |
-| `tables/exceptions.py` | `BulkSaveValidationError` — raised by the service, caught in the view |
-| `tables/swagger_schemas/graph_bulk_save_schema.py` | Swagger/OpenAPI schema definition for the endpoint |
+| `tables/exceptions.py` | `BulkSaveValidationError` — raised by the service, rendered by the shared exception handler |
+| `tables/swagger_schemas/knowledge_schemas/graph_bulk_save_schemas.py` | Swagger/OpenAPI schema definition for the endpoint |
 | `tests/api_tests/bulk_save_test/test_bulk_save.py` | Integration tests covering create, update, delete, temp_id edge wiring, and error cases |

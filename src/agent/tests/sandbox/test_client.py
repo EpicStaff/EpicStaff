@@ -132,9 +132,11 @@ class FakeSandbox:
             self.rejections_left -= 1
             return httpx.Response(503, headers={"Retry-After": str(REJECTED_RETRY_AFTER_S)})
 
+        # Like the sandbox: the channel of the service the request names.
+        channel = f"{RESULTS}:{body['reply_to']}"
         for reply in self._answer(body):
             if isinstance(reply, bytes):
-                await self._redis.publish(RESULTS, reply)
+                await self._redis.publish(channel, reply)
             else:
                 result = CodeResultData(
                     execution_id=body["execution_id"],
@@ -143,7 +145,7 @@ class FakeSandbox:
                     stdout="",
                     returncode=0,
                 )
-                await self._redis.publish(RESULTS, result.model_dump_json())
+                await self._redis.publish(channel, result.model_dump_json())
 
         return httpx.Response(202, json={"execution_id": body["execution_id"]})
 
@@ -552,3 +554,58 @@ async def test_reader_loop_failure_reaches_the_agent_without_its_cause(
 
     assert tool_result.is_error is True
     assert tool_result.content == "SandboxClient result listener failed"
+
+
+async def test_a_submit_after_the_subscription_broke_gets_its_result(monkeypatch):
+    """A broken subscription fails only the submits pending at that moment: the reader
+    subscribes again, so a later submit still gets its result."""
+    monkeypatch.setattr(client_module, "_RESUBSCRIBE_DELAY_SECONDS", 0)
+    server = FakePubSubServer()
+    monkeypatch.setattr(client_module.aioredis, "Redis", lambda **kwargs: ExplodingRedis(server))
+    sandbox = FakeSandbox(
+        ExplodingRedis(server),
+        answer=lambda body: [_EXPLODE] if body["code"] == "explode" else [body["code"]],
+    )
+    _route_http_to(monkeypatch, sandbox.handle)
+    sandbox_client = _build_client()
+    await sandbox_client.start()
+    try:
+        with pytest.raises(ConnectionError):
+            await asyncio.wait_for(sandbox_client.submit(_task("explode")), timeout=2)
+        await asyncio.wait_for(_resubscribed(server), timeout=2)
+
+        result = await asyncio.wait_for(sandbox_client.submit(_task("after")), timeout=2)
+    finally:
+        await sandbox_client.stop()
+
+    assert result.result_data == "after"
+
+
+async def _resubscribed(server: FakePubSubServer) -> None:
+    # The resubscribe happens on the reader task; wait for it before publishing.
+    while not server.channels.get(f"{RESULTS}:agent"):
+        await asyncio.sleep(0)
+
+
+async def test_a_submit_while_the_reader_resubscribes_is_refused_without_reaching_the_sandbox(
+    monkeypatch,
+):
+    """Its result could be published before the new subscription exists, and nobody would
+    read it: the submit fails at once instead of waiting until the execution is lost."""
+    monkeypatch.setattr(client_module, "_RESUBSCRIBE_DELAY_SECONDS", 60)
+    server = FakePubSubServer()
+    monkeypatch.setattr(client_module.aioredis, "Redis", lambda **kwargs: ExplodingRedis(server))
+    sandbox = FakeSandbox(ExplodingRedis(server), answer=lambda body: [_EXPLODE])
+    _route_http_to(monkeypatch, sandbox.handle)
+    sandbox_client = _build_client()
+    await sandbox_client.start()
+    try:
+        with pytest.raises(ConnectionError):
+            await asyncio.wait_for(sandbox_client.submit(_task()), timeout=2)
+
+        with pytest.raises(ConnectionError, match="SandboxClient result listener failed"):
+            await asyncio.wait_for(sandbox_client.submit(_task()), timeout=2)
+    finally:
+        await sandbox_client.stop()
+
+    assert len(sandbox.bodies) == 1

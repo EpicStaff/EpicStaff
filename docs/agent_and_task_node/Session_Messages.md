@@ -23,20 +23,24 @@ Every `messages` event's `data` is:
 ```jsonc
 {
   "session_id": 123,          // Session PK
-  "name": "agentnode_5",      // emitting node's name
+  "name": "Writer #1 #352",   // emitting node's runtime name: its label, then " #<node id>"
   "execution_order": 7,       // monotonic per-run counter — order the timeline by this
   "timestamp": "2026-07-07T10:56:54.045Z", // ISO-8601 UTC, ms precision
   "uuid": "…",                // unique per message — use as key / dedupe id
+  "node_type": "AGENT",       // set on start / finish / error; may be "" on other messages
   "message_data": { "message_type": "…", /* type-specific fields below */ }
 }
 ```
+
+A message read back from the database (history replay on connect) has `created_at`
+instead of `timestamp`.
 
 ## AgentNode vs TaskNode — the only differences
 
 |                         | AgentNode                                            | TaskNode                          |
 |-------------------------|------------------------------------------------------|-----------------------------------|
 | stream `message_type`   | `agent_node_stream`                                  | `task_node_stream`                |
-| sub-tasks               | 1..N ordered tasks; stream events carry `data.task`  | single task; **no** `data.task`   |
+| sub-tasks               | 1..N ordered tasks; stream events carry `data.task`  | single task; `data.task` is `null` |
 | `finish.output`         | aggregated (last task's text, summed totals)         | the single task's result          |
 
 Lifecycle, `finish`/`error` shape, `stop_reason`, and `token_usage` are
@@ -50,24 +54,32 @@ identical between them.
 ```
 Node began; `input` is the node's mapped input.
 
-### Live tool activity — `agent_node_stream` / `task_node_stream` (0..N)
+### Live activity — `agent_node_stream` / `task_node_stream` (0..N)
 ```jsonc
 {
   "message_type": "agent_node_stream",   // or "task_node_stream"
-  "event": "tool_call" | "tool_result",
+  "event": "tool_call" | "tool_result" | "task_start" | "task_finish" | "llm_fallback" | "llm_fallback_skipped",
   "step_id": 3,            // monotonic within this node execution
   "is_final": false,       // always false for these
-  "sse_visible": true,
+  "agent_id": 12,          // AgentDefinition PK
   "data": {
     // event = "tool_call":   { id, name, arguments, truncated, token_usage }
-    // event = "tool_result": { tool_call_id, name, content, is_error, truncated, token_usage }
-    "task": { "name": "Task 2", "order": 1 }   // AgentNode multi-task only; absent for TaskNode / single-task
+    // event = "tool_result": { tool_call_id, name, content, is_error, truncated, duration_ms, token_usage }
+    // event = "task_finish": { message, truncated, token_usage, iterations, tool_invocations, stop_reason }
+    // event = "llm_fallback": { primary, fallback, error_type }
+    // event = "llm_fallback_skipped": { message }, no `task`
+    "task": { "name": "Task 2", "order": 1 }   // AgentNode only; null for TaskNode
   }
 }
 ```
-Streamed as the agent calls tools. `data` is the raw agent-service event
-payload. For a multi-task AgentNode, `data.task` attributes the call to a
-sub-task — **guard for it being absent**.
+Streamed as the agent works. `data` is the raw agent-service event
+payload. For an AgentNode, `data.task` attributes the event to a
+sub-task — **guard for it being null or absent**. `task_start` and `task_finish`
+are sent by AgentNode only.
+
+A knowledge search is sent as its own message, `message_type: "extracted_chunks"`,
+instead of a `tool_call` / `tool_result` pair. A search that never ran to a report (tool
+timeout, invalid arguments, refused) is still sent as that pair.
 
 ### `finish`
 ```jsonc
@@ -75,14 +87,15 @@ sub-task — **guard for it being absent**.
   "message_type": "finish",
   "output": {
     "message": "…final text…",   // AgentNode: last task's text. TaskNode: the task's answer.
-    "stop_reason": "completed",  // completed | max_iter_reached | schema_satisfied | max_consecutive_failures
+    "structured_output": null,   // the parsed answer when the task has an output_schema
+    "stop_reason": "completed",  // see "stop_reason values" below
     "iterations": 2,             // AgentNode: summed across sub-tasks
     "tool_invocations": 0,       // AgentNode: summed across sub-tasks
-    "token_usage": { "prompt_tokens": 95, "completion_tokens": 55, "total_tokens": 150 }
+    "token_usage": { "prompt_tokens": 95, "completion_tokens": 55, "total_tokens": 150, … },
+    "tasks": [...]               // AgentNode only: each sub-task's own result
   },
   "state": { "variables": {…}, "state_history": [...] },
-  "additional_data": null,
-  "sse_visible": true            // false when the node is configured hidden
+  "additional_data": {}
 }
 ```
 Node completed successfully. `output.message` is what you render.
@@ -119,7 +132,7 @@ satisfied) — the node raised. `error` is the same item an HTTP error carries i
 | `output_schema_unusable` | The task's output schema can't be used to check the answer (not a JSON Schema, a `$ref` that isn't local, the schema or the answer nested too deeply to check — a `$ref` that loops ends here too — or its check took too long); `detail` says which and never quotes the answer. Not retried. |
 | `agent_failed` | The agent failed for a reason with no fact of its own; `detail` is "The agent failed." |
 | `agent_task_timeout` | The agent service didn't answer in time. |
-| `node_not_configured` | The node has no agent or no tasks chosen. |
+| `node_not_configured` | The node has no agent or no tasks chosen, or its agent has no LLM. |
 | `refused_placeholder` | An instruction holds a placeholder that is never allowed. |
 | `invalid_state_path` | The input map or output path names a state path that can't be read or written. |
 | `node_failed` | Anything else, including a failure the agent sent without a `{code, detail}`; `detail` is the fixed `Node "<name>" failed.` and the raw error is only logged. |
@@ -156,18 +169,18 @@ exists; read `stop_reason` to know whether the work was finished.
 > code keyed on `no_tool_calls`.
 
 Hard failures (`llm_error`, `timeout`) do **not** appear here — they arrive as an
-`error` message instead of `finish`.
+`error` message instead of `finish`. A run the token budget or a spend limit
+refused (`token_budget_reached`, `spend_limit_reached`) sends neither: the session stops.
 
 ## Handling rules
 
 - **Lifecycle:** exactly one `start`, then 0..N stream events, then one `finish`
-  **or** one `error`.
+  **or** one `error` (neither when the session is stopped).
 - **Order** the timeline by `execution_order`, then `timestamp`; **dedupe** by
   `uuid` (history replay on connect can overlap live events).
 - **AgentNode multi-task:** group `agent_node_stream` events by
   `data.task.order` / `data.task.name` for per-sub-task display. `finish.output`
   is the aggregate.
-- **`sse_visible: false`** on `finish` → do not render in user-facing chat.
 - **Unknown `message_type`:** ignore gracefully — new types may be added.
 
 ## Related

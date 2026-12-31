@@ -24,6 +24,7 @@ organization's first job refused on the prediction.
 
 import pytest
 
+from common.result_recipients import ResultRecipient
 from manager.application.intake import IntakeGate, SandboxOverloadedError
 from manager.application.registry import ExecutionRegistry
 
@@ -496,7 +497,7 @@ def test_a_finished_execution_frees_its_organizations_share(registry, ran):
 
 def test_a_running_execution_counts_against_its_organization(registry):
     [running] = queue_for(registry, "org-a", 1)
-    registry.mark_assigned(running, boot_id="boot-1")
+    registry.mark_assigned(running, boot_id="boot-1", reply_to=ResultRecipient.AGENT)
     gate = build_gate(registry, guaranteed_slots=PLENTY_OF_SLOTS, max_accepted_per_scope=1)
 
     with pytest.raises(SandboxOverloadedError):
@@ -507,7 +508,7 @@ def test_a_job_of_a_lost_worker_counts_until_its_failure_result_is_finished(regi
     """Released assignments go back to queued until their failure result lands; the
     organization's share is freed then, not before and not never."""
     [lost] = queue_for(registry, "org-a", 1)
-    registry.mark_assigned(lost, boot_id="boot-1")
+    registry.mark_assigned(lost, boot_id="boot-1", reply_to=ResultRecipient.AGENT)
     registry.release_assignments_of_boots({"boot-1"})
     gate = build_gate(registry, guaranteed_slots=PLENTY_OF_SLOTS, max_accepted_per_scope=1)
 
@@ -554,7 +555,7 @@ def queue_backlog_of_org_a(registry: ExecutionRegistry) -> None:
     at most 9 jobs are ahead of it.
     """
     for execution_id in queue_for(registry, "org-a", 3):
-        registry.mark_assigned(execution_id, boot_id="boot-1")
+        registry.mark_assigned(execution_id, boot_id="boot-1", reply_to=ResultRecipient.AGENT)
     for index in range(20):
         registry.reserve(f"org-a-waiting-{index}", scope="org-a")
         registry.mark_queued(f"org-a-waiting-{index}")

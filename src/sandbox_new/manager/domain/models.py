@@ -4,6 +4,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 from uuid import UUID
 
+from common.result_recipients import ResultRecipient
 from foundation.base import Entity, ValueObject
 from packaging.requirements import Requirement
 from packaging.specifiers import InvalidSpecifier, SpecifierSet
@@ -506,9 +507,9 @@ class Job(Entity):
     # Held jobs are dispatched later, so the manager carries these until then.
     storage_credentials: StorageCredentials | None = None
     timeout: float | None = None
-    # Crew subscribes to a channel of its own; this asks for the result to go there
-    # instead of the shared one. The channel name is the sandbox's, not the caller's.
-    reply_to_crew_channel: bool = False
+    # The producer, whose own channel gets the result. The channel name is the
+    # sandbox's, not the caller's.
+    reply_to: ResultRecipient
     error: str | None = None
     # Wall-clock seconds when the job was handed to the worker queue; never set while
     # it is held.

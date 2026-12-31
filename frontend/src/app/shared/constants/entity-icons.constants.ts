@@ -26,7 +26,7 @@ export const ENTITY_ICONS: Record<string, string> = {
     // Knowledge entities - file paths
     SourceCollection: 'ui/knowledge',
 
-    // The secrets an import's code reads - file path
+    // The secrets an import names - file path
     Secret: 'ui/key',
 };
 

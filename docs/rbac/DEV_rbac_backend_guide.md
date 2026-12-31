@@ -49,27 +49,27 @@ Two invariants shape everything:
 
 ## 2. Data model
 
-Six of the seven RBAC models live in `rbac/models/` (the `rbac` Django app). All RBAC
+Every RBAC model except `User` lives in `rbac/models/` (the `rbac` Django app). All RBAC
 business logic — access control, governance, identity, profile, scoping, validation —
 lives under `src/django_app/rbac/`; see §10 for the full file index.
 
 | Model | Table | File (`src/django_app/...`) | Purpose |
 |---|---|---|---|
-| `User` | `rbac_user` | `tables/models/user.py` (stays in `tables` — see note below) | Custom `AUTH_USER_MODEL` (`tables.User`). Email login, `display_name`, `avatar`, global `is_superadmin`, `value`. No username/is_staff; Django admin is removed. |
-| `Organization` | `rbac_organization` | `rbac/models/organization.py` | Tenant. `name` (case-insensitive unique via `LOWER(name)` index), `value` (soft deactivation), `is_default` (partial unique constraint — at most one default org). |
+| `User` | `rbac_user` | `tables/models/user.py` (stays in `tables` — see note below) | Custom `AUTH_USER_MODEL` (`tables.User`). Email login, `display_name`, `avatar`, global `is_superadmin`, `is_active`. No username/is_staff; Django admin is removed. |
+| `Organization` | `rbac_organization` | `rbac/models/organization.py` | Tenant. `name` (case-insensitive unique via `LOWER(name)` index), `is_active` (soft deactivation), `is_default` (partial unique constraint — at most one default org). |
+| `OrganizationConfig` | `rbac_organization_config` | `rbac/models/organization_config.py` | One-to-one settings row of an organization (audit visibility and retention, spend limits, dashboard schedule). |
 | `OrganizationUser` | `rbac_organization_user` | `rbac/models/organization_user.py` | Membership: (`user`, `org`) unique, carries exactly one `role`. Deleting the row revokes access. |
 | `Role` | `rbac_role` | `rbac/models/role.py` | `is_built_in=True, org=NULL` for the four built-ins (immutable); custom roles carry `org`. |
 | `RolePermission` | `rbac_role_permission` | `rbac/models/role.py` | One row per (role, resource_type) with an integer permission **bitmask**. |
-| `ApiKey` | — | `rbac/models/api_key.py` | Service-to-service auth. Stores a plain SHA-256 hash + 12-char `es-` prefix; `key_type` is `system` or `user`. System keys (no owner, no org) resolve to `SystemServicePrincipal` (superadmin-equivalent); user keys resolve to their owning user and are bound to one org (`org` FK, `CASCADE`; required for `user` keys by the `api_key_type_invariants` constraint). No scopes field — see [api_keys.md](api_keys.md) for detail. |
+| `ApiKey` | `rbac_apikey` | `rbac/models/api_key.py` | Service-to-service auth. Stores a plain SHA-256 hash + 12-char `es-` prefix; `key_type` is `system` or `user`. System keys (no owner, no org) resolve to `SystemServicePrincipal` (superadmin-equivalent); user keys resolve to their owning user and are bound to one org (`org` FK, `CASCADE`; required for `user` keys by the `api_key_type_invariants` constraint). No scopes field — see [api_keys.md](api_keys.md) for detail. |
 | `PasswordResetToken` | `rbac_password_reset_token` | `rbac/models/password_reset_token.py` | Single-use reset grant, TTL `PASSWORD_RESET_TOKEN_TTL` (default 900 s). Stores only `token_hash` (SHA-256 of a `secrets.token_urlsafe(32)` value) — the raw token exists once, in the emailed link, so a read of this table is not replayable. The row's existence *is* the grant: consuming or superseding one deletes it, so there is no `is_used` flag and no accumulation of spent verifiers. Generation, hashing and deletion live in `PasswordResetTokenRepository`. |
 | `OrgScopedModel` | abstract | `rbac/models/org_scoped.py` | Adds `org` FK (+ index) and `created_by` FK to any resource model. `org` is declared nullable in Python; NOT NULL is enforced per-table at the DB layer after backfill. |
 
 **Why `User` stays in `tables`.** `AUTH_USER_MODEL` is re-resolved on every
 migration-graph build. Pointing it at `rbac.User` would retroactively change the
 dependencies of every one of the 17 already-applied migrations that reference the user
-model, aborting `migrate` on any existing database. See
-`docs/superpowers/specs/2026-09-21-rbac-app-extraction-design.md` §2 for the full
-argument. `rbac` models that need the user FK import it as `tables.models.user.User` —
+model, aborting `migrate` on any existing database. `rbac` code that needs the user model
+or its constants imports them from `tables.models.user` —
 one of the two deliberate exceptions the `rbac`-must-not-import-`tables` CI check allows
 (the other is `tables.swagger_schemas.common_schemas`, a shared constants module).
 
@@ -92,11 +92,19 @@ class ResourceType(models.TextChoices):
         PROJECTS,
         LLM_CONFIGS,
         SECRETS,
+        AUDIT,
+        USER_AUDIT,
         VOICE,
         SURFACES,
     )
-    WEBHOOKS
-    KEY_VALUE_TABLES
+    (
+        WEBHOOKS,
+        KEY_VALUE_TABLES,
+        VENVS,
+        CHATS,
+        CUSTOM_LIBRARIES,
+        DASHBOARD,
+    )
 
 
 class Permission(IntFlag):
@@ -132,7 +140,7 @@ after `migrate`) makes the database match it exactly.
 
 ```json
 "Member": {
-  "description": "Builds and edits workspace resources; no organization administration.",
+  "description": "Builds and edits organization resources; no organization administration.",
   "permissions": {
     "flows": ["create", "read", "update", "use"],
     "knowledge_sources": ["read"]
@@ -194,8 +202,8 @@ REST_FRAMEWORK = {
 
 **Every endpoint is authenticated by default.** You only ever *add* permission classes;
 opening an endpoint requires an explicit `permission_classes = [AllowAny]` (currently only
-first-setup, login, refresh, password-reset request/confirm, and swagger-token, which is
-mounted only with `DEBUG` on).
+first-setup, login, refresh, password-reset request/confirm, swagger-token, which is
+mounted only with `DEBUG` on, and a few plugin platform views under `plugins/`).
 
 Two authentication classes (`rbac/identity/authentication.py`), both global defaults:
 - `JwtAuthentication` — `Authorization: Bearer <jwt>` → simplejwt (HS256, access 15 min,
@@ -256,13 +264,14 @@ Django stream and does not re-check: it is bounded by `CHAT_STREAM_MAX_LIFETIME`
 
 Throttling (`rbac/throttles.py`) — every
 anonymous credential-adjacent endpoint is covered. Exceeding any bucket returns `429` with
-`Retry-After`; where a view lists two throttles, a request must pass both.
+`Retry-After`; where a view lists several throttles, a request must pass all of them.
 
 | Throttle | Endpoint(s) | Bucket | Default rate |
 |---|---|---|---|
 | `LoginThrottle` | login, swagger-token | `ip\|email` | 5/min |
-| `LoginThrottle` | profile password-change request | `ip` (the body has no `email`) | 5/min |
+| `LoginThrottle` | profile password-change request | `ip` (the view names no account field) | 5/min |
 | `LoginIpThrottle` | login, swagger-token | `ip` | 20/min |
+| `LoginAccountThrottle` | login, swagger-token | `email` | 30/hour |
 | `PasswordResetRequestThrottle` | password-reset request | `ip\|email` | 5/hour |
 | `PasswordResetRequestIpThrottle` | password-reset request | `ip` | 20/hour |
 | `PasswordResetConfirmThrottle` | password-reset confirm | `ip` | 10/hour |
@@ -271,10 +280,10 @@ anonymous credential-adjacent endpoint is covered. Exceeding any bucket returns 
 The `ip|email` buckets limit what one address can do to one account without one user's attempts
 using up the allowance of everyone behind the same NAT. They never stop an address that names a
 new email on each request, since every email is a fresh bucket; that is what `LoginIpThrottle` and
-`PasswordResetRequestIpThrottle` cap. `LoginThrottle` takes the email from the request body
-whatever the view, so on the password-change request, whose body carries only
-`current_password`, its key is the caller's IP alone, in the same `login` scope as logins that
-send no email. A caller who adds an `email` field there picks the bucket instead.
+`PasswordResetRequestIpThrottle` cap. `LoginThrottle` reads the email only from the body field
+that the view names in `throttle_account_field`: `email` on login, `username` on swagger-token.
+The password-change request names no such field, so its key is the caller's IP alone, in the same
+`login` scope as logins that send no email. An `email` field that a caller adds there is ignored.
 
 `PasswordResetConfirmThrottle` and `TokenRefreshThrottle` key on IP alone because their requests
 carry no identifier to compose with — the refresh token arrives in an HttpOnly cookie, and on
@@ -299,8 +308,9 @@ implementation. Resolution order:
 
 0. USER API key → the key's org (`user_api_key_org_id`). Steps 1 and 2 are skipped: a
    request naming another org still acts in the key's org.
-1. URL kwarg `org_id` (target-context; used by `/api/admin/organizations/{org_id}/...`).
-   The header is **ignored** on these endpoints.
+1. URL kwarg `org_id` (target-context). The header is **ignored** when it is present. No
+   endpoint uses it today: `/api/admin/organizations/{id}/...` routes take `pk` and check
+   access in the service.
 2. `X-Organization-Id` header (active-context; everything else).
 
 Then membership is asserted (`assert_membership`, public — key creation reuses it): a
@@ -340,13 +350,13 @@ error, so zero-membership users can still boot the FE.
 `rbac/access/gates.py`. Declare on the view:
 
 ```python
-class AgentViewSet(OrgScopedViewSetMixin, CopyActionMixin, viewsets.ModelViewSet):
+class AgentDefinitionViewSet(OrgScopedViewSetMixin, CopyActionMixin, viewsets.ModelViewSet):
     permission_classes = [IsAuthenticated, HasOrgPermission]  # order is contractual
     rbac_resource_type = ResourceType.AGENTS  # REQUIRED
     rbac_action_map = {  # optional per-view map
         **DEFAULT_ACTION_MAP,
         "copy": Permission.CREATE,
-        "export": Permission.EXPORT,
+        "export_jobs": Permission.EXPORT,
     }
 ```
 
@@ -404,7 +414,7 @@ graph row and needs FLOWS `READ` — the same bit that opens the graph over HTTP
 graph, a binned one and another org's graph all close with `4404`; a member without the bit
 closes with `4403`. The check runs before the socket joins the graph's group or presence,
 so a refused caller never sees the editors and is never announced to them. Access is
-checked at connect only: an open socket is not closed when the membership is revoked.
+checked again every 60 s while the socket is open (§3).
 
 `USE` on `flows` also gates writing a trigger node (webhook, Telegram, schedule), because one starts
 runs by itself. Which node types are triggers is declared once, by `starts_runs=True` on
@@ -443,7 +453,7 @@ See `roles_and_permissions.md` → "Running flows: `use` on `flows`" for the end
 
 ### 5.4 Superadmin-only and global surfaces
 
-- `IsSuperadmin` — org CRUD, cross-org user admin, grant/revoke superadmin, reset-user,
+- `IsSuperadmin` — org create / deactivate / reactivate / delete, cross-org user admin, grant/revoke superadmin, reset-user,
   admin password reset.
 - `SuperadminWriteMixin` (`rbac/scoping/mixins.py`) — global registry/catalog ViewSets
   (the provider catalog): safe actions need `IsAuthenticated`, so API keys may read; write
@@ -489,9 +499,9 @@ does not classify.
 Structural invariants are enforced inside services regardless of who the caller is, in
 transactions with `SELECT FOR UPDATE`:
 
-- `assert_not_last_org_admin` /
-  `assert_role_is_assignable` / `assert_batch_preserves_org_admin`
-  (`user_management_guards.py`). `role_is_assignable` is the same rule as a
+- `UserManagementGuards.assert_role_is_assignable` /
+  `assert_user_is_assignable_member` / `assert_membership_holder_is_assignable`
+  (`rbac/governance/guards.py`). `role_is_assignable` is the same rule as a
   predicate, for the assignable-roles filter.
 - **the escalation ceiling** — `assert_within_ceiling`
   (`rbac/access/asserts.py`) over
@@ -504,8 +514,8 @@ transactions with `SELECT FOR UPDATE`:
   the catalog's grantable action bits per resource (`grantable_bits_for`) so a stored bit
   that is not an action of its resource cannot block a legitimate grant. Superadmin bypasses
   inside `covers`.
-- last-active-superadmin guard (`user_management_service.py`)
-- last-active-organization guard (`organization_management_service.py`)
+- last-active-superadmin guard (`rbac/governance/users.py`)
+- last-active-organization guard (`rbac/governance/organizations.py`)
 - `RoleManagementService.assert_mutable` → `BuiltInRoleImmutableError` (403) for built-ins
 - `PasswordRecoveryService.admin_reset` re-checks `is_superadmin` inside the service.
 - bootstrap advisory lock (`acquire_bootstrap_lock`,
@@ -522,13 +532,14 @@ invariant.
 ### 5.6 Write-point checks — `secrets:USE` on what a write does with secrets
 
 One check is neither a verb gate nor a structural invariant: whether this write changes
-**which secrets a resource uses, or where it sends them**. It needs `secrets:USE` on top of
+**which secrets a resource uses, where it sends them, or the code that receives them**. It needs `secrets:USE` on top of
 the endpoint's own permission.
 
 **Serializers never check permissions.** They validate shape. The rule lives in
 `SecretUseService` (`tables/services/secrets/secret_use_service.py`), which knows nothing
 about requests or serializers, with one `check_<entity>_write(actor, instance, data)` per
-entity in `tables/services/secrets/secret_use_checks.py`. `instance` is the persisted row
+entity in `tables/services/secrets/secret_use_checks.py` (realtime entities:
+`realtime/services/secret_use.py`). `instance` is the persisted row
 (`None` on create); `data` is `serializer.validated_data`, and a key absent from it means
 "unchanged". The write point calls the check **after** validation and **before** the write.
 
@@ -539,7 +550,8 @@ on every save, usable without `USE`.
 1. **Reference change** — the set of secret ids a FK/M2M links to changes (including
    clearing it, and any value on create). Binned secrets the row already links to count as
    linked (`tables/services/secrets/linked_ids.py`).
-2. **New marker** — an LLM or embedding config's `extra_headers` or `connection` gains an
+2. **New marker** — an LLM or embedding config's `extra_headers` or `connection`, or the
+   `settings` of a surface's python tool connection, gains an
    `epicstaff_secret(<name>)` name it does not have now. Keeping or removing markers is free.
 3. **Destination change on a secret-bearing row** — the row, after the write, carries a
    secret, and the place it sends requests changes:
@@ -547,7 +559,12 @@ on every save, usable without `USE`.
      (`parameter_registry.yaml`) for the config's provider before or after the write: a base
      URL, an Azure deployment, an AWS / OCI / Vertex region, a Vertex / watsonx project or an
      OCI compartment. A key no provider declares counts too. Reported as
-     `connection.<field>`. Model rows hold no endpoint, so switching `model` is free.
+     `connection.<field>`. Switching to a `model` that LiteLLM routes to another provider or
+     to a URL in the model's name counts too, reported as `model`; a switch within one
+     vendor is free.
+   - `LLMModel` / `EmbeddingModel`: a new `name` or provider that moves where the model routes,
+     while any config that uses it carries a secret.
+   - `DecisionConfig`: its `provider` and the endpoint fields of its `connection`.
    - `OpenAIRealtimeConfig`: `base_url`, when either API-key secret is set.
    - `McpTool`: `transport` (the URL the agent connects to, sending `auth_secret`), when
      `auth_secret` is set. A PUT that resends the stored `transport` is not a change. A PUT
@@ -556,9 +573,13 @@ on every save, usable without `USE`.
 
    "Carries a secret" means an API-key secret reference or any marker in `extra_headers` or
    `connection`.
+4. **Code change** — what runs with a declared secret changes: the `code`, `entrypoint`,
+   `venv_id` or `global_kwargs` of a PythonCode that declares one; a Python code tool's
+   `variables`; the `settings` of a surface's python tool
+   connection; or the `libs` of a venv such code runs in.
 
-The provider and an Azure `api_version` choose between vendor hosts or API versions, not a
-host the caller picks, so they are not destinations. `None`, `""` and a missing key are the
+An Azure `api_version` chooses between API versions, not a host, so it is not a
+destination. `None`, `""` and a missing key are the
 same destination (all mean "the provider's default"), so a client sending `""` where nothing
 is stored is not denied.
 
@@ -579,9 +600,9 @@ principal implementing `PinnedOrgPrincipal` is held to the rules in
 - It never sets, changes or clears an endpoint field of an LLM or embedding config's
   `connection` (the fields the catalog marks `endpoint`: a base URL, an Azure deployment, a cloud
   region or project), on create or update: `check_llm_config_write` /
-  `check_embedding_config_write` refuse it before any other secret check. Model rows hold no
-  endpoint; the model import strategies still call `assert_endpoints_untouched` on the endpoint
-  keys an older export file may carry. `ModelEndpointNotSettableError` renders as a 400 keyed by
+  `check_embedding_config_write` refuse it before any other secret check. A decision config's
+  endpoint fields and a model name that routes to a URL are refused too.
+  `ModelEndpointNotSettableError` renders as a 400 keyed by
   each field (`connection.base_url`); the import strategies re-raise it as a `ValidationError`.
   The same holds for an `OpenAIRealtimeConfig`'s `base_url`, whether or not the config has a key
   (`check_openai_realtime_config_write`, reported as `base_url`). Every such check calls
@@ -597,10 +618,11 @@ principal implementing `PinnedOrgPrincipal` is held to the rules in
 `actor_from_request` keeps one `SecretActor` per request, so `USE` is resolved at most once per
 request, however many nodes a bulk save checks.
 
-**Concurrent writes.** Every rule reads only the row it writes, and a save writes the whole
+**Concurrent writes.** Most rules read only the row they write, and a save writes the whole
 row, so of two concurrent writes of one config the later one wins entirely; neither leaves a
 mix of one write's secret and the other's destination. A check that does lock rows it reads
-sets `secret_use_check_locks_rows = True`, which makes `SecretUseCheckedViewSetMixin` run the
+(the LLM and embedding config and model checks lock the model rows) sets
+`secret_use_check_locks_rows = True`, which makes `SecretUseCheckedViewSetMixin` run the
 check and the save in one `transaction.atomic()`. The viewsets of a flow's nodes always run
 both in one, opened by `GraphContentWriteViewSetMixin` (`tables/views/graph_content_writes.py`),
 which goes before `SecretUseCheckedViewSetMixin`.
@@ -609,12 +631,14 @@ which goes before `SecretUseCheckedViewSetMixin`.
 
 | Write point | How |
 |---|---|
-| Model viewsets (LLM / embedding configs and models, realtime configs, Twilio channel, MCP tool, Python code tool, Python / webhook-trigger / Telegram-trigger node, webhook trigger) | `SecretUseCheckedViewSetMixin` (`tables/views/secret_use.py`) with `secret_use_check = check_<entity>_write`; place it **before** the `OrgScoped*` mixin, whose `perform_create` does not call `super()` |
+| Model viewsets (LLM / embedding configs and models, decision configs, realtime configs, Twilio channel, MCP tool, Python code tool, surface, Python / webhook-trigger / Telegram-trigger / task / agent node, webhook trigger) | `SecretUseCheckedViewSetMixin` (`tables/views/secret_use.py`) with `secret_use_check = check_<entity>_write`; place it **before** the `OrgScoped*` mixin, whose `perform_create` does not call `super()` |
 | Paths that bypass `perform_create` / `perform_update` (Twilio channel upsert in `create`, `WebhookTriggerViewSet`'s own overrides) | `self.run_secret_use_check(instance, data)` |
 | Graph bulk save | `NodeTypeConfig.secret_use_check` in `tables/services/graph_bulk_save_service/registry.py`; run per node after its serializer validates |
 | Classification decision table node | `ClassificationDecisionTableNodeService.create_or_update` calls `check_cdt_node_write` |
 | Quickstart | `QuickstartView.post` calls `check_quickstart` before `quickstart_service.quickstart` |
-| Config import | `BaseConfigStrategy` calls the strategy's `secret_use_check` (`check_llm_config_write` / `check_embedding_config_write`, as the API does) on every config it creates; actor from the importing user. `OpenAIRealtimeConfigStrategy` does the same with `check_openai_realtime_config_write` |
+| Config and model import | `SecretUseCheckedStrategy` (`ai_models/import_export/strategies/secret_use_checked.py`) runs the strategy's `secret_use_check`, the same check as the API (`check_openai_realtime_config_write` for an OpenAI voice config), on every row it creates; actor from the importing user |
+| Copied or imported surface connections | `check_new_connection_settings` |
+| Venv libraries | the venv viewset (`proxies/sandbox/views.py`) calls `check_venv_write` |
 
 PythonCode is always nested: each parent's check calls `check_python_code_write` with the
 attribute it nests it under.
@@ -633,7 +657,7 @@ validation, a shape error (an undeclared `get_secret`) wins over a `USE` denial.
 **Adding a secret-referencing field.**
 
 1. Add or extend the entity's `check_<entity>_write` in `secret_use_checks.py` (reference,
-   marker, and destination rules as they apply).
+   marker, destination and code rules as they apply).
 2. Wire it at **every** write point that saves the entity — viewset `secret_use_check`, any
    custom write path (`run_secret_use_check`), the bulk-save `NodeTypeConfig`, services.
 3. Map the serializer to the check in `SECRET_USE_CHECK_BY_SERIALIZER`
@@ -647,20 +671,23 @@ validation, a shape error (an undeclared `get_secret`) wins over a `USE` denial.
 
 **Deliberately ungated.**
 
-- **PythonCode content.** `USE` is needed only to *declare* secrets (`secret_ids`). Editing
-  the `code` or `venv_id` of a PythonCode that already declares secrets is free: the
-  declaration is what grants the access.
-- **Copy, graph-version restore, graph-import key re-link** reproduce an existing reference
-  inside one org rather than choosing a new one (pinned by `TestUngatedPathsStayUngated`
-  and `tests/graph_versioning_tests/test_secret_declarations.py`). An edit of the copy is
-  checked as usual.
+- **Deleting a node that declares secrets** in a bulk save only drops a declaration (pinned by
+  `TestUngatedPathsStayUngated`).
+- **Copying an MCP tool** keeps the source's auth secret and `transport`. An edit of the copy
+  is checked as usual.
 - **No user-chosen destination**: the Telegram bot key (always the Telegram Bot API), the
   ElevenLabs and Gemini realtime configs (fixed provider hosts), the Twilio channel token
-  (only verifies inbound signatures). Only their reference rule applies.
-- **Quickstart** names no destination: it prefers the built-in catalog model, and refuses an
-  org's custom model of the same name that has its own `base_url`
-  (`QuickstartService._get_or_create_model`), so it never attaches the key to a URL the
-  caller chose.
+  (verifies inbound signatures and is sent only to Twilio's own API). Only their reference rule applies.
+- **Quickstart** names no destination: it uses the provider's fixed model name
+  (`QuickstartService._model`) and leaves each config's `connection` empty, so it never
+  attaches the key to a URL the caller chose.
+
+**Copy, import and restore of code.** Copying or importing a flow or Python tool, restoring a
+flow version, creating a flow from one, and a recycle-bin restore need `USE` when the code they
+bring in declares a secret. An import also needs it when anything else in the file names a secret:
+a marker, or a secret linked to a config, MCP tool or trigger. The refusal is a 403
+`code_with_secrets_requires_secrets_use_permission`, not a field error
+(`SecretCodeAccess`, `tables/services/secrets/secret_code_inspector.py`).
 
 Kept links to binned secrets are not a permission rule: `KeptLinkPrimaryKeyRelatedField`
 reads "what the row links to now" from `tables/serializers/utils/persisted_links.py`
@@ -673,14 +700,15 @@ reads "what the row links to now" from `tables/serializers/utils/persisted_links
 
 All mixins live in `rbac/scoping/mixins.py` and share `OrgScopedResolverMixin`
 (`get_active_org_id()`). **Place the org mixin FIRST in the bases list** so its
-`get_queryset`/`perform_create` wrap the concrete ViewSet's.
+`get_queryset`/`perform_create` wrap the concrete ViewSet's. Two mixins go before it:
+`BuiltInWriteProtectedMixin` and `SecretUseCheckedViewSetMixin` (§5.6).
 
 | Mixin | Use for | Declares | Behavior |
 |---|---|---|---|
 | `OrgScopedViewSetMixin` | Top-level resources owning an `org` FK (Graph, AgentDefinition, LLMConfig, SourceCollection, Label, …) | — | filters `org_id=active`, stamps `org_id` + `created_by` on create |
-| `OrgScopedChildViewSetMixin` | Children scoped through a parent FK (nodes, edges, sessions, …) | `org_filter_path = "graph__org_id"` | filters through the path; on create asserts the parent is in the active org (404 otherwise); does NOT stamp org |
+| `OrgScopedChildViewSetMixin` | Children scoped through a parent FK (nodes, edges, sessions, …) | `org_filter_path = "graph__org_id"` | filters through the path; on create and update asserts the parent is in the active org (404 otherwise); does NOT stamp org |
 | `OrgScopedHybridViewSetMixin` | Shared built-ins + per-org custom rows (LLMModel via `is_custom`, PythonCodeTool via `built_in`, …) | `global_visibility_q`, `custom_create_values` | lists built-ins OR own-org rows; creates always stamped org + forced out of the built-in subset |
-| `BuiltInWriteProtectedMixin` | Any hybrid registry whose built-ins must be immutable via the API (the provider `*Model` tables: `LLMModel`, `EmbeddingModel`) | — | 403 `built_in_model_immutable` on update/destroy of an `org IS NULL` row, **including for superadmin**; place after the org mixin |
+| `BuiltInWriteProtectedMixin` | Any hybrid registry whose built-ins must be immutable via the API (the provider `*Model` tables: `LLMModel`, `EmbeddingModel`) | — | 403 `built_in_model_immutable` on update/destroy of an `org IS NULL` row, **including for superadmin**; place before the org mixin |
 | `OrgScopedQuerysetMixin` | Non-standard scope (multiple parents, hybrid-parent visibility) | `get_org_scope_q(org_id)`, optional `scope_distinct` | applies your Q |
 | `OrgScopedServiceViewSetMixin` | Views delegating to services with raw ids (knowledge endpoints) | — | `get_in_active_org_or_404(model, pk, org_path=...)` helper |
 
@@ -693,7 +721,7 @@ Queryset scoping protects reads; **FK references in writes** are protected by de
 fields (`rbac/scoping/fields.py`):
 
 - `OrgScopedPrimaryKeyRelatedField(queryset=..., org_lookup="org_id")` — strict targets
-  (AgentDefinition, Graph, LLMConfig, OpenAIRealtimeConfig, McpTool, PythonCodeToolConfig…).
+  (AgentDefinition, Graph, LLMConfig, OpenAIRealtimeConfig, McpTool…).
   `org_lookup` accepts paths like `"graph__org_id"`.
 - `OrgVisiblePrimaryKeyRelatedField(queryset=...)` — hybrid targets (LLMModel,
   EmbeddingModel, PythonCodeTool): built-ins (`built_in=True` /
@@ -753,8 +781,8 @@ names the field at fault as a dotted path (null for an error of the request as a
 A field error is a dict `detail` (`FormValidationError({"name": ["..."]})`), and extra facts
 safe to show any client go in the exception's `context`. Reuse existing codes
 (`org_context_required`, `org_membership_required`, `organization_deactivated`, `permission_denied`,
-`built_in_role_immutable`, `built_in_model_immutable`, `last_org_admin`,
-`last_superadmin`, …) and add new exceptions
+`built_in_role_immutable`, `built_in_model_immutable`,
+`last_active_organization`, `last_superadmin`, …) and add new exceptions
 to that module — never raw `Response({"error": ...})`.
 
 ---
@@ -769,9 +797,12 @@ to that module — never raw `Response({"error": ...})`.
 2. **Migrations** — three steps, per the established convention (run `makemigrations`
    for schema steps; hand-write only the RunPython/RunSQL bodies):
    - schema: nullable `org` + `created_by`;
-   - backfill: `assign_default_org(apps, "tables.Widget")` from
-     `tables/migrations/_helpers.py` (assigns the `is_default` org, creating it if the DB
-     predates RBAC);
+   - backfill, only when the table already has rows: in a `RunPython`, take the default org with
+     `apps.get_model("rbac", "Organization").objects.filter(is_default=True).first()` (depend on
+     the latest `rbac` migration), then call `assign_default_org(apps, "tables.Widget", org)` from
+     `tables/migrations/_helpers.py`. If there is no default org, there is nothing to backfill:
+     return early. Don't use `resolve_default_org`: it looks the model up in `tables`, which the
+     model left in migration 0250;
    - `RunSQL` `ALTER TABLE ... ALTER COLUMN org_id SET NOT NULL`.
 3. **ViewSet**:
 
@@ -814,8 +845,8 @@ nullable (built-ins keep `org=NULL` — do not flip NOT NULL). Name uniqueness m
 distinct, so a `UniqueConstraint(org, name, ...)` alone leaves built-ins uncovered, while a
 global one lets one org's private name block another's (pitfall #9).
 ViewSet: `OrgScopedHybridViewSetMixin` with `global_visibility_q` and
-`custom_create_values` (forcing new rows out of the built-in subset), then
-`BuiltInWriteProtectedMixin` — the hybrid queryset deliberately includes built-ins so they
+`custom_create_values` (forcing new rows out of the built-in subset), with
+`BuiltInWriteProtectedMixin` before it — the hybrid queryset deliberately includes built-ins so they
 are *readable*, and the same queryset backs `get_object`, so without the second mixin every
 org can edit and delete them.
 Serializer: the discriminator flag and any `predefined`-style provenance flag must be
@@ -827,8 +858,8 @@ References to it from other serializers: `OrgVisiblePrimaryKeyRelatedField`.
 `org` explicitly, and must state a *precedence* when both a built-in and an own-org row can
 match: `org_visible_queryset(...)` returns both, and `.first()` on it has no `ORDER BY`, so
 the result is whatever Postgres feels like returning. See
-`QuickstartService._get_or_create_model` for the pattern (the built-in wins; the org's own
-row is used only when it has no `base_url`, see §5.6), and
+`CatalogModelResolver` (used by `QuickstartService._model`) for the pattern (the built-in
+wins over the org's own row), and
 `upload_models.py` for the built-ins-only form (`org__isnull=True`) — Django strips
 `__`-lookups from `get_or_create`/`update_or_create` create params, so that filter narrows
 the lookup without leaking into the created row.

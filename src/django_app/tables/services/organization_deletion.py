@@ -72,7 +72,6 @@ TABLES_EXCLUDED_RESOURCE_LABELS: frozenset[str] = frozenset(
         "tables.ClassificationConditionGroup",
         "tables.ClassificationConditionGroupSection",
         "tables.TelegramTriggerNodeField",
-        "tools.PythonCodeToolConfig",
         "tables.PythonCodeResult",
         "tables.StorageFile",
         # Session-internal detail, implied by "sessions":

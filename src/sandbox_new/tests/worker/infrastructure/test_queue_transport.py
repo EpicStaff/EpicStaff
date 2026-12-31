@@ -16,6 +16,7 @@ from common.contracts import (
 )
 from worker.application.ports import UndecodableJobError
 from common.failure_codes import SandboxFailureCode
+from common.result_recipients import ResultRecipient
 from worker.domain.models import ExecutionResult, StorageMutations
 from worker.infrastructure.transport.queue_job_source import QueueJobSource
 from worker.infrastructure.transport.queue_result_sink import QueueResultSink
@@ -41,6 +42,7 @@ async def test_a_wire_job_decodes_into_a_domain_job():
             session_id=11,
             timeout=12.5,
             queued_at=1_800_000_000.0,
+            reply_to=ResultRecipient.AGENT,
         )
     )
 
@@ -66,7 +68,7 @@ async def test_a_wire_job_decodes_into_a_domain_job():
 async def test_a_minimal_wire_job_decodes_with_its_defaults():
     queue: asyncio.Queue[ExecutionJobMessage] = asyncio.Queue()
     queue.put_nowait(
-        ExecutionJobMessage(execution_id="exec-1", venv_hash="1abc", code="", entrypoint="main")
+        ExecutionJobMessage(execution_id="exec-1", venv_hash="1abc", code="", entrypoint="main", reply_to=ResultRecipient.AGENT)
     )
 
     job = await QueueJobSource(queue).get()
@@ -76,7 +78,7 @@ async def test_a_minimal_wire_job_decodes_with_its_defaults():
     assert job.storage_credentials is None
     assert job.timeout is None
     assert job.session_id is None
-    assert job.reply_to_crew_channel is False
+    assert job.reply_to == ResultRecipient.AGENT
 
 
 async def test_a_result_without_mutations_encodes_onto_the_wire():
@@ -90,6 +92,7 @@ async def test_a_result_without_mutations_encodes_onto_the_wire():
             stderr="err",
             returncode=0,
             session_id=7,
+            reply_to=ResultRecipient.AGENT,
         )
     )
 
@@ -108,7 +111,7 @@ async def test_a_worker_failure_is_carried_onto_the_wire_as_its_code():
     queue: asyncio.Queue[ExecutionResultMessage] = asyncio.Queue()
 
     await QueueResultSink(queue).send(
-        ExecutionResult(execution_id="exec-1", returncode=1, failure=SandboxFailureCode.OVERLOADED)
+        ExecutionResult(execution_id="exec-1", returncode=1, failure=SandboxFailureCode.OVERLOADED, reply_to=ResultRecipient.AGENT)
     )
 
     assert queue.get_nowait().failure_code == "overloaded"
@@ -118,7 +121,7 @@ async def test_mutations_are_carried_onto_the_wire():
     queue: asyncio.Queue[ExecutionResultMessage] = asyncio.Queue()
 
     await QueueResultSink(queue).send(
-        ExecutionResult(execution_id="exec-1", returncode=0),
+        ExecutionResult(execution_id="exec-1", returncode=0, reply_to=ResultRecipient.AGENT),
         mutations=StorageMutations(
             execution_id="exec-1",
             org_prefix="org1",
@@ -141,23 +144,23 @@ async def test_the_crew_reply_flag_decodes_onto_the_worker_job():
             venv_hash="1abc",
             code="",
             entrypoint="main",
-            reply_to_crew_channel=True,
+            reply_to=ResultRecipient.CREW,
         )
     )
 
     job = await QueueJobSource(queue).get()
 
-    assert job.reply_to_crew_channel is True
+    assert job.reply_to == ResultRecipient.CREW
 
 
 async def test_the_crew_reply_flag_is_encoded_back_onto_the_wire_result():
     queue: asyncio.Queue[ExecutionResultMessage] = asyncio.Queue()
 
     await QueueResultSink(queue).send(
-        ExecutionResult(execution_id="exec-1", reply_to_crew_channel=True)
+        ExecutionResult(execution_id="exec-1", reply_to=ResultRecipient.CREW)
     )
 
-    assert queue.get_nowait().reply_to_crew_channel is True
+    assert queue.get_nowait().reply_to == ResultRecipient.CREW
 
 
 @pytest.mark.parametrize(
@@ -181,7 +184,7 @@ async def test_a_wire_job_that_does_not_decode_raises_with_what_is_needed_to_fai
             code="",
             entrypoint="main",
             secrets={"TOKEN": "s3cret"},
-            reply_to_crew_channel=True,
+            reply_to=ResultRecipient.CREW,
             **wire_fields,
         )
     )
@@ -190,7 +193,7 @@ async def test_a_wire_job_that_does_not_decode_raises_with_what_is_needed_to_fai
         await QueueJobSource(queue).get()
 
     assert raised.value.execution_id == "exec-1"
-    assert raised.value.reply_to_crew_channel is True
+    assert raised.value.reply_to == ResultRecipient.CREW
     assert raised.value.session_id == session_id
     assert "s3cret" not in str(raised.value)
     assert raised.value.__cause__ is None
@@ -201,7 +204,7 @@ async def test_a_wire_job_that_does_not_decode_raises_with_what_is_needed_to_fai
 async def test_whether_the_job_ran_is_encoded_onto_the_wire_result(ran):
     queue: asyncio.Queue[ExecutionResultMessage] = asyncio.Queue()
 
-    await QueueResultSink(queue).send(ExecutionResult(execution_id="exec-1", ran=ran))
+    await QueueResultSink(queue).send(ExecutionResult(execution_id="exec-1", ran=ran, reply_to=ResultRecipient.AGENT))
 
     assert queue.get_nowait().ran is ran
 
@@ -221,6 +224,7 @@ async def test_the_credential_scope_is_decoded_onto_the_job():
                 shared_actions=["read", "delete"],
                 own_paths=["sessions/7/"],
             ),
+            reply_to=ResultRecipient.AGENT,
         )
     )
 

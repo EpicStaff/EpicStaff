@@ -48,7 +48,7 @@ const LEFT_OUT = {
     provider_name: 'xyz',
 };
 
-const CODE_TO_REVIEW: ReviewItem = { kind: 'mcp_tool', name: 'Search', transport: 'stdio' };
+const CODE_TO_REVIEW: ReviewItem = { kind: 'mcp_tool', name: 'Search', transport: 'stdio', secret_names: [] };
 const REFUSAL_BODY = {
     type: 'client_error',
     errors: [

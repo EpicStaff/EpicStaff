@@ -11,11 +11,13 @@ from django.db import close_old_connections, reset_queries, transaction
 from django.utils import timezone
 from src.shared.models import (
     CodeResultData,
+    CodeResultRecipient,
     StorageMutationEvent,
     WebhookEventData,
 )
 from src.shared.redis_keys import (
     SESSION_STATUS_CHANNEL_PATTERN,
+    code_result_channel,
     session_final_variables_key,
 )
 from storage_credentials.services.session_credential_service import session_credential_service
@@ -295,18 +297,20 @@ class RedisPubSub:
 
     def code_results_handler(self, message: dict):
         result = None
+        saved = None
         try:
             logger.debug("Received message from code_result_handler: {}", message)
             result = CodeResultData.model_validate_json(message["data"])
             close_old_connections()
-            if not RunPythonCodeService().save_execution_result(result):
+            saved = RunPythonCodeService().save_execution_result(result)
+            if not saved:
                 logger.debug(f"No pending execution for {result.execution_id}, skipping")
         except Exception as e:
             logger.error(f"Error handling code_results message: {e}")
         finally:
-            # Attempt to revoke temporary storage credentials for this execution
-            # (revocation failure is not fatal to result persistence)
-            if result is not None:
+            # The sandbox has finished the run, so its credentials go even when saving the
+            # result failed; only a result no pending run was waiting for leaves them alone.
+            if result is not None and saved is not False:
                 session_credential_service.revoke_for_test_run(result.execution_id)
 
     def storage_mutations_handler(self, message: dict):
@@ -560,7 +564,10 @@ class RedisPubSub:
         logger.info(f"Start worker {os.getpid()} listening for Redis messages...")
         start_periodic_malloc_trim()
         self.set_pattern_handler(SESSION_STATUS_CHANNEL_PATTERN, self.session_status_handler)
-        self.set_handler(settings.CODE_RESULT_CHANNEL, self.code_results_handler)
+        self.set_handler(
+            code_result_channel(settings.CODE_RESULT_CHANNEL, CodeResultRecipient.DJANGO),
+            self.code_results_handler,
+        )
         # The trigger handlers start sessions inside this loop; their duration on every
         # call shows how long the messages behind them wait.
         self.set_handler(

@@ -116,12 +116,12 @@ sequenceDiagram
     Note over S: Docker restarts it with an empty registry
     P->>S: GET /executions/{id}
     S-->>P: 404
-    Note over P: node fails: "The sandbox lost the execution"
+    Note over P: node fails: execution_lost,<br/>"The code couldn't run because of a server error."
 ```
 
 When the worker container dies instead, the manager keeps its registry: the restarted worker's new boot id makes the manager fail every job assigned to the old run within seconds. A worker that hangs, or never comes back, is caught by silence: it heartbeats every 10 s (any authenticated contact counts), and a sweeper fails the assigned jobs of a run silent for over 60 s -- and, when no worker at all has made contact for that long, drains and fails the dispatch queue too. Jobs are never timed against their own duration: a legitimate run may take hours. Every one of these paths publishes a failed result whose `error` is `{"code": "worker_lost", "detail": "Sandbox worker was lost; the job may not have finished."}` ([0010](adr/0010-split-manager-and-worker-containers.md)).
 
-Whenever the sandbox fails a job itself rather than the code failing (queue expired, worker lost, venv build failed, hold timeout, dispatch failed, job undecodable, run crashed, isolation the launcher could not apply, run past its time limit), the result carries that failure as `error: {code, detail}`. `stderr` is never replaced by a platform failure: it keeps whatever the code wrote before the failure, and nothing else. A run past its time limit is `timed_out` with return code 124; a child that could not be killed is noted in the log only. The one exception is a result the manager refused to take: its replacement carries no `stderr`, because the original result was the problem. `error` is `null` when the code ran.
+Whenever the sandbox fails a job itself rather than the code failing (queue expired, worker lost, venv build failed, hold timeout, dispatch failed, job undecodable, run crashed, isolation the launcher could not apply, run past its time limit), the result carries that failure as `error: {code, detail}`. `stderr` is never replaced by a platform failure: it keeps whatever the code wrote before the failure, and nothing else. A run past its time limit is `timed_out` with return code 124; a child that could not be killed is noted in the log only. The one exception is a result the manager refused to take: its replacement carries no `stderr`, because the original result was the problem. `error` is `null` when the sandbox did not fail the job, also when the code itself failed.
 
 ## Settings
 
@@ -130,7 +130,7 @@ All are set in `src/env.yaml`, which generates `src/.env.example`.
 | Setting | Default | Read by | Meaning |
 | --- | --- | --- | --- |
 | `SANDBOX_QUEUE_TIMEOUT` | 120s | sandbox_new, sandbox_worker, crew, agent, realtime | How long a job may wait in the run queue (enforced by the manager's sweeper and on the worker's pull); the intake prediction limit; the producers' 503 retry budget |
-| `SANDBOX_MAX_ACCEPTED_EXECUTIONS` | 1000 | sandbox_new | Queued or running executions accepted at once (set from the benchmark) |
+| `SANDBOX_MAX_ACCEPTED_EXECUTIONS` | 1000 | sandbox_new | Queued or running executions accepted at once (a placeholder: set it from the benchmark) |
 | `SANDBOX_MAX_HELD_EXECUTIONS` | 100 | sandbox_new | Executions waiting for a venv build |
 | `SANDBOX_MAX_ACCEPTED_EXECUTIONS_PER_ORGANIZATION` | 50 | sandbox_new | Held, queued or running executions accepted at once from one organization; keep it below `SANDBOX_MAX_HELD_EXECUTIONS`, and below the run floor to keep a run slot for other organizations (run slots are not capped per organization) |
 | `SANDBOX_HOLD_TIMEOUT` | 30m | sandbox_new | How long an execution may wait for its venv build |
@@ -150,12 +150,12 @@ All are set in `src/env.yaml`, which generates `src/.env.example`.
 
 ## Layers
 
-sandbox_new follows a hexagonal layout: decisions live in `application`, the outside world in `infrastructure`, and the composition root in `common/bootstrap` wires them. These rules are enforced by import-linter contracts in `src/sandbox_new/pyproject.toml`, checked in CI:
+sandbox_new follows a hexagonal layout: decisions live in `application`, the outside world in `infrastructure`, and each process has its own composition root (`manager/bootstrap/runtime.py`, `worker/main.py`) that wires them. These rules are enforced by import-linter contracts in `src/sandbox_new/pyproject.toml`, checked in CI:
 
 - `manager.infrastructure` imports from `manager.application` only its `ports`.
 - `worker.infrastructure` imports from `worker.application` only its `ports` and `context`.
-- `common` imports no `infrastructure` module, except `common.bootstrap`, the composition root.
-- `manager` and `worker` never import each other; only `common.bootstrap` connects them.
+- `common` imports nothing from `manager` or `worker`.
+- `manager` and `worker` never import each other; they share only what lives in `common`.
 
 | Concern | Where it lives |
 | --- | --- |

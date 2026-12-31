@@ -5,7 +5,7 @@ Guide for backend developers about to change code in the `knowledge_new` service
 **what contracts must I honour**, and **how do I run and test it**.
 
 It does *not* restate the general backend rules — Pydantic v2, loguru, Ruff,
-async I/O — those live in [`docs/backend-conventions.md`](../backend-conventions.md).
+async I/O.
 When something here disagrees with a value in the code, the code wins; tell us so
 we can fix the doc.
 
@@ -31,8 +31,8 @@ ingest file → extract text → chunk → embed → index → search
 
 It exposes an HTTP API (Litestar, uvicorn, port `8100`) and persists to Postgres
 (SQLAlchemy async), S3-compatible object storage (RustFS) and LanceDB (vectors, for graph
-RAG). It is driven by the Django `django_app` service over HTTP, not directly by
-users.
+RAG). It is driven over HTTP by the Django `django_app` service and, for searches, the
+`crew`, `agent` and `realtime` services, not directly by users.
 
 It does **not** own: the flow editor, agent orchestration, LLM provider config,
 or the document upload UI. It receives a `rag_id` + `document_id` and API keys,
@@ -50,6 +50,10 @@ strategies deliberately support **different** operations:
 | search    | ✅ | ✅ |
 | remove    | — | ✅ |
 | metrics   | — | ✅ |
+| index estimate | ✅ | — |
+| table summary, table data | — | ✅ |
+| visualization, entity / relationship detail | — | ✅ |
+| artifact export / restore, document id rewrite | — | ✅ |
 
 An unsupported combination raises `UnsupportedError` → HTTP 400. This asymmetry
 is encoded in the per-operation factory registries (§5.1) — if a registry has no
@@ -61,7 +65,7 @@ entry for a strategy, that operation is unsupported for it *by design*.
 POST /rags/{strategy}/{rag_id}/index/
   → RagController.index                     (presentation/rest/controllers/rag.py)
   → build RunIndex command                  (application/commands.py)
-  → build_indexer(strategy, uow)            (application/orchestrators/indexing/factory.py)
+  → build_indexer(strategy, uow, …)         (application/orchestrators/indexing/factory.py)
   → orchestrator.execute(command)           (application/orchestrators/base.py)
       → repositories via uow                (infrastructure/database/…)
       → S3 / LanceDB / GraphRAG             (infrastructure/graphrag/…)
@@ -98,14 +102,14 @@ add one.
 
 | Layer | Dir | Lives here | Must **not** contain |
 |-------|-----|------------|----------------------|
-| **Domain** | `domain/` | Entities (`Rag`, `Document`), value objects, enums, domain errors, repository **ports** | Any import of SQLAlchemy, Litestar, miniopy_async, graphrag |
+| **Domain** | `domain/` | Entities (`Rag`, `Document`), value objects, enums, domain errors, repository **ports** | Any import of SQLAlchemy, Litestar, boto3, graphrag |
 | **Application** | `application/` | Use-case orchestrators, capability **ports** (chunker, embedder, …), commands & results | Concrete DB/HTTP/storage code |
 | **Infrastructure** | `infrastructure/` | Adapters: SQLAlchemy repos + UoW, graphrag storages/vector-stores, naive chunkers/embedders, file extractors, task register | Business rules / use-case logic |
 | **Presentation** | `presentation/rest/` | Litestar controllers, request/response schemas, error handlers | Business logic (controllers stay thin) |
 | **Bootstrap** | `bootstrap/` | DI wiring (`di.py`), lifespans (`lifespans.py`) | Anything reusable — it's the composition root |
 | **Common** | `common/` | Small cross-layer helpers with no layer identity | Domain rules or adapters |
 
-Rule of thumb: if you're importing `sqlalchemy`, `litestar`, `miniopy_async`, or
+Rule of thumb: if you're importing `sqlalchemy`, `litestar`, `boto3`, or
 `graphrag`, you're in `infrastructure` or `presentation` — never in `domain` or
 `application`.
 
@@ -124,7 +128,7 @@ Owned by the domain; implemented by SQLAlchemy in `infrastructure/database/`.
   Key methods: `get_rag`, `update_rag`, `get_embedding_config`, `get_document(s)`,
   `save_preview_chunks`, `save_indexed_chunks`, `update_document`,
   `search_chunks(rag_id, vector, limit, similarity_threshold)`,
-  `get_document_content(rag_id, document_id) -> tuple[bytes, FileExtensionEnum]`.
+  `get_document_content_key(rag_id, document_id) -> tuple[str, FileExtensionEnum]`.
 - **`AbstractGraphRagRepository`** — graph RAG persistence.
   Key methods: `get_rag`, `update_rag`, `get_documents`,
   `get_indexed_documents_excluding`, `get_config(rag_id, slot) -> GraphRagConfig`,
@@ -135,16 +139,18 @@ All methods are `async`.
 ### Capability ports (`application/ports/`)
 
 Owned by the application layer; implemented by adapters in `infrastructure/`.
-Each follows the **template-method** convention: a public method that translates
-exceptions to a domain error, and a protected `_method` that subclasses
-implement.
+The chunker, embedder and text extractor follow the **template-method** convention:
+a public method that translates exceptions to a domain error, and a protected
+`_method` that subclasses implement.
 
 | Port | File | Contract | Adapter lives in |
 |------|------|----------|------------------|
 | `AbstractChunker` | `ports/chunker.py` | `chunk(text) -> list[PreviewChunk]`; implement `_chunk`; errors → `ChunkingError` | `infrastructure/naive/chunkers/` |
-| `AbstractEmbedder` | `ports/embedder.py` | `embed(text) -> list[float]`; implement `_embed`; errors → `EmbeddingError` | `infrastructure/naive/embedders/` |
+| `AbstractEmbedder` | `ports/embedder.py` | `embed(text, purpose) -> Embedding`; implement `_embed`; errors → `EmbeddingError`, except `SpendLimitReached` and `EmbedderRateLimitError`, which pass through | `infrastructure/naive/embedders/` |
 | `AbstractFileTextExtractor` | `ports/file_text_extractor.py` | `extract(bytes) -> str`; implement `_extract`; errors → `FileTextExtractingError` | `infrastructure/file_text_extractors/` |
-| `AbstractTaskRegister` | `ports/task_register.py` | `register(key, task)`, `cancel(key)` — async task lifecycle (sync methods) | `infrastructure/task_register.py` |
+| `AbstractTaskRegister` | `ports/task_register.py` | `start(key, work)`, `cancel(key)` — async task lifecycle (sync methods) | `infrastructure/task_register.py` |
+| `AbstractDocumentContentReader` | `ports/document_content_reader.py` | `read(content_key) -> bytes`; errors → `DocumentContentMissingError`, `ContentStorageUnavailableError` | `infrastructure/document_content_reader.py` |
+| `AbstractArtifactStore` | `ports/artifact_store.py` | `list_objects(prefix)`, `iter_object(key)`, `put(key, source, size)`, `clear(prefix)` | `infrastructure/graphrag/artifact_store.py` |
 | `AbstractUnitOfWork` | `ports/unit_of_work.py` | async context manager; `commit()`, `rollback()`, `.naive_rag_repo`, `.graph_rag_repo` | `infrastructure/database/unit_of_work.py` |
 
 ---
@@ -164,8 +170,8 @@ strategies dispatched by a factory keyed on `RAGStrategy`.
 3. Register it in that operation's factory registry, e.g.
    `application/orchestrators/indexing/factory.py`:
    ```python
-   _REGISTRY = {
-       RAGStrategy.NAIVE: NaiveIndexOrchestrator,
+   _STRATEGIES = {
+       RAGStrategy.NAIVE: strategies.NaiveIndexOrchestrator,
        RAGStrategy.GRAPH: GraphIndexOrchestrator,
        # RAGStrategy.MY_NEW: MyNewIndexOrchestrator,
    }
@@ -174,11 +180,11 @@ strategies dispatched by a factory keyed on `RAGStrategy`.
    yields `UnsupportedError` → HTTP 400. That's the mechanism, not a bug.
 
 Never call an orchestrator directly from a controller — always go through the
-`build_<operation>(strategy, uow)` factory.
+`build_<operation>(strategy, uow, …)` factory.
 
 ### 5.2 Add a chunker / embedder / file-text-extractor
 
-Same shape for all three — implement the port, register in the factory:
+Same shape for all three — implement the port, wire it in the factory:
 
 1. Subclass the port (`AbstractChunker` / `AbstractEmbedder` /
    `AbstractFileTextExtractor`); implement the protected `_chunk` / `_embed` /
@@ -186,8 +192,11 @@ Same shape for all three — implement the port, register in the factory:
    domain error.
 2. Register in the matching factory registry:
    - `infrastructure/naive/chunkers/factory.py` — keyed by `ChunkStrategyEnum`
-   - `infrastructure/naive/embedders/factory.py` — keyed by `EmbedderProviderEnum`
    - `infrastructure/file_text_extractors/factory.py` — keyed by `FileExtensionEnum`
+
+   Embedders have no registry: `build_embedder` in
+   `infrastructure/naive/embedders/factory.py` returns `LiteLLMEmbedder` for every
+   provider.
 
    Unregistered key → `UnsupportedError`. If you add a file type, add it to
    `FileExtensionEnum` too.
@@ -250,11 +259,14 @@ their parts.
 
 Tests live in `tests/`, grouped by seam:
 
-- `tests/orchestrators/` — one folder per operation (indexing, prechunking,
-  searching, metrics, removing).
-- `tests/repositories/` — SQLAlchemy repository tests.
+- `tests/orchestrators/` — one folder per operation (indexing, searching, metrics,
+  removing, …).
+- `tests/repositories/` — database mapper tests.
 - `tests/services/` — adapter tests: `chunkers/`, `embedders/`,
   `file_text_extractors/`.
+- `tests/application/`, `tests/domain/`, `tests/infrastructure/`,
+  `tests/presentation/` — tests of the code in the layer of that name.
+- `tests/fakes/` — fakes shared between folders.
 
 Conventions:
 
@@ -263,15 +275,15 @@ Conventions:
   real outcomes.
 - Fixture builders (`make_config(...)`) live in per-folder `conftest.py`.
 - `tests/conftest.py` provides `offload_to_process(...)` for exercising the real
-  `ProcessPoolExecutor` path.
+  `pebble.ProcessPool` path.
 
-Run from the service dir: `cd src/knowledge_new && pytest`.
+Run from the repo root: `make knowledge_new-tests` (`ARGS="…"` is passed to pytest).
 
 ---
 
 ## 7. Service-specific conventions & gotchas
 
-Things that are *not* in `backend-conventions.md` and have already bitten people.
+Things that are specific to this service and have already bitten people.
 
 ### Config contract
 
@@ -284,7 +296,7 @@ Things that are *not* in `backend-conventions.md` and have already bitten people
   a wrong order fails silently (empty password → `fe_sendauth: no password
   supplied`).
 - **The S3 endpoint is a full URL** (`http://host:port`), not a bare host. The
-  S3 storage adapter strips the scheme (`_parse_endpoint`); the LanceDB vector store
+  S3 storage adapter splits it into scheme, host and port (`parse_endpoint`); the LanceDB vector store
   passes the whole URL as `aws_endpoint`. One value serves both.
 - **Bucket names must be S3-valid**: lowercase, digits, hyphens, dots — **no
   underscores** (`epicstaff_knowledge` → `InvalidBucketName`; use
@@ -302,23 +314,28 @@ Things that are *not* in `backend-conventions.md` and have already bitten people
    - a `KnowledgeError` with `server_side = False` (the caller's input or a
      resource state) → logged at WARNING with its fields (traceback only when it
      wraps a library error), `on_error`, re-raised
+   - `SpendLimitReached` (the organization's spend limit) → logged at WARNING,
+     `on_error`, re-raised
    - any other exception, server-side domain errors included → logged at ERROR
      with the traceback, `on_error`, re-raised
 3. Domain errors that reach the controller are answered by
    `CLIENT_ERROR_ANSWERS` in `presentation/rest/error_handlers.py`, looked up by
    the error's MRO, so a subclass answers like its parent:
    - not-found family (`RagNotFoundError`, `DocumentNotFoundError`, …) → **404**
-     `not_found`
+     `not_found`; `DocumentContentMissingError` → **404** `document_content_missing`
    - `GraphNotIndexedError`, `GraphArtifactsNotReadyError`, `RagInProcessingError`
      → **409** with their own code
-   - `UnsupportedError`, `InvalidArtifactArchiveError` → **400**
+   - `UnsupportedError`, `InvalidArtifactArchiveError`, `InvalidChunkingConfigError`
+     → **400** with their own code
+   - `ContentStorageUnavailableError` → **503** `storage_unavailable`
    - `KnowledgeError` (base) and anything else → **500** `internal_error` (logged
      with the exception)
 
    Response body: `{"code": "...", "detail": "..."}`. `detail` is the user text
-   for the error's domain code and never holds an id. The handler logs each 4xx
-   (INFO, WARNING for a 400) with the error's message, its fields bound as
-   `extra`, so the ids are in the log. django_app and the agent's knowledge search match on the response
+   for the error's domain code and never holds an id. The handler logs each of these
+   answers (INFO or WARNING, set per error) with the error's message, its fields bound
+   as `extra`, so the ids are in the log. `SpendLimitReached` has its own handler: **429** in
+   the shared error envelope (`ErrorResponseSchema`). django_app and the agent's knowledge search match on the response
    `code`s: never rename one.
 
 A domain error never holds user text. To add one:
@@ -361,8 +378,9 @@ which django_app serves to the browser.
   (`register_storage`, `register_vector_store`). We plug S3/LanceDB adapters
   into these factories; the pipeline (`graphrag.api.build_index`) is upstream
   code — read its docs rather than documenting internals here.
-- **`miniopy_async`** (MinIO's S3 client) — talks to the S3 server (RustFS by
-  default) for both graph inputs/outputs and vector data.
+- **boto3**, through `foundation.s3_file_storage` — talks to the S3 server (RustFS by
+  default) for document files and graph inputs/outputs. LanceDB opens its own S3
+  connection for vector data.
 - **LanceDB** — vector store for graph RAG, S3-backed via `aws_endpoint`. One build
   per platform, chosen in `pyproject.toml`: Linux x86_64 installs `lancedb-compat`
   (the official LanceDB build for CPUs without AVX2, same `lancedb` import and API),
@@ -385,7 +403,7 @@ which django_app serves to the browser.
 - **Contract DTOs / container / import-linter** — the strict-boundary enforcement
   (import-linter contracts, a formal DI container, contract DTOs at layer
   edges) is not yet in place. _(fill in ticket)_
-- **Config validation at startup** — DSN/endpoint/bucket are only validated when
+- **Config validation at startup** — the storage endpoint and bucket are only validated when
   a request reaches the relevant code, so misconfiguration surfaces late. A
   fail-fast startup check + CI smoke test would catch the whole class. _(fill in
   ticket)_
@@ -397,8 +415,7 @@ delete it — don't leave a "done" note._
 
 ## 10. Pointers
 
-- General backend rules: [`docs/backend-conventions.md`](../backend-conventions.md)
-- Team-wide policy (commits, branches, PR scope): `CLAUDE.md`
+- Contribution process and the shared error envelope: [`CONTRIBUTING.md`](../../CONTRIBUTING.md)
 - Env variables (source of truth): `src/env.yaml`
 - Live API reference: the service's `/schema` (OpenAPI) endpoint
 - GraphRAG upstream docs for pipeline/workflow internals

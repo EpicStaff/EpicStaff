@@ -80,8 +80,8 @@ class ViewSetImportExportService:
         A `.zip` stays open while the import runs, so strategies read the files it
         carries (custom library wheels). `strategy_kwargs` reach every strategy's
         `import_entity` as keyword arguments. Besides the summary's per-type keys, a
-        `Secret` entry (when the import created or bound a secret) and `missing_secrets`
-        report how the code's secret names were bound (see `SecretBinder`).
+        `Secret` entry (when the import created or found a secret) and `missing_secrets`
+        report what became of the file's secret names (see `SecretBinder`).
 
         Returns:
             The import summary (see `IDMapper.get_import_summary`) plus `skipped`: one
@@ -131,8 +131,8 @@ class ViewSetImportExportService:
         Used by the import job, which owns the file and deletes it afterwards. Besides
         the summary's per-type keys, `skipped` lists the file's entries left out as
         unsupported, switched off or on a missing provider (see `import_entity`), empty
-        when none, and a `Secret` entry (when the import created or bound a secret) and
-        `missing_secrets` report how the code's secret names were bound (see
+        when none, and a `Secret` entry (when the import created or found a secret) and
+        `missing_secrets` report what became of the file's secret names (see
         `SecretBinder`).
         `actor` is who the import's user-action records name (see `ImportService.import_data`).
 
@@ -172,7 +172,7 @@ class ViewSetImportExportService:
         Only the envelope is read; the files an archive carries are not. Besides the
         file's `review_items`, the review carries what depends on who imports it (see
         `register_review_section`), such as what an import by `user` into `org_id` would
-        do with the secret names the file's code declares.
+        do with the secret names the file gives.
 
         Args:
             effective_permissions: `user`'s permissions in `org_id`, already resolved by

@@ -6,6 +6,7 @@ class TelegramRegistrationBlockerCode(StrEnum):
 
     NO_BOT_KEY = "no_bot_key"
     BOT_KEY_IN_RECYCLE_BIN = "bot_key_in_recycle_bin"
+    SECRET_NEEDS_VALUE = "secret_needs_value"
     NO_WEBHOOK_TRIGGER = "no_webhook_trigger"
     WEBHOOK_TRIGGER_IN_RECYCLE_BIN = "webhook_trigger_in_recycle_bin"
     WEBHOOK_TRIGGER_OFFLINE = "webhook_trigger_offline"

@@ -161,9 +161,10 @@ plugins contained.
 |---|---|---|
 | `cap_add: BPF`, `NET_ADMIN` | `es_plugins` (`plugins` profile) | The plugin node loads a cgroup BPF program that stops plugins from binding ports, and does not start without it. Rootless Podman most likely cannot load it. |
 | `cap_add: NET_ADMIN` and an iptables firewall at startup | `sandbox_worker`; `plugins_egress` (`plugins` profile) | Both stop when they cannot install the firewall. Rootless Podman cannot load kernel modules, so the host must already have the netfilter modules the firewall uses. |
+| `cap_add: NET_ADMIN` and an iptables firewall for library builds | `sandbox_new` | Without the firewall it still starts, but refuses to build custom libraries from source archives. |
 | Landlock | `sandbox_worker` | The worker refuses to run code without Landlock (`SANDBOX_REQUIRE_ISOLATION`). Podman's seccomp profile must allow the Landlock system calls. |
 | `ulimits: memlock: -1` | `opensearch` (`auditor` profile) | A rootless container cannot raise a limit above your user's own hard limit. Raise `memlock` for your user in `/etc/security/limits.d/`, or leave `auditor` out of `COMPOSE_PROFILES`. |
 | `logging: driver: json-file` with `max-size` / `max-file` | every service | Podman maps `json-file` to its own log format. If it ignores the rotation options, logs grow without bound. |
 | `extra_hosts: host.docker.internal:host-gateway` | `crew` | Needs a Podman version that resolves `host-gateway`. |
-| `internal: true` networks, a fixed subnet, network aliases | `plugins-network`, `webhook-network`, `plugins-db-network` | Supported by Podman's netavark network stack, not by the older CNI stack. |
+| `internal: true` networks, a fixed subnet, network aliases | `plugins-network`, `webhook-network`, `plugins-db-network`, `sandbox-worker-network` (with `SANDBOX_BLOCK_NETWORK=true`), `monitoring-network`, `sandbox-monitoring-network` | Supported by Podman's netavark network stack, not by the older CNI stack. |
 | Published ports, client addresses | `epicstaff-nginx` | Rootless port forwarding can hide the client's address. Webhook triggers that limit their senders then see one address for every sender (see "Allowed Senders" in the [Webhook User Guide](docs/webhook/Webhook_User_Guide.md)). |
