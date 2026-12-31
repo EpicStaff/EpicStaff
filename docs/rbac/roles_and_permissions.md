@@ -101,7 +101,6 @@ of caller and org. Cache-friendly.
     { "code": "surfaces",          "label": "Surfaces",             "group": "workspace", "description": "Agent tool/storage/knowledge access surfaces", "applicable_actions": ["create", "read", "update", "delete"], "platform_actions": [] },
     { "code": "knowledge_sources", "label": "Knowledge",            "group": "workspace", "description": "RAG collections and embeddings", "applicable_actions": ["create", "read", "update", "delete", "export"], "platform_actions": [] },
     { "code": "files",             "label": "Storage (Files)",      "group": "workspace", "description": "Files and folders in organization storage", "applicable_actions": ["create", "read", "update", "delete", "export"], "platform_actions": [] },
-    { "code": "projects",          "label": "Projects",             "group": "workspace", "description": "Organize AI agents and tasks", "applicable_actions": ["create", "read", "update", "delete", "export"], "platform_actions": [] },
     { "code": "llm_configs",       "label": "LLM Configs",          "group": "config",    "description": "LLM model configurations and settings", "applicable_actions": ["create", "read", "update", "delete"], "platform_actions": [] },
     { "code": "secrets",           "label": "Secrets",              "group": "config",    "description": "Provider credentials and sensitive configuration. Edit replaces a value for everything that uses the secret", "applicable_actions": ["create", "read", "update", "delete", "use"], "platform_actions": [] },
     { "code": "audit",             "label": "Flow Session Audit",   "group": "admin",     "description": "Org-wide session execution trace: browse and export", "applicable_actions": ["read", "export"], "platform_actions": [] },
@@ -155,16 +154,13 @@ access needed to use them.
   "recommended_with": {
     "create": [
       { "resource_type": "flows",       "action": "read" },
-      { "resource_type": "projects",    "action": "read" },
       { "resource_type": "llm_configs", "action": "read" }
     ],
     "read": [
-      { "resource_type": "projects",    "action": "read" },
       { "resource_type": "llm_configs", "action": "read" }
     ],
     "update": [
       { "resource_type": "flows",       "action": "read" },
-      { "resource_type": "projects",    "action": "read" },
       { "resource_type": "llm_configs", "action": "read" }
     ],
     "delete": [{ "resource_type": "flows", "action": "read" }],
@@ -183,16 +179,16 @@ on them is unreachable.
 The shape of the advice:
 
 - **Reading** a resource suggests reading whatever it references — a flow
-  points at projects and LLM configs, an agent at its surfaces and LLM
-  configs, a surface at tools, files and knowledge sources.
+  points at LLM configs, an agent at its surfaces and LLM configs, a surface
+  at tools, files and knowledge sources.
 - **Creating or editing** suggests the resource's own `read` plus everything
   that read suggests. You cannot sensibly author what you cannot see.
 - **Deleting, exporting and running** suggest only the resource's own `read`.
   Exceptions: `venvs:export` also suggests `custom_libraries:read`, and
   `tools:export`, `audit:export` and `user_audit:export` suggest nothing.
 
-Suggestions are direct, not transitive: `projects:create` recommends
-`flows:create`, and `flows:create` has recommendations of its own. Look up
+Suggestions are direct, not transitive: `files:create` recommends
+`flows:read`, and `flows:read` has recommendations of its own. Look up
 each cell as the user accepts it and the chain unfolds one step at a time,
 which keeps the initial suggestion short and lets the user stop early.
 
@@ -248,7 +244,6 @@ gating.
     "api_keys": [],
     "flows": ["create", "read", "update", "use"],
     "agents": ["create", "read", "update"],
-    "projects": ["create", "read", "update"],
     "llm_configs": ["read"]
   }
 }

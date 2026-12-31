@@ -13,7 +13,6 @@ class ResourceType(models.TextChoices):
     TOOLS = "tools", "Tools"
     KNOWLEDGE_SOURCES = "knowledge_sources", "Knowledge Sources"
     FILES = "files", "Files"
-    PROJECTS = "projects", "Projects"
     LLM_CONFIGS = "llm_configs", "LLM Configs"
     SECRETS = "secrets", "Secrets"
     AUDIT = "audit", "Flow Session Audit"

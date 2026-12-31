@@ -89,7 +89,6 @@ class ResourceType(models.TextChoices):
     (
         KNOWLEDGE_SOURCES,
         FILES,
-        PROJECTS,
         LLM_CONFIGS,
         SECRETS,
         AUDIT,

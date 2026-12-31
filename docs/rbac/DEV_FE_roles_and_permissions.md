@@ -11,7 +11,7 @@ This guide walks through everything the FE needs to wire up to make the new perm
 
 ### What landed on the BE
 
-- **Permission framework.** Every authenticated user has a role per organization with a permission bitmask covering 22 resource types (Organizations, Memberships, Roles, Flows, Agents, Tools, Secrets and others; the catalog has the full list) and the actions applicable to each resource (Create / Read / Update / Delete / Export, plus Use on Secrets, Flows (running) and Conversations — the catalog's `applicable_actions` is the source of truth).
+- **Permission framework.** Every authenticated user has a role per organization with a permission bitmask covering 21 resource types (Organizations, Memberships, Roles, Flows, Agents, Tools, Secrets and others; the catalog has the full list) and the actions applicable to each resource (Create / Read / Update / Delete / Export, plus Use on Secrets, Flows (running) and Conversations — the catalog's `applicable_actions` is the source of truth).
 - **Active-org header.** Endpoints that need to know which workspace the caller is operating in read it from an `X-Organization-Id` request header. Missing → 400. Wrong → 403.
 - **New endpoints.** Permission catalog, "what can I do here", "what can I do in each of my orgs" (`/api/permissions/me/orgs/`), role list, role detail.
 - **Profile extended.** `GET /api/profile/` now echoes `active_organization_id` and `active_permissions` when the header is set — single round-trip workspace bootstrap.
@@ -227,7 +227,7 @@ export type ResourceCode =
   | 'organizations' | 'memberships' | 'roles' | 'api_keys'
   | 'audit' | 'user_audit' | 'dashboard'
   | 'flows' | 'agents' | 'tools' | 'surfaces' | 'knowledge_sources'
-  | 'files' | 'projects' | 'key_value_tables' | 'venvs' | 'custom_libraries' | 'chats'
+  | 'files' | 'key_value_tables' | 'venvs' | 'custom_libraries' | 'chats'
   | 'llm_configs' | 'secrets' | 'voice' | 'webhooks';
 
 export interface ActivePermissions {
@@ -504,7 +504,7 @@ export type ResourceCode =
   | 'organizations' | 'memberships' | 'roles' | 'api_keys'
   | 'audit' | 'user_audit' | 'dashboard'
   | 'flows' | 'agents' | 'tools' | 'surfaces' | 'knowledge_sources'
-  | 'files' | 'projects' | 'key_value_tables' | 'venvs' | 'custom_libraries' | 'chats'
+  | 'files' | 'key_value_tables' | 'venvs' | 'custom_libraries' | 'chats'
   | 'llm_configs' | 'secrets' | 'voice' | 'webhooks';
 
 export interface CatalogResponse {
