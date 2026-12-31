@@ -32,7 +32,7 @@
     },
     "allow_formulas": {
       "type": "boolean",
-      "description": "Needed when a cell starts with =, else nothing is written. true writes formulas like =SUM(B2:B4): only for formulas you wrote yourself, never when rows hold text from outside (users, web pages, emails, files). false keeps such cells as text. A formula that LibreOffice doesn't know or that reaches outside the spreadsheet, such as WEBSERVICE, HYPERLINK, INDIRECT or a reference to another file, is refused."
+      "description": "Needed when a cell starts with =, else nothing is written. true writes formulas like =SUM(B2:B4), each with its =: only for formulas you wrote yourself, never when rows hold text from outside (users, web pages, emails, files). false keeps such cells as text. A formula that LibreOffice doesn't know or that reaches outside the spreadsheet, such as WEBSERVICE, HYPERLINK, INDIRECT or a reference to another file, is refused."
     },
     "overwrite": {
       "type": "boolean",

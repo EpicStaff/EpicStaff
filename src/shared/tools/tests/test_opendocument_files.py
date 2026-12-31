@@ -651,6 +651,60 @@ def test_filling_a_template_replaces_an_existing_file_with_overwrite(
     assert stored_bytes(fake_client, path) == template
 
 
+@pytest.mark.parametrize(
+    ("tool", "other_extension"),
+    [("writer_fill_template_tool", ".docx"), ("calc_fill_template_tool", ".xlsx")],
+)
+def test_filling_into_another_kind_of_file_is_refused_without_naming_another_tool(
+    patched_storage, fake_client, tool, other_extension
+):
+    extension = _extension_of(tool)
+    seed_bytes(fake_client, _path_of(tool), _sample(extension))
+    before = snapshot(fake_client)
+
+    output_path = f"docs/out{other_extension}"
+    text = run_tool(tool, **{**ARGUMENTS[tool](_path_of(tool)), "output_path": output_path})
+
+    assert f"output_path must end with {extension}" in text
+    assert re.search("Word|Excel|Writer|Calc", text) is None
+    assert snapshot(fake_client) == before
+
+
+@pytest.mark.parametrize("tool", FILLING_TOOLS)
+@pytest.mark.parametrize("has_output", [False, True], ids=["new-file", "existing-file"])
+def test_filling_with_a_wrong_name_and_a_missing_value_writes_nothing(
+    patched_storage, fake_client, tool, has_output
+):
+    arguments = ARGUMENTS[tool](_path_of(tool))
+    seed_bytes(fake_client, _path_of(tool), _sample(_extension_of(tool)))
+    if has_output:
+        seed_bytes(fake_client, arguments["output_path"], b"old")
+    before = snapshot(fake_client)
+
+    wrong_name = [{"name": "client", "value": "Bob"}]
+    text = run_tool(tool, **{**arguments, "values": wrong_name, "overwrite": True})
+
+    assert text.startswith("Nothing was written")
+    assert re.search(r"with the name client(?!,|\w)", text)
+    assert re.search(r"Still without a value: name(?!,|\w)", text)
+    assert snapshot(fake_client) == before
+
+
+@pytest.mark.parametrize("tool", FILLING_TOOLS)
+def test_filling_reports_a_name_too_many_when_every_placeholder_has_a_value(
+    patched_storage, fake_client, tool
+):
+    arguments = ARGUMENTS[tool](_path_of(tool))
+    seed_bytes(fake_client, _path_of(tool), _sample(_extension_of(tool)))
+
+    values = [*NAME_VALUE, {"name": "zip", "value": "75001"}]
+    text = run_tool(tool, **{**arguments, "values": values})
+
+    assert re.search(r"Not in the template: zip(?!,|\w)", text)
+    assert "Not filled" not in text
+    assert arguments["output_path"] in snapshot(fake_client)
+
+
 @pytest.mark.parametrize("tool", FILLING_TOOLS)
 def test_the_report_on_a_template_with_many_placeholders_stays_short(
     patched_storage, fake_client, tool

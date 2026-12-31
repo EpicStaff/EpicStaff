@@ -18,6 +18,10 @@ from epicstaff_common.office import (
 )
 
 _CELL = re.compile(r"\$?([A-Z]{1,3})\$?([1-9][0-9]{0,6})")
+# SUM(B2:B3), a function with a cell name in it.
+_FORMULA_WITHOUT_SIGN = re.compile(
+    r"[A-Z][A-Z0-9.]*\(.{0,200}\b[A-Z]{1,3}\$?[1-9][0-9]*\b.*\)", re.IGNORECASE | re.DOTALL
+)
 # Whole columns come without rows, and whole rows without columns.
 _RANGE_END = r"\$?([A-Z]{1,3})?\$?([1-9][0-9]{0,6})?"
 _RANGE = re.compile(rf"{_RANGE_END}(?::{_RANGE_END})?")
@@ -258,20 +262,33 @@ def check_rows(rows: list) -> None:
 def check_formulas(rows: list[list], allow_formulas: bool | None) -> str:
     """Refuse text that starts with `=` when the call doesn't say what to do with it.
 
+    A model that repeats a refused call may drop the `=` of its formulas. So with
+    `allow_formulas` and no `=` at all, a function like `SUM(B2:B3)` is refused too.
+
     Returns:
         The notice for the answer when such text is kept as text, else an empty text.
     """
     # Cleaned first: a control character before the = would hide it here, but not in the file.
     texts = [clean_text(value) for row in rows for value in row if isinstance(value, str)]
     formulas = [text for text in texts if text.startswith("=") and len(text) > 1]
+    if allow_formulas and not formulas:
+        stripped = map(str.strip, texts)
+        without_sign = [text for text in stripped if _FORMULA_WITHOUT_SIGN.fullmatch(text)]
+        if without_sign:
+            first = value_text(without_sign[0])
+            raise OfficeToolError(
+                f"Nothing was written: {len(without_sign)} cell(s) look like a formula without =. "
+                f"Send ={first} instead of {first}, with allow_formulas=true, and do the same for "
+                "every other formula. Only for a cell that is no formula: put ' before it."
+            )
     if not formulas or allow_formulas:
         return ""
     if allow_formulas is None:
         raise OfficeToolError(
             f"Nothing was written: {len(formulas)} cell(s) start with =, the first is "
-            f"{value_text(formulas[0])[:_MAX_LISTED_CHARACTERS]}. Send the same rows again, "
-            "unchanged, with allow_formulas=false to keep them as text, or with allow_formulas=true "
-            "to write formulas, only if you wrote them yourself."
+            f"{value_text(formulas[0])[:_MAX_LISTED_CHARACTERS]}. Send exactly the same rows "
+            "again, with the =. Add allow_formulas=true if they are formulas you wrote yourself, or "
+            "allow_formulas=false if they are plain text."
         )
     return (
         f"\n{len(formulas)} cell(s) that start with = were kept as text, because allow_formulas is "
@@ -291,8 +308,8 @@ def check_target_sheet(
         return
     raise OfficeToolError(
         f"Nothing was written: '{file_path}' has no sheet named '{sheet}'. Its sheets: "
-        f"{join_sheet_names(sheet_names)}. Pass one of these names, or add_sheet=true to add a new "
-        "sheet."
+        f"{join_sheet_names(map(repr, sheet_names))}. Pass one of these names, or add_sheet=true "
+        "to add a new sheet."
     )
 
 

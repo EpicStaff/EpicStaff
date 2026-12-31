@@ -1022,7 +1022,6 @@ def test_fill_keeps_placeholders_in_values_literal_and_reports_the_leftovers(
             {"name": "city", "value": "{{client}}"},
             # LibreOffice would put the old text back, because this one is in a date field.
             {"name": "phone", "value": "123"},
-            {"name": "zip", "value": "75001"},
         ],
         tables=[{"name": "items", "columns": ["title"], "rows": [["{{city}}"]]}],
     )
@@ -1033,7 +1032,6 @@ def test_fill_keeps_placeholders_in_values_literal_and_reports_the_leftovers(
         "{{city}}",
     ]
     assert re.search(r"Not filled: fax, phone(?!,|\w)", text)
-    assert re.search(r"Not in the template: zip(?!,|\w)", text)
 
 
 # ---- cells that hold a value ----

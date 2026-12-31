@@ -400,13 +400,13 @@ def test_write_refuses_an_unknown_sheet_and_names_the_real_ones(
     patched_storage, fake_client, flag
 ):
     content = spreadsheet(
-        sheet("Data", row("old")), sheet("Costs", row("Rent", 900)), COPY_OF_A_SHEET
+        sheet("Data", row("old")), sheet("Costs ", row("Rent", 900)), COPY_OF_A_SHEET
     )
     seed_bytes(fake_client, PATH, content)
 
     text = run_tool("calc_write_tool", file_path=PATH, rows=[["new"]], sheet="Prices", **flag)
 
-    expected = ["Nothing was written", "Prices", "Data, Costs", "add_sheet=true"]
+    expected = ["Nothing was written", "Prices", "'Data', 'Costs '", "add_sheet=true"]
     assert [part for part in expected if part not in text] == []
     assert COPY_NAME not in text
     assert stored_bytes(fake_client, PATH) == content
@@ -1100,6 +1100,61 @@ def test_the_flag_for_formulas_changes_nothing_when_no_cell_holds_one(patched_st
     assert run_tool("calc_write_tool", **arguments, allow_formulas=True) == text
 
 
+@pytest.mark.parametrize(
+    ("written", "formula"),
+    [
+        ("SUM(B2:B3)", "=SUM(B2:B3)"),
+        ('if(A1>3,"x","y")', '=if(A1>3,"x","y")'),
+        (" SUM(B2:B4) ", "=SUM(B2:B4)"),
+    ],
+    ids=["range", "lowercase", "spaces-around"],
+)
+def test_write_refuses_a_formula_without_its_sign_when_formulas_are_allowed(
+    patched_storage, fake_client, written, formula
+):
+    text = run_tool(
+        "calc_write_tool",
+        file_path=PATH,
+        rows=[["Total (B2)", 5], [written, "MAX(C1:C2)"]],
+        allow_formulas=True,
+    )
+
+    assert text.startswith("Nothing was written")
+    assert "look like a formula without =" in text
+    assert formula in text
+    assert "MAX" not in text
+    assert _has_number(text, 2)
+    assert snapshot(fake_client) == {}
+
+
+@pytest.mark.parametrize(
+    ("flag", "cells", "stored"),
+    [
+        ({"allow_formulas": True}, ["'SUM(B2:B3)"], "SUM(B2:B3)"),
+        ({"allow_formulas": True}, ["Total (B2)"], "Total (B2)"),
+        ({"allow_formulas": True}, ["HR(2)"], "HR(2)"),
+        ({"allow_formulas": True}, ["Revenue(Q1)", "=SUM(B2:B3)"], "Revenue(Q1)"),
+        ({"allow_formulas": False}, ["SUM(B2:B3)"], "SUM(B2:B3)"),
+        ({}, ["SUM(B2:B3)"], "SUM(B2:B3)"),
+    ],
+    ids=[
+        "marked-as-text",
+        "a-word-before",
+        "no-cell-name",
+        "next-to-a-formula",
+        "flag-false",
+        "flag-not-passed",
+    ],
+)
+def test_write_stores_text_that_only_looks_like_a_formula(
+    patched_storage, fake_client, flag, cells, stored
+):
+    run_tool("calc_write_tool", file_path=PATH, rows=[cells], **flag)
+
+    cell = _stored_sheet(fake_client, "Sheet1").cell("A1")
+    assert (cell.value, cell.kind, cell.formula) == (stored, "string", None)
+
+
 @pytest.mark.parametrize("allow_formulas", [True, "true"], ids=["true", "text-true"])
 def test_write_stores_a_formula_with_the_flag_and_says_when_it_is_calculated(
     patched_storage, fake_client, allow_formulas
@@ -1299,7 +1354,6 @@ def test_fill_types_values_never_writes_formulas_and_reports_the_leftovers(
             {"name": "floor", "value": "5"},
             {"name": "note", "value": "=1+1"},
             {"name": "greeting", "value": "you"},
-            {"name": "zip", "value": "75001"},
         ],
     )
 
@@ -1319,34 +1373,25 @@ def test_fill_types_values_never_writes_formulas_and_reports_the_leftovers(
     assert [number_format(stored, value) for value in cells[:2]] == ["#,##0.00", "DD/MM/YYYY"]
     assert filled.values("A8:B11") == [[5, "each"], [5, "each"], [5, "each"], [None, None]]
     assert re.search(r"Not filled: greeting, phone(?!,|\w)", text)
-    assert re.search(r"Not in the template: [^\n]*\bzip\b", text)
     assert stored_bytes(fake_client, TEMPLATE) == template
 
 
-@pytest.mark.parametrize(
-    ("names", "leftovers", "is_advised"),
-    [
-        (["client", "town"], ["Not filled: city", "Not in the template: town"], True),
-        (["client"], ["Not filled: city"], False),
-        (["client", "city", "town"], ["Not in the template: town"], False),
-    ],
-    ids=["a-wrong-name", "a-missing-name", "a-name-too-many"],
-)
-def test_fill_advises_another_call_only_when_a_wrong_name_can_be_the_cause(
-    patched_storage, fake_client, names, leftovers, is_advised
+def test_fill_counts_a_placeholder_in_a_formula_as_given_when_its_name_is_passed(
+    patched_storage, fake_client
 ):
-    seed_bytes(fake_client, TEMPLATE, spreadsheet(sheet("Data", row("{{client}}", "{{city}}"))))
+    formula = cell("Hi", formula='of:="Hi "&"{{greeting}}"')
+    seed_bytes(fake_client, TEMPLATE, spreadsheet(sheet("Data", row("{{client}}", formula))))
 
     text = run_tool(
         "calc_fill_template_tool",
         template_path=TEMPLATE,
         output_path=OUTPUT,
-        values=[{"name": name, "value": "x"} for name in names],
+        values=[{"name": name, "value": "x"} for name in ("client", "greeting", "zip")],
     )
 
-    assert [part for part in leftovers if part not in text] == []
-    assert ("names from the template" in text) == is_advised
-    assert ("overwrite=true" in text) == is_advised
+    assert _stored_sheet(fake_client, path=OUTPUT).cell("A1").value == "x"
+    assert re.search(r"Not filled: greeting(?!,|\w)", text)
+    assert re.search(r"Not in the template: zip(?!,|\w)", text)
 
 
 def test_fill_shows_the_new_text_of_a_cell_that_also_stores_it_as_a_value(

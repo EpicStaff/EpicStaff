@@ -59,7 +59,7 @@ def main(
     filler = _WordFiller(placeholders)
     for root in (document.element.body, *headers_and_footers(document)):
         filler.fill(root)
-    placeholders.require_some(template_path)
+    placeholders.check_names(template_path)
     save_document(storage, output_path, document)
 
     return (

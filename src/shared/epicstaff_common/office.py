@@ -344,7 +344,11 @@ class OfficeStorage:
         from epicstaff_storage.path_safety import sanitize_storage_path
 
         check_extension(template_path, extension)
-        check_extension(output_path, extension)
+        if posixpath.splitext(output_path)[1].lower() != extension:
+            raise OfficeToolError(
+                f"output_path must end with {extension}, like the template: this tool can't "
+                "convert a file."
+            )
         with _storage_refusals():
             template, output = (
                 sanitize_storage_path(path, allow_empty=True, allow_leading_slash=True)
@@ -600,25 +604,37 @@ class Placeholders:
         """Record placeholders that leave the document unfilled, with the row they were in."""
         self._seen.update(placeholder_names(text))
 
-    def require_some(self, template_path: str) -> None:
+    def check_names(self, template_path: str) -> None:
+        """Refuse a template without placeholders, and names that look like wrong guesses.
+
+        A name the template doesn't have is only reported when no placeholder lacks a value.
+        """
         if not self._seen:
             raise OfficeToolError(
                 f"'{template_path}' has no placeholders like {{{{name}}}}, so nothing was written."
             )
+        unknown = self._unknown_names()
+        # A placeholder in a formula or a field stays unfilled, also with a value.
+        given = {*self.values, *self._column_names}
+        without_value = [name for name in self._not_filled if name not in given]
+        if unknown and without_value:
+            raise OfficeToolError(
+                "Nothing was written: the template has no placeholder that this tool can fill with "
+                f"the name {', '.join(unknown)}. Call again with only names from the template. "
+                f"Still without a value: {', '.join(without_value)}."
+            )
+
+    def _unknown_names(self) -> list[str]:
+        return [name for name in (*self.values, *self._column_names) if name not in self._seen]
 
     def report(self) -> str:
         """Name the placeholders left in the document and the given names it doesn't use."""
-        unknown = [name for name in (*self.values, *self._column_names) if name not in self._seen]
+        unknown = self._unknown_names()
         lines = []
         if self._not_filled:
             lines.append(f"\nNot filled: {', '.join(self._not_filled)}")
         if unknown:
             lines.append(f"\nNot in the template: {', '.join(unknown)}")
-        if self._not_filled and unknown:
-            lines.append(
-                "\nIf these names were meant for the placeholders that were not filled, call the "
-                "tool again with the names from the template and overwrite=true."
-            )
         return "".join(lines)
 
 

@@ -64,7 +64,7 @@ def main(template_path: str, output_path: str, values: list, overwrite: bool = F
     for sheet in spreadsheet.sheets:
         for row, cell in sheet.cells():
             _fill_cell(sheet, row, cell, placeholders)
-    placeholders.require_some(template_path)
+    placeholders.check_names(template_path)
     formula_notice = spreadsheet.finish()
     save_package(storage, output_path, template)
     return (

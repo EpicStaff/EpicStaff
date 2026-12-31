@@ -233,16 +233,16 @@ def test_write_adds_a_new_sheet_with_a_header_row(
 def test_write_refuses_an_unknown_sheet_and_names_the_real_ones(
     patched_storage, fake_client, flag
 ):
-    workbook = _workbook(Data=[["old"]], Costs=[["Rent", 900]])
+    workbook = _workbook(**{"Data": [["old"]], "Costs ": [["Rent", 900]]})
     chart = BarChart()
-    chart.add_data(Reference(workbook["Costs"], min_col=2, min_row=1))
+    chart.add_data(Reference(workbook["Costs "], min_col=2, min_row=1))
     workbook.create_chartsheet("Trend").add_chart(chart)
     seed_bytes(fake_client, PATH, xlsx_bytes(workbook))
     before = snapshot(fake_client)
 
     text = run_tool("excel_write_tool", file_path=PATH, rows=[["new"]], sheet="Prices", **flag)
 
-    expected = ["Nothing was written", "Prices", "Data, Costs, Trend", "add_sheet=true"]
+    expected = ["Nothing was written", "Prices", "'Data', 'Costs ', 'Trend'", "add_sheet=true"]
     assert [part for part in expected if part not in text] == []
     assert snapshot(fake_client) == before
 
@@ -704,6 +704,61 @@ def test_the_flag_for_formulas_changes_nothing_when_no_cell_holds_one(patched_st
     assert "Nothing was written" not in text
     assert run_tool("excel_write_tool", **arguments, allow_formulas=False) == text
     assert run_tool("excel_write_tool", **arguments, allow_formulas=True) == text
+
+
+@pytest.mark.parametrize(
+    ("written", "formula"),
+    [
+        ("SUM(B2:B3)", "=SUM(B2:B3)"),
+        ('if(A1>3,"x","y")', '=if(A1>3,"x","y")'),
+        (" SUM(B2:B4) ", "=SUM(B2:B4)"),
+    ],
+    ids=["range", "lowercase", "spaces-around"],
+)
+def test_write_refuses_a_formula_without_its_sign_when_formulas_are_allowed(
+    patched_storage, fake_client, written, formula
+):
+    text = run_tool(
+        "excel_write_tool",
+        file_path=PATH,
+        rows=[["Total (B2)", 5], [written, "MAX(C1:C2)"]],
+        allow_formulas=True,
+    )
+
+    assert text.startswith("Nothing was written")
+    assert "look like a formula without =" in text
+    assert formula in text
+    assert "MAX" not in text
+    assert _has_number(text, 2)
+    assert snapshot(fake_client) == {}
+
+
+@pytest.mark.parametrize(
+    ("flag", "cells", "stored"),
+    [
+        ({"allow_formulas": True}, ["'SUM(B2:B3)"], "SUM(B2:B3)"),
+        ({"allow_formulas": True}, ["Total (B2)"], "Total (B2)"),
+        ({"allow_formulas": True}, ["HR(2)"], "HR(2)"),
+        ({"allow_formulas": True}, ["Revenue(Q1)", "=SUM(B2:B3)"], "Revenue(Q1)"),
+        ({"allow_formulas": False}, ["SUM(B2:B3)"], "SUM(B2:B3)"),
+        ({}, ["SUM(B2:B3)"], "SUM(B2:B3)"),
+    ],
+    ids=[
+        "marked-as-text",
+        "a-word-before",
+        "no-cell-name",
+        "next-to-a-formula",
+        "flag-false",
+        "flag-not-passed",
+    ],
+)
+def test_write_stores_text_that_only_looks_like_a_formula(
+    patched_storage, fake_client, flag, cells, stored
+):
+    run_tool("excel_write_tool", file_path=PATH, rows=[cells], **flag)
+
+    cell = open_xlsx(fake_client, PATH).active["A1"]
+    assert (cell.value, cell.data_type) == (stored, "s")
 
 
 def _workbook_with_a_price_table() -> bytes:
@@ -1276,7 +1331,6 @@ def test_fill_types_values_never_writes_formulas_and_reports_the_leftovers(
             {"name": "floor", "value": "5"},
             {"name": "note", "value": "=1+1"},
             {"name": "greeting", "value": "you"},
-            {"name": "zip", "value": "75001"},
         ],
     )
 
@@ -1292,5 +1346,4 @@ def test_fill_types_values_never_writes_formulas_and_reports_the_leftovers(
     ]
     assert [cell.number_format for cell in cells[:2]] == ["#,##0.00", "dd/mm/yyyy"]
     assert re.search(r"Not filled: greeting, phone(?!,|\w)", text)
-    assert re.search(r"Not in the template: [^\n]*\bzip\b", text)
     assert stored_bytes(fake_client, TEMPLATE) == template

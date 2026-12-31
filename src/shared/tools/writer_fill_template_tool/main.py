@@ -95,7 +95,7 @@ def main(
     filler = _WriterFiller(placeholders, package)
     for root in (package.body, *headers_and_footers(package)):
         filler.fill(root)
-    placeholders.require_some(template_path)
+    placeholders.check_names(template_path)
     save_package(storage, output_path, package)
 
     return (
