@@ -19,6 +19,7 @@ const VENV: Venv = {
     owner: null,
     created_at: null,
     is_favorite: false,
+    is_default: false,
 };
 
 describe('VenvCardComponent opening the venv', () => {
@@ -226,5 +227,69 @@ describe('VenvCardComponent updates and selection', () => {
         ).map((node) => node.getAttribute('data-test') ?? node.getAttribute('aria-label'));
 
         expect(actions.indexOf('venv-card-updates-button')).toBeLessThan(actions.indexOf('Add to favorites'));
+    });
+});
+
+describe('VenvCardComponent default venv', () => {
+    beforeEach(() => vi.stubGlobal('ResizeObserver', ResizeObserverStub));
+    afterEach(() => vi.unstubAllGlobals());
+
+    function render(venv: Venv, inputs: Record<string, unknown> = {}) {
+        TestBed.configureTestingModule({ imports: [VenvCardComponent] });
+        const fixture = TestBed.createComponent(VenvCardComponent);
+        fixture.componentRef.setInput('venv', venv);
+        for (const [name, value] of Object.entries(inputs)) fixture.componentRef.setInput(name, value);
+        fixture.detectChanges();
+        return fixture;
+    }
+
+    function openMenu(fixture: ReturnType<typeof render>): string[] {
+        (fixture.nativeElement as HTMLElement)
+            .querySelector<HTMLElement>('[data-test="actions-menu-trigger"]')
+            ?.click();
+        fixture.detectChanges();
+        return Array.from(document.querySelectorAll('.actions-menu__item')).map((item) => item.textContent!.trim());
+    }
+
+    it.each([
+        { isDefault: true, shown: true },
+        { isDefault: false, shown: false },
+    ])('shows the Default badge: $shown when is_default is $isDefault', ({ isDefault, shown }) => {
+        const fixture = render({ ...VENV, is_default: isDefault });
+
+        const badge = (fixture.nativeElement as HTMLElement).querySelector('[data-test="venv-card-default-badge"]');
+
+        expect(badge !== null).toBe(shown);
+    });
+
+    it.each([
+        { case: 'a ready venv', venv: VENV, canEdit: true, items: ['Set as default'] },
+        { case: 'a failed venv', venv: { ...VENV, status: 'failed' as const }, canEdit: true, items: [] },
+        { case: 'the default', venv: { ...VENV, is_default: true }, canEdit: true, items: ['Remove default'] },
+        { case: 'a ready venv without update permission', venv: VENV, canEdit: false, items: [] },
+        {
+            case: 'the default without update permission',
+            venv: { ...VENV, is_default: true },
+            canEdit: false,
+            items: [],
+        },
+    ])('offers $items in the menu of $case', ({ venv, canEdit, items }) => {
+        const fixture = render(venv, { canEdit });
+
+        expect(openMenu(fixture)).toEqual(items);
+    });
+
+    it.each([
+        { venv: VENV, item: 'set-default', emitted: true },
+        { venv: { ...VENV, is_default: true }, item: 'remove-default', emitted: false },
+    ])('asks for is_default $emitted from its menu item $item', ({ venv, item, emitted }) => {
+        const fixture = render(venv, { canEdit: true });
+        const changes = vi.fn();
+        fixture.componentInstance.defaultChange.subscribe(changes);
+
+        openMenu(fixture);
+        document.querySelector<HTMLElement>(`[data-test="actions-menu-${item}"]`)!.click();
+
+        expect(changes.mock.calls).toEqual([[emitted]]);
     });
 });
