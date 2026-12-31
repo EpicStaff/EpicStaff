@@ -9,6 +9,7 @@ from realtime.models import (
     GeminiRealtimeConfig,
     OpenAIRealtimeConfig,
 )
+from realtime.services.secret_use import check_openai_realtime_config_write
 
 
 # The serializers below keep created_at out of the export, as LLMConfig does: the import
@@ -46,6 +47,7 @@ class OpenAIRealtimeConfigStrategy(BaseCustomNamedConfigStrategy):
     entity_type = EntityType.OPENAI_REALTIME_CONFIG
     config_model = OpenAIRealtimeConfig
     serializer_class = OpenAIRealtimeConfigImportSerializer
+    secret_use_check = staticmethod(check_openai_realtime_config_write)
 
 
 class ElevenLabsRealtimeConfigStrategy(BaseCustomNamedConfigStrategy):

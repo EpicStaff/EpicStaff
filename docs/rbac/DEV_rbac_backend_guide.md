@@ -583,6 +583,10 @@ principal implementing `PinnedOrgPrincipal` is held to the rules in
   endpoint; the model import strategies still call `assert_endpoints_untouched` on the endpoint
   keys an older export file may carry. `ModelEndpointNotSettableError` renders as a 400 keyed by
   each field (`connection.base_url`); the import strategies re-raise it as a `ValidationError`.
+  The same holds for an `OpenAIRealtimeConfig`'s `base_url`, whether or not the config has a key
+  (`check_openai_realtime_config_write`, reported as `base_url`). Every such check calls
+  `refuse_destination_change_by_principal`. `McpTool.transport` is not covered: it is mandatory,
+  and a plugin may set it.
 - A run or indexing job it starts is refused with `409 secret_marker_not_referenceable` when a
   marker it would resolve names a secret it may not reference (`assert_may_resolve_markers`,
   called by the plugin run guard and `process-rag-indexing/`).
@@ -608,7 +612,7 @@ check and the save in one `transaction.atomic()`.
 | Graph bulk save | `NodeTypeConfig.secret_use_check` in `tables/services/graph_bulk_save_service/registry.py`; run per node after its serializer validates |
 | Classification decision table node | `ClassificationDecisionTableNodeService.create_or_update` calls `check_cdt_node_write` |
 | Quickstart | `QuickstartView.post` calls `check_quickstart` before `quickstart_service.quickstart` |
-| Config import | `BaseConfigStrategy` calls the strategy's `secret_use_check` (`check_llm_config_write` / `check_embedding_config_write`, as the API does) on every config it creates; actor from the importing user |
+| Config import | `BaseConfigStrategy` calls the strategy's `secret_use_check` (`check_llm_config_write` / `check_embedding_config_write`, as the API does) on every config it creates; actor from the importing user. `OpenAIRealtimeConfigStrategy` does the same with `check_openai_realtime_config_write` |
 
 PythonCode is always nested: each parent's check calls `check_python_code_write` with the
 attribute it nests it under.

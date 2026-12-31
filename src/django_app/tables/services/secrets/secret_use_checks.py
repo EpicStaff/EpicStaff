@@ -634,11 +634,10 @@ def _refuse_model_url_change_by_principal(
     """Keep a pinned-org principal from setting, changing or clearing the URL a model name routes to.
 
     A model name holding a URL acts as an endpoint field, so a plugin is held to
-    `_refuse_endpoint_change_by_principal` for it. Picking another vendor stays allowed,
+    `refuse_destination_change_by_principal` for it. Picking another vendor stays allowed,
     as picking a provider does.
     """
-    if principal_of(actor) is not None and current[1] != incoming[1]:
-        raise ModelEndpointNotSettableError(fields=(field_name,))
+    refuse_destination_change_by_principal(actor, {field_name: (current[1], incoming[1])})
 
 
 def _lock_models_and_read_names(
@@ -741,18 +740,37 @@ def _check_endpoints(
 def _refuse_endpoint_change_by_principal(
     actor: SecretActor | None, endpoint_names: list[str], current: dict, incoming: dict
 ) -> None:
+    """Apply `refuse_destination_change_by_principal` to the endpoint fields of a `connection`."""
+    refuse_destination_change_by_principal(
+        actor,
+        {f"connection.{name}": (current.get(name), incoming.get(name)) for name in endpoint_names},
+    )
+
+
+def refuse_destination_change_by_principal(
+    actor: SecretActor | None, destinations: dict[str, tuple[object, object]]
+) -> None:
     """Keep a pinned-org principal (a plugin's service account) from setting where a config sends requests.
 
     People in the organization may add their own keys to a config a plugin wrote, so a
-    plugin never sets, changes or clears an endpoint field, on create or on update.
-    Only a value that differs from the stored one counts; empty and missing are the same.
+    plugin never sets, changes or clears a destination, on create or on update, whether
+    or not the config carries a secret yet. People are never refused here.
+
+    Args:
+        destinations: Each destination's (current, incoming) values by its API field name.
+            Only a value that differs from the stored one counts; empty and missing are
+            the same.
+
+    Raises:
+        ModelEndpointNotSettableError: `actor` is a pinned-org principal and a
+            destination changes; it names every field that does.
     """
     if principal_of(actor) is None:
         return
     changed = tuple(
-        f"connection.{name}"
-        for name in endpoint_names
-        if (incoming.get(name) or None) != (current.get(name) or None)
+        field_name
+        for field_name, (current, incoming) in destinations.items()
+        if (incoming or None) != (current or None)
     )
     if changed:
         raise ModelEndpointNotSettableError(fields=changed)
