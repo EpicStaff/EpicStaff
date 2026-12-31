@@ -19,6 +19,7 @@ from ai_models.services.org_default_model_resolver import OrgDefaultModelResolve
 from django.db.models import Prefetch
 from knowledge.services.rag_registry import resolve_rag_in_collection
 from loguru import logger
+from proxies.sandbox.services import VenvService
 from src.shared.models import (
     ArgsSchema,
     AudioTranscriptionNodeData,
@@ -358,10 +359,19 @@ class ConverterService(metaclass=SingletonMeta):
         org_id: int | None = None,
         storage_grant: StorageGrant | None = None,
         system_venv: str | None = None,
+        fallback_venv_id: int | None = None,
     ):
+        """Convert code into its run payload.
+
+        Args:
+            fallback_venv_id: The sandbox's id of the venv the code runs in when it names
+                none of its own; None leaves the choice to the sandbox (its default).
+        """
         return PythonCodeData(
             storage_grant=storage_grant,
-            venv_id=int(python_code.venv.resource_id) if python_code.venv_id else None,
+            venv_id=(
+                int(python_code.venv.resource_id) if python_code.venv_id else fallback_venv_id
+            ),
             system_venv=system_venv,
             code=python_code.code,
             entrypoint=python_code.entrypoint,
@@ -457,6 +467,12 @@ class ConverterService(metaclass=SingletonMeta):
             session_id=session_id,
             org_id=org_id,
             system_venv=python_code_tool.system_venv,
+            # A built-in tool runs in its system venv, never in an organization's default.
+            fallback_venv_id=(
+                VenvService.default_resource_id(python_code_tool.org_id)
+                if not python_code_tool.built_in and python_code_tool.python_code.venv_id is None
+                else None
+            ),
         )
         # A PythonCodeTool is org-owned, not graph-owned, so the session-start graph
         # walk cannot reach it. Gate it here, where the tool is already in hand and
@@ -686,6 +702,7 @@ class ConverterService(metaclass=SingletonMeta):
         org_id: int | None,
         storage_grant: StorageGrant | None = None,
         attached_storage_paths: list[str] | None = None,
+        follows_org_default_venv: bool = False,
     ) -> PythonCodeData:
         org_id = self._org_id_for_graph(graph_id, org_id)
         writable_paths = list(extra_storage_paths or [])
@@ -706,6 +723,11 @@ class ConverterService(metaclass=SingletonMeta):
             session_id=session_id,
             org_id=org_id,
             storage_grant=storage_grant,
+            fallback_venv_id=(
+                VenvService.default_resource_id(org_id)
+                if follows_org_default_venv and python_code.venv_id is None
+                else None
+            ),
         )
 
     def convert_python_node_to_pydantic(
@@ -738,6 +760,8 @@ class ConverterService(metaclass=SingletonMeta):
             org_id=org_id,
             storage_grant=storage_grant_of(python_node),
             attached_storage_paths=attached_storage_paths,
+            # Of the code slots, only Python nodes have a venv picker, so only they follow the default.
+            follows_org_default_venv=True,
         )
         return PythonNodeData(
             node_name=resolver(python_node.id),
