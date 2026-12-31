@@ -293,7 +293,7 @@ class TestTelegramTriggerServicePublicAddressGuard:
             TelegramTriggerService().register_telegram_trigger(node)
 
     def test_register_telegram_trigger_calls_setwebhook_on_the_servers_address(
-        self, default_org, mocker, redis_client_mock
+        self, default_org, mocker, redis_client_mock, django_capture_on_commit_callbacks
     ):
         """A trigger registers at the server's own public https address."""
         trigger = _trigger(default_org, "tg-public-ok")
@@ -321,14 +321,15 @@ class TestTelegramTriggerServicePublicAddressGuard:
         # signal's own config publish must be stubbed to report delivery.
         mocker.patch.object(WebhookTriggerService, "register_webhooks", return_value=True)
 
-        # .objects.create() fires the real post_save registration, which is
-        # the ONE real registration exercised by this test.
-        node = TelegramTriggerNode.objects.create(
-            node_name="PublicNode",
-            graph=Graph.objects.create(name="tg-public-ok-graph", org=default_org),
-            telegram_bot_api_key_secret=secret,
-            webhook_trigger=trigger,
-        )
+        # Committing .objects.create() fires the real post_save registration, which
+        # is the ONE real registration exercised by this test.
+        with django_capture_on_commit_callbacks(execute=True):
+            node = TelegramTriggerNode.objects.create(
+                node_name="PublicNode",
+                graph=Graph.objects.create(name="tg-public-ok-graph", org=default_org),
+                telegram_bot_api_key_secret=secret,
+                webhook_trigger=trigger,
+            )
 
         mock_call.assert_called_once()
         _, kwargs = mock_call.call_args

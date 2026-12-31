@@ -498,8 +498,8 @@ class TelegramTriggerService(metaclass=SingletonMeta):
         Deferred to commit, so a rolled-back save or delete leaves Telegram as
         the database still describes it, and no Telegram call holds the
         transaction's locks. The URL the trigger was registered at is read now:
-        registering the node's new bot in the same transaction overwrites it.
-        Call this before that registration, and before queuing the trigger's
+        a registration of the node's new bot overwrites it.
+        Call this before queuing that registration, and before queuing the trigger's
         orphaned-auth cleanup, which deletes the record the retirement updates.
 
         Args:

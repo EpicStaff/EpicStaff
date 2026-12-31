@@ -31,9 +31,11 @@ class SecretUseCheckedViewSetMixin:
     (`select_for_update`): the check and the save then run in one transaction, so
     the locks hold until the write commits and a concurrent write that takes the
     same lock sees this one. It is off by default because the transaction would
-    also wrap the save's side effects: a TelegramTriggerNode's post_save publishes the
-    trigger configs to the webhook service and calls the Telegram API, which must not
-    run inside an open transaction.
+    also wrap the save's side effects, and a call to an outside service must not run
+    inside an open transaction: a post_save that makes one defers it to the commit, as
+    a TelegramTriggerNode's does. The viewsets of a flow's nodes need no flag:
+    `GraphContentWriteViewSetMixin` already runs the check and the save in one
+    transaction.
     """
 
     secret_use_check: SecretUseCheck | None = None

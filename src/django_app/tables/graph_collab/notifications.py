@@ -1,5 +1,7 @@
 from asgiref.sync import async_to_sync
 from channels.layers import get_channel_layer
+from django.db import transaction
+from django.utils import timezone
 from utils.logger import logger
 
 from tables.graph_collab.presence_service import presence_service
@@ -36,6 +38,20 @@ class GraphEditNotifier:
             saved_at=saved_at,
         )
         GraphEditNotifier._send(graph_id, message.model_dump())
+
+    @staticmethod
+    def notify_graph_saved_after_commit(*, graph_id: int, new_save_version: int, user) -> None:
+        """Tell the flow's open editors about the save once the current transaction commits."""
+        transaction.on_commit(
+            lambda: GraphEditNotifier.notify_graph_saved(
+                graph_id=graph_id,
+                new_save_version=new_save_version,
+                user=user,
+                saved_at=timezone.now().isoformat(),
+            ),
+            # The save is already committed; a failed broadcast must not turn it into a 500.
+            robust=True,
+        )
 
     @staticmethod
     def notify_profile_updated(user) -> None:

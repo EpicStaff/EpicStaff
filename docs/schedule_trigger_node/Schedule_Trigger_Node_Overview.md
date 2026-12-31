@@ -157,7 +157,9 @@ Enforced before any DB write, on any payload that touches schedule fields
 
 Standard `ModelViewSet` exposing full CRUD at `/api/schedule-trigger-nodes/`.
 Filters: `graph`, `is_active`, `run_mode`. Uses
-`ContentHashPreconditionMixin` (optimistic concurrency via `content_hash`).
+`ContentHashPreconditionMixin` (optimistic concurrency via `content_hash`)
+and `GraphContentWriteViewSetMixin` (every write raises the flow's
+`save_version`).
 Every POST creates a new node; node names may repeat within a graph.
 
 ### 4.2 Django — `schedule_trigger_post_save_handler` / `schedule_trigger_post_delete_handler`
@@ -352,28 +354,29 @@ schedule_channel_handler (Django pubsub)
 
 ### 5.3 `handle_schedule_trigger` (Django, transactional)
 
-Wrapped in `@transaction.atomic`:
+Steps 1-5 are one transaction (`_fire`); the switch-off of a finished
+schedule is a second one (`_deactivate_ended`):
 
 1. `SELECT … FOR UPDATE SKIP LOCKED` on `(id=node_id, is_active=True)`.
    Concurrent workers race for the fired node; only one wins, others exit
    silently (row is locked or node is inactive).
 2. **Pre-fire guards**:
-   - `end_type == "on_date"` and `end_date_time <= now` → flip `is_active`
-     to `False` via `.save(update_fields=["is_active", "updated_at"])` and
-     exit. The post_save echo carries `is_active=false` to Manager which
-     drops the job.
-   - `end_type == "after_n_runs"` and `current_runs >= max_runs` → exit
-     (the post-fire branch below already handled the actual transition the
-     previous time).
+   - `end_type == "on_date"` and `end_date_time <= now` → no session is
+     started, step 6.
+   - `end_type == "after_n_runs"` and `current_runs >= max_runs` → the same.
+     Normally the last run switched the node off already; this makes up for a
+     switch-off that never happened (Django died right after the run).
 3. Start a session:
    `session_manager_service.run_session(graph_id, variables={}, entrypoint=<node_name>)`.
 4. Atomically increment `current_runs` via `UPDATE … SET current_runs =
    current_runs + 1` (`F("current_runs") + 1`) — safe under concurrent
    increments.
 5. `refresh_from_db()` and check the post-increment limit:
-   - If `end_type == "after_n_runs"` and `current_runs >= max_runs` → flip
-     `is_active=False` via `.save()` (same as the pre-fire guard). The
-     post_save echo to Manager removes the job.
+   - If `end_type == "after_n_runs"` and `current_runs >= max_runs` → step 6.
+6. Switch-off, in its own transaction: lock the flow row, then the node, check
+   again that the schedule is over (the user may have extended it) and flip
+   `is_active=False` via `.save()`. The post_save echo carries
+   `is_active=false` to Manager, which drops the job.
 
 Note: terminal-condition deactivation is intentionally done via
 `.save()` (not by publishing `deactivate` directly) so the channel
@@ -398,7 +401,7 @@ the job itself. The global `EVENT_JOB_REMOVED` listener
    (`add_schedule` / `remove_schedule`) also drops it. While it is pending, a
    reconcile re-adds the node, finds no fire time left (§5.6) and leaves the
    pending signal as it is.
-3. Django's `deactivate_node` locks the row (`SELECT FOR UPDATE`). An
+3. Django's `deactivate_node` locks the flow row, then the node's. An
    already inactive node is a no-op. A `repeat` node whose
    `_compute_next_run_date_time` is not `None` is left untouched: the signal
    is stale (the user extended the schedule after Manager sent it, and a
@@ -434,8 +437,8 @@ APScheduler reports the skip as `EVENT_JOB_MISSED`, handled by
    is sent and the schedule keeps running at its next run time.
 2. For a once-mode job Manager logs a WARNING and publishes
    `{"action": "missed", "node_id": N, "scheduled_at": "<ISO 8601 UTC>"}`.
-3. Django's `ScheduleTriggerService.mark_missed` locks the row
-   (`SELECT FOR UPDATE`) and, if the node is still an active once-mode node
+3. Django's `ScheduleTriggerService.mark_missed` locks the flow row, then
+   the node's, and, if the node is still an active once-mode node
    whose `start_date_time` equals `scheduled_at`, sets `is_active=False`,
    `next_run_date_time=None`, `missed_run_at=scheduled_at` via `.save()`.
    A node the user changed in the meantime is left untouched. The
@@ -529,15 +532,19 @@ registered", not as "added or replaced".
 - Every Manager→Django signal that Manager may repeat must be idempotent and
   ignore a stale copy on the Django side: `mark_missed` checks the node is
   still a once-mode node starting at `scheduled_at`, `deactivate_node`
-  checks a repeat node has no fire time left. Both lock the row first.
+  checks a repeat node has no fire time left. Both lock the rows first.
 - Channel direction is enforced: `node_update` is Django→Manager only,
   `deactivate`, `run_session` and `missed` are Manager→Django only. Django's
   `redis_pubsub` skips its own `node_update` echo; Manager's listener
   ignores anything that isn't `node_update`.
-- `handle_schedule_trigger` must run under `@transaction.atomic` with
-  `SELECT FOR UPDATE SKIP LOCKED` — without it, two Django workers
-  consuming the same Redis message would double-run the session and
-  double-increment `current_runs`.
+- The run (`_fire`) must be one transaction that takes the node with
+  `SELECT FOR UPDATE SKIP LOCKED` before anything else — without it, two
+  Django workers consuming the same Redis message would double-run the
+  session and double-increment `current_runs`.
+- A transaction that calls the node's `.save()` must lock the flow row before
+  the node (`_lock_flow_and_node`): `.save()` also writes the flow's
+  `updated_at`, and every write through the API takes the flow first, so the
+  other order can deadlock. This is why the switch-off is not part of the run.
 
 7. Related Files
 ----------------

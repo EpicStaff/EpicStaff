@@ -12,6 +12,7 @@ import json
 
 import pytest
 import requests
+from django.test import TestCase
 from django.urls import reverse
 from rest_framework import status
 from src.shared.models import (
@@ -302,7 +303,7 @@ def telegram_api(monkeypatch):
 
 
 def _telegram_node_on(trigger: WebhookTrigger) -> TelegramTriggerNode:
-    """A fully configured Telegram node; saving it registers it unless something blocks."""
+    """A fully configured Telegram node, committed: that registers it unless something blocks."""
     org = trigger.org
     WebhookTriggerService().set_trigger_auth_secret(
         trigger,
@@ -311,14 +312,15 @@ def _telegram_node_on(trigger: WebhookTrigger) -> TelegramTriggerNode:
         ),
         kind=WebhookTriggerAuthKind.TELEGRAM,
     )
-    return TelegramTriggerNode.objects.create(
-        node_name="bot",
-        graph=Graph.objects.create(name=f"Telegram {trigger.path}", org=org),
-        webhook_trigger=trigger,
-        telegram_bot_api_key_secret=secret_service.create(
-            text=BOT_TOKEN, org=org, name=f"{trigger.path}-bot-secret"
-        ),
-    )
+    with TestCase.captureOnCommitCallbacks(execute=True):
+        return TelegramTriggerNode.objects.create(
+            node_name="bot",
+            graph=Graph.objects.create(name=f"Telegram {trigger.path}", org=org),
+            webhook_trigger=trigger,
+            telegram_bot_api_key_secret=secret_service.create(
+                text=BOT_TOKEN, org=org, name=f"{trigger.path}-bot-secret"
+            ),
+        )
 
 
 def _callback_url(base_url: str, trigger: WebhookTrigger) -> str:

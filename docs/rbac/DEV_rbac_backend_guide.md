@@ -601,7 +601,9 @@ request, however many nodes a bulk save checks.
 row, so of two concurrent writes of one config the later one wins entirely; neither leaves a
 mix of one write's secret and the other's destination. A check that does lock rows it reads
 sets `secret_use_check_locks_rows = True`, which makes `SecretUseCheckedViewSetMixin` run the
-check and the save in one `transaction.atomic()`.
+check and the save in one `transaction.atomic()`. The viewsets of a flow's nodes always run
+both in one, opened by `GraphContentWriteViewSetMixin` (`tables/views/graph_content_writes.py`),
+which goes before `SecretUseCheckedViewSetMixin`.
 
 **Write points.** Every place that saves a secret-bearing entity runs its check:
 

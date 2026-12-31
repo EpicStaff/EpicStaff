@@ -3,7 +3,8 @@ import queue
 import threading
 from concurrent.futures import Executor, Future
 from io import BytesIO
-from typing import Callable
+from time import monotonic, sleep
+from typing import Any, Callable
 
 from asgiref.sync import async_to_sync
 from django.db import connection
@@ -56,6 +57,52 @@ def run_concurrently(targets: list[Callable]) -> list:
         t.join(timeout=15)
 
     return [results.get(timeout=1) for _ in range(n)]
+
+
+class ConcurrentCall:
+    """One call in its own thread and database connection, for a test of what waits for what.
+
+    Only for a `django_db(transaction=True)` test: the call sees committed rows only."""
+
+    _TIMEOUT_SECONDS = 15
+
+    def __init__(self, call: Callable[[], Any]):
+        self._call = call
+        self._future: Future = Future()
+        self._backend_pid: queue.Queue[int] = queue.Queue()
+        # daemon: a call that never ends fails its test, not the whole run.
+        self._thread = threading.Thread(target=self._run, daemon=True)
+
+    def _run(self) -> None:
+        try:
+            with connection.cursor() as cursor:
+                cursor.execute(f"SET lock_timeout = '{self._TIMEOUT_SECONDS}s'")
+                cursor.execute("SELECT pg_backend_pid()")
+                self._backend_pid.put(cursor.fetchone()[0])
+            self._future.set_result(self._call())
+        except BaseException as error:  # noqa: BLE001 - raised again by result()
+            self._future.set_exception(error)
+        finally:
+            connection.close()
+
+    def start_and_wait_until_blocked(self) -> None:
+        """Start the call and return once it waits for a lock another connection holds."""
+        self._thread.start()
+        backend_pid = self._backend_pid.get(timeout=self._TIMEOUT_SECONDS)
+        deadline = monotonic() + self._TIMEOUT_SECONDS
+        while monotonic() < deadline:
+            with connection.cursor() as cursor:
+                cursor.execute("SELECT pg_blocking_pids(%s)", [backend_pid])
+                if cursor.fetchone()[0]:
+                    return
+            if self._future.done():
+                raise AssertionError(f"The call never waited for a lock: {self._future}")
+            sleep(0.02)
+        raise AssertionError("The call neither finished nor waited for a lock")
+
+    def result(self) -> Any:
+        """Return what the call returned, or raise what it raised."""
+        return self._future.result(timeout=self._TIMEOUT_SECONDS)
 
 
 class InlineExecutor(Executor):

@@ -36,10 +36,12 @@ Every entity in the payload follows a simple rule to distinguish creates from up
 
 ### Top-Level Payload Shape
 
-All keys are optional. Omitting a key or passing an empty list for it means "no changes for this type."
+`save_version` is required (see [Save version](#save-version)). Every other key is optional: omitting it or passing an empty list for it means "no changes for this type."
 
 ```json
 {
+  "save_version": 7,
+
   "task_node_list":                [],
   "agent_node_list":               [],
   "python_node_list":              [],
@@ -126,6 +128,12 @@ If any error is found anywhere, the entire request is rejected with HTTP 400 and
 4. Save edges (temp references resolved from the map built in step 3).
 
 The entire Pass 2 runs inside a single database transaction.
+
+### Save version
+
+`save_version` is the flow's version the caller read. If the flow was written since, the save is refused with HTTP 409 (`graph_version_conflict`, the current version in `context.current_version`) and nothing is stored: read the flow again and repeat the change.
+
+Every successful save raises the version by one. So does every create, update or delete of a single node, edge, note or agent task through its own endpoint (`/api/pythonnodes/`, `/api/edges/`, `/api/graph-notes/`, …): a script that writes a node that way must read `save_version` again before it saves the flow. Moving a node to another flow raises both flows.
 
 ---
 

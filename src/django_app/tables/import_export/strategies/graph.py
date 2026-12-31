@@ -11,9 +11,7 @@ from agents.models import (
     InlineSurfacePythonTool,
     Surface,
 )
-from django.db import transaction
 from django.db.models import F
-from django.utils import timezone
 from import_export.constants import NODE_MAPPING_KEY, SOURCE_DEFAULT_LLM_CONFIG_KEY
 from import_export.enums import EntityType
 from import_export.id_mapper import IDMapper
@@ -390,16 +388,8 @@ class GraphStrategy(EntityImportExportStrategy):
         # The message names who saved; an internal call without a user has no one to name.
         if user is None:
             return
-        graph_id, new_save_version = graph.pk, graph.save_version
-        transaction.on_commit(
-            lambda: GraphEditNotifier.notify_graph_saved(
-                graph_id=graph_id,
-                new_save_version=new_save_version,
-                user=user,
-                saved_at=timezone.now().isoformat(),
-            ),
-            # The import is already committed; a failed broadcast must not turn it into a 500.
-            robust=True,
+        GraphEditNotifier.notify_graph_saved_after_commit(
+            graph_id=graph.pk, new_save_version=graph.save_version, user=user
         )
 
     def _prepare_in_place_replace(self, graph: Graph) -> list[tuple[int | None, int | None]]:
