@@ -61,8 +61,8 @@ _CONVERTIBLE_EXTENSIONS = {
     ".odt": (".ott", ".fodt", ".sxw", ".docx", ".doc"),
     ".ods": (".ots", ".fods", ".sxc", ".xlsx", ".xls"),
 }
-# The LibreOffice tools send the agent to these tools for a Microsoft file.
-_TOOLS_BY_EXTENSION = {".docx": "Word", ".xlsx": "Excel"}
+# The tools a refusal sends the agent to when the file is of another kind.
+_TOOLS_BY_EXTENSION = {".docx": "Word", ".xlsx": "Excel", ".odt": "Writer", ".ods": "Calc"}
 
 # Characters XML can't hold. Office files are XML, so the libraries refuse them.
 _UNSTORABLE_CHARACTERS = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]")
@@ -98,6 +98,12 @@ def office_tool(main: Callable[..., str]) -> Callable[..., str]:
             for name, value in arguments.items()
             if value is not None
         }
+        unknown = [name for name in arguments if name not in parameters]
+        if unknown:
+            return (
+                f"Nothing was done: this tool has no argument {', '.join(unknown)}. "
+                f"Its arguments: {', '.join(parameters)}."
+            )
         for name in booleans:
             value = arguments.pop(name, "")
             if isinstance(value, str):
@@ -193,6 +199,8 @@ def check_extension(path: str, extension: str, *, also: tuple[str, ...] = ()) ->
         if actual in _TOOLS_BY_EXTENSION:
             message += f", or use the {_TOOLS_BY_EXTENSION[actual]} tools"
         message += "."
+    elif actual in _TOOLS_BY_EXTENSION:
+        message += f" Use the {_TOOLS_BY_EXTENSION[actual]} tools for {actual} files."
     raise OfficeToolError(message)
 
 
@@ -606,6 +614,11 @@ class Placeholders:
             lines.append(f"\nNot filled: {', '.join(self._not_filled)}")
         if unknown:
             lines.append(f"\nNot in the template: {', '.join(unknown)}")
+        if self._not_filled and unknown:
+            lines.append(
+                "\nIf these names were meant for the placeholders that were not filled, call the "
+                "tool again with the names from the template and overwrite=true."
+            )
         return "".join(lines)
 
 

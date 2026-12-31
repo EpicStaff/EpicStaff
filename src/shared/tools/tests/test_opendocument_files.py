@@ -216,6 +216,7 @@ WRITER_CASES = {
         for extension in (".ott", ".fodt", ".sxw", ".doc")
     },
     "convertible.docx": (".docx", _sample, ["is not an .odt file", "Save it as .odt", "Word"]),
+    "calc-file": (".ods", _sample, ["is not an .odt file", "Use the Calc tools"]),
     "a-huge-space": (None, _with_a_huge_space, ["can't be opened"]),
 }
 CALC_CASES = {
@@ -225,6 +226,7 @@ CALC_CASES = {
         for extension in (".ots", ".fods", ".sxc", ".xls")
     },
     "convertible.xlsx": (".xlsx", _sample, ["is not an .ods file", "Save it as .ods", "Excel"]),
+    "writer-file": (".odt", _sample, ["is not an .ods file", "Use the Writer tools"]),
     "a-count-that-is-no-number": (None, _with_a_wrong_count, ["can't be opened"]),
 }
 SHARED_CASES = {

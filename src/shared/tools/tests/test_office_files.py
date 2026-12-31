@@ -198,10 +198,12 @@ def _password_protected(_extension: str) -> bytes:
 WORD_CASES = {
     "wrong-extension": (".txt", _sample, ["is not a .docx file"]),
     "old-format": (".doc", _password_protected, ["is not a .docx file", "Save it as .docx"]),
+    "writer-file": (".odt", _sample, ["is not a .docx file", "Use the Writer tools"]),
 }
 EXCEL_CASES = {
     "wrong-extension": (".txt", _sample, ["is not an .xlsx file"]),
     "old-format": (".xls", _password_protected, ["is not an .xlsx file", "Save it as .xlsx"]),
+    "calc-file": (".ods", _sample, ["is not an .xlsx file", "Use the Calc tools"]),
 }
 SHARED_CASES = {
     "missing": (None, None, ["File not found: {path}"]),

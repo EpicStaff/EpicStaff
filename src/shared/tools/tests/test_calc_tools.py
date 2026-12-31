@@ -1004,6 +1004,30 @@ def test_write_refuses_bad_input_and_writes_nothing(
     assert snapshot(fake_client) == before
 
 
+def test_write_refuses_an_argument_it_does_not_have_and_lists_its_own(patched_storage, fake_client):
+    text = run_tool("calc_write_tool", file_path=PATH, rows=[["new"]], mode="create")
+
+    assert text.startswith("Nothing was done")
+    assert "no argument mode" in text
+    own_arguments = {
+        "file_path",
+        "rows",
+        "sheet",
+        "add_sheet",
+        "start_cell",
+        "allow_formulas",
+        "overwrite",
+    }
+    assert own_arguments - set(re.findall(r"\w+", text)) == set()
+    assert snapshot(fake_client) == {}
+
+
+def test_write_ignores_an_argument_it_does_not_have_when_it_is_null(patched_storage, fake_client):
+    run_tool("calc_write_tool", file_path=PATH, rows=[["new"]], sheet="Data", mode=None)
+
+    assert _stored_sheet(fake_client).values("A1:A1") == [["new"]]
+
+
 # ---- formulas ----
 
 
@@ -1297,6 +1321,32 @@ def test_fill_types_values_never_writes_formulas_and_reports_the_leftovers(
     assert re.search(r"Not filled: greeting, phone(?!,|\w)", text)
     assert re.search(r"Not in the template: [^\n]*\bzip\b", text)
     assert stored_bytes(fake_client, TEMPLATE) == template
+
+
+@pytest.mark.parametrize(
+    ("names", "leftovers", "is_advised"),
+    [
+        (["client", "town"], ["Not filled: city", "Not in the template: town"], True),
+        (["client"], ["Not filled: city"], False),
+        (["client", "city", "town"], ["Not in the template: town"], False),
+    ],
+    ids=["a-wrong-name", "a-missing-name", "a-name-too-many"],
+)
+def test_fill_advises_another_call_only_when_a_wrong_name_can_be_the_cause(
+    patched_storage, fake_client, names, leftovers, is_advised
+):
+    seed_bytes(fake_client, TEMPLATE, spreadsheet(sheet("Data", row("{{client}}", "{{city}}"))))
+
+    text = run_tool(
+        "calc_fill_template_tool",
+        template_path=TEMPLATE,
+        output_path=OUTPUT,
+        values=[{"name": name, "value": "x"} for name in names],
+    )
+
+    assert [part for part in leftovers if part not in text] == []
+    assert ("names from the template" in text) == is_advised
+    assert ("overwrite=true" in text) == is_advised
 
 
 def test_fill_shows_the_new_text_of_a_cell_that_also_stores_it_as_a_value(
