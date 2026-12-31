@@ -35,6 +35,7 @@ export function toVenvSelectItems(venvs: Venv[]): SelectItem[] {
             value: venv.id,
             group: venv.is_favorite ? FAVORITES_GROUP : OTHER_GROUP,
             meta: librarySummary(venv),
+            subtitle: venv.is_default ? 'Default' : undefined,
             // The status the venv list page shows on its badge, in the same words and color.
             tip: statusView?.label,
             tipColor: statusView ? STATUS_BADGE_TONE_COLORS[statusView.tone] : undefined,
@@ -44,4 +45,14 @@ export function toVenvSelectItems(venvs: Venv[]): SelectItem[] {
         };
     };
     return [...venvs.filter((venv) => venv.is_favorite), ...venvs.filter((venv) => !venv.is_favorite)].map(toItem);
+}
+
+/**
+ * The picker's first option: no venv of the code's own. Such code runs in whatever is the default when it
+ * runs, the organization's default venv or else the system one, and follows the default when it changes.
+ * The option says which one that is now. Picking the default venv itself instead ties the code to that venv.
+ */
+export function toDefaultEnvironmentItem(venvs: Venv[]): SelectItem {
+    const organizationDefault = venvs.find((venv) => venv.is_default);
+    return { name: 'Default environment', value: null, meta: organizationDefault?.name ?? 'System default' };
 }

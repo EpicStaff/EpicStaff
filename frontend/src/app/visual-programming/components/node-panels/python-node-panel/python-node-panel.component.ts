@@ -24,7 +24,10 @@ import { CREATE_FLOW_TOUR_ANCHORS } from '../../../../features/create-flow-tour/
 import { BUILDING_STATUSES, Venv } from '../../../../features/virtual-environments/models/venv.model';
 import { VenvsApiService } from '../../../../features/virtual-environments/services/venvs-api.service';
 import { confirmBuildingVenv } from '../../../../features/virtual-environments/utils/confirm-building-venv';
-import { toVenvSelectItems } from '../../../../features/virtual-environments/utils/venv-select-items';
+import {
+    toDefaultEnvironmentItem,
+    toVenvSelectItems,
+} from '../../../../features/virtual-environments/utils/venv-select-items';
 import { PermissionsService } from '../../../../services/auth/permissions.service';
 import { CodeEditorComponent } from '../../../../user-settings-page/tools/custom-tool-editor/code-editor/code-editor.component';
 import { CODE_DIFF_HINT_EXPAND_PANEL } from '../../../core/constants/code-diff-hints';
@@ -134,7 +137,7 @@ export class PythonNodePanelComponent extends BaseSidePanel<PythonNodeModel> {
     public readonly loadingVenvs = signal<boolean>(false);
     public readonly venvItems = computed<SelectItem[]>(() => [
         // Outside the groups, so it stays the first row rather than sinking under a heading.
-        { name: 'No virtual environment', value: null },
+        toDefaultEnvironmentItem(this.venvs()),
         ...toVenvSelectItems(this.venvs()),
     ]);
     /** The venvs the select lists name a changed venv in the mark's tooltip; one not listed: `virtual environment #id`. */
