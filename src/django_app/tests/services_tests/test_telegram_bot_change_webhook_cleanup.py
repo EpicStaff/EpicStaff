@@ -13,7 +13,6 @@ the fault.
 import pytest
 import requests
 from django.db import transaction
-from django.test import TestCase
 from django.utils import timezone
 
 from tables.models import Secret
@@ -110,14 +109,12 @@ def _create_telegram_trigger(org, path: str) -> WebhookTrigger:
 
 
 def _create_node(graph, trigger, bot_secret, name: str) -> TelegramTriggerNode:
-    """Create a node and commit it, so its bot is registered (after the commit)."""
-    with TestCase.captureOnCommitCallbacks(execute=True):
-        return TelegramTriggerNode.objects.create(
-            node_name=name,
-            graph=graph,
-            webhook_trigger=trigger,
-            telegram_bot_api_key_secret=bot_secret,
-        )
+    return TelegramTriggerNode.objects.create(
+        node_name=name,
+        graph=graph,
+        webhook_trigger=trigger,
+        telegram_bot_api_key_secret=bot_secret,
+    )
 
 
 @pytest.fixture

@@ -169,4 +169,6 @@ def test_a_decision_list_reads_the_secret_names_once_for_its_own_and_linked_mark
             org=acme,
         )
 
-    assert _listed(client, DECISION_CONFIGS) == ([True] * 4, 1)
+    # One read for the names the markers give, however many configs hold one. The other two
+    # are for the configs' own key: its name, and whether the caller may view it.
+    assert _listed(client, DECISION_CONFIGS) == ([True] * 4, 3)
