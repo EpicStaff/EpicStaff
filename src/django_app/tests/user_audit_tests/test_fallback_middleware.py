@@ -2,6 +2,7 @@ import io
 import zipfile
 
 import pytest
+from asgiref.sync import sync_to_async
 from django.db import connection
 from django.http import HttpResponse
 from django.test.utils import CaptureQueriesContext
@@ -19,6 +20,7 @@ from tables.models import AuditFilterPreset, Graph, Session, StorageFile
 from import_export.models import TransferJob
 from knowledge.models import SourceCollection
 from tables.services.quickstart_service import QuickstartService
+from tables.services.storage_service.manager import StorageManager
 from tables.services.storage_service.upload import admission, archive_upload, file_upload
 from realtime.models import RealtimeAgentDefinition
 from tables.views.model_view_sets import AuditFilterPresetViewSet, GraphViewSet
@@ -26,6 +28,7 @@ from realtime.views import RealtimeAgentDefinitionViewSet
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 from tests.storage_tests.in_memory_backend import InMemoryStorageBackend
 from tests.storage_tests.storage_writes import stream_upload
+from tests.storage_tests.test_storage_quota_bin_purge import _bin_file
 from user_audit.middleware import UserActionMiddleware
 
 pytestmark = pytest.mark.django_db
@@ -476,6 +479,7 @@ def stream_storage(monkeypatch, settings):
     monkeypatch.setattr(archive_upload, "get_storage_backend", lambda **_: backend)
     # The upload gate is a per-worker singleton built from settings.
     monkeypatch.setattr(admission, "_admission", None)
+    return backend
 
 
 @pytest.mark.asyncio
@@ -512,6 +516,37 @@ async def test_a_streamed_upload_over_a_file_records_it_updated(admin_acme, acme
     assert [(event.action, event.target_name) for event in sent_events] == [
         ("updated", "docs/report.txt")
     ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.django_db(transaction=True)
+async def test_a_streamed_upload_records_each_bin_entry_it_purged_to_fit(
+    stream_storage, admin_acme, acme, settings, sent_events
+):
+    manager = StorageManager(stream_storage)
+    for path, days_ago in [("oldest.txt", 3), ("middle.txt", 2), ("newest.txt", 1)]:
+        await sync_to_async(_bin_file)(manager, acme, path, 10, days_ago)
+    binned_ids = {
+        row.path: str(row.pk) async for row in StorageFile.deleted_objects.filter(org=acme)
+    }
+    settings.ORG_STORAGE_QUOTA = 40
+
+    # 30 binned + 25 new is 15 over: the two oldest entries go.
+    response = await stream_upload(admin_acme, acme, "", "report.txt", b"x" * 25)
+
+    assert response.status_code == status.HTTP_200_OK, response.text
+    stored = await StorageFile.objects.aget(org=acme, path="report.txt")
+    assert [
+        (event.action, event.target_type, event.target_id, event.target_name)
+        for event in sent_events
+    ] == [
+        ("deleted", "storage file", binned_ids["oldest.txt"], "oldest.txt"),
+        ("deleted", "storage file", binned_ids["middle.txt"], "middle.txt"),
+        ("created", "storage file", str(stored.pk), "report.txt"),
+    ]
+    assert {(event.org_id, event.actor_user_id) for event in sent_events} == {
+        (acme.id, admin_acme.id)
+    }
 
 
 @pytest.mark.asyncio
