@@ -162,7 +162,7 @@ credential. Every credential on these two models is a `Secret` FK.
 
 ```python
 FernetRotatedCryptographer(
-    settings.SECRETS_ENCRYPTION_KEY,            # encrypts and decrypts
+    settings.SECRETS_ENCRYPTION_KEY,  # encrypts and decrypts
     settings.SECRETS_ENCRYPTION_PREVIOUS_KEYS,  # decrypt only
     hkdf_info=b"epicstaff.secrets.at-rest.v2",
     max_data_size=MAX_TEXT_BYTES,

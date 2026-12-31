@@ -116,9 +116,7 @@ The copy system duplicates entities within the application. Each copyable entity
            target_org_id = org_id if org_id is not None else entity.org_id
            with transaction.atomic():
                new_entity = MyEntity.objects.create(
-                   name=next_copy_name(
-                       MyEntity, org_id=target_org_id, base_name=name or entity.name
-                   ),
+                   name=next_copy_name(MyEntity, org_id=target_org_id, base_name=name or entity.name),
                    org_id=target_org_id,
                    created_by=resolve_author(user),
                    # copy other fields here

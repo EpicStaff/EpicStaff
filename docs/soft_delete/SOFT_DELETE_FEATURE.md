@@ -74,7 +74,8 @@ class SoftDeleteMixin(SoftDeleteFields):
         return DeleteService.delete(self, using=using)
 
     def purge(self, using=None, keep_parents=False):
-        ...  # lock the row, refuse a live one, check the organization, run Django's Collector
+        # Lock the row, refuse a live one, check the organization, run Django's Collector.
+        ...
 ```
 
 This is the **entry-point** mixin: `.delete()` on an instance always delegates to `DeleteService` and returns the batch id. `purge()` does what Django's normal `Model.delete()` does (real `CASCADE`/`SET_NULL`/etc. apply), but only to a row in the bin: a live one raises `NotInRecycleBinError`. The Collector walks reverse relations through each model's base manager (`all_objects`), so it reaches rows already in the bin. Use `SoftDeleteMixin` only on the roots (§5) — the models application code actually calls `.delete()` on directly.
