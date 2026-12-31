@@ -264,6 +264,17 @@ CATEGORY_BY_TOOL = {
         )
     },
     **{name: "Office/Excel" for name in ("Excel Read Tool", "Excel Write Tool", "Excel Fill Template Tool")},
+    **{
+        name: "Office/Writer"
+        for name in (
+            "Writer Read Tool",
+            "Writer Write Tool",
+            "Writer Edit Tool",
+            "Writer Fill Template Tool",
+            "Writer Comment Tool",
+        )
+    },
+    **{name: "Office/Calc" for name in ("Calc Read Tool", "Calc Write Tool", "Calc Fill Template Tool")},
 }
 # Every built-in tool carries its category plus exactly one of Online (needs the internet,
 # a cloud AI API included) and Offline.
@@ -283,7 +294,7 @@ def test_the_shipped_tool_folders_carry_the_agreed_built_in_labels(acme):
     labels_by_tool = {tool.name: {label.full_path for label in tool.labels.all()} for tool in tools}
     assert labels_by_tool == EXPECTED_LABELS_BY_TOOL
     assert sorted(name for name, paths in labels_by_tool.items() if "Online" in paths) == sorted(ONLINE)
-    assert len([name for name, paths in labels_by_tool.items() if "Offline" in paths]) == 28
+    assert len([name for name, paths in labels_by_tool.items() if "Offline" in paths]) == 36
     assert set(_built_in_labels()) == {
         "Code",
         "Database",
@@ -291,8 +302,10 @@ def test_the_shipped_tool_folders_carry_the_agreed_built_in_labels(acme):
         "Database/Vector",
         "Images",
         "Office",
+        "Office/Calc",
         "Office/Excel",
         "Office/Word",
+        "Office/Writer",
         "Offline",
         "Online",
         "Storage",

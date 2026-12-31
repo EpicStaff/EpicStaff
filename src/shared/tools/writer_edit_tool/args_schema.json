@@ -1,0 +1,27 @@
+{
+  "title": "WriterEditArgs",
+  "type": "object",
+  "properties": {
+    "file_path": {
+      "type": "string",
+      "description": "Storage path of the .odt file."
+    },
+    "old_text": {
+      "type": "string",
+      "description": "Exact text to replace, including its spaces. Must occur exactly once in the document unless replace_all is true, and stay inside one paragraph or one line of a table cell."
+    },
+    "new_text": {
+      "type": "string",
+      "description": "Replacement text, as plain text, not Markdown. Takes the format of the first replaced character. A line break in it becomes a line break in the same paragraph. An empty string deletes old_text."
+    },
+    "replace_all": {
+      "type": "boolean",
+      "description": "Replace every occurrence, at most 10,000, instead of requiring a single match. Defaults to false."
+    }
+  },
+  "required": [
+    "file_path",
+    "old_text",
+    "new_text"
+  ]
+}

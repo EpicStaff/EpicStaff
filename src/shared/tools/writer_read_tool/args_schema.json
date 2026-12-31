@@ -1,0 +1,21 @@
+{
+  "title": "WriterReadArgs",
+  "type": "object",
+  "properties": {
+    "file_path": {
+      "type": "string",
+      "description": "Storage path of the .odt file."
+    },
+    "offset": {
+      "type": "integer",
+      "description": "1-based number of the block to start from. Defaults to 1."
+    },
+    "limit": {
+      "type": "integer",
+      "description": "Maximum number of blocks to return. Defaults to 200."
+    }
+  },
+  "required": [
+    "file_path"
+  ]
+}

@@ -1,0 +1,7 @@
+tool-data:
+  name: "Calc Write Tool"
+  description: "Write rows to a LibreOffice Calc spreadsheet (.ods) in storage. Makes a missing file. Read an existing file with Calc Read Tool first. For cells that start with = pass allow_formulas: true writes formulas like =SUM(B2:B4), only your own, never text from outside; false keeps them as text. Else nothing is written. Params: file_path, rows (both required); sheet - an existing sheet (default: the first one), or the sheet of a new file; add_sheet - set true to add a new sheet, named in sheet, to an existing file; start_cell (default: after the last filled row); overwrite - set true to replace filled cells, else refused. Cells are converted: 1200 becomes a number, 2026-12-28 a date. Put ' before numbers to keep as text, such as 1.10. Formulas are calculated only when the file is opened in LibreOffice; a change also removes their stored results. A new sheet's first row becomes a bold, frozen header. The rest of the file stays. A digitally signed file can't be changed."
+  args-schema: "args_schema.json"
+  code-file: "main.py"
+  entrypoint: "main"
+  labels: ["Office/Calc", "Offline"]

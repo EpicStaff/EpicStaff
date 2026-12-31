@@ -42,8 +42,9 @@ def _start_run_at(paragraph, position: int) -> None:
     new_run = OxmlElement("w:r")
     if run.rPr is not None:
         new_run.append(deepcopy(run.rPr))
-    new_run.extend([element, *element.itersiblings()])
+    # In the document first: lxml takes (elements)² steps to move them to a run outside it.
     run.addnext(new_run)
+    new_run.extend([element, *element.itersiblings()])
 
 
 def _runs_of(paragraph, start: int, end: int) -> list:

@@ -1,4 +1,5 @@
-"""What the built-in Word and Excel tools share.
+"""What the built-in Office tools share: limits, storage, text and placeholders, and the
+formats of Word and Excel. The LibreOffice formats are in opendocument.py.
 
 python-docx and openpyxl are imported inside the functions that need them: this package
 is installed into every sandbox environment, and most of those have neither library.
@@ -17,7 +18,10 @@ import zipfile
 from collections import Counter
 from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
+from copy import deepcopy
 from datetime import date, datetime
+from itertools import groupby
+from typing import NamedTuple
 
 _MAX_ANSWER_CHARACTERS = 30_000
 # What a tool shows of a file: this leaves room for its hint on how to read on.
@@ -27,6 +31,9 @@ _MAX_STORED_BYTES = 10 * 1024 * 1024
 _MAX_UNPACKED_BYTES = 50 * 1024 * 1024
 _MAX_XML_BYTES = 20 * 1024 * 1024
 _MAX_XML_ELEMENTS = 1_000_000
+# Elements x namespace declarations of one part: what copying a row can take, in one call
+# that the time limit can't stop.
+_MAX_COPY_STEPS = 200_000_000
 _MAX_MEMORY_BYTES = 700 * 1024 * 1024
 _MAX_CPU_SECONDS = 60
 _CHUNK_BYTES = 64 * 1024
@@ -36,14 +43,28 @@ _CHUNK_BYTES = 64 * 1024
 _XML_START = re.compile(rb"\x00{0,3}(?:[\s<]|\xef\xbb\xbf|\xfe\xff|\xff\xfe)")
 # Declarations that let a small XML part grow while it is parsed. Office never writes them.
 _XML_GROWTH = re.compile(rb"<!(?:ENTITY|ATTLIST)")
+# Not a bare xmlns: the names of the OpenDocument namespaces hold that word too.
+_NAMESPACE = re.compile(rb"\sxmlns")
+# A declaration, without its zero bytes, that names an encoding where ASCII bytes can mean
+# something else, such as UTF-7: text can hide there from the checks of the bytes.
+_OTHER_ENCODING = re.compile(
+    rb"(?:\xef\xbb\xbf|\xfe\xff|\xff\xfe)?<\?xml\s"
+    rb"(?!(?:(?!encoding)[^>])*(?:encoding\s*=\s*[\"']"
+    rb"(?:utf-?8|utf-?16(?:[lb]e)?|us-ascii|iso-8859-\d+|windows-125\d)[\"'][^>]*)?\?>)",
+    re.IGNORECASE,
+)
 
 # What the user has to convert first, by the format a tool works with.
 _CONVERTIBLE_EXTENSIONS = {
     ".docx": (".doc", ".docm", ".dotx"),
     ".xlsx": (".xls", ".xlsm", ".xlsb", ".xltx"),
+    ".odt": (".ott", ".fodt", ".sxw", ".docx", ".doc"),
+    ".ods": (".ots", ".fods", ".sxc", ".xlsx", ".xls"),
 }
+# The tools a refusal sends the agent to when the file is of another kind.
+_TOOLS_BY_EXTENSION = {".docx": "Word", ".xlsx": "Excel", ".odt": "Writer", ".ods": "Calc"}
 
-# Characters XML can't hold. Word and Excel files are XML, so the libraries refuse them.
+# Characters XML can't hold. Office files are XML, so the libraries refuse them.
 _UNSTORABLE_CHARACTERS = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]")
 
 Edit = tuple[int, int, str]
@@ -77,6 +98,12 @@ def office_tool(main: Callable[..., str]) -> Callable[..., str]:
             for name, value in arguments.items()
             if value is not None
         }
+        unknown = [name for name in arguments if name not in parameters]
+        if unknown:
+            return (
+                f"Nothing was done: this tool has no argument {', '.join(unknown)}. "
+                f"Its arguments: {', '.join(parameters)}."
+            )
         for name in booleans:
             value = arguments.pop(name, "")
             if isinstance(value, str):
@@ -165,16 +192,21 @@ def check_extension(path: str, extension: str, *, also: tuple[str, ...] = ()) ->
     actual = posixpath.splitext(path)[1].lower()
     if actual == extension or actual in also:
         return
-    article = "an" if extension == ".xlsx" else "a"
+    article = "a" if extension == ".docx" else "an"
     message = f"'{path}' is not {article} {extension} file."
     if actual in _CONVERTIBLE_EXTENSIONS[extension]:
-        message += f" Save it as {extension} first."
+        message += f" Save it as {extension} first"
+        if actual in _TOOLS_BY_EXTENSION:
+            message += f", or use the {_TOOLS_BY_EXTENSION[actual]} tools"
+        message += "."
+    elif actual in _TOOLS_BY_EXTENSION:
+        message += f" Use the {_TOOLS_BY_EXTENSION[actual]} tools for {actual} files."
     raise OfficeToolError(message)
 
 
 @contextmanager
 def opening(path: str) -> Iterator[None]:
-    """Turn whatever python-docx or openpyxl raises on a bad file into one refusal.
+    """Turn whatever a library raises on a bad file into one refusal.
 
     Wrap only the library's reading in it, never the tool's own logic.
     """
@@ -212,7 +244,7 @@ def _check_package(content: bytes, path: str, *, limits_xml: bool) -> None:
     Unpacks every part in small chunks and counts what comes out. The size a zip header
     claims can't be trusted: zipfile unpacks all the data first and then cuts it to that size.
     """
-    unpacked_bytes = xml_bytes = xml_elements = 0
+    unpacked_bytes = xml_bytes = xml_elements = copy_steps = 0
     with opening(path), zipfile.ZipFile(io.BytesIO(content)) as package:
         for entry in package.infolist():
             # Office uses only these two, and the others can't be unpacked in small chunks.
@@ -220,13 +252,15 @@ def _check_package(content: bytes, path: str, *, limits_xml: bool) -> None:
                 raise zipfile.BadZipFile("unexpected compression")
             claimed_bytes = entry.file_size
             entry.file_size = _MAX_UNPACKED_BYTES + 1
-            entry_bytes = 0
+            entry_bytes = entry_elements = entry_namespaces = 0
             is_xml = False
             previous_end = b""
             with package.open(entry) as part:
                 while chunk := part.read(_CHUNK_BYTES):
                     if not entry_bytes:
                         is_xml = _may_be_xml(entry.filename, chunk)
+                        if _OTHER_ENCODING.match(chunk.replace(b"\0", b"")):
+                            raise ValueError("unexpected XML encoding")
                     entry_bytes += len(chunk)
                     unpacked_bytes += len(chunk)
                     if unpacked_bytes > _MAX_UNPACKED_BYTES:
@@ -236,15 +270,20 @@ def _check_package(content: bytes, path: str, *, limits_xml: bool) -> None:
                     if is_xml:
                         # Without the zero bytes, UTF-16 text reads like ASCII.
                         text = chunk.replace(b"\0", b"")
-                        if _XML_GROWTH.search(previous_end + text):
+                        joined = previous_end + text
+                        if _XML_GROWTH.search(joined):
                             raise ValueError("unexpected XML declaration")
+                        entry_namespaces += len(_NAMESPACE.findall(joined))
+                        entry_namespaces -= len(_NAMESPACE.findall(previous_end))
                         previous_end = text[-10:]
                         # An end tag cut in two by the chunks counts as one element too many.
-                        xml_elements += text.count(b"<") - text.count(b"</")
+                        entry_elements += text.count(b"<") - text.count(b"</")
             if entry_bytes != claimed_bytes:
                 raise zipfile.BadZipFile("wrong size in the header")
             if is_xml:
                 xml_bytes += entry_bytes
+                xml_elements += entry_elements
+                copy_steps = max(copy_steps, entry_elements * entry_namespaces)
     if limits_xml and xml_bytes > _MAX_XML_BYTES:
         raise OfficeToolError(
             f"'{path}' holds {xml_bytes} bytes of XML when unpacked, over the 20 MB limit. "
@@ -254,6 +293,11 @@ def _check_package(content: bytes, path: str, *, limits_xml: bool) -> None:
         raise OfficeToolError(
             f"'{path}' has more than 1,000,000 XML elements (every cell, paragraph and format is "
             "one or more), too many for this tool. Split it into smaller files."
+        )
+    if limits_xml and copy_steps > _MAX_COPY_STEPS:
+        raise OfficeToolError(
+            f"'{path}' declares too many XML namespaces for its size, so this tool can't process "
+            "it safely."
         )
 
 
@@ -300,7 +344,11 @@ class OfficeStorage:
         from epicstaff_storage.path_safety import sanitize_storage_path
 
         check_extension(template_path, extension)
-        check_extension(output_path, extension)
+        if posixpath.splitext(output_path)[1].lower() != extension:
+            raise OfficeToolError(
+                f"output_path must end with {extension}, like the template: this tool can't "
+                "convert a file."
+            )
         with _storage_refusals():
             template, output = (
                 sanitize_storage_path(path, allow_empty=True, allow_leading_slash=True)
@@ -362,6 +410,132 @@ def edit_pieces(pieces: list[str], edits: list[Edit]) -> list[str]:
     return edited
 
 
+def find_matches(
+    paragraph_texts: Iterable[tuple], text: str, *, argument: str, path: str, read_tool: str
+) -> list[tuple]:
+    """Return every match of `text` as (paragraph, start, end); none is a refusal.
+
+    Args:
+        paragraph_texts: The searched paragraphs as (paragraph, its text).
+        argument: The tool argument the text came from, named in the refusal.
+        read_tool: The tool that shows the text of such a file.
+    """
+    matches = []
+    for paragraph, content in paragraph_texts:
+        start = content.find(text)
+        while start != -1:
+            matches.append((paragraph, start, start + len(text)))
+            start = content.find(text, start + len(text))
+    if not matches:
+        raise OfficeToolError(
+            f"{argument} not found in '{path}'. It must match the text exactly and stay inside "
+            f"one paragraph or table cell line. Check the text with {read_tool}; its marks "
+            "(#, -, 1., |, [text](url)) are not part of the document. The document may also use "
+            "non-breaking spaces or curly quotes where you typed plain ones."
+        )
+    return matches
+
+
+_MAX_REPLACEMENTS = 10_000
+
+
+def matches_to_replace(
+    found: list[tuple],
+    field_mask: Callable[..., list[bool]],
+    *,
+    replace_all: bool,
+    path: str,
+    program: str,
+) -> list[tuple]:
+    """Return the matches of `old_text` outside fields, refusing a number the agent didn't ask for.
+
+    Args:
+        field_mask: Tells for each character of a paragraph if a field fills it in.
+        program: The program that fills in the fields, named in the refusal.
+    """
+    matches = []
+    for paragraph, group in groupby(found, key=lambda match: match[0]):
+        is_in_field = field_mask(paragraph)
+        matches += [match for match in group if not any(is_in_field[match[1] : match[2]])]
+    if not matches:
+        raise OfficeToolError(
+            f"old_text is part of a field in '{path}', such as a page number, a date or a "
+            f"table of contents. {program} fills in that text itself, so nothing was changed."
+        )
+    if len(matches) > 1 and not replace_all:
+        raise OfficeToolError(
+            f"old_text found {len(matches)} times in '{path}', it must be unique. Add more "
+            "surrounding text, or pass replace_all=true to replace every occurrence."
+        )
+    if len(matches) > _MAX_REPLACEMENTS:
+        raise OfficeToolError(
+            f"old_text found {len(matches)} times in '{path}'. One call can replace at most "
+            "10,000. Nothing was changed. Use a longer old_text."
+        )
+    return matches
+
+
+def numbered_blocks(
+    blocks: list[str], read_the_rest: Callable[[], str], *, path: str, offset: int, limit: int
+) -> str:
+    """Return a read tool's answer: one page of a document's blocks, each with its number.
+
+    Args:
+        read_the_rest: Returns what follows the body, such as headers and comments. Only the
+            page with the last block shows it.
+    """
+    if blocks and offset > len(blocks):
+        raise OfficeToolError(
+            f"offset {offset} is out of range: '{path}' has {len(blocks)} blocks."
+        )
+
+    shown, last, notices = _page(blocks, offset, limit) if blocks else ([], 0, [])
+    if not blocks:
+        shown.append(f"'{path}' has no text in its body.")
+    if last < len(blocks):
+        notices.append(
+            f"Showing blocks {offset}-{last} of {len(blocks)}. Pass offset={last + 1} to read on."
+        )
+    else:
+        rest = read_the_rest()
+        free_characters = max(MAX_CONTENT_CHARACTERS - sum(len(text) + 1 for text in shown), 0)
+        if len(rest) > free_characters:
+            rest = rest[:free_characters]
+            notices.append(
+                "The text after the body (headers, comments...) did not fit and was cut."
+            )
+            if offset < last:
+                notices.append(f"Pass offset={last} to see more of it.")
+        if rest:
+            shown.append(rest)
+    if notices:
+        shown.append("\n" + " ".join(notices))
+    return "\n".join(shown)
+
+
+def _page(blocks: list[str], offset: int, limit: int) -> tuple[list[str], int, list[str]]:
+    """Return the shown blocks, the number of the last one, and notices about what is cut."""
+    shown = []
+    notices = []
+    free_characters = MAX_CONTENT_CHARACTERS
+    number = offset - 1
+    for block in blocks[offset - 1 : offset - 1 + limit]:
+        text = f"[{number + 1}] {block}"
+        if len(text) + 1 > free_characters:
+            if shown:
+                break
+            text = text[: free_characters - 1]
+            notices.append(f"Block {offset} is too long to show whole and was cut.")
+        shown.append(text)
+        free_characters -= len(text) + 1
+        number += 1
+    return shown, number, notices
+
+
+def one_line(text: str) -> str:
+    return re.sub(r"\s+", " ", text).strip()
+
+
 # ---- placeholders ----
 
 _PLACEHOLDER = re.compile(r"\{\{\s*([\w-]+(?:\.[\w-]+)?)\s*\}\}")
@@ -372,9 +546,14 @@ def placeholder_names(text: str) -> list[str]:
 
 
 class Placeholders:
-    """The values for one template, and which of its placeholders they filled."""
+    """The values for one template, and which of its placeholders they filled.
 
-    def __init__(self, values: list[dict]) -> None:
+    Args:
+        values: One {"name": ..., "value": ...} for each placeholder.
+        tables: The lists that repeat a table row, each {"name", "columns", "rows"}.
+    """
+
+    def __init__(self, values: list[dict], tables: list[dict] | None = None) -> None:
         if not isinstance(values, list) or not all(
             isinstance(entry, dict)
             and isinstance(entry.get("name"), str)
@@ -391,6 +570,10 @@ class Placeholders:
             if entry["name"] in self.values:
                 raise OfficeToolError(f"values has the name '{entry['name']}' more than once.")
             self.values[entry["name"]] = entry["value"]
+        self.rows_by_table = _rows_by_table(tables or [])
+        self._column_names = [
+            f"{table['name']}.{column}" for table in tables or [] for column in table["columns"]
+        ]
         self._seen: set[str] = set()
         self._not_filled: dict[str, None] = {}
 
@@ -421,21 +604,169 @@ class Placeholders:
         """Record placeholders that leave the document unfilled, with the row they were in."""
         self._seen.update(placeholder_names(text))
 
-    def require_some(self, template_path: str) -> None:
+    def check_names(self, template_path: str) -> None:
+        """Refuse a template without placeholders, and names that look like wrong guesses.
+
+        A name the template doesn't have is only reported when no placeholder lacks a value.
+        """
         if not self._seen:
             raise OfficeToolError(
                 f"'{template_path}' has no placeholders like {{{{name}}}}, so nothing was written."
             )
+        unknown = self._unknown_names()
+        # A placeholder in a formula or a field stays unfilled, also with a value.
+        given = {*self.values, *self._column_names}
+        without_value = [name for name in self._not_filled if name not in given]
+        if unknown and without_value:
+            raise OfficeToolError(
+                "Nothing was written: the template has no placeholder that this tool can fill with "
+                f"the name {', '.join(unknown)}. Call again with only names from the template. "
+                f"Still without a value: {', '.join(without_value)}."
+            )
 
-    def report(self, more_names: Iterable[str] = ()) -> str:
+    def _unknown_names(self) -> list[str]:
+        return [name for name in (*self.values, *self._column_names) if name not in self._seen]
+
+    def report(self) -> str:
         """Name the placeholders left in the document and the given names it doesn't use."""
-        unknown = [name for name in (*self.values, *more_names) if name not in self._seen]
+        unknown = self._unknown_names()
         lines = []
         if self._not_filled:
             lines.append(f"\nNot filled: {', '.join(self._not_filled)}")
         if unknown:
             lines.append(f"\nNot in the template: {', '.join(unknown)}")
         return "".join(lines)
+
+
+def _rows_by_table(tables: list[dict]) -> dict[str, list[dict[str, object]]]:
+    """Return each table's rows as {"items.title": value}, by table name."""
+    rows_by_table = {}
+    for table in tables:
+        if not (
+            isinstance(table, dict)
+            and isinstance(table.get("name"), str)
+            and isinstance(table.get("columns"), list)
+            and isinstance(table.get("rows"), list)
+        ):
+            raise OfficeToolError(
+                'tables must be a list like [{"name": "items", "columns": ["title", "price"], '
+                '"rows": [["Desk", "100"]]}].'
+            )
+        name, columns = table["name"], table["columns"]
+        for number, row in enumerate(table["rows"], start=1):
+            if not isinstance(row, list) or not all(map(is_cell_value, row)):
+                raise OfficeToolError(
+                    f"Row {number} of table '{name}' must be a list with one text, finite number or "
+                    "boolean for each of the columns."
+                )
+            if len(row) != len(columns):
+                raise OfficeToolError(
+                    f"Row {number} of table '{name}' has {len(row)} values for "
+                    f"{len(columns)} columns."
+                )
+        placeholders = [f"{name}.{column}" for column in columns]
+        rows_by_table[name] = [dict(zip(placeholders, row, strict=True)) for row in table["rows"]]
+    return rows_by_table
+
+
+def remove_element(element) -> None:
+    """Remove an element, emptied from the inside out first.
+
+    What lxml does for a full one takes (elements in it)² steps, in one call that the time
+    limit can't stop.
+    """
+    from lxml import etree
+
+    for _, part in etree.iterwalk(element):
+        part.clear()
+    element.getparent().remove(element)
+
+
+class TemplateFiller:
+    """Fills a document in one pass, so a value is never read as a placeholder itself.
+
+    A subclass knows how a format stores paragraphs, fields and table rows.
+    """
+
+    paragraph_tags: tuple[str, ...]
+    row_tag: str
+    # Elements whose text is left alone.
+    skipped_tags: tuple[str, ...] = ()
+
+    def __init__(self, placeholders: Placeholders) -> None:
+        self._placeholders = placeholders
+
+    def paragraph_text(self, paragraph) -> str:
+        raise NotImplementedError
+
+    def field_mask(self, paragraph) -> list[bool]:
+        """Tell for each character of the paragraph's text if a field fills it in."""
+        raise NotImplementedError
+
+    def edit_paragraph(self, paragraph, edits: list[Edit]) -> None:
+        raise NotImplementedError
+
+    def remove_row(self, row) -> None:
+        """Remove a table row, and what can't stay without rows."""
+        raise NotImplementedError
+
+    def fill(self, element, row_values: dict | None = None) -> None:
+        """Fill everything in `element`, repeating the table rows that ask for it."""
+        self._fill_children(element, row_values)
+
+    def _fill_children(self, element, row_values: dict | None) -> None:
+        following = element[0] if len(element) else None
+        # Not a list of the children: in a big document that takes more memory than the XML.
+        while (child := following) is not None:
+            following = child.getnext()
+            if child.tag in self.skipped_tags:
+                continue
+            if child.tag == self.row_tag and (table_name := self._repeated_table(child)):
+                self._repeat_row(
+                    child, self._placeholders.rows_by_table[table_name], row_values or {}
+                )
+                continue
+            if child.tag in self.paragraph_tags:
+                self._fill_paragraph(child, row_values)
+            # A paragraph can hold text boxes, with paragraphs of their own.
+            self._fill_children(child, row_values)
+
+    def _fill_paragraph(self, paragraph, row_values: dict | None) -> None:
+        text = self.paragraph_text(paragraph)
+        matches = self._placeholders.match(text, row_values)
+        if not matches:
+            return
+        is_in_field = self.field_mask(paragraph)
+        edits = []
+        for start, end, value in matches:
+            if any(is_in_field[start:end]):
+                # The program would put the old text back when it updates the field.
+                self._placeholders.leave_unfilled(text[start:end])
+            else:
+                edits.append((start, end, as_text(value)))
+        if edits:
+            self.edit_paragraph(paragraph, edits)
+
+    def _repeated_table(self, row) -> str | None:
+        for paragraph in row.iter(*self.paragraph_tags):
+            # A row of a table inside this row repeats on its own.
+            if next(paragraph.iterancestors(self.row_tag)) is not row:
+                continue
+            for name in placeholder_names(self.paragraph_text(paragraph)):
+                table_name = name.partition(".")[0]
+                if "." in name and table_name in self._placeholders.rows_by_table:
+                    return table_name
+        return None
+
+    def _repeat_row(self, row, items: list[dict], row_values: dict) -> None:
+        for item in items:
+            copy = deepcopy(row)
+            row.addprevious(copy)
+            self.fill(copy, {**row_values, **item})
+        if not items:
+            for paragraph in row.iter(*self.paragraph_tags):
+                self._placeholders.mark_removed(self.paragraph_text(paragraph))
+        self.remove_row(row)
 
 
 # ---- Word ----
@@ -586,7 +917,7 @@ def _unbind(element) -> None:
     for control in element.iterancestors(word_tag("sdt")):
         for properties in control.iterchildren(word_tag("sdtPr")):
             for binding in list(properties.iterchildren("{*}dataBinding")):
-                properties.remove(binding)
+                remove_element(binding)
 
 
 def _replace_with_text(element, text: str) -> None:
@@ -603,30 +934,13 @@ def _replace_with_text(element, text: str) -> None:
             text_element.text = part
             text_element.set(qn("xml:space"), "preserve")
             element.addprevious(text_element)
-    element.getparent().remove(element)
+    remove_element(element)
 
 
 def find_text(searched_paragraphs: Iterable, text: str, *, argument: str, path: str) -> list[tuple]:
-    """Return every match of `text` as (paragraph, start, end); none is a refusal.
-
-    Args:
-        argument: The tool argument the text came from, named in the refusal.
-    """
-    matches = []
-    for paragraph in searched_paragraphs:
-        content = paragraph_text(paragraph)
-        start = content.find(text)
-        while start != -1:
-            matches.append((paragraph, start, start + len(text)))
-            start = content.find(text, start + len(text))
-    if not matches:
-        raise OfficeToolError(
-            f"{argument} not found in '{path}'. It must match the text exactly and stay inside "
-            "one paragraph or table cell line. Check the text with Word Read Tool; its marks "
-            "(#, -, 1., |, [text](url)) are not part of the document. The document may also use "
-            "non-breaking spaces or curly quotes where you typed plain ones."
-        )
-    return matches
+    """Return every match of `text` as (paragraph, start, end); none is a refusal."""
+    texts = ((paragraph, paragraph_text(paragraph)) for paragraph in searched_paragraphs)
+    return find_matches(texts, text, argument=argument, path=path, read_tool="Word Read Tool")
 
 
 # ---- Excel ----
@@ -695,27 +1009,35 @@ def formula_text(formula: object) -> str:
     return formula if isinstance(formula, str) else getattr(formula, "text", None) or "=TABLE()"
 
 
-def set_cell(cell, value: object, *, allow_formula: bool) -> None:
-    """Store a value with the type it looks like: number, date, formula, text or empty.
+class CellInput(NamedTuple):
+    """What a cell gets: the value in the type it looks like, or None for an empty cell."""
+
+    value: str | int | float | date | None
+    is_formula: bool = False
+    is_forced_text: bool = False
+
+
+def cell_input(value: object, *, allow_formula: bool) -> CellInput:
+    """Turn a value from the agent into a number, date, formula, text or nothing.
 
     Args:
-        allow_formula: False stores text that starts with `=` as text.
+        allow_formula: False keeps text that starts with `=` as text.
     """
-    is_formula = False
-    is_forced_text = False
     if isinstance(value, str):
         value = clean_text(value)
         if value.startswith("'"):
-            value = value[1:]
-            is_forced_text = True
-        elif value.startswith("=") and len(value) > 1:
-            is_formula = allow_formula
-            is_forced_text = not allow_formula
-        else:
-            value = _number_or_date(value)
+            return CellInput(value[1:] or None, is_forced_text=True)
+        if value.startswith("=") and len(value) > 1:
+            return CellInput(value, is_formula=allow_formula, is_forced_text=not allow_formula)
+        value = _number_or_date(value)
     elif isinstance(value, int) and abs(value) >= 10**_MAX_NUMBER_DIGITS:
         value = str(value)
+    return CellInput(None if value == "" else value)
 
+
+def set_cell(cell, value: object, *, allow_formula: bool) -> None:
+    """Store a value in a cell of an Excel sheet, see `cell_input`."""
+    value, is_formula, is_forced_text = cell_input(value, allow_formula=allow_formula)
     if isinstance(value, str):
         if len(value) > _MAX_CELL_CHARACTERS:
             raise OfficeToolError(
@@ -728,7 +1050,7 @@ def set_cell(cell, value: object, *, allow_formula: bool) -> None:
                 "Excel allows at most 8,192. Nothing was written."
             )
 
-    cell.value = None if value == "" else value
+    cell.value = value
     if (
         isinstance(cell.value, int)
         and abs(cell.value) >= 10**_MAX_GENERAL_DIGITS
@@ -740,7 +1062,7 @@ def set_cell(cell, value: object, *, allow_formula: bool) -> None:
         cell.data_type = "s"
     # The mark Excel sets for a typed leading ': without it, editing the cell in Excel turns
     # "=1+1" back into a formula and "007" into a number.
-    is_marked = is_forced_text and re.match(r"[=+\-@0-9]", value) is not None
+    is_marked = is_forced_text and re.match(r"[=+\-@0-9]", value or "") is not None
     if cell.quotePrefix != is_marked:
         cell.quotePrefix = is_marked
 
