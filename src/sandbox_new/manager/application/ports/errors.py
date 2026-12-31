@@ -15,6 +15,7 @@ __all__ = [
     "EnvironmentBuildError",
     "PackageNotFoundError",
     "PackageVersionNotFoundError",
+    "VenvBuildTimeoutError",
 ]
 
 
@@ -22,6 +23,13 @@ class EnvironmentBuildError(BaseError):
     code: ClassVar[str] = "build_failed"
     message_is_for_users: ClassVar[bool] = True
     default_message: str = "The environment couldn't be built."
+
+
+class VenvBuildTimeoutError(BaseError):
+    code: ClassVar[str] = "build_timeout"
+    # A fixed text with nothing of the sandbox's own in it, so the user may read it.
+    message_is_for_users: ClassVar[bool] = True
+    default_message: str = "Library installation took longer than the server allows."
 
 
 class PackageNotFoundError(BaseError):
