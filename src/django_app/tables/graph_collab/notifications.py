@@ -39,12 +39,19 @@ class GraphEditNotifier:
 
     @staticmethod
     def notify_profile_updated(user) -> None:
-        editor = build_editor_info(user)
-        affected = presence_service.update_editor_for_user(user.pk, editor)
-        if not affected:
+        """Send the user's new name and avatar to every graph they have open, on any worker.
+
+        Best effort: the profile is already saved, so a Redis failure is logged, not raised.
+        """
+        try:
+            graph_ids = presence_service.get_graph_ids_of_user(user.pk)
+        except Exception as exc:
+            logger.error("Failed to look up the graphs open by user {}: {}", user.pk, exc)
             return
-        message = PresenceStateUpdatedMessage(editor=editor).model_dump()
-        for graph_id in affected:
+        if not graph_ids:
+            return
+        message = PresenceStateUpdatedMessage(editor=build_editor_info(user)).model_dump()
+        for graph_id in graph_ids:
             GraphEditNotifier._send(graph_id, message)
 
     @staticmethod

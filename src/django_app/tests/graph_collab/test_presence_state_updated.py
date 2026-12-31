@@ -1,7 +1,8 @@
 """
-A profile change refreshes the editor's presence card in every graph they are editing:
-the stored presence is updated and each graph's edit group gets presence_state_updated,
-which the consumer forwards to its client.
+A profile change refreshes the editor's presence card in every graph they are editing, also
+when the request is handled by a worker none of their sockets is connected to: each graph's
+edit group gets presence_state_updated, which the consumer forwards to its client, and an
+editor list built later shows the new name. Unreachable presence never fails the profile save.
 """
 
 import asyncio
@@ -12,8 +13,7 @@ from channels.layers import get_channel_layer
 from django.urls import reverse
 from rest_framework import status
 
-from tables.graph_collab.presence_service import presence_service
-from tests.graph_collab.conftest import _editor
+from tables.graph_collab.presence_service import GraphPresenceService, PresenceSocket
 
 
 async def _receive_or_none(channel_layer, channel_name: str):
@@ -25,17 +25,25 @@ async def _receive_or_none(channel_layer, channel_name: str):
 
 @pytest.mark.django_db
 def test_profile_rename_refreshes_presence_in_every_graph_the_user_edits(
-    auth_client, regular_user
+    auth_client, regular_user, second_user
 ):
     channel_layer = get_channel_layer()
     channels = {}
     for graph_id in (10, 20, 30):
         channels[graph_id] = async_to_sync(channel_layer.new_channel)()
         async_to_sync(channel_layer.group_add)(f"graph_edit_{graph_id}", channels[graph_id])
-    presence_service.add(graph_id=10, channel_name="ch-a", editor=_editor(regular_user.pk, "Old"))
-    presence_service.add(graph_id=20, channel_name="ch-b", editor=_editor(regular_user.pk, "Old"))
-    presence_service.add(graph_id=20, channel_name="ch-c", editor=_editor(99999, "Other"))
-    presence_service.add(graph_id=30, channel_name="ch-d", editor=_editor(99999, "Other"))
+    worker_holding_the_sockets = GraphPresenceService()
+    for graph_id, user, channel_name in (
+        (10, regular_user, "ch-a"),
+        (20, regular_user, "ch-b"),
+        (20, second_user, "ch-c"),
+        (30, second_user, "ch-d"),
+    ):
+        worker_holding_the_sockets.mark_present(
+            PresenceSocket(
+                graph_id=graph_id, user_id=user.pk, channel_name=channel_name, joined_at=1.0
+            )
+        )
 
     response = auth_client.patch(reverse("profile"), {"display_name": "New Name"}, format="json")
     assert response.status_code == status.HTTP_200_OK
@@ -47,10 +55,23 @@ def test_profile_rename_refreshes_presence_in_every_graph_the_user_edits(
         assert message["editor"]["user_id"] == regular_user.pk
         assert message["editor"]["display_name"] == "New Name"
     assert async_to_sync(_receive_or_none)(channel_layer, channels[30]) is None
-    assert sorted(e.display_name for e in presence_service.get_editors(20)) == [
+    assert sorted(e.display_name for e in worker_holding_the_sockets.get_editors(20)) == [
         "New Name",
-        "Other",
+        "Second User",
     ]
+
+
+@pytest.mark.django_db
+def test_profile_is_saved_when_presence_is_unreachable(
+    auth_client, regular_user, presence_redis_server
+):
+    presence_redis_server.connected = False
+
+    response = auth_client.patch(reverse("profile"), {"display_name": "New Name"}, format="json")
+
+    assert response.status_code == status.HTTP_200_OK
+    regular_user.refresh_from_db()
+    assert regular_user.display_name == "New Name"
 
 
 @pytest.mark.asyncio
