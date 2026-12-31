@@ -11,6 +11,7 @@ from rbac.scoping.fields import (
 )
 from rest_framework import serializers
 from tables.models.label_models import Label
+from tables.serializers.utils.soft_delete_fields import KeptLinkPrimaryKeyRelatedField
 
 from agents.models.agent_models import (
     AgentDefaultSurface,
@@ -168,12 +169,12 @@ class AgentDefinitionWriteSerializer(
 
     last_edit_state_serializer_class = AgentDefinitionReadSerializer
 
-    llm_config = OrgScopedPrimaryKeyRelatedField(
+    llm_config = KeptLinkPrimaryKeyRelatedField(
         queryset=LLMConfig.objects.all(),
         required=False,
         allow_null=True,
     )
-    fallback_llm_config = OrgScopedPrimaryKeyRelatedField(
+    fallback_llm_config = KeptLinkPrimaryKeyRelatedField(
         queryset=LLMConfig.objects.all(),
         required=False,
         allow_null=True,

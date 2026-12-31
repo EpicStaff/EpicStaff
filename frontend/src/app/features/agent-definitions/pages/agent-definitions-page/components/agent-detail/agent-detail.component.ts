@@ -38,7 +38,7 @@ import {
     toLlmConfigSelection,
     USE_DEFAULT_CONFIG,
 } from '@shared/models';
-import { DefaultModelsStorageService } from '@shared/services';
+import { BinnedModelConfigsService, DefaultModelsStorageService } from '@shared/services';
 import { extractHttpErrorMessage } from '@shared/utils';
 import { catchError, EMPTY } from 'rxjs';
 
@@ -146,6 +146,7 @@ export class AgentDetailComponent implements OnInit {
     /** Voice is on (`REALTIME_ENABLED`): otherwise the agent's voice settings are neither read nor written. */
     private readonly isRealtimeEnabled = inject(ConfigService).isRealtimeEnabled;
     private readonly defaultModelsStorage = inject(DefaultModelsStorageService);
+    private readonly binnedModelConfigs = inject(BinnedModelConfigsService);
     private readonly createAgentTourActions = inject(CreateAgentTourActions);
     private readonly guidedTourService = inject(GuidedTourService);
 
@@ -334,12 +335,14 @@ export class AgentDetailComponent implements OnInit {
         });
 
         // A new agent follows the organization's default agent model when there is one. The defaults may arrive
-        // after the draft opened, so this also runs once they load.
+        // after the draft opened, so this also runs once they load. A default in the recycle bin counts as none, as on
+        // the server; its name may arrive last, so the preselect is taken back then.
         effect(() => {
             const defaultConfigId = this.agentDefaultConfigId();
             const draftKey = this.isCreating() ? `${DRAFT_KEY_PREFIX}${this.draftId()}` : null;
             if (draftKey == null || defaultConfigId == null) return;
-            untracked(() => this.preselectDefaultLlm(draftKey));
+            const isBinned = this.binnedModelConfigs.nameOf('llm', defaultConfigId) !== null;
+            untracked(() => (isBinned ? this.dropPreselectedDefaultLlm(draftKey) : this.preselectDefaultLlm(draftKey)));
         });
 
         effect(() => {
@@ -485,6 +488,13 @@ export class AgentDetailComponent implements OnInit {
         // Not an edit of the user's: the draft starts this way, so the snapshot moves first and the change reads clean.
         this.savedSnapshot = { ...this.savedSnapshot, llm_config: USE_DEFAULT_CONFIG };
         control.setValue(USE_DEFAULT_CONFIG);
+    }
+
+    private dropPreselectedDefaultLlm(draftKey: string): void {
+        const control = this.form.controls.llm_config;
+        if (this.defaultPreselectedKey !== draftKey || control.value !== USE_DEFAULT_CONFIG) return;
+        this.savedSnapshot = { ...this.savedSnapshot, llm_config: null };
+        control.setValue(null);
     }
 
     private keepSavedNameIfEmptied(): void {

@@ -123,8 +123,9 @@ class CdtExplainService:
 
     @staticmethod
     def _get_llm_config_or_404(llm_config_id: int, org_id: int) -> LLMConfig:
+        # Binned configs too, so the refusal says so: `get_llm_client` refuses one.
         config = (
-            LLMConfig.objects.select_related("model__llm_provider")
+            LLMConfig.all_objects.select_related("model__llm_provider")
             .filter(pk=llm_config_id, org_id=org_id)
             .first()
         )

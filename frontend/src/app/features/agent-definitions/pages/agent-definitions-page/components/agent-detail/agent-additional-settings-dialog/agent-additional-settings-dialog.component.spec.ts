@@ -142,6 +142,22 @@ describe('AgentAdditionalSettingsDialogComponent voice', () => {
         }
     );
 
+    it('keeps the link to a provider config in the recycle bin when other settings are saved', () => {
+        const host = open({ ...STORED, gemini_config: 3, voice: 'Puck' });
+        http.expectOne('/api/gemini-realtime-configs/').flush({ results: [] });
+        http.expectOne((request) => request.url === '/api/gemini-realtime-configs/recycle-bin/').flush({
+            count: 1,
+            next: null,
+            previous: null,
+            results: [{ id: 3, name: 'Old line' }],
+        });
+        fixture.detectChanges();
+
+        clickSave(host);
+
+        expect(closedWith).toEqual([expect.objectContaining({ gemini_config: 3, voice: 'Puck' })]);
+    });
+
     /** The dialog's buttons by name, and the names of those shown pressed (the open tab). */
     function buttons(host: HTMLElement): { names: string[]; pressed: string[] } {
         const all = Array.from(host.querySelectorAll<HTMLButtonElement>('button'));

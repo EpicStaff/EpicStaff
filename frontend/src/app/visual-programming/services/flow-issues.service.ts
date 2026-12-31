@@ -3,6 +3,7 @@ import { Issue } from '@shared/components';
 import { executionTimeoutMinimumRule } from '@shared/form-validators';
 import { NodeType } from '@shared/models';
 import {
+    BinnedModelConfigsService,
     DecisionConfigStorageService,
     DefaultModelsStorageService,
     ExecutionTimeoutLimitsStorageService,
@@ -12,7 +13,7 @@ import { formatNodeLabel } from '@shared/utils';
 
 import { AgentDefinitionsApiService } from '../../features/agent-definitions/services/agent-definitions-api.service';
 import { MISSING_END_OUTPUT_MAP } from '../core/constants/default-node-data';
-import { hasMissingCdtLlmConfig } from '../core/helpers/cdt-default-llm.util';
+import { cdtLlmConfigIds, hasMissingCdtLlmConfig } from '../core/helpers/cdt-default-llm.util';
 import { hasValidKeyValueEntries } from '../core/helpers/key-value-node.helpers';
 import { NodeWarningBadge } from '../core/helpers/node-warning-badge.util';
 import { loadedOrgDefaultConfigId } from '../core/helpers/org-default-models.util';
@@ -62,6 +63,7 @@ export class FlowIssuesService {
     private readonly llmConfigStorage = inject(LlmConfigStorageService);
     private readonly decisionConfigStorage = inject(DecisionConfigStorageService);
     private readonly defaultModelsStorage = inject(DefaultModelsStorageService);
+    private readonly binnedModelConfigs = inject(BinnedModelConfigsService);
     private readonly executionTimeoutLimits = inject(ExecutionTimeoutLimitsStorageService);
     private readonly nodeSaveErrors = inject(NodeSaveErrorsStore);
 
@@ -127,7 +129,7 @@ export class FlowIssuesService {
     /**
      * Why the assigned agent has no model to run with; null when it has one, or while what is needed to tell has not
      * loaded. An agent that follows the organization's default agent model lacks one only while there is no default
-     * (the server clears a default whose config is deleted).
+     * (the server clears a default whose config is permanently deleted) or while it is in the recycle bin.
      */
     public agentLlmProblem(node: NodeModel): string | null {
         const agentId = node.type === NodeType.AGENT || node.type === NodeType.TASK ? node.data.agent_definition : null;
@@ -135,11 +137,20 @@ export class FlowIssuesService {
         const agent = this.agentDefinitionsApi.definitions().find((a) => a.id === agentId);
         if (!agent) return null;
         if (agent.use_default_llm_config) {
-            return loadedOrgDefaultConfigId(this.defaultModelsStorage, 'agent_llm_config') === null
+            const defaultConfigId = loadedOrgDefaultConfigId(this.defaultModelsStorage, 'agent_llm_config');
+            const binnedDefaultName = this.binnedModelConfigs.nameOf('llm', defaultConfigId);
+            if (binnedDefaultName !== null) {
+                return `The assigned agent uses the default Agent LLM "${binnedDefaultName}", which is in the recycle bin. Restore it, or set another one in Settings > AI Models.`;
+            }
+            return defaultConfigId === null
                 ? 'The assigned agent uses the default Agent LLM, but the organization has none. Set one in Settings > AI Models.'
                 : null;
         }
         if (agent.llm_config == null) return 'The assigned agent has no AI model configured.';
+        const binnedName = this.binnedModelConfigs.nameOf('llm', agent.llm_config);
+        if (binnedName !== null) {
+            return `The assigned agent's AI model "${binnedName}" is in the recycle bin. Restore it, or assign another model to the agent.`;
+        }
         if (!this.llmConfigStorage.isConfigsLoaded()) return null;
         if (!this.llmConfigStorage.configs().some((c) => c.id === agent.llm_config)) {
             return "The assigned agent's AI model was deleted. Reassign a model to the agent.";
@@ -177,7 +188,7 @@ export class FlowIssuesService {
     /**
      * An LLM prompt would run without a model (none of its own and no Default LLM, also when the table follows an
      * organization without a default), or the table names a deleted LLM config; a decision model entry has no config or
-     * names a deleted one; a condition group has no name.
+     * names a deleted one; a config the table names or follows is in the recycle bin; a condition group has no name.
      */
     public cdtErrors(node: ClassificationDecisionTableNodeModel): string[] {
         const table = node.data.table;
@@ -185,19 +196,31 @@ export class FlowIssuesService {
             .filter((prompt) => prompt.kind === 'decision')
             .map((prompt) => prompt.decision_config);
         const availableDecisionIds = new Set(this.decisionConfigStorage.configs().map((config) => config.id));
+        const orgDefaultConfigId = loadedOrgDefaultConfigId(this.defaultModelsStorage, 'cdt_llm_config');
+        const binnedNames = new Set([
+            ...(table ? cdtLlmConfigIds(table, orgDefaultConfigId) : []).map((id) =>
+                this.binnedModelConfigs.nameOf('llm', id)
+            ),
+            ...decisionConfigIds.map((id) => this.binnedModelConfigs.nameOf('decision', id)),
+        ]);
         return presentMessages([
             !!table &&
                 hasMissingCdtLlmConfig(table, {
                     configIds: this.llmConfigStorage.isConfigsLoaded()
                         ? new Set(this.llmConfigStorage.configs().map((config) => config.id))
                         : null,
-                    orgDefaultConfigId: loadedOrgDefaultConfigId(this.defaultModelsStorage, 'cdt_llm_config'),
+                    orgDefaultConfigId,
+                    isBinned: (id) => this.binnedModelConfigs.nameOf('llm', id) !== null,
                 }) &&
                 'Model configuration is missing or was deleted',
             (decisionConfigIds.some((id) => id == null) ||
                 (this.decisionConfigStorage.isConfigsLoaded() &&
-                    decisionConfigIds.some((id) => !availableDecisionIds.has(id!)))) &&
+                    decisionConfigIds.some(
+                        (id) =>
+                            !availableDecisionIds.has(id!) && this.binnedModelConfigs.nameOf('decision', id) === null
+                    ))) &&
                 'A decision model entry needs a config',
+            ...[...binnedNames].map((name) => name !== null && `Model configuration "${name}" is in the recycle bin`),
             (table?.condition_groups ?? []).some((group) => !group.group_name?.trim()) &&
                 'One or more condition groups have an empty Condition Name',
         ]);

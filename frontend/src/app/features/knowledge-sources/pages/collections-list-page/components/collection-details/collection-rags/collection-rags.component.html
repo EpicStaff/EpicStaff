@@ -47,9 +47,9 @@
                     </button>
                     <span
                         class="model"
-                        [matTooltip]="config.embedder_name"
+                        [matTooltip]="embedderLabels()[config.rag_type]"
                     >
-                        {{ config.embedder_name }}
+                        {{ embedderLabels()[config.rag_type] }}
                     </span>
                     <app-status-badge
                         class="status"

@@ -70,8 +70,11 @@ import { purgeDate, timeLeftLabel } from '../../utils/recycle-bin-time.util';
 // Widths follow the Secrets list (name flexes, the rest 128px, actions 96px).
 const NAME_COLUMN = 'minmax(200px, 1fr)';
 const DATA_COLUMN = '128px';
-// Tools' Kind header names the bin shown ("Python tools"), so it needs more than a data column.
-const KIND_SWITCH_COLUMN = '168px';
+// A Kind switch's header names the bin shown ("Python tools"), so its column is sized to the longest name (bold
+// capitals, about 9px a letter). Every row is its own grid, so `max-content` would not line up.
+const KIND_SWITCH_MIN_WIDTH = 168;
+const KIND_SWITCH_LETTER_WIDTH = 9;
+const KIND_SWITCH_ICON_AND_PADDING = 56;
 const ACTIONS_COLUMN = '96px';
 // The same width as app-table's selection column.
 const CHECKBOX_COLUMN = '2rem';
@@ -203,13 +206,18 @@ export class RecycleBinTableComponent {
         const countLabel = this.countLabel() ?? '';
         return new Map(this.items().map((item) => [item.key, rowContents(item, groups, countLabel)]));
     });
+    private readonly kindSwitchColumn = computed(() => {
+        const longestName = Math.max(...this.kindOptions().map((option) => option.name.length));
+        const width = KIND_SWITCH_ICON_AND_PADDING + longestName * KIND_SWITCH_LETTER_WIDTH;
+        return `${Math.max(KIND_SWITCH_MIN_WIDTH, width)}px`;
+    });
     protected readonly gridTemplateColumns = computed(() =>
         [
             ...(this.selectable() ? [CHECKBOX_COLUMN] : []),
             NAME_COLUMN,
             ...(this.countLabel() ? [DATA_COLUMN] : []),
             ...this.groups().map(() => DATA_COLUMN),
-            ...(this.showKind() ? [this.kindSwitch() ? KIND_SWITCH_COLUMN : DATA_COLUMN] : []),
+            ...(this.showKind() ? [this.kindSwitch() ? this.kindSwitchColumn() : DATA_COLUMN] : []),
             DATA_COLUMN,
             DATA_COLUMN,
             ...(this.showActions() ? [ACTIONS_COLUMN] : []),

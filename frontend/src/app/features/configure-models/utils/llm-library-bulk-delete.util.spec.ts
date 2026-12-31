@@ -63,8 +63,11 @@ describe('llmLibraryBulkDeleteGroups', () => {
 
         const groups = llmLibraryBulkDeleteGroups(
             new Set(['llm:1', 'gemini:40', 'llm:2', 'llm:999', 'embedding:999']),
-            sources
+            sources,
+            30
         );
+        // A binned config keeps its links, so the dialog says what happens where it is used.
+        const recycleBin = { retentionDays: 30, keepsLinks: true };
 
         expect(groups).toEqual([
             {
@@ -74,11 +77,13 @@ describe('llmLibraryBulkDeleteGroups', () => {
                     { id: 1, name: 'GPT-4 config' },
                     { id: 2, name: 'GPT-3.5 config' },
                 ],
+                recycleBin,
             },
             {
                 target: sources.gemini.target,
                 label: { singular: 'Gemini voice config', plural: 'Gemini voice configs' },
                 items: [{ id: 40, name: 'Gemini voice A' }],
+                recycleBin,
             },
         ]);
     });

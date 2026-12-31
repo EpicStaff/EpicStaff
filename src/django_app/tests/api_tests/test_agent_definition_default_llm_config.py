@@ -78,6 +78,15 @@ def _another_org_agent_default(acme, beta, default_config):
     )
 
 
+def _acme_agent_default_in_the_recycle_bin(acme, beta, default_config):
+    defaults = DefaultModels.objects.create(org=acme, agent_llm_config=default_config)
+    config_id = default_config.pk
+    default_config.delete()
+    # The organization keeps the link; it just does not count as a default.
+    defaults.refresh_from_db()
+    assert defaults.agent_llm_config_id == config_id
+
+
 @pytest.mark.django_db
 class TestCreate:
     @pytest.mark.parametrize(
@@ -87,6 +96,7 @@ class TestCreate:
             (_no_defaults, {}, False),
             (_acme_defaults_of_other_roles_only, {}, False),
             (_another_org_agent_default, {}, False),
+            (_acme_agent_default_in_the_recycle_bin, {}, False),
             # An explicit null is a choice: the agent has no model.
             (_acme_agent_default, {"llm_config": None}, False),
             (_acme_agent_default, {"use_default_llm_config": False}, False),
@@ -96,6 +106,7 @@ class TestCreate:
             "no-default",
             "only-defaults-of-other-roles",
             "only-another-org-has-a-default",
+            "default-in-the-recycle-bin",
             "explicit-null-config",
             "explicit-false",
         ],
@@ -124,8 +135,18 @@ class TestCreate:
 
     @pytest.mark.parametrize(
         "defaults",
-        [_no_defaults, _acme_defaults_of_other_roles_only, _another_org_agent_default],
-        ids=["no-default", "only-defaults-of-other-roles", "only-another-org-has-a-default"],
+        [
+            _no_defaults,
+            _acme_defaults_of_other_roles_only,
+            _another_org_agent_default,
+            _acme_agent_default_in_the_recycle_bin,
+        ],
+        ids=[
+            "no-default",
+            "only-defaults-of-other-roles",
+            "only-another-org-has-a-default",
+            "default-in-the-recycle-bin",
+        ],
     )
     def test_choosing_the_default_without_one_is_rejected(
         self, client, acme, beta, default_config, defaults
@@ -181,8 +202,8 @@ class TestUpdate:
 
     @pytest.mark.parametrize(
         "defaults",
-        [_no_defaults, _another_org_agent_default],
-        ids=["no-default", "only-another-org-has-a-default"],
+        [_no_defaults, _another_org_agent_default, _acme_agent_default_in_the_recycle_bin],
+        ids=["no-default", "only-another-org-has-a-default", "default-in-the-recycle-bin"],
     )
     def test_turning_the_default_on_without_one_is_rejected(
         self, client, acme, beta, default_config, own_config, defaults

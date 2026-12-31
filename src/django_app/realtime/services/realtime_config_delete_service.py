@@ -33,10 +33,10 @@ class _ProviderRealtimeConfigDeleteService(BaseDeleteService):
     language and the rest precisely so it survives the config going away. A
     record *of* past use is not a dependency. Counting it would not preserve
     history either -- the FK is SET_NULL, so a caller who can see the chats
-    could still delete and null every link after a warning; it would only make
+    could still purge it and null every link after a warning; it would only make
     configs undeletable for callers who cannot. Accepted loss: `model_name`
     lives on the config and is not snapshotted, so a past session stops showing
-    which model it used once its config is deleted. The agent link survives.
+    which model it used once its config is purged. The agent link survives.
     """
 
     config_field: str

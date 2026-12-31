@@ -478,6 +478,19 @@ def test_a_linked_llm_config_passes_its_reasons_on(admin_client, acme, acme_llm_
 
 
 @pytest.mark.django_db
+def test_a_binned_linked_llm_config_is_a_review_reason(admin_client, acme, acme_llm_config):
+    config = _stored(acme, provider="llm", llm_config=acme_llm_config)
+    assert admin_client.delete(f"/api/llm-configs/{acme_llm_config.id}/").status_code == 204
+
+    body = admin_client.get(f"{URL}{config.id}/").json()
+
+    assert body["needs_review"] is True
+    assert body["review_reasons"] == [
+        'Linked LLM configuration "acme-llm": It is in the recycle bin.'
+    ]
+
+
+@pytest.mark.django_db
 @pytest.mark.parametrize(
     ("fields", "resent"),
     [
@@ -621,7 +634,7 @@ def test_duplicate_name_is_refused_in_the_same_org_only(admin_client, acme, beta
 
 
 @pytest.mark.django_db
-def test_deleting_the_llm_config_keeps_the_config_and_empties_its_link(
+def test_deleting_the_llm_config_keeps_the_config_and_its_link(
     admin_client, acme, acme_llm_config
 ):
     config = DecisionConfig.objects.create(
@@ -629,7 +642,7 @@ def test_deleting_the_llm_config_keeps_the_config_and_empties_its_link(
     )
     assert admin_client.delete(f"/api/llm-configs/{acme_llm_config.id}/").status_code == 204
     config.refresh_from_db()
-    assert config.llm_config_id is None
+    assert config.llm_config_id == acme_llm_config.id
 
 
 @pytest.mark.django_db

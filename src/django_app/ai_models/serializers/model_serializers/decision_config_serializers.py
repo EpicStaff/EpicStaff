@@ -5,7 +5,6 @@ from rbac.authorship import (
     LastEditFieldsSerializerMixin,
 )
 from rbac.scoping.fields import (
-    OrgScopedPrimaryKeyRelatedField,
     OrgScopedUniqueValidator,
     resolve_active_org_id,
 )
@@ -78,7 +77,7 @@ class DecisionConfigSerializer(
         required=False,
         allow_null=True,
     )
-    llm_config = OrgScopedPrimaryKeyRelatedField(
+    llm_config = KeptLinkPrimaryKeyRelatedField(
         queryset=LLMConfig.objects.all(), required=False, allow_null=True
     )
     custom_name = serializers.CharField(

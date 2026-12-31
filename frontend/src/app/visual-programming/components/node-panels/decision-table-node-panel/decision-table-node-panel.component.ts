@@ -9,7 +9,7 @@ import {
     SelectItem,
 } from '@shared/components';
 import { NodeType } from '@shared/models';
-import { DefaultModelsStorageService } from '@shared/services';
+import { BinnedModelConfigsService, DefaultModelsStorageService } from '@shared/services';
 import { formatNodeLabel } from '@shared/utils';
 import { filter, map, switchMap } from 'rxjs';
 
@@ -62,6 +62,7 @@ export class DecisionTableNodePanelComponent extends BaseSidePanel<DecisionTable
     private readonly panelDiff = inject(NODE_PANEL_DIFF);
     private readonly diffState = inject(FlowDiffStateService);
     private readonly defaultModelsStorage = inject(DefaultModelsStorageService);
+    private readonly binnedModelConfigs = inject(BinnedModelConfigsService);
 
     public conditionGroups = signal<ConditionGroup[]>([]);
     protected readonly routeDiffFields = ROUTE_DIFF_FIELDS;
@@ -223,9 +224,11 @@ export class DecisionTableNodePanelComponent extends BaseSidePanel<DecisionTable
                 // An accepted trade-off: what is converted is the `dtNode` snapshot taken at confirm time, so when the
                 // defaults are slow, an edit made to the decision table while they load is not in the new table.
                 switchMap((dtNode) =>
-                    orgDefaultConfigIdWhenLoaded(this.defaultModelsStorage, 'cdt_llm_config').pipe(
-                        map((orgDefaultConfigId) => ({ dtNode, orgDefaultConfigId }))
-                    )
+                    orgDefaultConfigIdWhenLoaded(
+                        this.defaultModelsStorage,
+                        this.binnedModelConfigs,
+                        'cdt_llm_config'
+                    ).pipe(map((orgDefaultConfigId) => ({ dtNode, orgDefaultConfigId })))
                 )
             )
             .subscribe(({ dtNode, orgDefaultConfigId }) => this.replaceWithCdt(dtNode, orgDefaultConfigId));

@@ -15,7 +15,7 @@ from rbac.models import (
     Organization,
 )
 from rbac.models.enums import Permission, ResourceType
-from tests.api_tests.bulk_delete_helpers import custom_role_client, org_admin_client
+from tests.api_tests.bulk_delete_helpers import binned_ids, custom_role_client, org_admin_client
 
 
 @pytest.fixture
@@ -60,6 +60,7 @@ def test_bulk_delete_happy_path(django_user_model, org_a):
     assert resp.status_code == 200, resp.data
     assert sorted(resp.data["deleted_ids"]) == sorted([c1.id, c2.id])
     assert not EmbeddingConfig.objects.filter(id__in=[c1.id, c2.id]).exists()
+    assert binned_ids(client, "embedding-configs") == {c1.id, c2.id}
 
 
 @pytest.mark.django_db
@@ -103,13 +104,13 @@ def test_bulk_delete_knowledge_sources_bucket_merges_graphrag_and_naiverag(
     graph_rag_type = BaseRagType.objects.create(
         source_collection=collection1, rag_type=BaseRagType.RagType.GRAPH
     )
-    GraphRag.objects.create(base_rag_type=graph_rag_type, embedder=config)
+    graph_rag = GraphRag.objects.create(base_rag_type=graph_rag_type, embedder=config)
 
     collection2 = SourceCollection.objects.create(org=org_a, collection_name="Docs2")
     naive_rag_type = BaseRagType.objects.create(
         source_collection=collection2, rag_type=BaseRagType.RagType.NAIVE
     )
-    NaiveRag.objects.create(base_rag_type=naive_rag_type, embedder=config)
+    naive_rag = NaiveRag.objects.create(base_rag_type=naive_rag_type, embedder=config)
 
     ks_usage = by_type(_preview_usage(client, config.id), "knowledge_sources")
     sample_ids = {item["id"] for item in ks_usage["visible_sample"]}
@@ -120,6 +121,10 @@ def test_bulk_delete_knowledge_sources_bucket_merges_graphrag_and_naiverag(
     )
 
     assert resp.status_code == 200, resp.data
+    # In the recycle bin the config keeps its links, so a restore reconnects them.
+    graph_rag.refresh_from_db()
+    naive_rag.refresh_from_db()
+    assert (graph_rag.embedder_id, naive_rag.embedder_id) == (config.id, config.id)
 
 
 @pytest.mark.django_db

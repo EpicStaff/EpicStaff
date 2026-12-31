@@ -655,9 +655,10 @@ def _any_config_of_model_carries_secret(config_class: type[models.Model], model_
     """Whether any config of `model_row`, in any organization, carries an API-key secret or a marker.
 
     Not narrowed to the active org: a custom model belongs to one org only, and
-    counting more configs can only deny more.
+    counting more configs can only deny more. Binned configs count: a restore brings them
+    back with their secret.
     """
-    rows = config_class.objects.filter(model=model_row).values_list(
+    rows = config_class.all_objects.filter(model=model_row).values_list(
         "api_key_secret_id", *_MODEL_CONFIG_MARKER_FIELDS
     )
     return any(

@@ -20,6 +20,10 @@
                     [items]="openaiConfigItems()"
                     placeholder="Select OpenAI model configuration"
                 />
+                <app-binned-model-config-note
+                    kind="openai"
+                    [configId]="form().get('openai_config')?.value"
+                />
             </div>
         }
         @if (activeProvider() === 'elevenlabs') {
@@ -31,6 +35,10 @@
                     [items]="elevenLabsConfigItems()"
                     placeholder="Select ElevenLabs model configuration"
                 />
+                <app-binned-model-config-note
+                    kind="elevenlabs"
+                    [configId]="form().get('elevenlabs_config')?.value"
+                />
             </div>
         }
         @if (activeProvider() === 'gemini') {
@@ -41,6 +49,10 @@
                     formControlName="gemini_config"
                     [items]="geminiConfigItems()"
                     placeholder="Select Gemini model configuration"
+                />
+                <app-binned-model-config-note
+                    kind="gemini"
+                    [configId]="form().get('gemini_config')?.value"
                 />
             </div>
         }

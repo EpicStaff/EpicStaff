@@ -5,6 +5,7 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormBuilder, FormGroup, FormsModule, ReactiveFormsModule, Validators } from '@angular/forms';
 import { MatTooltip } from '@angular/material/tooltip';
 import {
+    BinnedModelConfigNoteComponent,
     ButtonComponent,
     DialogShellComponent,
     HelpTooltipComponent,
@@ -15,7 +16,7 @@ import {
 } from '@shared/components';
 import { AVAILABLE_LANGUAGES } from '@shared/constants';
 import { EnterSubmitDirective } from '@shared/directives';
-import { RealtimeVoice, RealtimeVoicesMap, RealtimeVoicesService } from '@shared/services';
+import { BinnedModelConfigsService, RealtimeVoice, RealtimeVoicesMap, RealtimeVoicesService } from '@shared/services';
 import { extractHttpErrorMessage } from '@shared/utils';
 import { finalize } from 'rxjs';
 
@@ -29,6 +30,7 @@ import {
     catalogVoices,
     REALTIME_PROVIDERS,
     RealtimeProvider,
+    RealtimeProviderConfigs,
     unofferedVoiceError,
     voiceAfterProviderSwitch,
 } from '../../../../../../features/agent-definitions/utils/realtime-provider.util';
@@ -48,6 +50,7 @@ export interface AgentDefinitionRealtimeSettingsDialogData {
     selector: 'app-agent-definition-realtime-settings-dialog',
     imports: [
         MatTooltip,
+        BinnedModelConfigNoteComponent,
         ButtonComponent,
         DialogShellComponent,
         EnterSubmitDirective,
@@ -73,6 +76,7 @@ export class AgentDefinitionRealtimeSettingsDialogComponent implements OnInit {
     private readonly openaiStorage = inject(OpenAIRealtimeConfigStorageService);
     private readonly elevenLabsStorage = inject(ElevenLabsRealtimeConfigStorageService);
     private readonly geminiStorage = inject(GeminiRealtimeConfigStorageService);
+    private readonly binnedModelConfigs = inject(BinnedModelConfigsService);
     private readonly voicesService = inject(RealtimeVoicesService);
 
     settingsForm = signal<FormGroup | null>(null);
@@ -86,6 +90,8 @@ export class AgentDefinitionRealtimeSettingsDialogComponent implements OnInit {
     readonly voicesError = signal(false);
     /** The form's voice, as a signal for the checks below. */
     private readonly selectedVoice = signal('');
+    /** The form's provider configs, as a signal for the options below. */
+    private readonly selectedConfigIds = signal<RealtimeProviderConfigs>(this.data.realtime);
     /** The selected provider's voices from the server catalog; ElevenLabs has none (free-form voice id). */
     readonly availableVoices = computed<RealtimeVoice[]>(() => catalogVoices(this.activeProvider(), this.voicesMap()));
     /**
@@ -99,14 +105,17 @@ export class AgentDefinitionRealtimeSettingsDialogComponent implements OnInit {
     readonly openaiConfigItems = computed<SelectItem[]>(() => [
         { name: '— None —', value: null },
         ...this.openaiStorage.configs().map((c) => ({ name: c.custom_name, value: c.id })),
+        ...this.binnedModelConfigs.selectedItems('openai', this.selectedConfigIds().openai_config),
     ]);
     readonly elevenLabsConfigItems = computed<SelectItem[]>(() => [
         { name: '— None —', value: null },
         ...this.elevenLabsStorage.configs().map((c) => ({ name: c.custom_name, value: c.id })),
+        ...this.binnedModelConfigs.selectedItems('elevenlabs', this.selectedConfigIds().elevenlabs_config),
     ]);
     readonly geminiConfigItems = computed<SelectItem[]>(() => [
         { name: '— None —', value: null },
         ...this.geminiStorage.configs().map((c) => ({ name: c.custom_name, value: c.id })),
+        ...this.binnedModelConfigs.selectedItems('gemini', this.selectedConfigIds().gemini_config),
     ]);
 
     readonly isElevenLabs = computed(() => this.activeProvider() === 'elevenlabs');
@@ -138,6 +147,9 @@ export class AgentDefinitionRealtimeSettingsDialogComponent implements OnInit {
         form.controls['voice'].valueChanges
             .pipe(takeUntilDestroyed(this.destroyRef))
             .subscribe((voice: string | null) => this.selectedVoice.set(voice ?? ''));
+        form.valueChanges
+            .pipe(takeUntilDestroyed(this.destroyRef))
+            .subscribe(() => this.selectedConfigIds.set(form.getRawValue()));
 
         this.voicesService
             .getVoices()
@@ -150,6 +162,9 @@ export class AgentDefinitionRealtimeSettingsDialogComponent implements OnInit {
         this.openaiStorage.getAllConfigs().pipe(takeUntilDestroyed(this.destroyRef)).subscribe();
         this.elevenLabsStorage.getAllConfigs().pipe(takeUntilDestroyed(this.destroyRef)).subscribe();
         this.geminiStorage.getAllConfigs().pipe(takeUntilDestroyed(this.destroyRef)).subscribe();
+        this.providers.forEach(({ value }) =>
+            this.binnedModelConfigs.load(value).pipe(takeUntilDestroyed(this.destroyRef)).subscribe()
+        );
 
         this.dialogRef.keydownEvents.pipe(takeUntilDestroyed(this.destroyRef)).subscribe((event: KeyboardEvent) => {
             if ((event.ctrlKey || event.metaKey) && event.code === 'KeyS') {

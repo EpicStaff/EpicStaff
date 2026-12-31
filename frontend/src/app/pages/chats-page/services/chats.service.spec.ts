@@ -81,6 +81,19 @@ describe('ChatsService header caption', () => {
         for (const missing of hidden) expect(text).not.toContain(missing);
     });
 
+    it('keeps the name of a config that is in the recycle bin, which its own endpoint answers 404 for', () => {
+        select(chatAgent(7, { gemini_config: 5 }));
+        http.expectOne('/api/gemini-realtime-configs/5/').flush(null, { status: 404, statusText: 'Not Found' });
+        http.expectOne((request) => request.url === '/api/gemini-realtime-configs/recycle-bin/').flush({
+            count: 1,
+            next: null,
+            previous: null,
+            results: [{ id: 5, name: 'Front desk voice' }],
+        });
+
+        expect(header()).toContain('Front desk voice (in the recycle bin)');
+    });
+
     it('shows the fallback caption, without loading anything, for an agent without a provider config', () => {
         select(chatAgent(7, {}));
 

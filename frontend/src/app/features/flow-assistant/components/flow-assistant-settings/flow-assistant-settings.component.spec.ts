@@ -33,7 +33,8 @@ function defaultModels(flowAssistantDefault: number | null): GetDefaultModelsRes
 
 function render(
     savedLlmConfig: number | null,
-    flowAssistantDefault: number | null
+    flowAssistantDefault: number | null,
+    binned: { id: number; name: string }[] = []
 ): ComponentFixture<FlowAssistantSettingsComponent> {
     const config: FlowAssistantConfig = {
         id: 1,
@@ -55,8 +56,17 @@ function render(
     });
     const fixture = TestBed.createComponent(FlowAssistantSettingsComponent);
     fixture.detectChanges();
-    TestBed.inject(HttpTestingController).expectOne('/api/default-models/').flush(defaultModels(flowAssistantDefault));
+    const http = TestBed.inject(HttpTestingController);
+    http.expectOne('/api/default-models/').flush(defaultModels(flowAssistantDefault));
+    http.expectOne((request) => request.url === '/api/llm-configs/recycle-bin/').flush({
+        count: binned.length,
+        next: null,
+        previous: null,
+        results: binned,
+    });
     fixture.detectChanges();
+    // Angular writes a select's value after an application render, which `detectChanges` alone is not.
+    TestBed.tick();
     return fixture;
 }
 
@@ -92,5 +102,26 @@ describe('FlowAssistantSettingsComponent default model option', () => {
         expect(selected.textContent?.trim()).toBe('Use Default');
         expect(selected.disabled).toBe(false);
         expect(fixture.nativeElement.textContent).toContain(NO_DEFAULT_HINT);
+    });
+
+    it.each([
+        { savedLlmConfig: 5, choosable: 'cannot be chosen', disabled: true },
+        { savedLlmConfig: null, choosable: 'stays enabled as the saved choice', disabled: false },
+    ])('while the default is in the recycle bin, "Use Default" $choosable', ({ savedLlmConfig, disabled }) => {
+        const fixture = render(savedLlmConfig, 9, [{ id: 9, name: 'Old assistant' }]);
+
+        const option = modelSelect(fixture).options[0];
+        expect(option.textContent).toContain('Old assistant (in the recycle bin)');
+        expect(option.disabled).toBe(disabled);
+        expect(option.selected).toBe(savedLlmConfig === null);
+    });
+
+    it('takes a listed config for a live one, though the names of binned ones still hold it', () => {
+        const fixture = render(4, 4, [{ id: 4, name: 'Restored since' }]);
+
+        const select = modelSelect(fixture);
+        expect(select.options[0].disabled).toBe(false);
+        expect(select.selectedOptions[0].textContent?.trim()).toBe('Claude assistant');
+        expect(fixture.nativeElement.textContent).not.toContain('recycle bin');
     });
 });

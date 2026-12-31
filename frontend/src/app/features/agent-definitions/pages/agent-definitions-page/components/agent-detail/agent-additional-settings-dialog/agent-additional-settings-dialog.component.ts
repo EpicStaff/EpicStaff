@@ -4,7 +4,7 @@ import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop';
 import { FormBuilder, FormGroup, ReactiveFormsModule, Validators } from '@angular/forms';
 import { ButtonComponent, DialogShellComponent, SelectItem, TabButtonComponent } from '@shared/components';
 import { EnterSubmitDirective } from '@shared/directives';
-import { RealtimeVoicesMap, RealtimeVoicesService } from '@shared/services';
+import { BinnedModelConfigsService, RealtimeVoicesMap, RealtimeVoicesService } from '@shared/services';
 import { map } from 'rxjs';
 
 import { ConfigService } from '../../../../../../../services/config';
@@ -13,6 +13,7 @@ import { GeminiRealtimeConfigStorageService } from '../../../../../../configure-
 import { OpenAIRealtimeConfigStorageService } from '../../../../../../configure-models/services/llms/openai-realtime-config-storage.service';
 import {
     activeRealtimeProvider,
+    REALTIME_PROVIDERS,
     RealtimeProvider,
     unofferedVoiceError,
     voiceAfterProviderSwitch,
@@ -79,6 +80,7 @@ export class AgentAdditionalSettingsDialogComponent implements OnInit {
     private readonly openaiStorage = inject(OpenAIRealtimeConfigStorageService);
     private readonly elevenLabsStorage = inject(ElevenLabsRealtimeConfigStorageService);
     private readonly geminiStorage = inject(GeminiRealtimeConfigStorageService);
+    private readonly binnedModelConfigs = inject(BinnedModelConfigsService);
     private readonly voicesService = inject(RealtimeVoicesService);
     private readonly data = inject<AgentAdditionalSettingsData>(DIALOG_DATA);
     /** Voice is on (`REALTIME_ENABLED`): otherwise there is no Voice tab and nothing voice-related is loaded. */
@@ -102,14 +104,17 @@ export class AgentAdditionalSettingsDialogComponent implements OnInit {
     openaiConfigItems = computed<SelectItem[]>(() => [
         { name: '— None —', value: null },
         ...this.openaiStorage.configs().map((c) => ({ name: c.custom_name, value: c.id })),
+        ...this.binnedModelConfigs.selectedItems('openai', this.formValue().openai_config),
     ]);
     elevenLabsConfigItems = computed<SelectItem[]>(() => [
         { name: '— None —', value: null },
         ...this.elevenLabsStorage.configs().map((c) => ({ name: c.custom_name, value: c.id })),
+        ...this.binnedModelConfigs.selectedItems('elevenlabs', this.formValue().elevenlabs_config),
     ]);
     geminiConfigItems = computed<SelectItem[]>(() => [
         { name: '— None —', value: null },
         ...this.geminiStorage.configs().map((c) => ({ name: c.custom_name, value: c.id })),
+        ...this.binnedModelConfigs.selectedItems('gemini', this.formValue().gemini_config),
     ]);
 
     readonly form: FormGroup = this.fb.group({
@@ -181,6 +186,9 @@ export class AgentAdditionalSettingsDialogComponent implements OnInit {
         this.openaiStorage.getAllConfigs().pipe(takeUntilDestroyed(this.destroyRef)).subscribe();
         this.elevenLabsStorage.getAllConfigs().pipe(takeUntilDestroyed(this.destroyRef)).subscribe();
         this.geminiStorage.getAllConfigs().pipe(takeUntilDestroyed(this.destroyRef)).subscribe();
+        REALTIME_PROVIDERS.forEach(({ value }) =>
+            this.binnedModelConfigs.load(value).pipe(takeUntilDestroyed(this.destroyRef)).subscribe()
+        );
     }
 
     onProviderSelect(provider: RealtimeProvider): void {

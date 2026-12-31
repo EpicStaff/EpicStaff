@@ -1,18 +1,25 @@
+from typing import ClassVar
+
 from django.db import models
 from rbac.models.last_edit import LastEditTrackedModel
 from rbac.models.org_scoped import OrgScopedModel
 from src.shared.decision_models.base import LLM_PROVIDER
+from tables.models.base_models import SoftDeleteMixin, soft_delete_consistency_constraint
 
 
-class DecisionConfig(OrgScopedModel, LastEditTrackedModel, models.Model):
+class DecisionConfig(OrgScopedModel, LastEditTrackedModel, SoftDeleteMixin):
     """An organization's setup for one decision model provider, used by CDT prompt entries of kind decision.
 
     `provider` is a catalog provider of decision models, or "llm" when the linked LLM
     config answers the questions. The database forbids only the other option's fields;
     which fields a provider needs is checked when saving (DecisionConfigSerializer; a
     missing key is accepted) and before a run (DecisionConfigReviewService; a required key
-    too), so deleting a linked secret or LLM config clears the link instead of failing.
+    too), so permanently deleting a linked secret or LLM config clears the link instead of
+    failing.
     """
+
+    # Rows that use the config keep their link while it's in the recycle bin.
+    soft_delete_keeps_references: ClassVar[bool] = True
 
     custom_name = models.TextField()
     # Empty when an import named a provider the catalog does not know.
@@ -37,10 +44,15 @@ class DecisionConfig(OrgScopedModel, LastEditTrackedModel, models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta(OrgScopedModel.Meta):
+        default_manager_name = "objects"
+        base_manager_name = "all_objects"
         db_table = "tables_decisionconfig"
         constraints = [
+            soft_delete_consistency_constraint(),
+            # A binned name is free again.
             models.UniqueConstraint(
                 fields=["org", "custom_name"],
+                condition=models.Q(active=True),
                 name="unique_decisionconfig_name_per_org",
             ),
             models.CheckConstraint(

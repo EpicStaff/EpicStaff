@@ -23,6 +23,7 @@ from rbac.scoping.fields import org_visible_q
 from utils.logger import logger
 
 from tables.graph_versioning.constants import (
+    _BINNED_CONFIG_LABELS,
     _DEPENDENCY_ENTITY_TYPES,
     _DEPENDENCY_MODELS,
     _EXCLUDED_GRAPH_SCALARS,
@@ -733,7 +734,9 @@ class GraphVersioningManager:
     def validate_dependencies(self, dependencies: dict, org_id: int) -> dict:
         """
         Split dependency IDs into available/missing buckets via bulk DB lookups,
-        keyed by EntityType.value strings.
+        keyed by EntityType.value strings. An LLM or decision model config in the recycle
+        bin is available: its links are kept (and warned about, see
+        ``binned_config_warnings``). Any other binned dependency is missing.
 
         Args:
             dependencies: Recorded dependency ids, keyed by ``EntityType.value``.
@@ -754,7 +757,10 @@ class GraphVersioningManager:
                 missing_deps[entity_type_value] = []
                 continue
 
-            candidates = model.objects.filter(org_visible_q(model, org_id), id__in=ids)
+            manager = (
+                model.all_objects if entity_type_value in _BINNED_CONFIG_LABELS else model.objects
+            )
+            candidates = manager.filter(org_visible_q(model, org_id), id__in=ids)
             existing_ids = set(candidates.values_list("id", flat=True))
 
             available_deps[entity_type_value] = [i for i in ids if i in existing_ids]
@@ -999,6 +1005,59 @@ class GraphVersioningManager:
                         "prompt_key": prompt.get("prompt_key"),
                         "missing_id": config_id,
                         "reason": "Decision model config not found or not in org",
+                    }
+                )
+
+        return warnings
+
+    def binned_config_warnings(self, snapshot_nodes: list[dict], available: dict) -> list[dict]:
+        """One warning per link of a CDT node to a model config in the recycle bin.
+
+        Such a link is kept, but a run is refused until the config is restored or replaced.
+
+        Args:
+            available: ``validate_dependencies``' available ids. Only configs listed there
+                are looked up, so another organization's config is never named.
+        """
+        binned_names = {
+            entity_type_value: dict(
+                _DEPENDENCY_MODELS[entity_type_value]
+                .deleted_objects.filter(id__in=available.get(entity_type_value, []))
+                .values_list("id", "custom_name")
+            )
+            for entity_type_value in _BINNED_CONFIG_LABELS
+        }
+        llm_config = EntityType.LLM_CONFIG.value
+        decision_config = EntityType.DECISION_CONFIG.value
+        warnings: list[dict] = []
+
+        for node in snapshot_nodes:
+            if node.get("node_type") != NodeType.CLASSIFICATION_DECISION_TABLE_NODE:
+                continue
+            links = [
+                (node, "default_llm_config", llm_config, {}),
+                (node, "fallback_llm_config", llm_config, {}),
+            ]
+            for prompt in node.get("prompt_configs") or []:
+                prompt_anchor = {"prompt_key": prompt.get("prompt_key")}
+                links.append((prompt, "llm_config", llm_config, prompt_anchor))
+                links.append((prompt, "decision_config", decision_config, prompt_anchor))
+            for holder, field, entity_type_value, prompt_anchor in links:
+                config_name = binned_names[entity_type_value].get(holder.get(field))
+                if config_name is None:
+                    continue
+                warnings.append(
+                    {
+                        "type": "config_in_recycle_bin",
+                        "node_name": node.get("node_name") or node.get("node_type"),
+                        "node_id": node.get("id"),
+                        "field": field,
+                        **prompt_anchor,
+                        "reason": (
+                            f'{_BINNED_CONFIG_LABELS[entity_type_value]} config "{config_name}" '
+                            "is in the recycle bin. It was linked again; restore it from the "
+                            "Recycle Bin or choose another one."
+                        ),
                     }
                 )
 

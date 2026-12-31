@@ -19,7 +19,7 @@ from realtime.models import (
     OpenAIRealtimeConfig,
     RealtimeAgentDefinition,
 )
-from tests.api_tests.bulk_delete_helpers import custom_role_client, org_admin_client
+from tests.api_tests.bulk_delete_helpers import binned_ids, custom_role_client, org_admin_client
 
 PROVIDERS = [
     pytest.param(
@@ -49,7 +49,7 @@ def org_b(db):
 
 @pytest.mark.django_db
 @pytest.mark.parametrize("config_model,route,fk", PROVIDERS)
-def test_bulk_delete_route_deletes_an_unreferenced_config(
+def test_bulk_delete_route_moves_an_unreferenced_config_to_the_recycle_bin(
     django_user_model, org_a, config_model, route, fk
 ):
     client = org_admin_client(django_user_model, org_a, "admin@example.com")
@@ -62,6 +62,7 @@ def test_bulk_delete_route_deletes_an_unreferenced_config(
     assert resp.status_code == 200, resp.data
     assert resp.data["deleted_ids"] == [config.id]
     assert not config_model.objects.filter(id=config.id).exists()
+    assert binned_ids(client, route) == {config.id}
 
 
 OPENAI_ROUTE = "openai-realtime-configs"

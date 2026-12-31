@@ -8,7 +8,6 @@ and purged; this says how the bin shows it. BinContentsService does the querying
 from collections import defaultdict
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
-from functools import cache
 
 from django.db.models import F, Model
 from rbac.access.effective import EffectivePermissions
@@ -30,7 +29,7 @@ from tables.models.graph_models import (
     TelegramTriggerNode,
     WebhookTriggerNode,
 )
-from tables.services.recycle_bin.registry import registered_bins
+from tables.services.recycle_bin.registration import registered_bins
 from tables.services.recycle_bin.sources import RecycleBinSource
 
 # What a detail line that names an item the user may not read says instead of its name.
@@ -357,7 +356,6 @@ def _secret_usage_details(ids: list[int], context: DetailContext) -> dict[int, l
     }
 
 
-@cache
 def bin_presentations() -> dict[str, BinPresentation]:
     """Every recycle-bin resource's tab, keyed like `bin_resources()`.
 
@@ -504,6 +502,28 @@ def bin_presentations() -> dict[str, BinPresentation]:
                     "file_name",
                     "document",
                     ResourceType.KNOWLEDGE_SOURCES,
+                ),
+            ),
+        ),
+        RecycleBinSource.DECISION_CONFIG: BinPresentation(
+            detail_fields=(
+                DetailField("Model", ("model_name",)),
+                DetailField("Provider", ("provider",)),
+            ),
+        ),
+        RecycleBinSource.LLM_CONFIG: BinPresentation(
+            detail_fields=(
+                DetailField("Model", ("model__name",), names=ResourceType.LLM_CONFIGS),
+                DetailField(
+                    "Provider", ("model__llm_provider__name",), names=ResourceType.LLM_CONFIGS
+                ),
+            ),
+        ),
+        RecycleBinSource.EMBEDDING_CONFIG: BinPresentation(
+            detail_fields=(
+                DetailField("Model", ("model__name",), names=ResourceType.LLM_CONFIGS),
+                DetailField(
+                    "Provider", ("model__embedding_provider__name",), names=ResourceType.LLM_CONFIGS
                 ),
             ),
         ),

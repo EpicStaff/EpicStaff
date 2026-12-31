@@ -1,5 +1,5 @@
 import { HttpErrorResponse } from '@angular/common/http';
-import { extractErrorCode } from '@shared/utils';
+import { extractErrorCode, extractServerMessage } from '@shared/utils';
 
 import { CDT_TREE_COPY } from './cdt-decision-tree.constants';
 
@@ -20,9 +20,11 @@ const EXPLAIN_ERROR_MESSAGES: ReadonlyMap<string, string> = new Map([
 /**
  * What a failed explain request says, for Explain Step and Explain All alike.
  * Keyed on the backend's error codes, not the status. No interceptor handles
- * these statuses; `forbidden` covers only 403.
+ * these statuses; `forbidden` covers only 403. An invalid config shows the server's
+ * own reason: it names the config and what to do (e.g. it is in the recycle bin).
  */
 export function explainErrorMessage(error: HttpErrorResponse): string {
     const code = extractErrorCode(error);
+    if (code === 'cdt_explain_llm_config_invalid') return extractServerMessage(error) ?? CDT_TREE_COPY.explainFailed;
     return (code && EXPLAIN_ERROR_MESSAGES.get(code)) || CDT_TREE_COPY.explainFailed;
 }

@@ -135,10 +135,11 @@ class GraphRagViewSet(OrgScopedServiceViewSetMixin, viewsets.GenericViewSet):
         embedder_id = serializer.validated_data["embedder_id"]
         llm_id = serializer.validated_data["llm_id"]
         # The body names both configs: one from another org is refused like a missing one.
+        # The service refuses one in the recycle bin that the RAG does not already use.
         org_id = self.get_active_org_id()
-        if not EmbeddingConfig.objects.filter(pk=embedder_id, org_id=org_id).exists():
+        if not EmbeddingConfig.all_objects.filter(pk=embedder_id, org_id=org_id).exists():
             raise EmbedderNotFoundException(embedder_id)
-        if not LLMConfig.objects.filter(pk=llm_id, org_id=org_id).exists():
+        if not LLMConfig.all_objects.filter(pk=llm_id, org_id=org_id).exists():
             raise LLMConfigNotFoundException(llm_id)
 
         graph_rag = GraphRagService.create_or_update_graph_rag(

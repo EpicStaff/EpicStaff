@@ -3,7 +3,7 @@
 Each owned root goes the way a person's delete would take it, then the recycle bin's purge:
 a recycle-bin root is binned and purged, a file is binned through storage and purged, a venv or
 custom library is deleted in the sandbox (its wheels with it) and then its binding, and any
-other root without a bin (a configuration) is hard-deleted. Nothing is left in the recycle bin.
+other root without a bin (a custom model) is hard-deleted. Nothing is left in the recycle bin.
 What the organization's own rows lose is what they lose when a person deletes the item: a
 link with SET_NULL is cleared (an agent loses its LLM config, a default-model setting is
 emptied), and children that cascade go with the root. A delete that would reach another
@@ -75,18 +75,12 @@ from plugins.ownership.ownership_recorder import NOT_OWNABLE_BIN_MODELS, ownable
 PURGE_ACTOR_TEMPLATE = "plugin {identifier} purge"
 FAILED_ROW_RETRY_SECONDS = 3600
 FAILED_ROW_CACHE_KEY = "plugins:purge:failed:{pk}"
-# Ownable models with no recycle bin, other than files: purged after the files and
-# collections and before key-value tables and secrets, configurations before the models they
-# use (an LLM or embedding model that a config still uses cannot be deleted), and custom
-# libraries after the venvs that name them, which the bin order places with the tools (the
-# sandbox refuses to delete a library a venv still names).
+# Ownable models with no recycle bin, other than files: purged after the files, collections
+# and configurations and before key-value tables and secrets. The bin order places the
+# configurations, so they go before the models they use (an LLM or embedding model that a
+# config still uses cannot be deleted), and the venvs, so they go before the custom libraries
+# they name (the sandbox refuses to delete a library a venv still names).
 EXTRA_PURGE_ORDER: tuple[str, ...] = (
-    "ai_models.DecisionConfig",
-    "ai_models.LLMConfig",
-    "ai_models.EmbeddingConfig",
-    "realtime.OpenAIRealtimeConfig",
-    "realtime.ElevenLabsRealtimeConfig",
-    "realtime.GeminiRealtimeConfig",
     "ai_models.LLMModel",
     "ai_models.EmbeddingModel",
     "proxies.SandboxCustomLibraryBinding",

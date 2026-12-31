@@ -28,7 +28,7 @@ from rbac.models import (
     Organization,
 )
 from rbac.models.enums import Permission, ResourceType
-from tests.api_tests.bulk_delete_helpers import custom_role_client, org_admin_client
+from tests.api_tests.bulk_delete_helpers import binned_ids, custom_role_client, org_admin_client
 
 
 @pytest.fixture
@@ -81,6 +81,7 @@ def test_bulk_delete_happy_path(django_user_model, org_a):
     assert resp.status_code == 200, resp.data
     assert sorted(resp.data["deleted_ids"]) == sorted([c1.id, c2.id])
     assert not LLMConfig.objects.filter(id__in=[c1.id, c2.id]).exists()
+    assert binned_ids(client, "llm-configs") == {c1.id, c2.id}
 
 
 @pytest.mark.django_db
@@ -135,7 +136,8 @@ def test_bulk_delete_agents_bucket_visible_proceeds(django_user_model, org_a):
     assert resp.status_code == 200, resp.data
     assert not LLMConfig.objects.filter(id=config.id).exists()
     agent_def.refresh_from_db()
-    assert agent_def.llm_config_id is None
+    # In the recycle bin the config keeps its links, so a restore reconnects them.
+    assert agent_def.llm_config_id == config.id
 
 
 @pytest.mark.django_db
@@ -187,7 +189,7 @@ def test_bulk_delete_flows_bucket_visible_proceeds(django_user_model, org_a):
 
     assert resp.status_code == 200, resp.data
     node.refresh_from_db()
-    assert node.default_llm_config_id is None
+    assert node.default_llm_config_id == config.id
 
 
 @pytest.mark.django_db
@@ -256,7 +258,7 @@ def test_preview_lists_the_linked_decision_configs_of_this_org(django_user_model
     assert usage["blocked"] is False
     assert deleted.status_code == 200, deleted.data
     linked.refresh_from_db()
-    assert linked.llm_config_id is None
+    assert linked.llm_config_id == config.id
 
 
 @pytest.mark.django_db

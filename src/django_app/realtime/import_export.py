@@ -5,6 +5,7 @@ from ai_models.import_export.strategies.configs import BaseCustomNamedConfigStra
 from import_export.enums import EntityType
 from rest_framework import serializers
 from tables.import_export.secret_names import names_used_when_created
+from tables.serializers.utils.soft_delete_fields import ExcludeSoftDeleteFieldsMixin
 
 from realtime.models import (
     ElevenLabsRealtimeConfig,
@@ -22,7 +23,9 @@ from realtime.services.secret_use import (
 # never writes it (it is auto_now_add), so exporting it would only carry the source
 # config's creation time into the file. They exclude the keys' secrets: the strategies add
 # the secrets' names, as for every model config (`LinkedSecretsStrategy`).
-class OpenAIRealtimeConfigImportSerializer(serializers.ModelSerializer):
+class OpenAIRealtimeConfigImportSerializer(
+    ExcludeSoftDeleteFieldsMixin, serializers.ModelSerializer
+):
     class Meta:
         model = OpenAIRealtimeConfig
         exclude = [
@@ -33,13 +36,17 @@ class OpenAIRealtimeConfigImportSerializer(serializers.ModelSerializer):
         ]
 
 
-class ElevenLabsRealtimeConfigImportSerializer(serializers.ModelSerializer):
+class ElevenLabsRealtimeConfigImportSerializer(
+    ExcludeSoftDeleteFieldsMixin, serializers.ModelSerializer
+):
     class Meta:
         model = ElevenLabsRealtimeConfig
         exclude = ["created_by", "created_at", "api_key_secret"]
 
 
-class GeminiRealtimeConfigImportSerializer(serializers.ModelSerializer):
+class GeminiRealtimeConfigImportSerializer(
+    ExcludeSoftDeleteFieldsMixin, serializers.ModelSerializer
+):
     class Meta:
         model = GeminiRealtimeConfig
         exclude = ["created_by", "created_at", "api_key_secret"]

@@ -1,5 +1,5 @@
 import { GetDefaultModelsResponse } from '@shared/models';
-import { DefaultModelsStorageService } from '@shared/services';
+import { BinnedModelConfigsService, DefaultModelsStorageService } from '@shared/services';
 import { catchError, defer, map, Observable, of } from 'rxjs';
 
 /** The roles of the organization's default models that the flow editor follows. */
@@ -20,10 +20,13 @@ export function loadedOrgDefaultConfigId(
 /**
  * The organization's default config of `role` once the defaults are known: at once (synchronously) when they have
  * loaded, after loading them otherwise. For a node the user creates, whose model must not depend on whether the flow
- * page's own defaults request has returned yet. `null` when the organization has none or the defaults failed to load.
+ * page's own defaults request has returned yet. `null` when the organization has none, when it is in the recycle bin
+ * (the server refuses a new node that follows it), or when the defaults failed to load.
+ * shortcut: it does not wait for the binned names, which the flow page loads; wait for them if the page stops doing so.
  */
 export function orgDefaultConfigIdWhenLoaded(
     storage: Pick<DefaultModelsStorageService, 'isDefaultModelsLoaded' | 'defaultModels' | 'loadDefaultModels'>,
+    binnedModelConfigs: Pick<BinnedModelConfigsService, 'nameOf'>,
     role: OrgDefaultLlmRole
 ): Observable<number | null> {
     return defer(() => {
@@ -33,5 +36,5 @@ export function orgDefaultConfigIdWhenLoaded(
             map((models) => models?.[role] ?? null),
             catchError(() => of(null))
         );
-    });
+    }).pipe(map((configId) => (binnedModelConfigs.nameOf('llm', configId) === null ? configId : null)));
 }

@@ -238,6 +238,32 @@ def test_post_quickstart_tag_moves_to_new_config_on_second_run(
 
 
 @pytest.mark.django_db
+def test_a_config_restored_after_a_newer_quickstart_comes_back_without_the_tag(
+    auth_client, quickstart_url, openai_provider_seeded
+):
+    body = {"provider": "openai", "api_key": "sk-test"}
+    assert auth_client.post(quickstart_url, body, format="json").status_code == 200
+    first = {
+        "llm-configs": LLMConfig.objects.get(),
+        "embedding-configs": EmbeddingConfig.objects.get(),
+    }
+    for route, config in first.items():
+        assert auth_client.delete(f"/api/{route}/{config.pk}/").status_code == 204
+
+    second = auth_client.post(quickstart_url, body, format="json")
+    assert second.status_code == 200, second.content
+    for route, config in first.items():
+        restored = auth_client.post(f"/api/{route}/{config.pk}/restore/")
+        assert restored.status_code == 200, restored.content
+
+    for route, config in first.items():
+        model = type(config)
+        tagged = model.objects.filter(tags__name=QUICKSTART_TAG).values_list("pk", flat=True)
+        [newer] = model.objects.exclude(pk=config.pk)
+        assert list(tagged) == [newer.pk], route
+
+
+@pytest.mark.django_db
 @pytest.mark.parametrize(
     "taken_by, owner_fixture, taken_name, expected_name",
     [

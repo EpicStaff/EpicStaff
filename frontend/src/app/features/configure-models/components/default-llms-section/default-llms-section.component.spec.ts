@@ -81,6 +81,8 @@ describe('DefaultLlmsSectionComponent', () => {
     beforeEach(() => vi.stubGlobal('ResizeObserver', ResizeObserverStub));
 
     afterEach(() => {
+        // The selects also ask for the names of binned configs, which these tests are not about.
+        backend.match((request) => request.url.endsWith('/recycle-bin/'));
         backend.verify();
         vi.unstubAllGlobals();
     });

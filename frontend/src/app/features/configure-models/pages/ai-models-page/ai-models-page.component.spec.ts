@@ -1,5 +1,7 @@
 import { Dialog } from '@angular/cdk/dialog';
 import { OverlayContainer } from '@angular/cdk/overlay';
+import { provideHttpClient } from '@angular/common/http';
+import { provideHttpClientTesting } from '@angular/common/http/testing';
 import { Component, DebugElement, Provider, signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { MatTooltip } from '@angular/material/tooltip';
@@ -38,6 +40,7 @@ import { Mock } from 'vitest';
 import { PermissionsService } from '../../../../services/auth/permissions.service';
 import { ConfigService } from '../../../../services/config';
 import { ToastService } from '../../../../services/notifications';
+import { RecycleBinSettingsService } from '../../../../services/recycle-bin/recycle-bin-settings.service';
 import { DefaultLlmsSectionComponent } from '../../components/default-llms-section/default-llms-section.component';
 import { LlmLibraryCardComponent } from '../../components/llm-library-card/llm-library-card.component';
 import { RealtimeConfigDialogComponent } from '../../components/realtime-config-dialog/realtime-config-dialog.component';
@@ -138,6 +141,9 @@ const IMPORTED_CONFIG = decisionConfig({
     needs_review: true,
     review_reasons: ['No provider is selected.'],
 });
+
+/** What tells the delete dialog that the configs go to the recycle bin and stay linked where they are used. */
+const MOVES_TO_RECYCLE_BIN = { retentionDays: 30, keepsLinks: true };
 
 const NO_REVIEW = { needs_review: false, review_reasons: [] };
 
@@ -314,7 +320,11 @@ function render(
                 },
             },
             { provide: ToastService, useValue: { success: vi.fn(), error: vi.fn() } },
-            { provide: ConfigService, useValue: { isRealtimeEnabled } },
+            { provide: ConfigService, useValue: { isRealtimeEnabled, apiUrl: '/api/' } },
+            // The names of configs in the recycle bin come from the server.
+            provideHttpClient(),
+            provideHttpClientTesting(),
+            { provide: RecycleBinSettingsService, useValue: { retentionDays: signal(30) } },
             { provide: Dialog, useValue: { open: openDialog } },
             {
                 provide: PermissionsService,
@@ -558,6 +568,7 @@ describe('AiModelsPageComponent', () => {
             expect.objectContaining({
                 target: TestBed.inject(EmbeddingConfigStorageService),
                 items: [{ id: SHARED_ID, name: 'text-embedding-3' }],
+                recycleBin: MOVES_TO_RECYCLE_BIN,
             }),
         ]);
     });
@@ -646,30 +657,34 @@ describe('AiModelsPageComponent', () => {
     it.each([
         ['a voice config', ELEVENLABS_VOICE_CONFIG, ElevenLabsRealtimeConfigStorageService],
         ['a decision model config', LLM_BACKED_CONFIG, DecisionConfigStorageService],
-    ])("deletes only %s from its own storage with the card's Delete button", (_case, config, storage) => {
-        const { fixture, runBulkDelete } = render([], {
-            voiceConfigs: VOICE_CONFIGS,
-            decisionConfigs: [TYPESAFE_CONFIG, LLM_BACKED_CONFIG],
-            grantedActions: [ActionCode.Delete],
-        });
+    ])(
+        "moves only %s to the recycle bin from its own storage with the card's Delete button",
+        (_case, config, storage) => {
+            const { fixture, runBulkDelete } = render([], {
+                voiceConfigs: VOICE_CONFIGS,
+                decisionConfigs: [TYPESAFE_CONFIG, LLM_BACKED_CONFIG],
+                grantedActions: [ActionCode.Delete],
+            });
 
-        click(
-            fixture,
-            (fixture.nativeElement as HTMLElement).querySelector<HTMLButtonElement>(
-                `button[aria-label="Delete ${config.custom_name}"]`
-            )!
-        );
+            click(
+                fixture,
+                (fixture.nativeElement as HTMLElement).querySelector<HTMLButtonElement>(
+                    `button[aria-label="Delete ${config.custom_name}"]`
+                )!
+            );
 
-        expect(runBulkDelete).toHaveBeenCalledExactlyOnceWith([
-            expect.objectContaining({
-                target: TestBed.inject<unknown>(storage),
-                items: [{ id: config.id, name: config.custom_name }],
-            }),
-        ]);
-    });
+            expect(runBulkDelete).toHaveBeenCalledExactlyOnceWith([
+                expect.objectContaining({
+                    target: TestBed.inject<unknown>(storage),
+                    items: [{ id: config.id, name: config.custom_name }],
+                    recycleBin: MOVES_TO_RECYCLE_BIN,
+                }),
+            ]);
+        }
+    );
 
     it.each([
-        { change: 'deleted', button: 'Delete', reason: 'No LLM configuration is linked.' },
+        { change: 'deleted', button: 'Delete', reason: 'Linked LLM configuration "llm-3": It is in the recycle bin.' },
         { change: 'edited', button: 'Edit', reason: 'Linked LLM configuration "llm-3": Deprecated model.' },
     ])(
         'shows what the server now says of a decision model config once its linked LLM config is $change',

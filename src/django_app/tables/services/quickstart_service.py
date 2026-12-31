@@ -286,7 +286,8 @@ class QuickstartService(metaclass=SingletonMeta):
             tag, _ = tag_model.objects.update_or_create(
                 name=self.QUICKSTART_TAG, defaults={"predefined": True}
             )
-            previous = config_model.objects.filter(tags=tag, org_id=org_id).exclude(
+            # Binned ones too: a restored config must not come back with the tag.
+            previous = config_model.all_objects.filter(tags=tag, org_id=org_id).exclude(
                 pk=new_config.pk if new_config else None
             )
             for old in previous:

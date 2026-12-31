@@ -18,11 +18,13 @@ export interface LlmLibraryBulkDeleteSource {
 
 /**
  * Turns the selected `kind:id` keys into one `BulkDeleteGroup` per kind that has a selection.
+ * Every kind moves to the recycle bin, where a config keeps its links to what uses it.
  * Ids no longer present in their kind's storage are dropped; a kind left with no items is omitted entirely.
  */
 export function llmLibraryBulkDeleteGroups(
     selectedKeys: ReadonlySet<string>,
-    sources: Record<LlmLibrarySelectionKind, LlmLibraryBulkDeleteSource>
+    sources: Record<LlmLibrarySelectionKind, LlmLibraryBulkDeleteSource>,
+    retentionDays: number | null
 ): BulkDeleteGroup[] {
     const idsByKind = new Map<LlmLibrarySelectionKind, number[]>();
 
@@ -45,7 +47,12 @@ export function llmLibraryBulkDeleteGroups(
         const items = resolveItems(ids, source.configs);
         if (items.length === 0) continue;
 
-        groups.push({ target: source.target, label: source.label, items });
+        groups.push({
+            target: source.target,
+            label: source.label,
+            items,
+            recycleBin: { retentionDays, keepsLinks: true },
+        });
     }
 
     return groups;

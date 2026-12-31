@@ -601,7 +601,11 @@ class CollectionManagementService:
         embeddings_count = naive_rag.embeddings_count
 
         # Determine if ready for indexing
-        is_ready_for_indexing = naive_rag.embedder is not None and document_configs_count > 0
+        is_ready_for_indexing = (
+            naive_rag.embedder is not None
+            and naive_rag.embedder.active
+            and document_configs_count > 0
+        )
 
         return {
             "rag_id": naive_rag.naive_rag_id,
@@ -640,7 +644,11 @@ class CollectionManagementService:
 
         # Determine if ready for indexing
         is_ready_for_indexing = (
-            graph_rag.embedder is not None and graph_rag.llm is not None and documents_count > 0
+            graph_rag.embedder is not None
+            and graph_rag.embedder.active
+            and graph_rag.llm is not None
+            and graph_rag.llm.active
+            and documents_count > 0
         )
 
         return {

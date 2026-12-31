@@ -7,7 +7,10 @@ import fakeredis
 import pytest
 from django.utils import timezone
 
+from agents.models import AgentDefinition
+from ai_models.models import LLMConfig, LLMModel, Provider
 from tables.models import (
+    AgentNode,
     Edge,
     EndNode,
     Graph,
@@ -441,10 +444,22 @@ def _flow_whose_human_node_lost_its_approvers(acme) -> Graph:
     return flow
 
 
+def _flow_whose_agent_llm_is_binned(acme) -> Graph:
+    flow = _runnable_flow(acme, "Binned model child")
+    provider = Provider.objects.get_or_create(name="openai")[0]
+    model = LLMModel.objects.create(name="gpt-4o", llm_provider=provider)
+    config = LLMConfig.objects.create(custom_name="Main", model=model, org=acme)
+    agent = AgentDefinition.objects.create(org=acme, name="writer", llm_config=config)
+    AgentNode.objects.create(graph=flow, node_name="agent", agent_definition=agent)
+    config.delete()
+    return flow
+
+
 @pytest.mark.django_db
 @pytest.mark.parametrize(
     ("make_child_flow", "error"),
     [
+        (_flow_whose_agent_llm_is_binned, "a config the subflow uses is in the recycle bin"),
         (_flow_that_runs_itself_inline, "subflow is not valid"),
         (
             _flow_whose_human_node_lost_its_approvers,

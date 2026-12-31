@@ -8,6 +8,7 @@ import {
     Component,
     computed,
     effect,
+    ElementRef,
     inject,
     Injector,
     input,
@@ -55,6 +56,7 @@ import {
     useDefaultConfigLabel,
 } from '@shared/models';
 import {
+    BinnedModelConfigsService,
     DecisionConfigStorageService,
     DefaultModelsStorageService,
     ExecutionTimeoutLimitsStorageService,
@@ -81,7 +83,11 @@ import { CodeEditorComponent } from '../../../../user-settings-page/tools/custom
 import { CODE_DIFF_HINT_EXPAND_EDITOR, CODE_DIFF_HINT_EXPAND_PANEL } from '../../../core/constants/code-diff-hints';
 import { OUTPUT_SCHEMA_EXAMPLE_HINT } from '../../../core/constants/output-schema-example-hint';
 import { IfFlowEditableDirective } from '../../../core/directives/if-flow-editable.directive';
-import { cdtDefaultLlmFields, cdtDefaultLlmSelection } from '../../../core/helpers/cdt-default-llm.util';
+import {
+    cdtDefaultLlmFields,
+    cdtDefaultLlmSelection,
+    clearBinnedCdtConfigs,
+} from '../../../core/helpers/cdt-default-llm.util';
 import { generatePortsForClassificationDecisionTableNode } from '../../../core/helpers/helpers';
 import { getClassificationTableVisualHeight, TABLE_NODE_WIDTH } from '../../../core/helpers/node-size.util';
 import { loadedOrgDefaultConfigId } from '../../../core/helpers/org-default-models.util';
@@ -195,6 +201,7 @@ export class ClassificationDecisionTableNodePanelComponent extends BaseSidePanel
     public readonly graphId = input<number | null>(null);
     public readonly headerActionsTemplate = viewChild<TemplateRef<unknown>>('headerActionsTpl');
     private readonly addPromptButton = viewChild<ButtonComponent>('addPromptButton');
+    private readonly nodeHeader = viewChild<ElementRef<HTMLElement>>('nodeHeader');
 
     protected readonly routeDiffFields = ROUTE_DIFF_FIELDS;
     /**
@@ -234,10 +241,12 @@ export class ClassificationDecisionTableNodePanelComponent extends BaseSidePanel
     /** Changes tab of a version preview: what a restore does to the prompt cards; `null` anywhere else. */
     private readonly promptCardChanges = computed(() => cdtPromptCardChanges(this.panelDiff()));
     protected readonly removedPrompts = computed(() => this.promptCardChanges()?.removed ?? []);
-    /** How a diff tooltip names an LLM config: by its name, else as "LLM #id" (a config that no longer exists). */
+    /** How a diff tooltip names an LLM config: by its name, also in the recycle bin, else as "LLM #id" (gone). */
     protected readonly llmFormat = linkedEntityFormat(
         'LLM',
-        (id) => this.llmConfigOptions().find((option) => option.id === id)?.label
+        (id) =>
+            this.llmConfigOptions().find((option) => option.id === id)?.label ??
+            this.binnedModelConfigs.labelOf('llm', Number(id))
     );
     /**
      * The organization's default Classification Decision Table config: its id, null when it has none, undefined while
@@ -272,7 +281,7 @@ export class ClassificationDecisionTableNodePanelComponent extends BaseSidePanel
         const defaultConfig = this.llmConfigs().find((config) => config.id === defaultId);
         return useDefaultConfigLabel({
             modelName: defaultConfig?.modelDetails?.name,
-            configName: defaultConfig?.custom_name,
+            configName: defaultConfig?.custom_name ?? this.binnedModelConfigs.labelOf('llm', defaultId),
         });
     };
     /** Changes tab of a version preview: the changed output schema of the prompt in the side editor, as a JSON diff. */
@@ -305,6 +314,7 @@ export class ClassificationDecisionTableNodePanelComponent extends BaseSidePanel
     private cdr = inject(ChangeDetectorRef);
     private fullLlmConfigService = inject(FullLLMConfigService);
     private readonly decisionConfigStorage = inject(DecisionConfigStorageService);
+    private readonly binnedModelConfigs = inject(BinnedModelConfigsService);
     private sanitizer = inject(DomSanitizer);
 
     public activeTab = signal<TabType>('table');
@@ -544,6 +554,10 @@ export class ClassificationDecisionTableNodePanelComponent extends BaseSidePanel
                 }
             }
             if (changed) this.prompts.set(updated);
+        });
+        effect(() => {
+            const node = this.node();
+            untracked(() => this.dropBinnedLinksClearedOnCanvas(node));
         });
         this.codeChange$
             .pipe(debounceTime(300), takeUntilDestroyed(this.destroyRef))
@@ -803,6 +817,28 @@ export class ClassificationDecisionTableNodePanelComponent extends BaseSidePanel
         };
     }
 
+    /**
+     * A save clears the binned links of a table that undo brought back. The form is not built again for the same node,
+     * so it drops them here, or its next commit would put them back and the server would refuse the save.
+     */
+    private dropBinnedLinksClearedOnCanvas(node: ClassificationDecisionTableNodeModel): void {
+        const clearLinks = (data: ClassificationDecisionTableNodeModel['data']): boolean =>
+            clearBinnedCdtConfigs(node.type, data, this.binnedModelConfigs, this.orgDefaultLlmId());
+        if (!this.form || clearLinks(structuredClone(node.data))) return;
+
+        const held = structuredClone(this.createUpdatedNode().data);
+        if (!clearLinks(held)) return;
+        this.form.patchValue({
+            default_llm_config: cdtDefaultLlmSelection(held.table),
+            fallback_llm_config: held.table.fallback_llm_config,
+        });
+        this.prompts.set(held.table.prompts ?? {});
+        this.updateBaseline((baseline) => {
+            clearLinks(baseline.data);
+            return baseline;
+        });
+    }
+
     private slotLock(slot: 'pre' | 'post'): string | null {
         const savedNode = this.savedFlowStateService.savedNode(this.node().id);
         return storageGrantLockOf(
@@ -838,7 +874,10 @@ export class ClassificationDecisionTableNodePanelComponent extends BaseSidePanel
 
     private applyHeaderCollapse(scrollTop: number, scrollable: number): void {
         const collapsed = this.headerCollapsed();
-        if (!collapsed && scrollable < CDT_HEADER_COLLAPSE_MIN_SCROLLABLE) return;
+        // A note under a model select makes the header taller than the constant allows for.
+        const headerHeight = this.nodeHeader()?.nativeElement.offsetHeight ?? 0;
+        const minScrollable = Math.max(CDT_HEADER_COLLAPSE_MIN_SCROLLABLE, headerHeight + CDT_HEADER_EXPAND_AT);
+        if (!collapsed && scrollable < minScrollable) return;
 
         const next = collapsed ? scrollTop > CDT_HEADER_EXPAND_AT : scrollTop > CDT_HEADER_COLLAPSE_AT;
         if (next === collapsed) return;
@@ -1271,6 +1310,8 @@ export class ClassificationDecisionTableNodePanelComponent extends BaseSidePanel
             defaultLlmConfig: this.effectiveDefaultLlmId(),
             llmConfigOptions: this.llmConfigOptions(),
             decisionConfigs: this.decisionConfigStorage.configs(),
+            // The plain name, as before the delete, so binning a config marks no explanation outdated.
+            nameBinned: (kind, id) => this.binnedModelConfigs.nameOf(kind, id),
             readOnly: this.isReadOnly(),
         };
     }

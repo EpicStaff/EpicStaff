@@ -10,7 +10,10 @@ the config is imported as it is and shows "needs review". Re-importing a file re
 fitted `parameters` and `connection` are equal to the file's.
 """
 
+import copy
+
 import pytest
+from agents.models import AgentDefinition
 from ai_models.domain.specs import ModelKind
 from ai_models.models import EmbeddingConfig, EmbeddingModel, LLMConfig, LLMModel, Provider
 from ai_models.services.config_review import config_review_reasons
@@ -24,6 +27,7 @@ from import_export.services.import_service import ImportService
 from import_export.version_conversions.base import VersionConverter
 from tables.services.secrets import secret_service
 
+from tests.import_export_tests.linked_secret_sites import export_beside_a_flow
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 
 pytestmark = pytest.mark.django_db
@@ -367,3 +371,64 @@ def test_a_config_whose_marker_names_a_missing_secret_is_imported_as_it_is(
     assert config.org_id == acme.id
     [(field, stored)] = marked.items()
     assert getattr(config, field) == stored
+
+
+# ── a config without a model ─────────────────────────────────────────────────
+
+CONFIG_CLASSES = {ModelKind.LLM: LLMConfig, ModelKind.EMBEDDING: EmbeddingConfig}
+each_config_kind = pytest.mark.parametrize(
+    "kind", [ModelKind.LLM, ModelKind.EMBEDDING], ids=["llm", "embedding"]
+)
+
+
+def _config(kind, org, model=None):
+    return CONFIG_CLASSES[kind].objects.create(
+        custom_name="no model yet", model=model, extra_headers={"X-Trace": "plain"}, org=org
+    )
+
+
+def _file_with_a_config_without_a_model(kind, org) -> dict:
+    """A flow file; an LLM config comes with the agent that uses it."""
+    config = _config(kind, org)
+    if kind == ModelKind.EMBEDDING:
+        return export_beside_a_flow(EntityType.EMBEDDING_CONFIG, config)
+    agent = AgentDefinition.objects.create(name="Writer", llm_config=config, org=org)
+    return export_beside_a_flow(EntityType.AGENT_DEFINITION, agent)
+
+
+@each_config_kind
+def test_a_config_without_a_model_travels_and_a_second_import_reuses_it(
+    acme, beta, admin_acme, kind
+):
+    config_type, model_type = {
+        ModelKind.LLM: (EntityType.LLM_CONFIG, EntityType.LLM_MODEL),
+        ModelKind.EMBEDDING: (EntityType.EMBEDDING_CONFIG, EntityType.EMBEDDING_MODEL),
+    }[kind]
+
+    file = _file_with_a_config_without_a_model(kind, beta)
+
+    assert [entry["model"] for entry in file[config_type]] == [None]
+    assert not file.get(model_type)
+
+    for _ in range(2):
+        _imported(copy.deepcopy(file), EntityType.GRAPH, acme, admin_acme)
+
+    [config] = CONFIG_CLASSES[kind].objects.filter(org=acme)
+    assert (config.custom_name, config.model_id, config.extra_headers) == (
+        "no model yet",
+        None,
+        {"X-Trace": "plain"},
+    )
+    if kind == ModelKind.LLM:
+        assert AgentDefinition.objects.get(org=acme).llm_config_id == config.pk
+
+
+@each_config_kind
+def test_a_config_with_a_model_is_not_reused_for_one_without(acme, beta, admin_acme, kind):
+    with_model = _config(kind, acme, model=_unknown_model(kind, "openai", acme))
+    file = _file_with_a_config_without_a_model(kind, beta)
+
+    _imported(file, EntityType.GRAPH, acme, admin_acme)
+
+    [created] = CONFIG_CLASSES[kind].objects.filter(org=acme).exclude(pk=with_model.pk)
+    assert created.model_id is None

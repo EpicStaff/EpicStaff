@@ -407,6 +407,33 @@ def test_renaming_the_model_of_a_secret_embedding_config_to_a_routed_name_is_den
 
 
 @pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("model_class", "provider_field", "config_class", "route"),
+    [
+        (LLMModel, "llm_provider", LLMConfig, "llm-models"),
+        (EmbeddingModel, "embedding_provider", EmbeddingConfig, "embedding-models"),
+    ],
+    ids=["llm", "embedding"],
+)
+def test_renaming_a_model_whose_only_secret_config_is_binned_is_denied(
+    no_use_client, default_org, secret_a, model_class, provider_field, config_class, route
+):
+    # A restore would bring the config back, sending its secret where the new name routes.
+    model = _custom_model(default_org, "my-gateway-model", model_class, provider_field)
+    config = config_class.objects.create(
+        custom_name="destination-binned-user", model=model, api_key_secret=secret_a, org=default_org
+    )
+    config.delete()
+    assert config_class.deleted_objects.filter(model=model).exists()
+
+    response = no_use_client.patch(f"/api/{route}/{model.pk}/", {"name": ROUTING_NAME}, format="json")
+
+    _model_denied(response, "name")
+    model.refresh_from_db()
+    assert model.name == "my-gateway-model"
+
+
+@pytest.mark.django_db
 def test_another_orgs_model_is_not_found_before_any_secret_check(no_use_client, beta):
     # Its config carries a secret, so a secret check run first would answer 400.
     theirs = _custom_model(beta, "beta-model")

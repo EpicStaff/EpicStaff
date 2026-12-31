@@ -37,6 +37,12 @@ const RECYCLE_BIN_SOURCE_BY_TYPE = new Map<string, RecycleBinSourceKey>([
     ['venv', 'venv'],
     ['storage file', 'storage'],
     ['storage folder', 'storage'],
+    ['LLM config', 'llm_config'],
+    ['embedding config', 'embedding_config'],
+    ['decision model config', 'decision_config'],
+    ['OpenAI voice config', 'openai_realtime_config'],
+    ['ElevenLabs voice config', 'elevenlabs_realtime_config'],
+    ['Gemini voice config', 'gemini_realtime_config'],
     ['knowledge collection', 'collection'],
     ['key-value table', 'key_value_table'],
     ['secret', 'secret'],
@@ -289,7 +295,7 @@ export function userActionTargetUrl(event: AuditUserAction, access: PageAccess):
     );
 }
 
-// The target's recycle-bin tab, searched to its name and switched to its bin on a tab with two (Tools).
+// The target's recycle-bin tab, searched to its name and switched to its bin on a tab with several (Tools, AI models).
 function recycleBinUrl({ target_type, target_name }: AuditUserAction, access: PageAccess): string | null {
     const source = RECYCLE_BIN_SOURCE_BY_TYPE.get(target_type ?? '');
     if (source === undefined) {

@@ -5,6 +5,7 @@ from enum import StrEnum
 from rbac.access.resolver import PermissionResolver
 from rbac.models.enums import Permission, ResourceType
 from tables.exceptions import (
+    ConfigInRecycleBinError,
     ConfigNeedsReviewError,
     GraphEntryPointException,
     HumanApprovalNodeRunValidationError,
@@ -40,6 +41,7 @@ class DispatchError(StrEnum):
     PLUGIN_CANNOT_START_FLOWS = "plugin can no longer start flows"
     RUN_REFUSED = "subflow run was refused"
     NO_ENTRY_POINT = "subflow has no node connected to its start"
+    CONFIG_IN_RECYCLE_BIN = "a config the subflow uses is in the recycle bin"
     CONFIG_NEEDS_REVIEW = "a config the subflow uses needs review"
     UNDECLARED_SECRET = "the subflow reads a secret its code does not declare"
     INVALID_SUBFLOW = "subflow is not valid"
@@ -47,10 +49,12 @@ class DispatchError(StrEnum):
     NOT_STARTED = "subflow could not be started"
 
 
-# First match wins; GraphEntryPointException also covers SubflowEntryPointException.
+# First match wins; GraphEntryPointException also covers SubflowEntryPointException,
+# and ConfigNeedsReviewError also covers ConfigInRecycleBinError.
 _ERROR_BY_RUN_FAILURE: tuple[tuple[type[Exception], DispatchError], ...] = (
     (RunAdmissionRefusedError, DispatchError.RUN_REFUSED),
     (GraphEntryPointException, DispatchError.NO_ENTRY_POINT),
+    (ConfigInRecycleBinError, DispatchError.CONFIG_IN_RECYCLE_BIN),
     (ConfigNeedsReviewError, DispatchError.CONFIG_NEEDS_REVIEW),
     (UndeclaredSecretError, DispatchError.UNDECLARED_SECRET),
     (SubGraphValidationError, DispatchError.INVALID_SUBFLOW),

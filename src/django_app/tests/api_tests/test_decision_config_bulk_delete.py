@@ -10,7 +10,7 @@ from tables.models.graph_models import (
     ClassificationDecisionTableNode,
     ClassificationDecisionTablePrompt,
 )
-from tests.api_tests.bulk_delete_helpers import custom_role_client, org_admin_client
+from tests.api_tests.bulk_delete_helpers import binned_ids, custom_role_client, org_admin_client
 
 ROUTE = "/api/decision-configs/bulk-delete/"
 
@@ -26,7 +26,7 @@ def org_b(db):
 
 
 @pytest.mark.django_db
-def test_bulk_delete_route_deletes_a_config(django_user_model, org_a):
+def test_bulk_delete_route_moves_a_config_to_the_recycle_bin(django_user_model, org_a):
     client = org_admin_client(django_user_model, org_a, "admin@example.com")
     config = DecisionConfig.objects.create(org=org_a, custom_name="cfg", provider="llm")
 
@@ -36,6 +36,7 @@ def test_bulk_delete_route_deletes_a_config(django_user_model, org_a):
     assert resp.data["deleted_ids"] == [config.id]
     assert resp.data["deleted_count"] == 1
     assert not DecisionConfig.objects.filter(id=config.id).exists()
+    assert binned_ids(client, "decision-configs") == {config.id}
 
 
 @pytest.mark.django_db

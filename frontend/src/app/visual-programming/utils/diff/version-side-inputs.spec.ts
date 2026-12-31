@@ -106,6 +106,24 @@ describe('buildVersionWarningReferences', () => {
         );
     });
 
+    it('does not mark a config in the recycle bin as missing: the version stays linked to it', () => {
+        const references = buildVersionWarningReferences(
+            [
+                warning('config_in_recycle_bin', { node_id: 13, field: 'default_llm_config' }),
+                warning('config_in_recycle_bin', { node_id: 13, field: 'fallback_llm_config' }),
+                warning('config_in_recycle_bin', { node_id: 13, field: 'llm_config', prompt_key: 'Tone' }),
+                warning('config_in_recycle_bin', {
+                    node_id: 13,
+                    field: 'decision_config',
+                    prompt_key: 'Company check',
+                }),
+            ],
+            snapshotIdToCanvasId
+        );
+
+        expect(references).toEqual(new Map());
+    });
+
     it('turns a cleared decision model config into a missing reference on the config of the prompt it names, by id', () => {
         const references = buildVersionWarningReferences(
             [

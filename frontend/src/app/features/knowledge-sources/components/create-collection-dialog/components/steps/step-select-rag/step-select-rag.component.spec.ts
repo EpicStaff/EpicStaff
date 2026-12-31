@@ -85,6 +85,8 @@ describe('StepSelectRagComponent default embedder of a new RAG', () => {
     }
 
     afterEach(() => {
+        // The selector asks for the names of binned configs, which these tests are not about.
+        backend.match((request) => request.url === '/api/embedding-configs/recycle-bin/');
         // Also proves the step sends nothing else: one embedding list, shared with the selector, and no LLM list.
         backend.verify();
         vi.unstubAllGlobals();

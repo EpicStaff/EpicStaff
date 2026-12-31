@@ -72,18 +72,20 @@ class GraphRagService:
             raise CollectionNotFoundException(collection_id) from e
 
     @staticmethod
-    def _get_embedder(embedder_id: int) -> EmbeddingConfig:
-        """Get embedder by ID."""
+    def _get_embedder(embedder_id: int, *, kept_id: int | None) -> EmbeddingConfig:
+        """Get embedder by ID. One in the recycle bin is found only when it is `kept_id`,
+        the embedder the RAG already has."""
         try:
-            return EmbeddingConfig.objects.get(pk=embedder_id)
+            return EmbeddingConfig.all_objects.get(Q(active=True) | Q(pk=kept_id), pk=embedder_id)
         except EmbeddingConfig.DoesNotExist as e:
             raise EmbedderNotFoundException(embedder_id) from e
 
     @staticmethod
-    def _get_llm_config(llm_id: int) -> LLMConfig:
-        """Get LLM config by ID."""
+    def _get_llm_config(llm_id: int, *, kept_id: int | None) -> LLMConfig:
+        """Get LLM config by ID. One in the recycle bin is found only when it is `kept_id`,
+        the LLM config the RAG already has."""
         try:
-            return LLMConfig.objects.get(pk=llm_id)
+            return LLMConfig.all_objects.get(Q(active=True) | Q(pk=kept_id), pk=llm_id)
         except LLMConfig.DoesNotExist as e:
             raise LLMConfigNotFoundException(llm_id) from e
 
@@ -213,6 +215,9 @@ class GraphRagService:
         Records a created RAG as a `created` user action under its collection, and a model
         change as the collection `updated`; an unchanged RAG records nothing.
 
+        An embedder or LLM config in the recycle bin counts as not found, unless the RAG
+        already uses it in that field.
+
         Args:
             collection_id: ID of source collection
             embedder_id: ID of embedder to use
@@ -229,10 +234,10 @@ class GraphRagService:
             LLMConfigNotFoundException: If LLM config not found
         """
         collection = cls._get_collection(collection_id)
-        embedding_config = cls._get_embedder(embedder_id)
-        llm_config = cls._get_llm_config(llm_id)
-
         rag = cls.get_or_none_graph_rag_by_collection(collection_id)
+        embedding_config = cls._get_embedder(embedder_id, kept_id=rag.embedder_id if rag else None)
+        llm_config = cls._get_llm_config(llm_id, kept_id=rag.llm_id if rag else None)
+
         if rag:
             models_before = (rag.embedder_id, rag.llm_id)
             rag = cls._update_rag(rag, collection, embedding_config, llm_config)

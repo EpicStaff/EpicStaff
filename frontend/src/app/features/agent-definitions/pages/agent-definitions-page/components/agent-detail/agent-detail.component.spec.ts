@@ -10,7 +10,12 @@ import { By } from '@angular/platform-browser';
 import { AppSvgIconComponent, HelpTooltipComponent, LlmModelSelectorComponent } from '@shared/components';
 import { EnterBlurDirective, HasPermissionDirective } from '@shared/directives';
 import { ActionCode, GetDefaultModelsResponse, ResourceCode } from '@shared/models';
-import { DefaultModelsStorageService, FullLLMConfig, FullLLMConfigService } from '@shared/services';
+import {
+    BinnedModelConfigsService,
+    DefaultModelsStorageService,
+    FullLLMConfig,
+    FullLLMConfigService,
+} from '@shared/services';
 import { of } from 'rxjs';
 
 import { GuidedTourService } from '../../../../../../core/guided-tour';
@@ -443,6 +448,32 @@ describe('AgentDetailComponent default agent model', () => {
         expect(hintId ? document.getElementById(hintId)?.textContent?.trim() : null).toBe(hint);
         expect(overlay.textContent?.includes('No default')).toBe(hint !== null);
     });
+
+    // The server refuses a new agent that follows a binned default. The binned names may arrive after the preselect.
+    it.each([
+        { order: 'before', nameBinnedFirst: true },
+        { order: 'after', nameBinnedFirst: false },
+    ])(
+        'starts a draft with no model when the default is in the recycle bin, known $order the defaults',
+        ({ nameBinnedFirst }) => {
+            const { fixture, saved } = render(null, true);
+            const dirty = lastDirty(fixture);
+            const answers = [
+                (): void => answerDefaultModels(1),
+                (): void => TestBed.inject(BinnedModelConfigsService).add('llm', [{ id: 1, name: 'Old chat' }]),
+            ];
+            for (const answer of nameBinnedFirst ? answers.reverse() : answers) {
+                answer();
+                fixture.detectChanges();
+            }
+            expect(dirty()).toBeFalsy();
+
+            typeName(fixture, 'CV Processor');
+
+            expect(saved).toHaveLength(1);
+            expect(saved[0]).toMatchObject({ llm_config: null, use_default_llm_config: false });
+        }
+    );
 
     it('creates a named draft on the default with no own model', () => {
         const { fixture, saved } = render(null, true);

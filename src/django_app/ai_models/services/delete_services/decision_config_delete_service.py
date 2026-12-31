@@ -15,7 +15,7 @@ class DecisionConfigDeleteService(BaseDeleteService):
 
     One FLOWS bucket: the Flows whose decision-table prompt entries use the config.
     The sample names the Flow, not the prompt row, as it does for LLM configs.
-    Deleting a used config clears the entry's link and never blocks on it.
+    The entry keeps its link while the config is binned; a used config never blocks.
     """
 
     model = DecisionConfig

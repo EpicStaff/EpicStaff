@@ -6,6 +6,7 @@ import { AppSvgIconComponent, ButtonComponent, DialogShellComponent } from '@sha
 import { StorageGrant } from '@shared/utils';
 
 import { RestoreWarning } from '../../models/graph.model';
+import { isCappedWarning, RestoreWarningKinds, restoreWarningKinds } from '../../utils/restore-warning-kinds.util';
 
 export interface RestoreWarningsDialogData {
     warnings: RestoreWarning[];
@@ -19,14 +20,13 @@ const CODE_SLOT_LABELS: Record<string, string> = {
     post_python_code: 'post-computation',
 };
 
-const RESTORE_MESSAGE =
-    'Flow restored successfully, but it relies on dependencies that have since been deleted. Affected nodes require adaptation.';
 const CAPPED_ONLY_MESSAGE =
     "Flow restored successfully, but some storage permissions of the restored code were unticked because you don't have the matching Files permissions.";
-const MIXED_MESSAGE =
-    "Flow restored successfully, but it relies on dependencies that have since been deleted, and some storage permissions were unticked because you don't have the matching Files permissions. Affected nodes require adaptation.";
-const PREVIEW_MESSAGE =
-    'This version relies on dependencies that have since been deleted. Affected nodes are shown without them.';
+const CAPPED_CLAUSE = "some storage permissions were unticked because you don't have the matching Files permissions";
+const BINNED_MESSAGE =
+    'Flow restored successfully, but some of its dependencies are in the recycle bin. Restore them or choose others for the affected nodes to work.';
+const BINNED_PREVIEW_MESSAGE =
+    "Some dependencies of this version are in the recycle bin. Affected nodes don't work until you restore them or choose others.";
 
 @Component({
     selector: 'app-restore-warnings-dialog',
@@ -42,18 +42,29 @@ export class RestoreWarningsDialogComponent {
     ) {}
 
     protected get title(): string {
-        if (this.cappedOnly) return 'Storage Permissions Reduced';
-        return this.hasCapped ? 'Restore Warnings' : 'Missing Dependencies';
+        const { capped, binned, missing } = this.kinds;
+        if (binned && !missing) return 'Dependencies in the Recycle Bin';
+        if (capped) return missing ? 'Restore Warnings' : 'Storage Permissions Reduced';
+        return binned ? 'Unavailable Dependencies' : 'Missing Dependencies';
     }
 
     protected get message(): string {
-        if (this.data.context === 'preview') return PREVIEW_MESSAGE;
-        if (this.cappedOnly) return CAPPED_ONLY_MESSAGE;
-        return this.hasCapped ? MIXED_MESSAGE : RESTORE_MESSAGE;
+        const { capped, binned, missing } = this.kinds;
+        const isPreview = this.data.context === 'preview';
+        if (binned && !missing) {
+            if (isPreview) return BINNED_PREVIEW_MESSAGE;
+            return capped ? `${BINNED_MESSAGE} Also, ${CAPPED_CLAUSE}.` : BINNED_MESSAGE;
+        }
+        const reliesOn = `relies on dependencies that have since been deleted${binned ? ' or moved to the recycle bin' : ''}`;
+        if (isPreview) {
+            return `This version ${reliesOn}. Affected nodes are shown without ${binned ? 'the deleted ones' : 'them'}.`;
+        }
+        if (capped && !missing) return CAPPED_ONLY_MESSAGE;
+        return `Flow restored successfully, but it ${reliesOn}${capped ? `, and ${CAPPED_CLAUSE}` : ''}. Affected nodes require adaptation.`;
     }
 
     protected isCapped(warning: RestoreWarning): boolean {
-        return warning.type === 'storage_grant_capped';
+        return isCappedWarning(warning);
     }
 
     /** "Delete unticked — you don't have Files: Delete", naming the Classification Decision Table slot when it is one. */
@@ -64,12 +75,8 @@ export class RestoreWarningsDialogComponent {
         return `${grants} unticked${slot ? ` in ${slot} code` : ''} — you don't have ${missing}`;
     }
 
-    private get hasCapped(): boolean {
-        return this.data.warnings.some((warning) => this.isCapped(warning));
-    }
-
-    private get cappedOnly(): boolean {
-        return this.data.warnings.length > 0 && this.data.warnings.every((warning) => this.isCapped(warning));
+    private get kinds(): RestoreWarningKinds {
+        return restoreWarningKinds(this.data.warnings);
     }
 
     public selectWarning(warning: RestoreWarningsDialogData['warnings'][number]): void {

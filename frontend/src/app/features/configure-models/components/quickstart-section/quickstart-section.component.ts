@@ -15,6 +15,8 @@ import {
 } from '@shared/components';
 import { LLMProvider, ModelTypes } from '@shared/models';
 import {
+    BinnedModelConfigKind,
+    BinnedModelConfigsService,
     DefaultModelsStorageService,
     EmbeddingConfigStorageService,
     LlmConfigStorageService,
@@ -58,6 +60,7 @@ export class QuickstartSectionComponent implements OnInit {
     private readonly openaiRealtimeStorage = inject(OpenAIRealtimeConfigStorageService);
     private readonly geminiRealtimeStorage = inject(GeminiRealtimeConfigStorageService);
     private readonly elevenLabsRealtimeStorage = inject(ElevenLabsRealtimeConfigStorageService);
+    private readonly binnedModelConfigs = inject(BinnedModelConfigsService);
     private readonly quickstartService = inject(QuickstartService);
     private readonly defaultModelsStorageService = inject(DefaultModelsStorageService);
     private readonly destroyRef = inject(DestroyRef);
@@ -239,6 +242,12 @@ export class QuickstartSectionComponent implements OnInit {
                             .getAllConfigs(true)
                             .pipe(takeUntilDestroyed(this.destroyRef))
                             .subscribe();
+                    }
+                    const kinds: BinnedModelConfigKind[] = this.isRealtimeEnabled
+                        ? ['llm', 'embedding', 'openai', 'gemini', 'elevenlabs']
+                        : ['llm', 'embedding'];
+                    for (const kind of kinds) {
+                        this.binnedModelConfigs.load(kind, true).pipe(takeUntilDestroyed(this.destroyRef)).subscribe();
                     }
                     this.isSaving.set(false);
                 }),

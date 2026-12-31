@@ -13,6 +13,7 @@ from agents.models import AgentDefinition, Surface
 from django.contrib.contenttypes.models import ContentType
 from django.core.cache import cache
 from django.db import connection, transaction
+from django.test import override_settings
 from foundation.transport.http.errors import ClientConflictError, ClientConnectionError, ClientNotFoundError
 from plugins.lifecycle.grant_purge_service import GrantPurgeService
 from plugins.models import GrantState, Plugin, PluginGrant, PluginOwnedResource
@@ -272,6 +273,25 @@ def test_a_binned_root_of_each_kind_is_purged_and_leaves_nothing_in_the_bin(gran
     assert not _exists(root)
     assert not type(root).deleted_objects.filter(org=acme).exists()
     assert not PluginOwnedResource.objects.exists()
+
+
+def test_voice_configs_are_purged_while_voice_is_off(grant, acme, storage):
+    labels = [label for label in ROOTS if label.endswith("RealtimeConfig")]
+    live = [ROOTS[label](acme) for label in labels]
+    binned = [ROOTS[label](acme) for label in labels]
+    for root in [*live, *binned]:
+        own(root, grant)
+    for root in binned:
+        move_to_recycle_bin(root, None)
+
+    # The order is cached per process: compute it as a server started with voice off does.
+    owned_purge_order.cache_clear()
+    with override_settings(REALTIME_ENABLED=False):
+        result = _purge(grant)
+    owned_purge_order.cache_clear()
+
+    assert (result.purged, result.failed, result.remaining) == (6, 0, 0)
+    assert not any(_exists(root) for root in [*live, *binned])
 
 
 def test_a_flow_goes_with_its_nodes(grant, acme, storage):
@@ -908,6 +928,27 @@ def test_a_model_only_the_plugin_s_configs_use_goes_with_them(grant, acme, stora
     own(model, grant)
     config = EmbeddingConfig.objects.create(org=acme, custom_name="Weather embeddings", model=model)
     own(config, grant)
+
+    result = _purge(grant)
+
+    assert (result.purged, result.failed, result.remaining) == (2, 0, 0)
+    assert not _exists(model) and not _exists(config)
+
+
+@pytest.mark.parametrize("kind", ["llm", "embedding"])
+def test_a_custom_model_goes_with_the_plugin_s_binned_config_that_uses_it(grant, acme, storage, kind):
+    if kind == "llm":
+        model = LLMModel.objects.create(org=acme, name="weather-fine-tune", is_custom=True)
+        config = llm_config(acme, "Weather summaries", model=model)
+    else:
+        model = EmbeddingModel.objects.create(org=acme, name="weather-embed", is_custom=True)
+        config = EmbeddingConfig.objects.create(org=acme, custom_name="Weather embeddings", model=model)
+    own(model, grant)
+    own(config, grant)
+    config_id = config.pk
+    config.delete()
+    # In the recycle bin the config still restricts its model.
+    assert type(config)._base_manager.filter(pk=config_id).exists()
 
     result = _purge(grant)
 

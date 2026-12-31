@@ -26,8 +26,8 @@ import { OpenAIRealtimeConfigStorageService } from '../../services/llms/openai-r
 import { AiModelsPageComponent } from './ai-models-page.component';
 
 /*
- * Deleting a config the server clears from the default roles (its foreign keys are SET_NULL): the Default Models
- * section must show what the server now holds. The page, the Default Models section and the LLM, embedding,
+ * A deleted config moves to the recycle bin and stays linked as a default role: the Default Models section must keep
+ * the role and say where its config went. The page, the Default Models section and the LLM, embedding,
  * default-models and bulk-delete services are real; only the backend answers through `HttpTestingController`.
  */
 
@@ -82,6 +82,9 @@ const EMBEDDING_CONFIG = {
     last_edited_by: null,
     last_edited_at: null,
 } satisfies EmbeddingConfig;
+
+const BINNED_LLM = 'gpt-4.1-chat (in the recycle bin)';
+const BINNED_EMBEDDING = 'text-embedding-3 (in the recycle bin)';
 
 const NO_DEFAULTS: GetDefaultModelsResponse = {
     id: 1,
@@ -199,6 +202,13 @@ describe('AiModelsPageComponent Default Models after a delete', () => {
         fixture.detectChanges();
         backend.expectOne({ method: 'GET', url: DEFAULT_MODELS_URL }).flush(defaults);
         fixture.detectChanges();
+        backend
+            .expectOne({ method: 'GET', url: `${API_URL}recycle-bin/settings/` })
+            .flush({ enabled: true, retention_days: 30 });
+        // Nothing is in the recycle bin yet.
+        for (const request of backend.match((req) => /-configs\/recycle-bin\/$/.test(req.url))) {
+            request.flush({ count: 0, next: null, previous: null, results: [] });
+        }
         // The Default Models section loads the configs its selects offer.
         for (const request of backend.match((req) => req.method === 'GET' && req.url.startsWith(LLM_CONFIGS_URL))) {
             request.flush({ count: 1, next: null, previous: null, results: [LLM_CONFIG] });
@@ -238,8 +248,11 @@ describe('AiModelsPageComponent Default Models after a delete', () => {
         );
     }
 
-    function clearButtons(): number {
-        return element.querySelectorAll('app-default-llms-section button[aria-label^="Clear "]').length;
+    /** What the picker of each assigned role shows as its config. */
+    function assignedConfigs(): string[] {
+        return Array.from(element.querySelectorAll('.default-llms-card--active .selected-model .model-name'), (name) =>
+            name.textContent!.trim()
+        );
     }
 
     function libraryCard(name: string): HTMLElement {
@@ -294,63 +307,58 @@ describe('AiModelsPageComponent Default Models after a delete', () => {
         fixture.detectChanges();
     }
 
-    it('tells the user the defaults may be out of date when their reload after a delete fails', () => {
-        render(LLM_DEFAULTS);
-        const toast = TestBed.inject(ToastService);
-
-        deleteFromCard(LLM_CARD.customName);
-        confirmDelete([{ url: LLM_CONFIGS_URL, ids: [LLM_ID] }], (request, ids) =>
-            request.flush(bulkDeleteResponse(ids))
-        );
-        backend
-            .expectOne({ method: 'GET', url: DEFAULT_MODELS_URL })
-            .flush({ detail: 'Server error' }, { status: 500, statusText: 'Server Error' });
-        fixture.detectChanges();
-
-        expect(toast.error).toHaveBeenCalledWith(
-            'Failed to reload default models; the defaults shown may be out of date.'
-        );
-    });
-
     describe.each([
         {
             path: 'the Delete button of an LLM card',
             defaults: LLM_DEFAULTS,
-            assignedBefore: 3,
+            assigned: 3,
             act: () => deleteFromCard(LLM_CARD.customName),
             deletes: [{ url: LLM_CONFIGS_URL, ids: [LLM_ID] }],
+            shown: [BINNED_LLM, BINNED_LLM, BINNED_LLM],
         },
         {
             path: 'the Delete button of an embedding card',
             defaults: EMBEDDING_DEFAULTS,
-            assignedBefore: 1,
+            assigned: 1,
             act: () => deleteFromCard(EMBEDDING_CARD.customName),
             deletes: [{ url: EMBEDDING_CONFIGS_URL, ids: [EMBEDDING_ID] }],
+            shown: [BINNED_EMBEDDING],
         },
         {
             path: 'the bulk Delete of the selected LLM and embedding cards',
             defaults: ALL_DEFAULTS,
-            assignedBefore: 4,
+            assigned: 4,
             act: () => deleteSelected([LLM_CARD.customName, EMBEDDING_CARD.customName]),
             deletes: [
                 { url: LLM_CONFIGS_URL, ids: [LLM_ID] },
                 { url: EMBEDDING_CONFIGS_URL, ids: [EMBEDDING_ID] },
             ],
+            shown: [BINNED_LLM, BINNED_LLM, BINNED_LLM, BINNED_EMBEDDING],
         },
-    ])('through $path', ({ defaults, assignedBefore, act, deletes }) => {
-        it('reloads the defaults the server cleared and shows no role assigned', () => {
+    ])('through $path', ({ defaults, assigned, act, deletes, shown }) => {
+        it('keeps the roles assigned and says their config is in the recycle bin', async () => {
             render(defaults);
-            expect(defaultsHeading()).toBe(`Default Models ${assignedBefore} of 4 roles assigned`);
-            expect(activeDefaultCards()).toHaveLength(assignedBefore);
+            // The selects take their value a tick after the defaults arrive.
+            await fixture.whenStable();
 
             act();
             confirmDelete(deletes, (request, ids) => request.flush(bulkDeleteResponse(ids)));
-            backend.expectOne({ method: 'GET', url: DEFAULT_MODELS_URL }).flush(NO_DEFAULTS);
-            fixture.detectChanges();
 
-            expect(defaultsHeading()).toBe('Default Models 0 of 4 roles assigned');
-            expect(activeDefaultCards()).toEqual([]);
-            expect(clearButtons()).toBe(0);
+            expect(defaultsHeading()).toBe(`Default Models ${assigned} of 4 roles assigned`);
+            expect(activeDefaultCards()).toHaveLength(assigned);
+            expect(assignedConfigs()).toEqual(shown);
         });
+    });
+
+    it('does not say so of a config the server refused to delete', async () => {
+        render(LLM_DEFAULTS);
+        await fixture.whenStable();
+
+        deleteFromCard(LLM_CARD.customName);
+        confirmDelete([{ url: LLM_CONFIGS_URL, ids: [LLM_ID] }], (request) =>
+            request.flush(bulkDeleteResponse([], { skipped: [{ id: LLM_ID, reason: 'in_use_restricted' }] }))
+        );
+
+        expect(assignedConfigs()).toEqual(['gpt-4.1', 'gpt-4.1', 'gpt-4.1']);
     });
 });

@@ -1,6 +1,9 @@
+from typing import ClassVar
+
 from django.db import models
 from rbac.models.last_edit import LastEditTrackedModel
 from rbac.models.org_scoped import OrgScopedModel
+from tables.models.base_models import SoftDeleteMixin, soft_delete_consistency_constraint
 
 from ai_models.models.tag_models import EmbeddingConfigTag, EmbeddingModelTag
 
@@ -40,7 +43,10 @@ class EmbeddingModel(OrgScopedModel, models.Model):
         ]
 
 
-class EmbeddingConfig(OrgScopedModel, LastEditTrackedModel, models.Model):
+class EmbeddingConfig(OrgScopedModel, LastEditTrackedModel, SoftDeleteMixin):
+    # Rows that use the config keep their link while it's in the recycle bin.
+    soft_delete_keeps_references: ClassVar[bool] = True
+
     # RESTRICT, not PROTECT: a model row in use is never deleted on its own, but deleting the
     # organization still removes its custom models together with the configs that use them.
     model = models.ForeignKey("EmbeddingModel", on_delete=models.RESTRICT, null=True)
@@ -82,10 +88,15 @@ class EmbeddingConfig(OrgScopedModel, LastEditTrackedModel, models.Model):
         return self.model_id is not None and self.vector_signature == other.vector_signature
 
     class Meta(OrgScopedModel.Meta):
+        default_manager_name = "objects"
+        base_manager_name = "all_objects"
         db_table = "tables_embeddingconfig"
         constraints = [
+            soft_delete_consistency_constraint(),
+            # A binned name is free again.
             models.UniqueConstraint(
                 fields=["org", "custom_name"],
+                condition=models.Q(active=True),
                 name="unique_embeddingconfig_name_per_org",
             ),
         ]

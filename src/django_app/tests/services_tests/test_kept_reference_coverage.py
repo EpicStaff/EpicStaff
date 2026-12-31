@@ -1,5 +1,5 @@
 """Every serializer field that links to a row which keeps its links while binned
-(a secret, a webhook trigger, a voice channel) keeps that link on an unchanged save."""
+(a secret, a model configuration, a webhook trigger, a voice channel) keeps that link on an unchanged save."""
 
 import pytest
 from rest_framework.relations import ManyRelatedField, PrimaryKeyRelatedField
@@ -46,6 +46,43 @@ EXEMPT: dict[tuple[str, str], str] = {
         "The Twilio settings belong to their voice channel and go to the recycle bin with it, "
         "so they are never saved while that channel is binned."
     ),
+    **{
+        (serializer_name, field_name): (
+            "Import only creates rows and links them to live or newly created configs, so a "
+            "link to a binned config is always a new one."
+        )
+        for serializer_name, field_name in [
+            ("AgentDefinitionImportSerializer", "llm_config"),
+            ("AgentDefinitionImportSerializer", "fallback_llm_config"),
+            ("DecisionConfigImportSerializer", "llm_config"),
+        ]
+    },
+    **{
+        (serializer_name, field_name): (
+            "Import and version restore only create nodes, and the strategy saves the config "
+            "links itself: a restore's binned ones never pass through this field."
+        )
+        for serializer_name, field_name in [
+            ("ClassificationDecisionTableNodeImportSerializer", "default_llm_config"),
+            ("ClassificationDecisionTableNodeImportSerializer", "fallback_llm_config"),
+            ("ClassificationDecisionTablePromptImportSerializer", "llm_config"),
+            ("ClassificationDecisionTablePromptImportSerializer", "decision_config"),
+        ]
+    },
+    **{
+        (serializer_name, field_name): "It only writes the export file and never saves a row."
+        for serializer_name, field_name in [
+            ("NaiveRagExportSerializer", "embedder"),
+            ("GraphRagExportSerializer", "embedder"),
+            ("GraphRagExportSerializer", "llm"),
+        ]
+    },
+    **{
+        ("RealtimeAgentChatSerializer", field_name): (
+            "Chats are read-only in the API: the realtime service creates them."
+        )
+        for field_name in ("openai_config", "elevenlabs_config", "gemini_config")
+    },
 }
 
 

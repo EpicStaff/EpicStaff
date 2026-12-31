@@ -117,28 +117,29 @@ class ClassificationDecisionTableNodeStrategy(EntityImportExportStrategy):
         pre_python_code = self._create_python_code(data, "pre_python_code", id_mapper)
         post_python_code = self._create_python_code(data, "post_python_code", id_mapper)
 
-        old_llm_config_id = data.pop("default_llm_config", None)
-        data["default_llm_config"] = id_mapper.get_or_none(EntityType.LLM_CONFIG, old_llm_config_id)
-        old_fallback_llm_config_id = data.pop("fallback_llm_config", None)
-        data["fallback_llm_config"] = id_mapper.get_or_none(
-            EntityType.LLM_CONFIG, old_fallback_llm_config_id
+        # Saved past the serializer, which refuses a config in the recycle bin. Only the
+        # mapper's ids are linked, never the file's: an import maps to live configs, a
+        # version restore also to its organization's binned ones.
+        default_llm_config_id = id_mapper.get_or_none(
+            EntityType.LLM_CONFIG, data.pop("default_llm_config", None)
+        )
+        fallback_llm_config_id = id_mapper.get_or_none(
+            EntityType.LLM_CONFIG, data.pop("fallback_llm_config", None)
         )
 
         serializer = self.serializer_class(data={**data, "graph": graph_id})
         serializer.is_valid(raise_exception=True)
         # The file is untrusted: a node that uses the organization default keeps no own
         # Default LLM, so the check constraint can never fail the import.
-        own_default_llm_config = (
-            {"default_llm_config": None}
-            if serializer.validated_data.get("use_default_llm_config")
-            else {}
-        )
+        if serializer.validated_data.get("use_default_llm_config"):
+            default_llm_config_id = None
         node = serializer.save(
             created_by=resolve_author(kwargs.get("user")),
             node_number=kwargs.get("node_number"),
             pre_python_code=pre_python_code,
             post_python_code=post_python_code,
-            **own_default_llm_config,
+            default_llm_config_id=default_llm_config_id,
+            fallback_llm_config_id=fallback_llm_config_id,
         )
 
         section_id_mapping = {}

@@ -10,6 +10,7 @@ export * from './authorship-details/authorship-details.util';
 export * from './authorship-details-dialog';
 export * from './authorship-footer/authorship-footer.component';
 export * from './avatar-upload/avatar-upload.component';
+export * from './binned-model-config-note/binned-model-config-note.component';
 export * from './binned-secret-note/binned-secret-note.component';
 export * from './blob-preview/blob-preview.component';
 export * from './bulk-delete-dialog/bulk-delete-dialog.component';

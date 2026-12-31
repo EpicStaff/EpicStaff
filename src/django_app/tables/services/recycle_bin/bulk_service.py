@@ -9,7 +9,7 @@ from tables.services.approvals.approver_change_access import approver_change_acc
 from tables.services.recycle_bin.bin_service import RecycleBinService
 from tables.services.recycle_bin.bulk_results import BulkFailure, BulkPurgeResult, BulkRestoreResult
 from tables.services.recycle_bin.purge_service import PurgeService
-from tables.services.recycle_bin.registry import BinResource
+from tables.services.recycle_bin.registration import BinResource
 from tables.services.recycle_bin.restore_service import RestoreService
 from tables.services.secrets.secret_code_inspector import secret_code_access
 from tables.services.trigger_nodes import trigger_node_access

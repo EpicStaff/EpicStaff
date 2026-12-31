@@ -125,6 +125,33 @@ def test_unusable_fallback_is_dropped_with_a_warning_and_the_run_still_publishes
 
 
 @pytest.mark.django_db
+def test_a_binned_fallback_is_skipped_with_a_warning_that_names_it(node, fallback_config):
+    fallback_config.delete()
+
+    data = convert(node)
+
+    assert data.fallback_llm is None
+    assert data.fallback_llm_warning == (
+        'Fallback LLM config "Backup" is in the recycle bin and was skipped.'
+    )
+    assert data.prompts["classify"].llm_data.config.model == "gpt-4o"
+
+
+@pytest.mark.django_db
+def test_a_binned_node_default_no_prompt_needs_does_not_stop_the_run(node, primary_config, fallback_config):
+    ClassificationDecisionTablePrompt.objects.filter(cdt_node=node).update(llm_config=fallback_config)
+    primary_id = primary_config.pk
+    primary_config.delete()
+    node.refresh_from_db()
+    # The node still links the binned default: the run goes on although it cannot be used.
+    assert node.default_llm_config_id == primary_id
+
+    data = convert(node)
+
+    assert data.prompts["classify"].llm_data.config.model == "gpt-3.5-turbo"
+
+
+@pytest.mark.django_db
 def test_fallback_secret_is_resolved_in_the_graphs_organization(
     node, fallback_config, beta  # noqa: F811
 ):

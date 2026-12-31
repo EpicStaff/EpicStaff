@@ -1,6 +1,7 @@
 import { Provider } from '@angular/core';
 
 import { APP_STORAGE } from './app-storage.token';
+import { BinnedModelConfigsService } from './binned-model-configs/binned-model-configs.service';
 import { EmbeddingConfigStorageService } from './embeddings/embedding-config-storage.service';
 import { EmbeddingModelsStorageService } from './embeddings/embedding-models-storage.service';
 import { ExecutionTimeoutLimitsStorageService } from './execution-timeout-limits/execution-timeout-limits-storage.service';
@@ -13,6 +14,7 @@ import { SecretsStorageService } from './secrets/secrets-storage.service';
 
 export function provideSharedStorages(): Provider[] {
     return [
+        { provide: APP_STORAGE, useExisting: BinnedModelConfigsService, multi: true },
         { provide: APP_STORAGE, useExisting: DecisionConfigStorageService, multi: true },
         { provide: APP_STORAGE, useExisting: DefaultModelsStorageService, multi: true },
         { provide: APP_STORAGE, useExisting: EmbeddingConfigStorageService, multi: true },

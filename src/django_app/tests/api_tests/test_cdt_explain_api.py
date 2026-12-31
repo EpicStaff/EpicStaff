@@ -366,6 +366,23 @@ def test_cdt_explain_surfaces_model_not_allowed(acme_client, cdt_node, config_wi
 
 
 @pytest.mark.django_db
+def test_cdt_explain_says_the_config_is_in_the_recycle_bin(acme_client, cdt_node, config_with_key):
+    config_id = config_with_key.id
+    config_with_key.delete()
+
+    with mock.patch("litellm.acompletion") as completion:
+        response = acme_client.post(_url(cdt_node.id), _body(config_id), format="json")
+
+    assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
+    assert error_codes(response.json()) == ["cdt_explain_llm_config_invalid"]
+    assert error_text(response.json()) == (
+        "LLM config 'with-key' is in the recycle bin. Restore it from the Recycle Bin or "
+        "choose another one, and try again."
+    )
+    completion.assert_not_called()
+
+
+@pytest.mark.django_db
 def test_an_environment_reference_in_the_config_is_refused_without_calling_the_provider(
     acme_client, cdt_node, acme, openai_model
 ):

@@ -37,6 +37,8 @@ import {
     ResourceCode,
 } from '@shared/models';
 import {
+    BinnedModelConfigsService,
+    DecisionConfigStorageService,
     DefaultModelsStorageService,
     ExecutionTimeoutLimitsStorageService,
     LABELS_STORE,
@@ -109,6 +111,7 @@ import {
     UsePermissionRefusalService,
 } from '../../../../features/flows/services/use-permission-refusal.service';
 import { WaitingSessionsGuardService } from '../../../../features/flows/services/waiting-sessions-guard.service';
+import { restoreWarningKinds } from '../../../../features/flows/utils/restore-warning-kinds.util';
 import { FlowMessagesPanelComponent } from '../../../../pages/running-graph/components/flow-messages-panel/flow-messages-panel.component';
 import { RunSessionSSEService } from '../../../../pages/running-graph/services/graph-session-sse.service';
 import { PermissionsService } from '../../../../services/auth/permissions.service';
@@ -116,7 +119,10 @@ import { ProfileService } from '../../../../services/auth/profile.service';
 import { ConfigService } from '../../../../services/config';
 import { ToastAction, ToastService } from '../../../../services/notifications';
 import { getNodeTitle } from '../../../../visual-programming/core/enums/node-title.util';
-import { hasMissingCdtLlmConfig } from '../../../../visual-programming/core/helpers/cdt-default-llm.util';
+import {
+    clearBinnedCdtConfigs,
+    hasMissingCdtLlmConfig,
+} from '../../../../visual-programming/core/helpers/cdt-default-llm.util';
 import { invalidKeyValueNodeMessages } from '../../../../visual-programming/core/helpers/key-value-node.helpers';
 import { renumberUnsavedNodesHolding } from '../../../../visual-programming/core/helpers/node-number.util';
 import { loadedOrgDefaultConfigId } from '../../../../visual-programming/core/helpers/org-default-models.util';
@@ -332,6 +338,8 @@ export class FlowVisualProgrammingComponent implements OnInit, OnDestroy, CanCom
     /** The as-persisted snapshot used for dirty tracking; shared so panels can compare against it. */
     private readonly savedFlowStateService = inject(SavedFlowStateService);
     private readonly defaultModelsStorage = inject(DefaultModelsStorageService);
+    private readonly decisionConfigStorage = inject(DecisionConfigStorageService);
+    private readonly binnedModelConfigs = inject(BinnedModelConfigsService);
     protected readonly collaborationEditors = this.wsService.editors;
     public readonly loadedFlowState = computed<FlowModel>(() => {
         const graph = this.graphState();
@@ -370,6 +378,14 @@ export class FlowVisualProgrammingComponent implements OnInit, OnDestroy, CanCom
         return this.restoreWarnings().filter(
             (warning) => warning.node_id == null || backendNodeIds.has(warning.node_id)
         );
+    });
+
+    /** The button that opens them: a dependency in the recycle bin is not a missing one. */
+    protected readonly restoreWarningsLabel = computed(() => {
+        const warnings = this.activeRestoreWarnings();
+        const isSingle = warnings.length === 1;
+        if (restoreWarningKinds(warnings).binned) return `${warnings.length} ${isSingle ? 'warning' : 'warnings'}`;
+        return `${warnings.length} missing ${isSingle ? 'dependency' : 'dependencies'}`;
     });
 
     public isPanelOpen = signal(false);
@@ -933,6 +949,12 @@ export class FlowVisualProgrammingComponent implements OnInit, OnDestroy, CanCom
     private unpackAndSave(graphId: number, subGraphNodeId: string, subflowFlowModel: FlowModel): Observable<void> {
         if (!this.isCurrentGraph(graphId)) return EMPTY;
 
+        // The unpacked nodes are copies, which can't link to a config in the recycle bin.
+        const cdtOrgDefaultConfigId = loadedOrgDefaultConfigId(this.defaultModelsStorage, 'cdt_llm_config');
+        for (const node of subflowFlowModel.nodes) {
+            clearBinnedCdtConfigs(node.type, node.data, this.binnedModelConfigs, cdtOrgDefaultConfigId);
+        }
+
         // Step 6: Run the unpack utility.
         const unpackedModel = unpackSubflow(this.currentFlowState(), subGraphNodeId, subflowFlowModel, () =>
             this.flowService.getNextNodeNumber()
@@ -1185,7 +1207,7 @@ export class FlowVisualProgrammingComponent implements OnInit, OnDestroy, CanCom
         }
 
         const previous = this.loadedFlowState();
-        const flowToSave = clearStaleIds(previous, flowState);
+        const flowToSave = this.canvasWithoutStaleIds(previous);
         const nodeDiff = getNodeDiff(previous, flowToSave);
         if (this.refuseTriggerNodeWrites(nodeDiff)) {
             return EMPTY;
@@ -1261,18 +1283,52 @@ export class FlowVisualProgrammingComponent implements OnInit, OnDestroy, CanCom
         const labels = this.flowService
             .nodes()
             .filter((node) => refused.byNodeId.has(node.id))
-            .map((node) =>
-                formatNodeLabel({
-                    node_name: getNodeTitle(node) || node.node_name || 'Untitled node',
-                    nodeNumber: node.nodeNumber,
-                })
-            );
+            .map((node) => this.nodeLabel(node));
         if (labels.length === 0) return `${prefix}. ${httpFailureReason(error)}`;
         const quoted = labels.map((label) => `"${label}"`).join(', ');
         const fieldsRefused = `${prefix}. Some fields in ${quoted} were refused.`;
         return refused.unplaced.length > 0
             ? `${fieldsRefused} Also: ${joinErrorMessages(refused.unplaced)}`
             : fieldsRefused;
+    }
+
+    private nodeLabel(node: NodeModel): string {
+        return formatNodeLabel({
+            node_name: getNodeTitle(node) || node.node_name || 'Untitled node',
+            nodeNumber: node.nodeNumber,
+        });
+    }
+
+    /** The canvas as a save sends it: without the ids of rows an earlier save deleted (see `clearStaleIds`). */
+    private canvasWithoutStaleIds(previous: FlowModel): FlowModel {
+        this.clearBinnedLinksOfRestoredTables(previous);
+        return clearStaleIds(previous, this.currentFlowState());
+    }
+
+    /**
+     * A decision table that undo brought back after its delete was saved is a new node to the server, which refuses to
+     * link it to a config in the recycle bin. The links are cleared on the canvas, not only in what is sent, so the
+     * user sees it and is told once, even when the save then fails.
+     */
+    private clearBinnedLinksOfRestoredTables(previous: FlowModel): void {
+        const savedIds = new Set(previous.nodes.map((node) => node.backendId));
+        const orgDefaultConfigId = loadedOrgDefaultConfigId(this.defaultModelsStorage, 'cdt_llm_config');
+        const cleared: NodeModel[] = [];
+        for (const node of this.flowService.nodes()) {
+            if (node.type !== NodeType.CLASSIFICATION_TABLE) continue;
+            if (node.backendId == null || savedIds.has(node.backendId)) continue;
+            // A clone: the canvas state must not change in place.
+            const data = structuredClone(node.data);
+            if (clearBinnedCdtConfigs(node.type, data, this.binnedModelConfigs, orgDefaultConfigId)) {
+                cleared.push({ ...node, data });
+            }
+        }
+        this.flowService.updateNodesInBatch(cleared);
+        for (const node of cleared) {
+            this.toastService.warning(
+                `Node "${this.nodeLabel(node)}" was restored without its model configurations that are in the recycle bin.`
+            );
+        }
     }
 
     private onFlowSaved(
@@ -1298,13 +1354,7 @@ export class FlowVisualProgrammingComponent implements OnInit, OnDestroy, CanCom
             graph
         );
         const liveFlow = patchCdtPromptBackendIds(
-            patchLiveFlowWithBackendIds(
-                clearStaleIds(previous, this.currentFlowState()),
-                patchedFlow,
-                previous,
-                nodeDiff,
-                graph
-            ),
+            patchLiveFlowWithBackendIds(this.canvasWithoutStaleIds(previous), patchedFlow, previous, nodeDiff, graph),
             graph
         );
 
@@ -1383,7 +1433,7 @@ export class FlowVisualProgrammingComponent implements OnInit, OnDestroy, CanCom
         }
 
         const previous = this.loadedFlowState();
-        const wholeFlow = clearStaleIds(previous, this.currentFlowState());
+        const wholeFlow = this.canvasWithoutStaleIds(previous);
         const node = wholeFlow.nodes.find((candidate) => candidate.id === nodeId);
         if (!node) return EMPTY;
 
@@ -1431,7 +1481,7 @@ export class FlowVisualProgrammingComponent implements OnInit, OnDestroy, CanCom
                     responseGraph
                 );
                 const liveFlow = patchLiveFlowWithBackendIds(
-                    clearStaleIds(previous, this.currentFlowState()),
+                    this.canvasWithoutStaleIds(previous),
                     sentFlow,
                     previous,
                     nodeDiff,
@@ -1937,10 +1987,15 @@ export class FlowVisualProgrammingComponent implements OnInit, OnDestroy, CanCom
 
         const loadedFlow = this.loadedFlowState();
         // The organization's defaults fresh on every load too: new tables follow them, and the CDT and agent "missing
-        // LLM" warnings depend on them. Without them no warning is raised for a node that follows a default.
+        // LLM" warnings depend on them. Without them no warning is raised for a node that follows a default. The names
+        // of the configs in the recycle bin tell a binned one, which stays linked, from a deleted one. Live and binned
+        // lists are both fetched fresh: with one of them stale, a config restored elsewhere would look deleted.
         forkJoin([
-            this.llmConfigStorageService.getAllConfigs(),
+            this.llmConfigStorageService.getAllConfigs(true),
             this.defaultModelsStorage.loadDefaultModels(true).pipe(catchError(() => of(null))),
+            this.binnedModelConfigs.load('llm', true),
+            this.binnedModelConfigs.load('decision', true),
+            this.decisionConfigStorage.getAllConfigs(true).pipe(catchError(() => of(null))),
         ])
             .pipe(takeUntilDestroyed(this.destroyRef))
             .subscribe(([configs]) => {
@@ -1967,6 +2022,7 @@ export class FlowVisualProgrammingComponent implements OnInit, OnDestroy, CanCom
         const availability = {
             configIds: new Set(configs.map((config) => config.id)),
             orgDefaultConfigId: loadedOrgDefaultConfigId(this.defaultModelsStorage, 'cdt_llm_config'),
+            isBinned: (id: number) => this.binnedModelConfigs.nameOf('llm', id) !== null,
         };
         return flowModel.nodes.filter(
             (node) =>
@@ -2350,14 +2406,14 @@ export class FlowVisualProgrammingComponent implements OnInit, OnDestroy, CanCom
 
     private onVersionRestored(graphId: number, response: GraphRestoreResponse): Observable<void> {
         if (response.warnings.length > 0) {
-            const isCapped = (warning: { type: string }) => warning.type === 'storage_grant_capped';
-            const hasCapped = response.warnings.some(isCapped);
-            const hasOther = !response.warnings.every(isCapped);
+            const { capped, binned, missing } = restoreWarningKinds(response.warnings);
             const cappedText =
                 "some storage permissions were unticked because you don't have the matching Files permissions";
-            const otherText = 'some dependencies have since been deleted';
+            const otherText = missing
+                ? `some dependencies have since been deleted${binned ? ' or moved to the recycle bin' : ''}`
+                : 'some dependencies are in the recycle bin';
             const details =
-                hasCapped && hasOther ? `${otherText}, and ${cappedText}` : hasCapped ? cappedText : otherText;
+                capped && (binned || missing) ? `${otherText}, and ${cappedText}` : capped ? cappedText : otherText;
             this.toastService.warning(`Version restored with ${response.warnings.length} warning(s): ${details}`);
         } else {
             this.toastService.success('Version restored successfully');

@@ -1,6 +1,7 @@
 from ai_models.models import DecisionConfig, LLMConfig
 from ai_models.serializers.uses_default_model_mixin import UsesDefaultModelConfigSerializerMixin
 from django.db import transaction
+from django.utils.functional import cached_property
 from drf_spectacular.utils import extend_schema_field
 from rbac.access.resolver import resolve_request_permissions
 from rbac.authorship import AuthorStampingSerializerMixin, LastEditFieldsSerializerMixin
@@ -30,7 +31,10 @@ from tables.serializers.base_serializer import (
 from tables.serializers.model_serializers.python_serializers import PythonCodeSerializer
 from tables.serializers.utils.list_fields import StrippedStringListField
 from tables.serializers.utils.mixins import assert_node_ref_in_graph
-from tables.serializers.utils.soft_delete_fields import ExcludeSoftDeleteFieldsMixin
+from tables.serializers.utils.soft_delete_fields import (
+    ExcludeSoftDeleteFieldsMixin,
+    KeptLinkPrimaryKeyRelatedField,
+)
 from tables.serializers.utils.uuid_fields import StrictUUIDField
 from tables.services.approvals.approver_directory import (
     OrgApproverDirectory,
@@ -399,14 +403,36 @@ class ClassificationConditionGroupSectionSerializer(serializers.ModelSerializer)
 
 
 class ClassificationDecisionTablePromptSerializer(serializers.ModelSerializer):
-    llm_config = OrgScopedPrimaryKeyRelatedField(
+    """Check a prompt entry of a Classification Decision Table node.
+
+    Nested in the node's serializer it reads the node being saved from there; validated on
+    its own, the caller passes that node as `cdt_node` in the context.
+    """
+
+    llm_config = KeptLinkPrimaryKeyRelatedField(
         queryset=LLMConfig.objects.all(), required=False, allow_null=True
     )
-    decision_config = OrgScopedPrimaryKeyRelatedField(
+    decision_config = KeptLinkPrimaryKeyRelatedField(
         queryset=DecisionConfig.objects.all(), required=False, allow_null=True
     )
     questions = serializers.JSONField(required=False)
     input_map = serializers.JSONField(required=False)
+
+    @cached_property
+    def _stored_prompts(self) -> list[ClassificationDecisionTablePrompt]:
+        # With `many=True` the parent is the list serializer, and the node's is above it.
+        node_serializer = getattr(self.parent, "parent", None)
+        node = getattr(node_serializer, "instance", None) or self.context.get("cdt_node")
+        return list(node.prompt_configs.all()) if node is not None else []
+
+    def get_current_secret_reference(self, source):
+        """The config ids any of the node's stored prompts links to, for the kept-link fields.
+
+        Not only the prompt with the same key: a renamed prompt arrives under a new key and
+        must keep its link to a binned config.
+        """
+        config_ids = {getattr(prompt, f"{source}_id") for prompt in self._stored_prompts}
+        return config_ids - {None}
 
     def validate_questions(self, value):
         # A field validator's return value is discarded by DRF; this hook's is kept.
@@ -456,10 +482,10 @@ class ClassificationDecisionTableNodeSerializer(
     graph = OrgScopedPrimaryKeyRelatedField(queryset=Graph.objects.all())
     pre_python_code = PythonCodeSerializer(required=False, allow_null=True)
     post_python_code = PythonCodeSerializer(required=False, allow_null=True)
-    default_llm_config = OrgScopedPrimaryKeyRelatedField(
+    default_llm_config = KeptLinkPrimaryKeyRelatedField(
         queryset=LLMConfig.objects.all(), required=False, allow_null=True
     )
-    fallback_llm_config = OrgScopedPrimaryKeyRelatedField(
+    fallback_llm_config = KeptLinkPrimaryKeyRelatedField(
         queryset=LLMConfig.objects.all(), required=False, allow_null=True
     )
 

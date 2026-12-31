@@ -145,17 +145,18 @@ class TestFallbackNextToTheOrganizationDefault:
 
 @pytest.fixture
 def agent_without_primary(agent, primary, other):
-    # Deleting the primary config nulls llm_config and leaves the fallback behind.
+    # Deleting the primary config for good nulls llm_config and leaves the fallback behind.
     agent.fallback_llm_config = other
     agent.save()
-    primary.delete()
+    # The base manager deletes for good, as a purge does.
+    LLMConfig._base_manager.filter(pk=primary.pk).delete()
     agent.refresh_from_db()
     assert agent.llm_config_id is None and agent.fallback_llm_config_id == other.id
     return agent
 
 
 @pytest.mark.django_db
-class TestAgentWhosePrimaryWasDeleted:
+class TestAgentWhosePrimaryWasPurged:
     def test_unrelated_patch_is_allowed(self, client, agent_without_primary):
         response = client.patch(
             _detail(agent_without_primary), {"instruction_list": []}, format="json"
@@ -200,16 +201,6 @@ class TestAgentWhosePrimaryWasDeleted:
 
 @pytest.mark.django_db
 class TestFallbackLlmConfigModel:
-    def test_deleting_fallback_config_nulls_it(self, agent, other):
-        agent.fallback_llm_config = other
-        agent.save()
-
-        other.delete()
-
-        agent.refresh_from_db()
-        assert agent.fallback_llm_config_id is None
-        assert agent.llm_config_id is not None
-
     def test_database_rejects_fallback_equal_to_primary(self, agent, primary):
         agent.fallback_llm_config = primary
 

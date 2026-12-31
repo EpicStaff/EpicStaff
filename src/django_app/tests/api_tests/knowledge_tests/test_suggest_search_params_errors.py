@@ -93,7 +93,7 @@ def test_naive_rag_not_indexed_returns_index_not_ready(auth_client, source_colle
         (True, False, False, GraphRag.GraphRagStatus.NEW, "graph_rag_embedder_not_configured"),
         (False, False, False, GraphRag.GraphRagStatus.NEW, "graph_rag_llm_and_embedder_not_configured"),
     ],
-    ids=["not-indexed", "llm-deleted", "no-llm", "no-embedder", "no-llm-no-embedder"],
+    ids=["not-indexed", "llm-purged", "no-llm", "no-embedder", "no-llm-no-embedder"],
 )
 def test_graph_rag_not_ready_returns_its_code_without_calling_the_knowledge_service(
     auth_client, default_org, llm_config, embedder_config, knowledge_client,
@@ -106,7 +106,8 @@ def test_graph_rag_not_ready_returns_its_code_without_calling_the_knowledge_serv
         embedder=embedder_config if has_embedder else None,
     )
     if delete_llm:
-        llm_config.delete()
+        # The base manager deletes for good, as a purge does.
+        type(llm_config)._base_manager.filter(pk=llm_config.pk).delete()
 
     response = _post_graph(auth_client, collection)
 

@@ -1,6 +1,7 @@
 import math
 
 from rest_framework import serializers
+from tables.serializers.utils.soft_delete_fields import ExcludeSoftDeleteFieldsMixin
 from tables.validators.extra_headers_validator import validate_extra_headers
 from tables.validators.token_price_validator import (
     validate_cache_prices_need_base_prices,
@@ -23,7 +24,7 @@ from ai_models.serializers.model_serializers.decision_config_serializers import 
 )
 
 
-class BaseConfigImportSerializer(serializers.ModelSerializer):
+class BaseConfigImportSerializer(ExcludeSoftDeleteFieldsMixin, serializers.ModelSerializer):
     model_class = None
     provider_field = None
     config_model = None
@@ -41,6 +42,7 @@ class BaseConfigImportSerializer(serializers.ModelSerializer):
                 queryset=self.model_class.objects.all(),
                 source=self.model_fk_field,
                 write_only=True,
+                allow_null=True,
             )
         return fields
 
@@ -105,7 +107,7 @@ class EmbeddingConfigImportSerializer(BaseConfigImportSerializer):
         extra_kwargs = {"extra_headers": {"validators": [validate_extra_headers]}}
 
 
-class DecisionConfigImportSerializer(serializers.ModelSerializer):
+class DecisionConfigImportSerializer(ExcludeSoftDeleteFieldsMixin, serializers.ModelSerializer):
     """A config's own fields. The strategy adds the name of its key's secret
     (`LinkedSecretsStrategy`); the secret's id and value never travel."""
 

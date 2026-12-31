@@ -90,6 +90,23 @@ describe('AgentDefinitionRealtimeSettingsDialogComponent wake word for providers
             expect(saved.stop_prompt).toBe('stop');
         }
     );
+
+    it('keeps the link to a provider config in the recycle bin', () => {
+        const host = open();
+        http.expectOne('/api/openai-realtime-configs/').flush({ results: [] });
+        http.expectOne((request) => request.url === '/api/openai-realtime-configs/recycle-bin/').flush({
+            count: 1,
+            next: null,
+            previous: null,
+            results: [{ id: 4, name: 'Old line' }],
+        });
+        fixture.detectChanges();
+
+        clickButton(host, 'Save');
+
+        const request = http.expectOne({ method: 'PATCH', url: '/api/realtime-agent-definitions/7/' });
+        expect((request.request.body as PartialUpdateRealtimeAgentDefinitionRequest).openai_config).toBe(4);
+    });
 });
 
 /** A trimmed `GET /api/realtime-voices/` answer: the picker must list exactly what the server sends per provider. */

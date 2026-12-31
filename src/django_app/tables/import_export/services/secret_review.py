@@ -106,9 +106,9 @@ class _ReusePrediction:
 
     - a custom tool on the venv its code runs in. A venv the import would create is a new row
       no existing tool points at, so a tool running in it is created too;
-    - an LLM or embedding config on the provider and name of its model. For a model the
-      import would create, any existing row of that provider and name answers the same; with
-      none, no config of it exists either, so the config is created too.
+    - an LLM or embedding config on the provider and name of its model, if it has one. For a
+      model the import would create, any existing row of that provider and name answers the
+      same; with none, no config of it exists either, so the config is created too.
     """
 
     def __init__(self, data: dict, org_id: int | None):
@@ -140,7 +140,10 @@ class _ReusePrediction:
             venv_id = (entry.get("python_code") or {}).get("venv")
             return not venv_id or self._is_mapped(EntityType.VENV, venv_id)
         if entity_type in _MODEL_TYPE_BY_CONFIG_TYPE:
-            return self._is_mapped(_MODEL_TYPE_BY_CONFIG_TYPE[entity_type], entry.get("model"))
+            model_id = entry.get("model")
+            return model_id is None or self._is_mapped(
+                _MODEL_TYPE_BY_CONFIG_TYPE[entity_type], model_id
+            )
         return True
 
     def _is_mapped(self, entity_type: EntityType, file_id) -> bool:

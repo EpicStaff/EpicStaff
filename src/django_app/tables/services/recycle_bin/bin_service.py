@@ -8,7 +8,7 @@ from datetime import datetime
 from django.conf import settings
 from django.db.models import CharField, QuerySet, Value
 from django.utils import timezone
-from tables.services.recycle_bin.registry import BinResource
+from tables.services.recycle_bin.registration import BinResource
 
 _SECONDS_PER_DAY = 86400
 

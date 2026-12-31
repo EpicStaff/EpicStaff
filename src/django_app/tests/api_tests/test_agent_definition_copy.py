@@ -272,7 +272,7 @@ class TestAgentFields:
     def test_fallback_is_dropped_when_the_source_has_no_primary(
         self, auth_client, default_org, gpt_4o_llm
     ):
-        # Deleting the primary config (SET_NULL) leaves a fallback without a primary.
+        # Purging the primary config (SET_NULL) leaves a fallback without a primary.
         fallback = LLMConfig.objects.create(custom_name="fallback", model=gpt_4o_llm, org=default_org)
         source = AgentDefinition.objects.create(
             org=default_org, name="Orphan fallback", fallback_llm_config=fallback

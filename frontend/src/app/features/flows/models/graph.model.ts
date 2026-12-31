@@ -177,6 +177,8 @@ export interface GraphVersionUpdateRequest {
  * - `decision_config_ref_cleared`: `prompt_key` (the decision model entry of the Classification Decision Table) and
  *   `missing_id` (the config); the config is not available in this organization, so a restore leaves that entry
  *   without one.
+ * - `config_in_recycle_bin`: `field` (`default_llm_config` or `fallback_llm_config`; for a prompt `llm_config` or
+ *   `decision_config`, with its `prompt_key`); the config is linked, but it is in the recycle bin.
  * - `storage_grant_capped`: `field` (`python_code`, `pre_python_code` or `post_python_code`), `dropped_grants` (the
  *   storage-grant boxes of that code a restore unticked) and `missing_permissions` (the Files permissions the
  *   restoring user lacks, e.g. `Files: Delete`). It carries no `reason`; the restored node's id is `node_id`.
@@ -193,6 +195,7 @@ export interface RestoreWarning {
         | 'key_value_table_unbound'
         | 'venv_ref_cleared'
         | 'decision_config_ref_cleared'
+        | 'config_in_recycle_bin'
         | 'storage_grant_capped'
         | string;
     node_name?: string;
@@ -205,10 +208,14 @@ export interface RestoreWarning {
     /**
      * The node field the warning is about, e.g. `agent_definition` (`fk_nulled`), `default_next_node_id`
      * (`decision_table_ref_cleared`), or the code field / Telegram bot key field that declared the secret
-     * (`python_code`, `telegram_bot_api_key_secret`; `secret_declaration_dropped`, `secret_in_recycle_bin`).
+     * (`python_code`, `telegram_bot_api_key_secret`; `secret_declaration_dropped`, `secret_in_recycle_bin`), or the
+     * model config field (`default_llm_config`; `config_in_recycle_bin`).
      */
     field?: string;
-    /** The key of the Classification Decision Table prompt the warning is about (`decision_config_ref_cleared`). */
+    /**
+     * The key of the Classification Decision Table prompt the warning is about (`decision_config_ref_cleared`,
+     * `config_in_recycle_bin`).
+     */
     prompt_key?: string;
     /** Id of the missing entity (agent, trigger, subflow, surface, tool, venv, decision model config). */
     missing_id?: number;

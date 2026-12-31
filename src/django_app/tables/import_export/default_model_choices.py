@@ -84,6 +84,8 @@ def resolve_default_model_choices(export_data: dict, *, organization_id: int | N
     database id: a value that is not one of them counts as nothing carried. An entry with
     the flag off just loses the key.
 
+    A default in the recycle bin counts as none.
+
     A carried `LLM_CONFIG` entry that no field of the resolved file references (see
     `_referenced_llm_config_ids`) is removed, so the import neither creates it nor needs
     CREATE on LLM configs for it; so are the `LLM_MODEL`, `LLM_CONFIG_TAG` and
@@ -143,7 +145,10 @@ def _resolve(export_data: dict, org_id: int | None) -> _Resolution | None:
         if org_id is None:
             return {}
         return (
-            DefaultModels.objects.filter(org_id=org_id).values(*_DEFAULT_MODEL_ROLES).first() or {}
+            DefaultModels.objects.filter(org_id=org_id)
+            .values(*(f"{role}__active" for role in _DEFAULT_MODEL_ROLES))
+            .first()
+            or {}
         )
 
     def resolved_entry(model: type[UsesDefaultModelConfig], entry: dict) -> dict:
@@ -158,7 +163,9 @@ def _resolve(export_data: dict, org_id: int | None) -> _Resolution | None:
         if not (_is_int(carried_id) and carried_id in file_llm_config_ids):
             return resolved
         carried_config_ids.add(carried_id)
-        if _uses_default(entry) and target_defaults().get(model.default_model_role) is None:
+        if _uses_default(entry) and not target_defaults().get(
+            f"{model.default_model_role}__active"
+        ):
             resolved["use_default_llm_config"] = False
             resolved[model.default_model_config_field] = carried_id
         return resolved

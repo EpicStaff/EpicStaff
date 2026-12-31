@@ -70,6 +70,8 @@ export interface BulkDeleteItem {
 export interface BulkDeleteRecycleBin {
     /** How long a binned item stays restorable; `null` while the setting is not loaded. */
     retentionDays: number | null;
+    /** What uses a binned item stays linked to it, and works again after a restore. */
+    keepsLinks?: boolean;
 }
 
 export interface BulkDeleteGroup {

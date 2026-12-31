@@ -9,7 +9,7 @@ class ProxiesConfig(AppConfig):
         from import_export.hooks import register_export_post_processor
         from import_export.registry import entity_registry
         from rbac.governance.organization_deletion import register_participant
-        from tables.services.recycle_bin.registry import register_bin
+        from tables.services.recycle_bin.registration import register_bin
 
         from proxies.import_export.export_definitions import register_proxies_export_definitions
         from proxies.import_export.strategies.custom_library import (

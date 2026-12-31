@@ -56,8 +56,8 @@ export function flipColumnDirection(
 }
 
 /**
- * The server query of a tab's list. `kindFilter` is an item type on Files (on Tools it picks the source
- * instead, see shownSource); `countFilter` a COUNT_FILTER_OPTIONS value.
+ * The server query of a tab's list. `kindFilter` is an item type on Files (on a Kind switch it picks the
+ * source instead, see shownSource); `countFilter` a COUNT_FILTER_OPTIONS value.
  */
 export function toListQuery(
     search: string,
@@ -75,14 +75,14 @@ export function toListQuery(
 }
 
 /**
- * A tab with several sources (Tools) shows one at a time, and its Kind filter is a switch between them:
+ * A tab with several sources (Tools, AI models) shows one at a time, and its Kind filter is a switch between them:
  * always one chosen, no "All".
  */
 export function hasKindSwitch(tab: RecycleBinTabDefinition): boolean {
     return tab.sources.length > 1;
 }
 
-/** Whether the Kind filter narrows the list: a chosen kind does, unless the filter is a switch (Tools). */
+/** Whether the Kind filter narrows the list: a chosen kind does, unless the filter is a switch. */
 export function kindFilterNarrows(kindFilter: string | null, kindSwitch: boolean): boolean {
     return kindFilter !== null && !kindSwitch;
 }
@@ -96,14 +96,14 @@ export function initialKindFilter(tab: RecycleBinTabDefinition, requestedKind?: 
     return tab.sources.find((source) => source === requestedKind) ?? tab.sources[0];
 }
 
-/** The bin a tab lists: the one its Kind switch picks (Tools), otherwise its only source. */
+/** The bin a tab lists: the one its Kind switch picks, otherwise its only source. */
 export function shownSource(tab: RecycleBinTabDefinition, kindFilter: string | null): RecycleBinSourceKey {
     return tab.sources.find((source) => source === kindFilter) ?? tab.sources[0];
 }
 
 /**
  * Options of the Kind column's filter, for the tabs that show that column (see recycleBinTabShowsKind):
- * the tool sources on Tools, file / folder on Files. Empty for every other tab.
+ * the sources on a tab with several (Tools, AI models), file / folder on Files. Empty for every other tab.
  */
 export function kindFilterOptions(tab: RecycleBinTabDefinition): RecycleBinFilterOption[] {
     if (tab.sources.includes('storage')) {

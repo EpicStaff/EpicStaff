@@ -28,6 +28,13 @@ function config(id: number, modelName: string): FullLLMConfig {
 
 const CONFIGS = [config(1, 'gpt-primary'), config(2, 'claude-backup'), config(3, 'gemini-extra')];
 
+/** The selector reads the names of binned configs from the server. */
+const RECYCLE_BIN_HTTP = [
+    provideHttpClient(),
+    provideHttpClientTesting(),
+    { provide: ConfigService, useValue: { apiUrl: '/api/' } },
+];
+
 /** Renders the selector over a config list that `load` answers (by default: the three configs, loaded). */
 function render(
     load: { configs: FullLLMConfig[]; load$: Observable<FullLLMConfig[]> } = { configs: CONFIGS, load$: of(CONFIGS) }
@@ -44,6 +51,7 @@ function render(
                 useValue: { fullLLMConfigs: configs, getFullLLMConfigs: () => load.load$ },
             },
             { provide: PermissionsService, useValue: { active: signal(null), can: () => true, canAny: () => true } },
+            ...RECYCLE_BIN_HTTP,
         ],
     });
     const fixture = TestBed.createComponent(LlmModelSelectorComponent);
@@ -256,7 +264,11 @@ describe('LlmModelSelectorComponent of kind embedding', () => {
         return { fixture, overlay: TestBed.inject(OverlayContainer).getContainerElement() };
     }
 
-    afterEach(() => http.verify());
+    afterEach(() => {
+        // The names of binned configs, which these tests are not about.
+        http.match((request) => request.url === '/api/embedding-configs/recycle-bin/');
+        http.verify();
+    });
 
     it('offers an embedding config created after it loaded', () => {
         const { fixture, overlay } = renderEmbedding([embeddingConfig(11, 'text-embedding-3-small')]);
@@ -333,6 +345,7 @@ describe('LlmModelSelectorComponent of kind decision', () => {
                     useValue: { active: signal(null), can: () => true, canAny: () => true },
                 },
                 { provide: Dialog, useValue: { open: dialogOpen } },
+                ...RECYCLE_BIN_HTTP,
             ],
         });
         const fixture = TestBed.createComponent(LlmModelSelectorComponent);
@@ -375,6 +388,99 @@ describe('LlmModelSelectorComponent of kind decision', () => {
         const [dialogComponent, dialogConfig] = dialogOpen.mock.calls[0];
         expect(dialogComponent).toBe(ModelConfigDialogComponent);
         expect((dialogConfig as { data: ModelConfigDialogData }).data).toEqual({ kind: 'decision' });
+    });
+});
+
+describe('LlmModelSelectorComponent with a config in the recycle bin', () => {
+    const NOTE = "This model configuration is in the recycle bin, so it can't be used.";
+    const HOW_TO_FIX = 'Restore it from the Recycle Bin, or pick another one.';
+    const BINNED = { id: 9, name: 'Old chat' };
+
+    /** The selector with `value`, once the server has said that `binned` is in the recycle bin. */
+    function renderWithBin(
+        value: number | 'use-default',
+        inputs: Record<string, unknown> = {},
+        binned = BINNED
+    ): { fixture: ComponentFixture<LlmModelSelectorComponent>; overlay: HTMLElement } {
+        const { fixture, overlay } = render();
+        Object.entries(inputs).forEach(([name, input]) => fixture.componentRef.setInput(name, input));
+        fixture.componentInstance.writeValue(value);
+        fixture.detectChanges();
+        TestBed.inject(HttpTestingController)
+            .match((request) => request.url === '/api/llm-configs/recycle-bin/')
+            .forEach((request) => request.flush({ count: 1, next: null, previous: null, results: [binned] }));
+        fixture.detectChanges();
+        return { fixture, overlay };
+    }
+
+    function shownText(element: Element): string {
+        return element.textContent!.replace(/\s+/g, ' ').trim();
+    }
+
+    it('shows the selected one by its name with a note on what to do', () => {
+        const { fixture } = renderWithBin(BINNED.id);
+
+        expect(shownText(fixture.nativeElement.querySelector('.selected-model'))).toContain(
+            'Old chat (in the recycle bin)'
+        );
+        expect(shownText(fixture.nativeElement)).toContain(`${NOTE} ${HOW_TO_FIX}`);
+    });
+
+    it('tells a read-only viewer only that it cannot be used', () => {
+        const { fixture } = renderWithBin(BINNED.id, { readonly: true });
+
+        expect(shownText(fixture.nativeElement)).toContain('Old chat (in the recycle bin)');
+        expect(shownText(fixture.nativeElement)).toContain(NOTE);
+        expect(shownText(fixture.nativeElement)).not.toContain(HOW_TO_FIX);
+    });
+
+    it('never offers it in the list, and Clear removes it', () => {
+        const { fixture, overlay } = renderWithBin(BINNED.id);
+        const onChange = vi.fn();
+        fixture.componentInstance.registerOnChange(onChange);
+
+        openDropdown(fixture);
+        const offered = optionNames(overlay);
+        overlay.querySelector<HTMLElement>('.dropdown-footer button')!.click();
+        fixture.detectChanges();
+
+        expect(offered).toEqual(['gpt-primary', 'claude-backup', 'gemini-extra']);
+        expect(onChange).toHaveBeenCalledExactlyOnceWith(null);
+        expect(shownText(fixture.nativeElement)).not.toContain('(in the recycle bin)');
+    });
+
+    it('says that the default the field follows is in the recycle bin', () => {
+        const { fixture } = renderWithBin('use-default', {
+            defaultConfigOption: { configId: BINNED.id, unavailableHint: '' },
+        });
+
+        const trigger = shownText(fixture.nativeElement.querySelector('.selected-model'));
+        expect(trigger).toContain('Use Default');
+        expect(trigger).toContain('Old chat (in the recycle bin)');
+        expect(shownText(fixture.nativeElement)).toContain(
+            "The organization's default model is in the recycle bin, so it can't be used."
+        );
+    });
+
+    it('takes a listed config for a live one, though the names of binned ones still hold it', () => {
+        const { fixture, overlay } = renderWithBin(
+            1,
+            { defaultConfigOption: { configId: 1, unavailableHint: '' } },
+            { id: 1, name: 'Restored since' }
+        );
+
+        expect(shownText(fixture.nativeElement.querySelector('.selected-model'))).toBe('gpt-primary');
+        expect(shownText(fixture.nativeElement)).not.toContain('recycle bin');
+        openDropdown(fixture);
+        const useDefault = overlay.querySelector<HTMLButtonElement>('[data-test="llm-model-selector-default-option"]')!;
+        expect(useDefault.disabled).toBe(false);
+    });
+
+    it('shows no note for a config that is not in the recycle bin', () => {
+        const { fixture } = renderWithBin(1);
+
+        expect(shownText(fixture.nativeElement.querySelector('.selected-model'))).toBe('gpt-primary');
+        expect(shownText(fixture.nativeElement)).not.toContain('recycle bin');
     });
 });
 

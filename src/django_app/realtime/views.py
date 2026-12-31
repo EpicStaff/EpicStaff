@@ -71,7 +71,12 @@ from realtime.services.realtime_config_delete_service import (
     OpenAIRealtimeConfigDeleteService,
 )
 from realtime.services.realtime_service import RealtimeService
-from realtime.services.recycle_bin import REALTIME_CHANNEL_BIN
+from realtime.services.recycle_bin import (
+    ELEVENLABS_REALTIME_CONFIG_BIN,
+    GEMINI_REALTIME_CONFIG_BIN,
+    OPENAI_REALTIME_CONFIG_BIN,
+    REALTIME_CHANNEL_BIN,
+)
 from realtime.services.secret_use import (
     check_elevenlabs_realtime_config_write,
     check_gemini_realtime_config_write,
@@ -202,12 +207,18 @@ class OpenAIRealtimeConfigViewSet(
     SecretUseCheckedViewSetMixin,
     OrgScopedViewSetMixin,
     BulkDeleteActionMixin,
+    RecycleBinActionsMixin,
     viewsets.ModelViewSet,
 ):
     permission_classes = [IsAuthenticated, HasOrgPermission]
     rbac_resource_type = ResourceType.LLM_CONFIGS
-    rbac_action_map = {**DEFAULT_ACTION_MAP, "bulk_delete": Permission.DELETE}
+    rbac_action_map = {
+        **DEFAULT_ACTION_MAP,
+        **RECYCLE_BIN_ACTION_MAP,
+        "bulk_delete": Permission.DELETE,
+    }
     delete_service_class = OpenAIRealtimeConfigDeleteService
+    recycle_bin_resource_key = OPENAI_REALTIME_CONFIG_BIN
     secret_use_check = check_openai_realtime_config_write
     queryset = OpenAIRealtimeConfig.objects.prefetch_related(*authorship_prefetches())
     serializer_class = OpenAIRealtimeConfigSerializer
@@ -218,12 +229,18 @@ class ElevenLabsRealtimeConfigViewSet(
     SecretUseCheckedViewSetMixin,
     OrgScopedViewSetMixin,
     BulkDeleteActionMixin,
+    RecycleBinActionsMixin,
     viewsets.ModelViewSet,
 ):
     permission_classes = [IsAuthenticated, HasOrgPermission]
     rbac_resource_type = ResourceType.LLM_CONFIGS
-    rbac_action_map = {**DEFAULT_ACTION_MAP, "bulk_delete": Permission.DELETE}
+    rbac_action_map = {
+        **DEFAULT_ACTION_MAP,
+        **RECYCLE_BIN_ACTION_MAP,
+        "bulk_delete": Permission.DELETE,
+    }
     delete_service_class = ElevenLabsRealtimeConfigDeleteService
+    recycle_bin_resource_key = ELEVENLABS_REALTIME_CONFIG_BIN
     secret_use_check = check_elevenlabs_realtime_config_write
     queryset = ElevenLabsRealtimeConfig.objects.prefetch_related(*authorship_prefetches())
     serializer_class = ElevenLabsRealtimeConfigSerializer
@@ -234,12 +251,18 @@ class GeminiRealtimeConfigViewSet(
     SecretUseCheckedViewSetMixin,
     OrgScopedViewSetMixin,
     BulkDeleteActionMixin,
+    RecycleBinActionsMixin,
     viewsets.ModelViewSet,
 ):
     permission_classes = [IsAuthenticated, HasOrgPermission]
     rbac_resource_type = ResourceType.LLM_CONFIGS
-    rbac_action_map = {**DEFAULT_ACTION_MAP, "bulk_delete": Permission.DELETE}
+    rbac_action_map = {
+        **DEFAULT_ACTION_MAP,
+        **RECYCLE_BIN_ACTION_MAP,
+        "bulk_delete": Permission.DELETE,
+    }
     delete_service_class = GeminiRealtimeConfigDeleteService
+    recycle_bin_resource_key = GEMINI_REALTIME_CONFIG_BIN
     secret_use_check = check_gemini_realtime_config_write
     queryset = GeminiRealtimeConfig.objects.prefetch_related(*authorship_prefetches())
     serializer_class = GeminiRealtimeConfigSerializer

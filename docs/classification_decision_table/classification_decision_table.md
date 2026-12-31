@@ -183,7 +183,7 @@ A decision model entry is a prompt with `kind: "decision"` and a `decision_confi
 
 **Row pattern.** Row 1 runs the entry (`prompt_id` set, Continue on). Rows below route on the stored result: `<result_variable>.answers.<question>.noul|choice|score|confidence`, for example `company_check.answers.is_engineering.noul > 0.8`.
 
-**Before the run.** A config that cannot work (no provider, model, required key or base URL, a provider key in the recycle bin, a deleted LLM config) or that the organization does not allow refuses the run with a 400 before the session is sent to crew. A model that is deprecated or left the catalog still runs.
+**Before the run.** A config that cannot work (no provider, model, required key or base URL, a config or its provider key in the recycle bin, a permanently deleted LLM config) or that the organization does not allow refuses the run with a 400 before the session is sent to crew. A model that is deprecated or left the catalog still runs.
 
 **State sent.** The entry's input map becomes one JSON object, read as described in **Input Map Path Resolution**. A missing path fails the entry unless it has a default, such as `variables.region|null`. If every value is `None`, the entry fails before any call.
 

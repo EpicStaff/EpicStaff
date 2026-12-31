@@ -11,7 +11,10 @@ from rbac.scoping.fields import (
 from rest_framework import serializers
 from tables.models.secret_models import Secret
 from tables.serializers.utils.mixins import TagHandlingMixin
-from tables.serializers.utils.soft_delete_fields import KeptLinkPrimaryKeyRelatedField
+from tables.serializers.utils.soft_delete_fields import (
+    ExcludeSoftDeleteFieldsMixin,
+    KeptLinkPrimaryKeyRelatedField,
+)
 from tables.validators.extra_headers_validator import validate_extra_headers
 from tables.validators.token_price_validator import (
     validate_cache_prices_need_base_prices,
@@ -36,6 +39,7 @@ from ai_models.utils.litellm_model_info import (
 
 
 class LLMConfigSerializer(
+    ExcludeSoftDeleteFieldsMixin,
     CatalogConfigFieldsMixin,
     AuthorStampingSerializerMixin,
     LastEditFieldsSerializerMixin,

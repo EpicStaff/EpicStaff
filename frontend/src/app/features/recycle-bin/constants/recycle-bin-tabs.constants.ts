@@ -60,6 +60,20 @@ export const RECYCLE_BIN_TAB_BY_KEY: Record<RecycleBinTabKey, RecycleBinTabDefin
         sources: ['storage'],
         pluralNoun: 'files and folders',
     },
+    'ai-models': {
+        key: 'ai-models',
+        label: 'AI models',
+        resource: ResourceCode.LlmConfigs,
+        sources: [
+            'llm_config',
+            'embedding_config',
+            'decision_config',
+            'openai_realtime_config',
+            'elevenlabs_realtime_config',
+            'gemini_realtime_config',
+        ],
+        pluralNoun: 'model configurations',
+    },
     'knowledge-sources': {
         key: 'knowledge-sources',
         label: 'Knowledge collections',
@@ -89,7 +103,6 @@ export const RECYCLE_BIN_TAB_BY_KEY: Record<RecycleBinTabKey, RecycleBinTabDefin
         resource: ResourceCode.Voice,
         sources: ['realtime_channel'],
         pluralNoun: 'voice channels',
-        requiresRealtime: true,
     },
     'webhook-triggers': {
         key: 'webhook-triggers',

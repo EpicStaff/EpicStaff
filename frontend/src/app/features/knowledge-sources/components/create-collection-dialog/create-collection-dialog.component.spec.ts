@@ -348,7 +348,12 @@ describe('CreateCollectionDialogComponent an unsaved document edit on the upload
 describe('CreateCollectionDialogComponent the Embedder on "Select RAG"', () => {
     const DEFAULT_EMBEDDER_ID = 6;
 
-    afterEach(() => TestBed.inject(HttpTestingController).verify());
+    afterEach(() => {
+        const backend = TestBed.inject(HttpTestingController);
+        // The Embedder asks for the names of binned configs, which these tests are not about.
+        backend.match((request) => request.url === '/api/embedding-configs/recycle-bin/');
+        backend.verify();
+    });
 
     function page<T>(results: T[]): object {
         return { count: results.length, next: null, previous: null, results };

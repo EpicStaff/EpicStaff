@@ -158,14 +158,32 @@ describe('userActionTargetUrl of a target moved to the recycle bin', () => {
         ['storage folder', 'reports/archive/', '/recycle-bin/files?search=archive'],
         ['flow version', 'Before launch', '/recycle-bin/flow-versions?search=Before%20launch'],
         ['venv', 'data', '/recycle-bin/virtual-environments?search=data'],
+        ['LLM config', 'Main', '/recycle-bin/ai-models?search=Main&kind=llm_config'],
+        ['embedding config', 'Docs', '/recycle-bin/ai-models?search=Docs&kind=embedding_config'],
+        ['decision model config', 'Judge', '/recycle-bin/ai-models?search=Judge&kind=decision_config'],
+        ['OpenAI voice config', 'Line', '/recycle-bin/ai-models?search=Line&kind=openai_realtime_config'],
+        ['ElevenLabs voice config', 'Line', '/recycle-bin/ai-models?search=Line&kind=elevenlabs_realtime_config'],
+        ['Gemini voice config', 'Line', '/recycle-bin/ai-models?search=Line&kind=gemini_realtime_config'],
         ['flow', null, '/recycle-bin/flows'],
     ])('links a binned %s named %s to its tab', (type, name, expected) => {
         expect(userActionTargetUrl(binned(type, name), openEverything)).toBe(expected);
     });
 
-    it.each(['python code node', 'LLM config'])('links no binned %s: no tab lists it', (type) => {
-        expect(userActionTargetUrl(binned(type, 'Parse'), openEverything)).toBeNull();
+    it('links no binned python code node: no tab lists it', () => {
+        expect(userActionTargetUrl(binned('python code node', 'Parse'), openEverything)).toBeNull();
     });
+
+    it.each(['OpenAI voice config', 'ElevenLabs voice config', 'Gemini voice config'])(
+        'links no binned %s while voice is off, though the AI models tab stays',
+        (type) => {
+            const voiceOff = pageAccess({ isRealtimeEnabled: false });
+
+            expect(userActionTargetUrl(binned(type, 'Line'), voiceOff)).toBeNull();
+            expect(userActionTargetUrl(binned('LLM config', 'Main'), voiceOff)).toBe(
+                '/recycle-bin/ai-models?search=Main&kind=llm_config'
+            );
+        }
+    );
 
     it.each<[string, ResourceCode]>([
         ['flow', ResourceCode.Flows],

@@ -1,7 +1,10 @@
+from typing import ClassVar
+
 from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
 from rbac.models.last_edit import LastEditTrackedModel
 from rbac.models.org_scoped import OrgScopedModel
+from tables.models.base_models import SoftDeleteMixin, soft_delete_consistency_constraint
 from tables.validators.finite_number_validator import validate_finite_number
 
 from ai_models.models.provider import Provider
@@ -38,7 +41,10 @@ class LLMModel(OrgScopedModel, models.Model):
         return self.name
 
 
-class LLMConfig(OrgScopedModel, LastEditTrackedModel):
+class LLMConfig(OrgScopedModel, LastEditTrackedModel, SoftDeleteMixin):
+    # Rows that use the config keep their link while it's in the recycle bin.
+    soft_delete_keeps_references: ClassVar[bool] = True
+
     custom_name = models.TextField()
     # RESTRICT, not PROTECT: a model row in use is never deleted on its own, but deleting the
     # organization still removes its custom models together with the configs that use them.
@@ -103,10 +109,15 @@ class LLMConfig(OrgScopedModel, LastEditTrackedModel):
     created_at = models.DateTimeField(auto_now_add=True, null=True)
 
     class Meta(OrgScopedModel.Meta):
+        default_manager_name = "objects"
+        base_manager_name = "all_objects"
         db_table = "tables_llmconfig"
         constraints = [
+            soft_delete_consistency_constraint(),
+            # A binned name is free again.
             models.UniqueConstraint(
                 fields=["org", "custom_name"],
+                condition=models.Q(active=True),
                 name="unique_llmconfig_name_per_org",
             ),
             models.CheckConstraint(
