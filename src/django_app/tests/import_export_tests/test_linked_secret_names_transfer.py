@@ -10,10 +10,11 @@ secret's value to what the file brings, so a file holding one needs USE on secre
 import copy
 import json
 import zipfile
+from dataclasses import replace
 
 import pytest
 
-from ai_models.models import DecisionConfig, LLMModel
+from ai_models.models import DecisionConfig, EmbeddingConfig, LLMConfig, LLMModel
 from import_export.archive import ENVELOPE_MEMBER
 from import_export.enums import EntityType
 from import_export.registry import entity_registry
@@ -243,6 +244,16 @@ def _model_changed_since_the_export(org, export_data: dict) -> None:
     model_entry.update(org=None, is_custom=False, description="As an earlier release had it")
 
 
+def _without_a_model(config_site, config_class):
+    """`config_site` whose config has no model."""
+    return replace(
+        config_site,
+        create=lambda org, secret=None: config_class.objects.create(
+            custom_name=config_site.owner_name, model=None, api_key_secret=secret, org=org
+        ),
+    )
+
+
 @pytest.mark.parametrize(
     ("reused_site", "change", "created_models"),
     [
@@ -250,6 +261,15 @@ def _model_changed_since_the_export(org, export_data: dict) -> None:
         pytest.param(LLM_SITE, None, 0, id="llm-config"),
         pytest.param(
             LLM_SITE, _model_changed_since_the_export, 1, id="llm-config-beside-a-changed-model"
+        ),
+        pytest.param(
+            _without_a_model(LLM_SITE, LLMConfig), None, 0, id="llm-config-without-a-model"
+        ),
+        pytest.param(
+            _without_a_model(EMBEDDING_SITE, EmbeddingConfig),
+            None,
+            0,
+            id="embedding-config-without-a-model",
         ),
         pytest.param(OPENAI_VOICE_SITE, None, 0, id="openai-voice"),
     ],

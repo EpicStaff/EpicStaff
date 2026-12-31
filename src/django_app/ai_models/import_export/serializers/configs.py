@@ -42,6 +42,7 @@ class BaseConfigImportSerializer(ExcludeSoftDeleteFieldsMixin, serializers.Model
                 queryset=self.model_class.objects.all(),
                 source=self.model_fk_field,
                 write_only=True,
+                allow_null=True,
             )
         return fields
 

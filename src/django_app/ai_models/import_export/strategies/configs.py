@@ -63,9 +63,11 @@ class BaseConfigStrategy(LinkedSecretsStrategy, SecretUseCheckedStrategy):
         return {"id": instance.id, "name": instance.custom_name}
 
     def extract_dependencies_from_instance(self, instance):
-        deps: dict[str, list[int]] = {
-            self.model_entity_type: [getattr(instance, self.model_fk_field).id]
-        }
+        deps: dict[str, list[int]] = {}
+        # A config can be saved before its model is chosen.
+        model_id = getattr(instance, self.model_fk_id_field)
+        if model_id is not None:
+            deps[self.model_entity_type] = [model_id]
 
         if self.tag_entity:
             tag_ids = list(instance.tags.values_list("id", flat=True))
@@ -170,10 +172,16 @@ class BaseConfigStrategy(LinkedSecretsStrategy, SecretUseCheckedStrategy):
 
     def remap_foreign_keys(self, data: dict, id_mapper: IDMapper) -> dict:
         old_model_id = data.pop(self.model_fk_field, None)
-        return {"model_id": id_mapper.get_or_none(self.model_entity_type, old_model_id)}
+        new_model_id = id_mapper.get_or_none(self.model_entity_type, old_model_id)
+        # Only a config the file holds without a model is created without one.
+        if old_model_id is not None and new_model_id is None:
+            raise ValidationError({self.model_fk_field: ["The file does not hold this model."]})
+        return {"model_id": new_model_id}
 
     def resolve_fk_filters(self, data: dict, id_mapper: IDMapper) -> dict:
         old_model_id = data.pop(self.model_fk_field, None)
+        if old_model_id is None:
+            return {f"{self.model_fk_field}__isnull": True}
         new_model_id = id_mapper.get_or_none(self.model_entity_type, old_model_id)
         model = self.model_class.objects.get(id=new_model_id)
         return {
