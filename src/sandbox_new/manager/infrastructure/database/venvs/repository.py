@@ -120,22 +120,30 @@ class PiccoloVenvRepository(AbstractVenvRepository):
         return VenvMapper.to_domain(row)
 
     async def update(self, obj: Venv) -> Venv:
-        rows = (
-            await VenvTable.update(
-                {
-                    VenvTable.name: obj.name,
-                    VenvTable.libs: VenvMapper.dump_libs(obj.libs),
-                    VenvTable.hash: obj.hash,
-                    VenvTable.status: obj.status,
-                    VenvTable.error_code: obj.error_code,
-                    VenvTable.error: obj.error,
-                    VenvTable.scope: obj.scope,
-                }
-            )
-            .where(VenvTable.id == obj.id)
-            .returning(*VenvTable.all_columns())
+        rows = await self._write(
+            {**self._build_state(obj), VenvTable.name: obj.name, VenvTable.scope: obj.scope},
+            VenvTable.id == obj.id,
         )
         return VenvMapper.to_domain(VenvTable(**rows[0]))
+
+    async def update_build_state(self, obj: Venv) -> Venv:
+        rows = await self._write(self._build_state(obj), VenvTable.id == obj.id)
+        return VenvMapper.to_domain(VenvTable(**rows[0]))
+
+    @staticmethod
+    def _build_state(obj: Venv) -> dict:
+        """The columns a build writes: never the name or the scope a client owns."""
+        return {
+            VenvTable.libs: VenvMapper.dump_libs(obj.libs),
+            VenvTable.hash: obj.hash,
+            VenvTable.status: obj.status,
+            VenvTable.error_code: obj.error_code,
+            VenvTable.error: obj.error,
+        }
+
+    @staticmethod
+    async def _write(values: dict, where) -> list[dict]:
+        return await VenvTable.update(values).where(where).returning(*VenvTable.all_columns())
 
     async def retrieve_for_update(self, id: int) -> Venv | None:
         # Raw SQL because Piccolo's query builder has no FOR UPDATE.

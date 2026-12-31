@@ -142,16 +142,6 @@ class CodeRunTargetNotFoundError(Exception):
         self.target_id = target_id
 
 
-class TaskSerializerError(CustomAPIExeption):
-    status_code = 400
-    default_detail = "SerializerError occured during Task serialization"
-
-
-class AgentSerializerError(CustomAPIExeption):
-    status_code = 400
-    default_detail = "SerializerError occurred during Agent serialization"
-
-
 class EndNodeValidationError(CustomAPIExeption):
     status_code = 400
     default_detail = "The End node's Output Map is broken."
@@ -210,12 +200,6 @@ class HumanApprovalNodeRunValidationError(CustomAPIExeption):
                 for node_label in node_labels
             )
         )
-
-
-class InvalidTaskOrderError(CustomAPIExeption):
-    status_code = 409
-    default_detail = "A task cannot be placed before its context dependency. Please reorder the tasks or delete context."
-    default_code = "invalid_context_task_order"
 
 
 class ContentHashConflictError(CustomAPIExeption):
@@ -419,19 +403,6 @@ class TelegramRegistrationFailedError(CustomAPIExeption):
         "Telegram could not register the webhook. Check the panel status and try again."
     )
     default_code = "telegram_registration_failed"
-
-
-class PythonCodeToolConfigSerializerError(CustomAPIExeption):
-    """
-    Exception raised when someone tries to modify a built-in PythonCodeToolConfig.
-    """
-
-    def __init__(
-        self,
-        detail="ValidationError occured in PythonCodeToolConfigSerializer",
-        code=None,
-    ):
-        super().__init__(detail=detail, code=code, status_code=400)
 
 
 class ScheduleTriggerValidationError(CustomAPIExeption):

@@ -16,7 +16,7 @@ from tables.models.python_models import PythonCode
 from tables.services.converter_service import ConverterService
 from realtime.services.realtime_surface_service import RealtimeSurfaceService
 from tables.services.task_node_payload_service import TaskNodePayloadService
-from tools.models import PythonCodeTool, PythonCodeToolConfig
+from tools.models import PythonCodeTool
 
 
 def _variable(name, required, default_value):
@@ -142,33 +142,19 @@ def _tool_with_variables(org, variables):
     )
 
 
-def _convert_configured(tool):
-    config = PythonCodeToolConfig.objects.create(
-        name="odd-config", tool=tool, org=tool.org, configuration={}
-    )
-    return ConverterService().convert_python_code_tool_config_to_pydantic(config)
-
-
-def _convert_direct(tool):
-    return ConverterService().convert_python_code_tool_to_pydantic(tool)
-
-
 @pytest.mark.django_db
-@pytest.mark.parametrize("convert", [_convert_direct, _convert_configured], ids=["direct", "configured"])
 class TestToolWhoseVariablesAreNotAList:
     """An args JSON schema stored instead of a list, from an API create or an import of
     an old export, must not stop the agent run."""
 
-    def test_the_tool_runs_with_no_variables(self, org, convert):
-        tool_data = convert(_tool_with_variables(org, SCHEMA_SHAPED_VARIABLES))
+    def test_the_tool_runs_with_no_variables(self, org):
+        tool_data = _convert(_tool_with_variables(org, SCHEMA_SHAPED_VARIABLES)).data
 
         assert tool_data.variables == []
         assert tool_data.python_code.global_kwargs == {}
 
-    def test_entries_that_are_not_named_variables_do_not_hide_the_valid_ones(
-        self, org, convert
-    ):
-        tool_data = convert(
+    def test_entries_that_are_not_named_variables_do_not_hide_the_valid_ones(self, org):
+        tool_data = _convert(
             _tool_with_variables(
                 org,
                 [
@@ -178,7 +164,7 @@ class TestToolWhoseVariablesAreNotAList:
                     _variable("read_only", False, True),
                 ],
             )
-        )
+        ).data
 
         assert [variable["name"] for variable in tool_data.variables] == ["read_only"]
         assert tool_data.python_code.global_kwargs == {"read_only": True}

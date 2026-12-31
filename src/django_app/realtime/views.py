@@ -4,6 +4,7 @@ import math
 import uuid
 
 from agents.models import AgentDefinition
+from ai_models.repository import CatalogRepository
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.http import Http404
 from django_filters.rest_framework import DjangoFilterBackend
@@ -431,6 +432,28 @@ class RealtimeVoicesView(generics.GenericAPIView):
 
     def get(self, request, *args, **kwargs):
         return Response(load_realtime_voices())
+
+
+class RealtimeModelsView(generics.GenericAPIView):
+    """Return the models a voice config of each provider can use, with their defaults.
+
+    Models past their shutdown date are left out.
+    """
+
+    # The response is the model catalog, the same for every organization: no DB access,
+    # no queryset to scope. Gated like the voice configs, whose form reads it.
+    permission_classes = [IsAuthenticated, HasOrgPermission]
+    rbac_resource_type = ResourceType.LLM_CONFIGS
+    action = "retrieve"
+
+    def get(self, request, *args, **kwargs):
+        catalog = CatalogRepository.default()
+        return Response(
+            {
+                provider: catalog.voice_models(provider).to_dict()
+                for provider in catalog.voice_providers()
+            }
+        )
 
 
 class InitRealtimeAPIView(APIView):

@@ -12,6 +12,8 @@ from typing import Any
 from foundation.schemas import Schema
 from pydantic import Field
 
+from common.result_recipients import ResultRecipient
+
 __all__ = [
     "ExecutionJobMessage",
     "ExecutionResultMessage",
@@ -79,8 +81,8 @@ class ExecutionJobMessage(Schema):
     # Per-job override; the worker falls back to its configured default when None.
     timeout: float | None = None
     # Routing hint only, echoed back on the result so the manager can publish it to the
-    # channel crew alone reads. The worker never acts on it.
-    reply_to_crew_channel: bool = False
+    # producer's own channel. The worker never acts on it.
+    reply_to: ResultRecipient
     # Wall-clock (`time.time()`) seconds when the job entered the run queue. The worker
     # fails the job instead of running it once it has waited longer than its queue
     # timeout. Wall clock, not monotonic, so it keeps its meaning across processes.
@@ -110,7 +112,7 @@ class ExecutionResultMessage(Schema):
     failure_code: str | None = None
     mutations: StorageMutationsMessage | None = None
     # Echoed from the job so the publisher knows which result channel this one belongs on.
-    reply_to_crew_channel: bool = False
+    reply_to: ResultRecipient
     # True only when the worker really executed the job. A job failed without running
     # (venv failed, dispatch failed, expired in the queue) keeps False, so it does not
     # count towards the drain rate admission control predicts queue waits from.

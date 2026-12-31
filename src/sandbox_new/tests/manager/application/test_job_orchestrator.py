@@ -19,6 +19,7 @@ import asyncio
 import pytest
 
 from common.failure_codes import SandboxFailureCode
+from common.result_recipients import ResultRecipient
 from manager.application.holding import JobHoldingRegistry
 from manager.application.intake import IntakeGate, SandboxOverloadedError
 from manager.application.orchestrators import JobOrchestrator
@@ -57,7 +58,7 @@ SUBMISSION = {
     "storage_org_prefix": None,
     "storage_credentials": None,
     "timeout": None,
-    "reply_to_crew_channel": False,
+    "reply_to": ResultRecipient.AGENT,
     "scope": None,
 }
 
@@ -177,6 +178,14 @@ async def test_submit_against_a_completed_venv_dispatches_it(
     assert dispatcher.dispatched[0].venv_id == venv.id
     assert holding.pending_venv_ids() == []
     assert status is ExecutionStatus.QUEUED
+
+
+async def test_a_dispatched_job_keeps_its_venv_folder_in_use(uow, orchestrator, registry):
+    venv = uow.venv_repo.seed(make_venv(status=VenvStatus.COMPLETED, hash="1abc"))[0]
+
+    await orchestrator.submit(venv_id=venv.id, **SUBMISSION)
+
+    assert registry.venv_hashes_in_use() == {"1abc"}
 
 
 @pytest.mark.parametrize(
@@ -585,7 +594,7 @@ async def test_only_the_jobs_past_their_hold_deadline_are_failed(
     clock.advance(1)
     await orchestrator.flush_pending()
 
-    assert failure_sink.failures == [("exec-1", SandboxFailureCode.HOLD_TIMEOUT, 7, False)]
+    assert failure_sink.failures == [("exec-1", SandboxFailureCode.HOLD_TIMEOUT, 7, ResultRecipient.AGENT)]
     assert registry.status("exec-2") is ExecutionStatus.HELD
     assert [job.execution_id for job in holding.release(venv.id)] == ["exec-2"]
 

@@ -78,6 +78,24 @@ def test_download_own_document_returns_its_content(acme_admin_client, acme_docum
 
 
 @pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("name", "expected"),
+    [
+        ("звіт", "attachment; filename*=utf-8''%D0%B7%D0%B2%D1%96%D1%82.txt"),
+        ("annual\nreport", 'attachment; filename="annual_report.txt"'),
+    ],
+    ids=["non-latin", "newline"],
+)
+def test_download_serves_a_document_under_its_name(acme_admin_client, acme, name, expected):
+    """A newline cannot be sent in a header, so it must not fail the download."""
+    response = _download(acme_admin_client, _create_document(acme, ACME_CONTENT, name))
+
+    assert response.status_code == status.HTTP_200_OK
+    assert response.content == ACME_CONTENT
+    assert response["Content-Disposition"] == expected
+
+
+@pytest.mark.django_db
 def test_download_of_a_document_whose_file_is_gone_is_404(
     acme_admin_client, acme_document, knowledge_bucket
 ):

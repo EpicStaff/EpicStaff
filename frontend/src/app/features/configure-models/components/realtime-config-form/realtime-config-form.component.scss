@@ -37,6 +37,11 @@ form {
     margin: 0;
 }
 
+// Spaced off the model select above it.
+.model-note {
+    margin-top: 0.5rem;
+}
+
 // Matches the label of app-custom-input / app-select above the other fields.
 .provider-label {
     display: flex;

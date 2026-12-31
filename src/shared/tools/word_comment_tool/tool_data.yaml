@@ -1,0 +1,7 @@
+tool-data:
+  name: "Word Comment Tool"
+  description: "Add a comment to a piece of text in a Word document (.docx) in storage, the way a reviewer does in Word. The document's text and formatting don't change. Params: file_path, text, comment (all required); author (default EpicStaff agent). text is the exact text to comment on. It must match the document exactly, occur exactly once in the body or a table, and stay inside one paragraph; if it occurs several times, add more surrounding text. Headers, footers and text boxes can't be commented on. Files up to 10 MB. Read the document with Word Read Tool first; it also shows the existing comments. To change the text itself use Word Edit Tool."
+  args-schema: "args_schema.json"
+  code-file: "main.py"
+  entrypoint: "main"
+  labels: ["Office/Word", "Offline"]

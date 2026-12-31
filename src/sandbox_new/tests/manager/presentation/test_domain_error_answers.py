@@ -87,10 +87,12 @@ CASES = [
         {"custom_library_id": ID, "wheel_id": OTHER_ID},
     ),
     Case(
-        lambda: errors.CustomLibraryInUseError(custom_library_id=ID, venv_count=OTHER_ID),
+        lambda: errors.CustomLibraryInUseError(
+            custom_library_id=ID, library_name=NAME, venv_names="acme-private-env"
+        ),
         409,
         "custom_library_in_use",
-        {"custom_library_id": ID, "venv_count": OTHER_ID},
+        {"custom_library_id": ID, "library_name": NAME, "venv_names": "acme-private-env"},
     ),
     Case(
         lambda: errors.WheelInUseError(custom_library_id=ID, version="9.8.7", venv_count=OTHER_ID),

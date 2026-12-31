@@ -64,6 +64,8 @@ def build_jail(*, exec_dir: Path, venv_path: Path) -> Jail:
         "/etc/hosts",
         "/etc/nsswitch.conf",
         "/etc/localtime",
+        # Python's mimetypes reads it when it exists, so openpyxl fails to import without it.
+        "/etc/mime.types",
         "/dev/zero",
         "/dev/urandom",
         "/dev/random",

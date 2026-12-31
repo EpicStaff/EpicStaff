@@ -1,0 +1,7 @@
+tool-data:
+  name: "Word Read Tool"
+  description: "Read a Word document (.docx) from storage as Markdown. Every paragraph and table is one numbered block: [3] ## Prices, [4] - item, [5] 1. item (every numbered item shows 1.), tables as Markdown tables, links as [text](url). Bold and italic are not shown. After the last block come the headers, footers and comments. Text that was deleted with tracked changes is left out. Text boxes, footnotes, equations and images are not shown. Params: file_path (required); offset - block number to start from (default 1); limit - max blocks to return (default 200). The answer holds at most 30,000 characters; when blocks remain, it names the offset to read on from. Files up to 10 MB. An old .doc file must be saved as .docx first. Use this before Word Edit Tool or Word Comment Tool to see the exact text, and before Word Fill Template Tool to see the placeholders."
+  args-schema: "args_schema.json"
+  code-file: "main.py"
+  entrypoint: "main"
+  labels: ["Office/Word", "Offline"]

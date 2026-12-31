@@ -81,6 +81,12 @@ class FakeSandbox:
     def remove(self, venv_id: str) -> None:
         self.removed.append(venv_id)
 
+    def stop_build(self, venv_id: str) -> dict:
+        venv = self.venvs[int(venv_id)]
+        if venv.get("status") in ("declared", "waiting"):
+            venv["status"] = "stopped"
+        return venv
+
 
 def upstream_venv(sandbox, org, *, name="scraper-venv", libs=None, status="completed", venv_id):
     """An environment the sandbox already has, bound to `org`.

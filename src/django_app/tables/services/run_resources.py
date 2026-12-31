@@ -292,9 +292,6 @@ RUN_TRAVERSAL_STOPS: Mapping[tuple[str, str], str] = MappingProxyType(
         ("knowledge.DocumentMetadata", "source_collection"): "The collection's indexed documents.",
         ("knowledge.NaiveRagDocumentConfig", "naive_rag"): "Index data of the RAG.",
         ("knowledge.GraphRagDocument", "graph_rag"): "Index data of the RAG.",
-        ("tools.PythonCodeToolConfig", "tool"): (
-            "Tool settings used only by legacy crew agents, which never run in a flow."
-        ),
         ("ai_models.LLMModelFavorite", "llm_model"): "A person's favourites.",
     }
 )

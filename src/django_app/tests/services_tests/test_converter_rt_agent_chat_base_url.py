@@ -10,13 +10,20 @@ instead) -- `RealtimeChatConverter.convert`
 (`RealtimeAgentDefinition`) is the sole surviving build site, covered below.
 """
 
+from datetime import date
+
 import pytest
 
 from agents.models import AgentDefinition, DefaultAgentDefinitionConfig
 from ai_models.domain.catalog import Catalog
 from ai_models.domain.specs import ModelKind
 from ai_models.repository import CatalogRepository
-from tests.ai_models_tests.factories import make_model, make_parameter, make_provider
+from tests.ai_models_tests.factories import (
+    freeze_catalog_today,
+    make_model,
+    make_parameter,
+    make_provider,
+)
 from realtime.models import (
     OpenAIRealtimeConfig,
     RealtimeAgentChat,
@@ -127,6 +134,7 @@ def test_realtime_chat_converter_carries_the_voice_model_prices(
         (None, "whisper-1", "whisper-1"),
         (None, "gpt-4o-mini-transcribe", "gpt-4o-mini-transcribe"),
         (None, "gpt-4o-transcribe", "gpt-4o-transcribe"),
+        (None, "gpt-transcribe", "gpt-transcribe"),
         # Stored before the allowed set was enforced, or imported: OpenAI would refuse the
         # whole session update, so the session transcribes with the realtime default.
         (None, "gpt-4o-transcribe-diarize", None),
@@ -141,6 +149,7 @@ def test_realtime_chat_converter_carries_the_voice_model_prices(
         "whisper-1",
         "mini",
         "gpt-4o-transcribe",
+        "gpt-transcribe",
         "diarize",
         "unknown",
         "unknown-blank-base-url",
@@ -150,8 +159,9 @@ def test_realtime_chat_converter_carries_the_voice_model_prices(
     ],
 )
 def test_realtime_chat_converter_sends_only_a_supported_transcription_model(
-    converter, default_org, llm_config, base_url, stored_model, sent_model
+    converter, default_org, llm_config, monkeypatch, base_url, stored_model, sent_model
 ):
+    freeze_catalog_today(monkeypatch, date(2026, 12, 30))
     chat = _chat(
         default_org,
         llm_config,
@@ -167,6 +177,16 @@ def test_realtime_chat_converter_sends_only_a_supported_transcription_model(
     assert data.rt_model_name == "gpt-4o-realtime-preview"
     assert data.rt_api_key_secret_id == chat.openai_config.api_key_secret_id
     assert data.backstory == "Be concise and helpful"
+
+
+@pytest.mark.django_db
+def test_realtime_chat_converter_drops_a_transcription_model_past_its_shutdown_date(
+    converter, default_org, llm_config, monkeypatch
+):
+    freeze_catalog_today(monkeypatch, date(2027, 2, 27))
+    chat = _chat(default_org, llm_config, "voice-agent-shutdown", transcription_model_name="whisper-1")
+
+    assert converter.convert(chat).transcript_model_name is None
 
 
 @pytest.mark.django_db

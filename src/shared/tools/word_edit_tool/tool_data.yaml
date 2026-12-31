@@ -1,0 +1,7 @@
+tool-data:
+  name: "Word Edit Tool"
+  description: "Replace exact text in a Word document (.docx) in storage and keep all other formatting. Read the document with Word Read Tool first; the marks it adds (#, -, 1., |, [text](url)) are not part of the text. Params: file_path, old_text, new_text (all required); replace_all (default false). old_text must match exactly and occur once unless replace_all=true. Searches the body, tables, headers and footers, but not text boxes, footnotes, comments or text deleted with tracked changes. Text that Word fills in itself (page numbers, dates, a table of contents) is not changed. Changing the text of a link does not change the address it opens. To add new paragraphs or tables use Word Write Tool with mode=append; to fill in a prepared template use Word Fill Template Tool."
+  args-schema: "args_schema.json"
+  code-file: "main.py"
+  entrypoint: "main"
+  labels: ["Office/Word", "Offline"]

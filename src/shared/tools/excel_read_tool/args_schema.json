@@ -1,0 +1,25 @@
+{
+  "title": "ExcelReadArgs",
+  "type": "object",
+  "properties": {
+    "file_path": {
+      "type": "string",
+      "description": "Storage path of the .xlsx or .xlsm file."
+    },
+    "sheet": {
+      "type": "string",
+      "description": "Name of the sheet to read. Defaults to the first sheet."
+    },
+    "cell_range": {
+      "type": "string",
+      "description": "Cells to read, like B2:D10, or whole rows, like 201:400. Defaults to the whole sheet."
+    },
+    "max_rows": {
+      "type": "integer",
+      "description": "Maximum number of rows to return. Defaults to 200."
+    }
+  },
+  "required": [
+    "file_path"
+  ]
+}

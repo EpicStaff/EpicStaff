@@ -104,8 +104,7 @@
         flex: 0 1 auto;
     }
 
-    .sessions-button,
-    .memories-button {
+    .sessions-button {
         display: flex;
         align-items: center;
         justify-content: flex-start;
@@ -155,14 +154,6 @@
         span {
             font-size: var(--text-body-size);
             font-weight: var(--text-body-weight);
-        }
-    }
-
-    .memories-button {
-        position: relative;
-
-        .memories-badge {
-            flex-shrink: 0;
         }
     }
 }
@@ -247,8 +238,7 @@
             gap: 8px;
         }
 
-        .sessions-button,
-        .memories-button {
+        .sessions-button {
             padding: 8px 10px !important;
         }
     }

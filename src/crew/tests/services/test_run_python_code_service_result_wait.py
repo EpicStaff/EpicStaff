@@ -88,7 +88,7 @@ async def test_returns_the_result_the_sandbox_publishes_for_the_execution(
 
     result = await asyncio.wait_for(run, timeout=5)
 
-    assert task["reply_to_crew_channel"] is True
+    assert task["reply_to"] == "crew"
     assert result["execution_id"] == task["execution_id"]
     assert result["result_data"] == "ok"
     assert result["returncode"] == 0
@@ -162,7 +162,9 @@ async def test_stop_event_set_during_the_wait_aborts_it(
     ("channel", "foreign_execution_id"),
     [
         pytest.param(CREW_RESULT_CHANNEL, "another-execution", id="other-execution-on-crew-channel"),
-        pytest.param(SHARED_RESULT_CHANNEL, None, id="own-execution-on-shared-channel"),
+        pytest.param(
+            f"{SHARED_RESULT_CHANNEL}:agent", None, id="own-execution-on-another-services-channel"
+        ),
     ],
 )
 async def test_ignores_results_not_addressed_to_the_execution(

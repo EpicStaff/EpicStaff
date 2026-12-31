@@ -8,6 +8,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from common.result_recipients import ResultRecipient
 from manager.domain.enums import VenvStatus
 from manager.domain.models import Job as ManagerJob, Library, Venv
 from worker.application.context import ExecutionContext
@@ -75,7 +76,7 @@ def make_manager_job(**overrides: Any) -> ManagerJob:
         "storage_org_prefix": None,
         "storage_credentials": None,
         "timeout": None,
-        "reply_to_crew_channel": False,
+        "reply_to": ResultRecipient.AGENT,
         "error": None,
     }
     fields.update(overrides)
@@ -97,7 +98,7 @@ def make_worker_job(**overrides: Any) -> WorkerJob:
         "storage_credentials": None,
         "session_id": 7,
         "timeout": None,
-        "reply_to_crew_channel": False,
+        "reply_to": ResultRecipient.AGENT,
     }
     fields.update(overrides)
     return WorkerJob(**fields)

@@ -1,3 +1,4 @@
+from enum import StrEnum
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -5,6 +6,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from .storage_scope import StorageAction
 
 __all__ = [
+    "CodeResultRecipient",
     "ExecutionRequest",
     "ExecutionStorageCredentials",
     "sandbox_scope",
@@ -19,6 +21,19 @@ def sandbox_scope(org_id: int | None) -> str | None:
     flight, so every producer derives the value here, from the same trusted org id.
     """
     return str(org_id) if org_id is not None else None
+
+
+class CodeResultRecipient(StrEnum):
+    """The service a sandbox execution's result is published to.
+
+    Names the result channel through `code_result_channel` (src/shared/redis_keys):
+    every service reads only its own.
+    """
+
+    CREW = "crew"
+    AGENT = "agent"
+    REALTIME = "realtime"
+    DJANGO = "django"
 
 
 class ExecutionStorageCredentials(BaseModel):
@@ -65,8 +80,8 @@ class ExecutionRequest(BaseModel):
     storage_org_prefix: str | None = None
     storage_credentials: ExecutionStorageCredentials | None = Field(default=None, repr=False)
     timeout: float | None = None
-    # Asks for the result on crew's private result channel instead of the shared one.
-    reply_to_crew_channel: bool = False
+    # The producer itself: the sandbox publishes the result to that service's own channel.
+    reply_to: CodeResultRecipient
     # The organization the run belongs to, as `sandbox_scope(org_id)`. Set by the
     # producer from the org id it trusts, never from the code's own globals: the sandbox
     # caps how many executions each scope has accepted and serves the scopes' queued jobs

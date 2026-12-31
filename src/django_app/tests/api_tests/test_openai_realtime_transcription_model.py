@@ -1,14 +1,16 @@
 """The OpenAI voice config's transcription model must be one a voice session supports.
 
 The model catalog lists more OpenAI transcription models than a realtime session accepts
-for its input transcription; only `whisper-1`, `gpt-4o-mini-transcribe` and
-`gpt-4o-transcribe` may be set through the API. A config with its own `base_url` is the
-exception (the tests at the end).
+for its input transcription; only the voice transcription models of the catalog may be set
+through the API. A config with its own `base_url` is the exception (the tests at the end).
 """
+
+from datetime import date
 
 import pytest
 from realtime.models import OpenAIRealtimeConfig
 
+from tests.ai_models_tests.factories import freeze_catalog_today
 from tests.custom_role_fixtures import *  # noqa: F401,F403
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 from tests.error_envelope import details_by_attr
@@ -17,7 +19,7 @@ pytestmark = pytest.mark.django_db
 
 CONFIGS = "/api/openai-realtime-configs/"
 
-ALLOWED_MODELS = ("whisper-1", "gpt-4o-mini-transcribe", "gpt-4o-transcribe")
+ALLOWED_MODELS = ("gpt-transcribe", "whisper-1", "gpt-4o-mini-transcribe", "gpt-4o-transcribe")
 # OpenAI refuses it in a realtime session's input transcription, though the catalog lists it.
 DIARIZE_MODEL = "gpt-4o-transcribe-diarize"
 # Another OpenAI transcription model of the catalog that is not in the allowed set.
@@ -32,6 +34,11 @@ EMPTY_NAME_MESSAGE = (
 )
 # Marks a request that leaves transcription_model_name out.
 OMITTED = object()
+
+
+@pytest.fixture(autouse=True)
+def before_any_shutdown(monkeypatch):
+    freeze_catalog_today(monkeypatch, date(2026, 12, 30))
 
 
 @pytest.fixture

@@ -21,6 +21,7 @@ from litestar.datastructures import State
 
 import manager.bootstrap  # noqa: F401  registers the dependency providers and error handlers
 from common.contracts import ExecutionJobMessage, ExecutionResultMessage
+from common.result_recipients import ResultRecipient
 from manager.application.holding import JobHoldingRegistry
 from manager.application.intake import IntakeGate
 from manager.application.orchestrators import JobOrchestrator
@@ -205,7 +206,7 @@ async def test_a_submission_runs_and_its_result_comes_back(uow, runtime):
         storage_org_prefix=None,
         storage_credentials=None,
         timeout=None,
-        reply_to_crew_channel=False,
+        reply_to=ResultRecipient.AGENT,
     )
 
     client = build_seam_client(runtime)
@@ -245,7 +246,7 @@ async def test_a_job_whose_venv_failed_to_build_reaches_the_same_result_queue(uo
         storage_org_prefix=None,
         storage_credentials=None,
         timeout=None,
-        reply_to_crew_channel=False,
+        reply_to=ResultRecipient.AGENT,
     )
 
     assert runtime["job_queue"].empty()
@@ -277,7 +278,7 @@ async def test_storage_credentials_reach_the_worker_unchanged(uow, runtime):
         storage_org_prefix="org1",
         storage_credentials=StorageCredentials(access_key="AK123", secret_key="SK456"),
         timeout=None,
-        reply_to_crew_channel=False,
+        reply_to=ResultRecipient.AGENT,
     )
 
     job = await HttpJobSource(build_seam_client(runtime)).get()
@@ -289,7 +290,7 @@ async def test_a_crew_submission_is_still_flagged_on_the_result_that_comes_back(
     """The routing flag has to survive the manager, the worker and the way back.
 
     The manager is what publishes, so a flag that got lost anywhere along this path
-    would send crew's result to the shared channel and leave crew waiting.
+    would send crew's result to another service's channel and leave crew waiting.
     """
     venv = uow.venv_repo.seed(make_venv(status=VenvStatus.COMPLETED, hash=VENV_HASH))[0]
     manager = build_manager(uow, runtime)
@@ -308,7 +309,7 @@ async def test_a_crew_submission_is_still_flagged_on_the_result_that_comes_back(
         storage_org_prefix=None,
         storage_credentials=None,
         timeout=None,
-        reply_to_crew_channel=True,
+        reply_to=ResultRecipient.CREW,
     )
 
     job = await QueueJobSource(runtime["job_queue"]).get()
@@ -316,7 +317,7 @@ async def test_a_crew_submission_is_still_flagged_on_the_result_that_comes_back(
 
     message: ExecutionResultMessage = runtime["result_queue"].get_nowait()
     assert message.returncode == 0
-    assert message.reply_to_crew_channel is True
+    assert message.reply_to == ResultRecipient.CREW
 
 
 async def test_a_crew_submission_whose_venv_failed_is_still_flagged(uow, runtime):
@@ -337,12 +338,12 @@ async def test_a_crew_submission_whose_venv_failed_is_still_flagged(uow, runtime
         storage_org_prefix=None,
         storage_credentials=None,
         timeout=None,
-        reply_to_crew_channel=True,
+        reply_to=ResultRecipient.CREW,
     )
 
     message: ExecutionResultMessage = runtime["result_queue"].get_nowait()
     assert message.returncode == 1
-    assert message.reply_to_crew_channel is True
+    assert message.reply_to == ResultRecipient.CREW
 
 
 async def test_a_job_that_expired_in_the_queue_is_published_as_overloaded(runtime, checkpoints):
@@ -363,7 +364,6 @@ async def test_a_job_that_expired_in_the_queue_is_published_as_overloaded(runtim
     publisher = RedisResultPublisher(
         redis,
         result_channel="code:results",
-        crew_result_channel="code:results:crew",
         mutation_channel="storage:mutations",
     )
 
@@ -427,14 +427,14 @@ async def test_a_result_larger_than_litestars_default_body_cap_is_accepted(runti
     registry = runtime["registry"]
     registry.reserve(EXECUTION_ID)
     registry.mark_queued(EXECUTION_ID)
-    registry.mark_assigned(EXECUTION_ID, boot_id="boot-1")
+    registry.mark_assigned(EXECUTION_ID, boot_id="boot-1", reply_to=ResultRecipient.AGENT)
     sink = HttpResultSink(
         build_seam_client(runtime),
         stop=lambda: pytest.fail("the sink gave up on a result the manager must accept"),
     )
     big_result = "x" * (12 * 1024 * 1024)
 
-    await sink.send(ExecutionResult(execution_id=EXECUTION_ID, result=big_result, ran=True))
+    await sink.send(ExecutionResult(execution_id=EXECUTION_ID, result=big_result, ran=True, reply_to=ResultRecipient.AGENT))
 
     message: ExecutionResultMessage = runtime["result_queue"].get_nowait()
     assert message.execution_id == EXECUTION_ID

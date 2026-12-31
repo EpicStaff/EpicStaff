@@ -1,6 +1,7 @@
 from contextlib import contextmanager
 
 from agents.models.agent_models import AgentDefinition
+from ai_models.repository import CatalogRepository
 from django.conf import settings
 from django.core.validators import RegexValidator
 from rbac.authorship import (
@@ -32,7 +33,6 @@ from realtime.models import (
     RealtimeSessionItem,
     TwilioChannel,
 )
-from realtime.services.realtime_transcription_models import OPENAI_REALTIME_TRANSCRIPTION_MODELS
 from realtime.services.twilio_service import (
     PhoneNumberClaimRefusal,
     TwilioNoAnswerError,
@@ -42,7 +42,11 @@ from realtime.services.twilio_service import (
 from realtime.services.webhook_reachability import twilio_voice_url_error
 
 _PROVIDER_CONFIG_FIELDS = ("openai_config", "elevenlabs_config", "gemini_config")
-_PROVIDER_LABELS = {"openai": "OpenAI", "gemini": "Gemini"}
+_PROVIDER_LABELS = {"openai": "OpenAI", "elevenlabs": "ElevenLabs", "gemini": "Gemini"}
+_MODEL_FIELD_LABELS = {
+    "model_name": "Voice model",
+    "transcription_model_name": "Transcription model",
+}
 
 
 class RealtimeAgentDefinitionSerializer(serializers.ModelSerializer):
@@ -162,15 +166,17 @@ EMPTY_TRANSCRIPTION_MODEL_NAME_MESSAGE = (
 )
 
 
-class OpenAIRealtimeTranscriptionModelNameValidationMixin(serializers.Serializer):
-    """Transcription model check for serializers backed by `OpenAIRealtimeConfig`.
+class VoiceModelsCheckMixin(serializers.Serializer):
+    """Check of a voice config's models against the voice models of the model catalog.
 
-    The check reads the name and the server kind the save will store. The server kind is
-    OpenAI itself when the effective `base_url` is unset (NULL or ""), else the config's
-    own OpenAI-compatible server; the effective `base_url` is the incoming value, else the
-    stored one. The name is the incoming value; when the request leaves it out but sends
-    `base_url`, the stored name is checked instead, because changing the server kind can
-    turn a stored name into one the new server refuses.
+    Covers `model_name` and, for OpenAI, `transcription_model_name`. A write checks each
+    name against the server kind the save will store. The server kind is the provider
+    itself when the effective `base_url` is unset (NULL or "", or the config has no such
+    field), else the config's own OpenAI-compatible server; the effective `base_url` is
+    the incoming value, else the stored one. The name is the incoming value; when the
+    request leaves it out but sends `base_url`, the stored name is checked instead,
+    because changing the server kind can turn a stored name into one the new server
+    refuses.
 
     In order, the first matching rule decides:
 
@@ -178,73 +184,92 @@ class OpenAIRealtimeTranscriptionModelNameValidationMixin(serializers.Serializer
        no check.
     2. The name is None: accepted, the realtime service uses its default model.
     3. UPDATE, the name equals the stored one and the server kind is unchanged: accepted,
-       so a stored model that is no longer allowed never blocks editing the rest of the
+       so a stored model that is no longer offered never blocks editing the rest of the
        config.
-    4. The name is "": refused.
+    4. The transcription model name is "": refused.
     5. Own server: any other name is accepted, that server may serve other models.
-    6. OpenAI itself: only `OPENAI_REALTIME_TRANSCRIPTION_MODELS` is accepted.
+    6. The provider itself: only a model the catalog offers today is accepted.
 
-    Errors are keyed by `transcription_model_name`. The check runs in `validate()`
-    because it reads two fields.
+    Each error is keyed by its field, and all of them are reported together. The check
+    runs in `validate()` because it reads several fields.
+
+    On read, `needs_review` and `review_reasons` name the stored models that are not
+    offered; a config with its own server never needs review.
+
+    Concrete serializers set `voice_provider`, a provider of the catalog's voice models.
     """
+
+    voice_provider: str
+
+    needs_review = serializers.SerializerMethodField()
+    review_reasons = serializers.SerializerMethodField()
+
+    def get_needs_review(self, config) -> bool:
+        return bool(self.get_review_reasons(config))
+
+    def get_review_reasons(self, config) -> list[str]:
+        if getattr(config, "base_url", None):
+            return []
+        return [
+            f"{_MODEL_FIELD_LABELS[field]} '{name}' is not available."
+            for field, offered_names in self._offered_names().items()
+            if (name := getattr(config, field)) and name not in offered_names
+        ]
 
     def validate(self, attrs):
         attrs = super().validate(attrs)
-        if "transcription_model_name" in attrs:
-            model_name = attrs["transcription_model_name"]
-        elif "base_url" in attrs and self.instance is not None:
-            model_name = self.instance.transcription_model_name
-        else:
-            return attrs
-        self._validate_transcription_model_name(
-            model_name, uses_own_server=bool(self._effective_base_url(attrs))
-        )
+        uses_own_server = bool(attrs.get("base_url", getattr(self.instance, "base_url", None)))
+        errors = {}
+        for field, offered_names in self._offered_names().items():
+            if field in attrs:
+                name = attrs[field]
+            elif "base_url" in attrs and self.instance is not None:
+                name = getattr(self.instance, field)
+            else:
+                continue
+            if name is None or self._keeps_stored_model(field, name, uses_own_server):
+                continue
+            if field == "transcription_model_name" and not name:
+                errors[field] = EMPTY_TRANSCRIPTION_MODEL_NAME_MESSAGE
+            elif not uses_own_server and name not in offered_names:
+                errors[field] = self._not_offered_message(field, name, offered_names)
+        if errors:
+            raise serializers.ValidationError(errors)
         return attrs
 
-    def _effective_base_url(self, attrs) -> str | None:
-        if "base_url" in attrs:
-            return attrs["base_url"]
-        if self.instance is not None:
-            return self.instance.base_url
-        return None
+    def _offered_names(self) -> dict[str, tuple[str, ...]]:
+        """Return the names the catalog offers today, by the config field that holds one."""
+        offered = CatalogRepository.default().voice_models(self.voice_provider)
+        names = {"model_name": offered.model_names}
+        if "transcription_model_name" in self.fields:
+            names["transcription_model_name"] = offered.transcription_model_names
+        return names
 
-    def _keeps_stored_model(self, model_name: str, uses_own_server: bool) -> bool:
-        # An unset base_url is stored as NULL or "": both mean OpenAI itself.
+    def _keeps_stored_model(self, field: str, name: str, uses_own_server: bool) -> bool:
+        # An unset base_url is stored as NULL or "": both mean the provider itself.
         return (
             self.instance is not None
-            and model_name == self.instance.transcription_model_name
-            and uses_own_server == bool(self.instance.base_url)
+            and name == getattr(self.instance, field)
+            and uses_own_server == bool(getattr(self.instance, "base_url", None))
         )
 
-    def _validate_transcription_model_name(
-        self, model_name: str | None, *, uses_own_server: bool
-    ) -> None:
-        if model_name is None or self._keeps_stored_model(model_name, uses_own_server):
-            return
-        if not model_name:
-            raise serializers.ValidationError(
-                {"transcription_model_name": EMPTY_TRANSCRIPTION_MODEL_NAME_MESSAGE}
-            )
-        if uses_own_server:
-            return
-        if model_name not in OPENAI_REALTIME_TRANSCRIPTION_MODELS:
-            raise serializers.ValidationError(
-                {
-                    "transcription_model_name": (
-                        f"'{model_name}' is not a transcription model a voice session "
-                        f"supports. Choose one of: "
-                        f"{', '.join(OPENAI_REALTIME_TRANSCRIPTION_MODELS)}."
-                    )
-                }
-            )
+    def _not_offered_message(self, field: str, name: str, offered_names: tuple[str, ...]) -> str:
+        problem = (
+            "is not a transcription model a voice session supports"
+            if field == "transcription_model_name"
+            else f"is not an available {_PROVIDER_LABELS[self.voice_provider]} voice model"
+        )
+        return f"'{name}' {problem}. Choose one of: {', '.join(offered_names)}."
 
 
 class OpenAIRealtimeConfigSerializer(
     AuthorStampingSerializerMixin,
     LastEditFieldsSerializerMixin,
-    OpenAIRealtimeTranscriptionModelNameValidationMixin,
+    VoiceModelsCheckMixin,
     serializers.ModelSerializer,
 ):
+    voice_provider = "openai"
+
     api_key_secret_id = KeptLinkPrimaryKeyRelatedField(
         queryset=Secret.all_objects.all(),
         source="api_key_secret",
@@ -279,6 +304,8 @@ class OpenAIRealtimeConfigSerializer(
             "transcription_model_name",
             "transcription_api_key_secret_id",
             "voice_recognition_prompt",
+            "needs_review",
+            "review_reasons",
             "org",
             "created_by",
             "created_at",
@@ -289,8 +316,11 @@ class OpenAIRealtimeConfigSerializer(
 class ElevenLabsRealtimeConfigSerializer(
     AuthorStampingSerializerMixin,
     LastEditFieldsSerializerMixin,
+    VoiceModelsCheckMixin,
     serializers.ModelSerializer,
 ):
+    voice_provider = "elevenlabs"
+
     api_key_secret_id = KeptLinkPrimaryKeyRelatedField(
         queryset=Secret.all_objects.all(),
         source="api_key_secret",
@@ -316,6 +346,8 @@ class ElevenLabsRealtimeConfigSerializer(
             "api_key_secret_id",
             "model_name",
             "language",
+            "needs_review",
+            "review_reasons",
             "org",
             "created_by",
             "created_at",
@@ -326,8 +358,11 @@ class ElevenLabsRealtimeConfigSerializer(
 class GeminiRealtimeConfigSerializer(
     AuthorStampingSerializerMixin,
     LastEditFieldsSerializerMixin,
+    VoiceModelsCheckMixin,
     serializers.ModelSerializer,
 ):
+    voice_provider = "gemini"
+
     api_key_secret_id = KeptLinkPrimaryKeyRelatedField(
         queryset=Secret.all_objects.all(),
         source="api_key_secret",
@@ -353,6 +388,8 @@ class GeminiRealtimeConfigSerializer(
             "api_key_secret_id",
             "model_name",
             "voice_recognition_prompt",
+            "needs_review",
+            "review_reasons",
             "org",
             "created_by",
             "created_at",

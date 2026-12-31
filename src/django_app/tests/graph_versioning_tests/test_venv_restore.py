@@ -60,6 +60,23 @@ def test_restore_clears_venv_belonging_to_another_org(service, graph, beta):
 
 
 @pytest.mark.django_db
+def test_restore_clears_a_venv_that_is_in_the_recycle_bin(service, graph, default_org):
+    """A binned venv is not live, so a version brings its code back without it, as for a
+    venv deleted for good, and says so."""
+    venv = SandboxVenvBinding.objects.create(org_id=default_org.id, resource_id="1")
+    python_code = PythonCode.objects.create(code="def main(): pass", venv=venv)
+    PythonNode.objects.create(graph=graph, python_code=python_code, node_name="py")
+    version = service.save_version(graph, name="binned-venv")
+    venv.delete()
+
+    warnings = _restore(service, graph, version)
+
+    restored = graph.python_node_list.get(node_name="py")
+    assert restored.python_code.venv_id is None
+    assert [w["missing_id"] for w in _venv_ref_cleared_warnings(warnings)] == [venv.id]
+
+
+@pytest.mark.django_db
 def test_restore_clears_both_cdt_slots_independently(service, graph, beta):
     foreign_venv = SandboxVenvBinding.objects.create(org_id=beta.id, resource_id="1")
     pre_code = PythonCode.objects.create(code="def main(): return 1", venv=foreign_venv)

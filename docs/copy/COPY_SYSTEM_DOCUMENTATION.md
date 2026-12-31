@@ -76,7 +76,6 @@ The copy system duplicates entities within the application. Each copyable entity
 ### PythonCodeTool — `PythonCodeToolCopyService`
 
 - A **new** `PythonCode` object is always created (not shared).
-- `PythonCodeToolConfigField` entries are fully cloned.
 - Built-in tools cannot be copied and raise `ValueError`.
 
 ### McpTool — `McpToolCopyService`

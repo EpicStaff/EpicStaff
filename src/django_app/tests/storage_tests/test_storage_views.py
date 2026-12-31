@@ -249,6 +249,33 @@ def test_a_reader_with_export_downloads_as_an_attachment(client_with_files_bits,
     assert resp["Content-Disposition"] == 'attachment; filename="f.txt"'
 
 
+@pytest.mark.parametrize(
+    ("endpoint", "name", "expected"),
+    [
+        ("download", "звіт.txt", "attachment; filename*=utf-8''%D0%B7%D0%B2%D1%96%D1%82.txt"),
+        ("preview", "звіт.txt", "inline; filename*=utf-8''%D0%B7%D0%B2%D1%96%D1%82.txt"),
+        ("download", 'a"b.txt', r'attachment; filename="a\"b.txt"'),
+    ],
+    ids=["download-non-latin", "preview-non-latin", "download-quote"],
+)
+def test_a_file_is_served_under_its_whole_name(auth_client, put, endpoint, name, expected):
+    put(name, b"file content")
+
+    resp = auth_client.get(f"/api/storage/{endpoint}/", {"path": name})
+
+    assert resp.status_code == status.HTTP_200_OK
+    assert resp["Content-Disposition"] == expected
+
+
+def test_download_zip_of_a_non_latin_folder_is_named_after_it(auth_client, put):
+    put("звіт/a.txt", b"A")
+
+    resp = auth_client.post("/api/storage/download-zip/", {"paths": ["звіт"]}, format="json")
+
+    assert resp.status_code == status.HTTP_200_OK
+    assert resp["Content-Disposition"] == "attachment; filename*=utf-8''%D0%B7%D0%B2%D1%96%D1%82.zip"
+
+
 def test_download_zip_packs_the_folder(auth_client, put):
     put("folder/a.txt", b"A")
     put("folder/sub/b.txt", b"B")

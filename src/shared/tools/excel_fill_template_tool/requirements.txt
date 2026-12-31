@@ -1,0 +1,3 @@
+openpyxl==3.1.5
+# openpyxl drops the pictures of a workbook it saves when Pillow is missing.
+pillow==13.0.0

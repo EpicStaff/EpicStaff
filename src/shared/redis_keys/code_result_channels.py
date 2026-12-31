@@ -1,10 +1,9 @@
-def crew_code_result_channel(code_result_channel: str) -> str:
-    """Name of the pub/sub channel the sandbox publishes crew's code results to.
+def code_result_channel(base_channel: str, recipient: str) -> str:
+    """Name of the pub/sub channel the sandbox publishes one service's code results to.
 
-    Crew sets ``CodeTaskData.reply_to_crew_channel`` and reads only this channel,
-    so it never parses results meant for django_app, agent or realtime, and they
-    never parse crew's. Crew and sandbox both derive the name from their shared
-    ``CODE_RESULT_CHANNEL`` setting; the sandbox never takes a channel name from
-    the task payload.
+    Each producer names itself in ``ExecutionRequest.reply_to`` and reads only its own
+    channel, so no service parses results meant for another. Producers and sandbox both
+    pass their shared ``CODE_RESULT_CHANNEL`` setting as ``base_channel``; the sandbox
+    never takes a channel name from the request payload, only a recipient it validated.
     """
-    return f"{code_result_channel}:crew"
+    return f"{base_channel}:{recipient}"

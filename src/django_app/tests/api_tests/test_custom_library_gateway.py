@@ -20,6 +20,8 @@ from rbac.models.enums import Permission, ResourceType
 from rest_framework import status
 
 from tests.api_tests.role_grant_clients import client_with_grants
+from tests.error_envelope import error_codes, error_text
+from tests.sandbox_fake import patched_sandbox
 
 CLIENT_PATH = "proxies.sandbox.services.CustomLibraryService.client_class"
 
@@ -203,6 +205,8 @@ def test_a_caller_that_is_not_a_person_creates_a_library_without_an_owner(
 
 @pytest.mark.django_db
 def test_deleting_a_library_takes_its_binding_with_it(auth_client, library, sandbox_client):
+    sandbox_client.retrieve.return_value = {"id": 7, "name": "mylib"}
+
     response = auth_client.delete(f"/api/custom-libraries/{library.pk}/")
 
     assert response.status_code == status.HTTP_204_NO_CONTENT
@@ -329,3 +333,38 @@ def test_without_a_grant_nothing_is_readable(outsider_client, library, sandbox_c
 
     assert response.status_code == status.HTTP_403_FORBIDDEN
     assert sandbox_client.method_calls == []
+
+
+def _installs(name: str) -> list[dict]:
+    return [{"name": name, "is_custom": True, "specification": ""}]
+
+
+@pytest.mark.django_db
+def test_a_library_live_venvs_install_is_refused_naming_them(auth_client, default_org):
+    with patched_sandbox() as sandbox:
+        library = sandbox.add_library(default_org, "mylib")
+        sandbox.add_venv(default_org, "b-env", libs=_installs("MyLib"))
+        sandbox.add_venv(default_org, "a-env", libs=_installs("mylib"))
+
+        response = auth_client.delete(f"/api/custom-libraries/{library.pk}/")
+
+    assert response.status_code == status.HTTP_409_CONFLICT
+    assert error_codes(response.data) == ["custom_library_in_use"]
+    assert error_text(response.data) == (
+        "This custom library is installed by a-env, b-env. Remove it from them before deleting it."
+    )
+    assert sandbox.removed == []
+    assert SandboxCustomLibraryBinding.objects.filter(pk=library.pk).exists()
+
+
+@pytest.mark.django_db
+def test_a_venv_in_the_recycle_bin_does_not_block_a_library_delete(auth_client, default_org):
+    with patched_sandbox() as sandbox:
+        library = sandbox.add_library(default_org, "mylib")
+        venv = sandbox.add_venv(default_org, "env", libs=_installs("mylib"))
+        assert auth_client.delete(f"/api/venvs/{venv.pk}/").status_code == status.HTTP_204_NO_CONTENT
+
+        response = auth_client.delete(f"/api/custom-libraries/{library.pk}/")
+
+    assert response.status_code == status.HTTP_204_NO_CONTENT
+    assert sandbox.removed == [library.resource_id]

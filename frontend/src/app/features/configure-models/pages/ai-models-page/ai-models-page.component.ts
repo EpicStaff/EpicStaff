@@ -114,8 +114,8 @@ function toVoiceCardModel(config: RealtimeConfig): LlmLibraryModel {
         temperature: null,
         usedByCount: null,
         configType: ModelTypes.REALTIME,
-        needsReview: false,
-        reviewReasons: [],
+        needsReview: config.needs_review,
+        reviewReasons: config.review_reasons,
     };
 }
 

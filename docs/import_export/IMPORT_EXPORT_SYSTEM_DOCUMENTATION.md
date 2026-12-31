@@ -121,6 +121,9 @@ rules are in [docs/secrets/secret_usage.md](../secrets/secret_usage.md), "Import
 `check_embedding_config_write`). It still refuses, with a `400` that rolls the import back, a new
 config with a marker or a linked API key when no user imports it, and a plugin credential that sets an endpoint field
 of `connection` or names a secret it may not reference.
+An OpenAI voice config runs `check_openai_realtime_config_write` the same way: a plugin credential
+may not import one with a `base_url`, a person may. Configs the import reuses are never written and
+are not checked.
 
 **Model catalog.** An LLM or embedding config's `parameters` and `connection` are fitted to its
 model before they are compared or stored (`BaseCatalogConfigStrategy`): settings the model does

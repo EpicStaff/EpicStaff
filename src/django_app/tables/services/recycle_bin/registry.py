@@ -54,7 +54,7 @@ from functools import cache
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any
 
-from django.db.models import Model, Q
+from django.db.models import Model, Q, QuerySet
 from rbac.models.enums import ResourceType
 from tables.services.recycle_bin.sources import RecycleBinSource
 from tables.services.soft_delete import keeps_references as model_keeps_references
@@ -100,6 +100,15 @@ class BinResource:
         before_purge: Deletes, in bounded batches, rows the purge's one cascade
             would load all at once (a flow's sessions). Called with the root inside
             the purge's transaction, before the root is purged.
+        names_from: For a model whose names live outside this database (a venv's are
+            in the sandbox): the names of the given rows by pk, read in one call.
+            Replaces `name_field` wherever the bin shows, searches or reports a name;
+            `name_field` is then empty.
+        free_names: Goes with `names_from`: frees the root's name, in place of the
+            rename by `name_field`. Called with the root and its batch last in the
+            restore's transaction, once the batch is live, so it may change what lives
+            outside this database only when everything else succeeded. Returns the name
+            the root comes back under and its old name when it renamed it.
     """
 
     model: type[Model]
@@ -117,6 +126,14 @@ class BinResource:
         default=None
     )
     before_purge: Callable[[Model], None] | None = field(default=None)
+    names_from: Callable[[QuerySet], dict[int, str]] | None = field(default=None)
+    free_names: Callable[[Model, uuid.UUID], tuple[str, str | None]] | None = field(default=None)
+
+    def name_of(self, row: Model) -> str | None:
+        """The name the bin shows for `row`."""
+        if self.names_from is None:
+            return getattr(row, self.name_field)
+        return self.names_from(self.model.all_objects.filter(pk=row.pk)).get(row.pk)
 
     @property
     def keeps_references(self) -> bool:

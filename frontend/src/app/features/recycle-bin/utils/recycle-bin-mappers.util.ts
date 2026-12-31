@@ -136,5 +136,6 @@ function baseItem(source: RecycleBinSourceKey, kind: string, entry: GetRecycleBi
         contentsCounts: entry.contents_counts.map(({ kind, count }) => ({ kind, count })),
         ownerInBin: entry.owner_in_bin,
         ownerId: entry.owner_id,
+        missingCustomLibraries: entry.missing_custom_libraries ?? [],
     };
 }

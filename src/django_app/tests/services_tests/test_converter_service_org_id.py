@@ -15,7 +15,7 @@ import pytest
 from tables.models import Graph, PythonCode, PythonNode
 from rbac.models import Organization
 from tables.services.converter_service import ConverterService
-from tools.models import PythonCodeTool, PythonCodeToolConfig
+from tools.models import PythonCodeTool
 
 
 @pytest.fixture
@@ -33,11 +33,6 @@ def _tool(org):
 CONVERSIONS = {
     "tool": lambda converter, org, graph_id: converter.convert_python_code_tool_to_pydantic(
         _tool(org), graph_id=graph_id, session_id=1
-    ),
-    "tool-config": lambda converter, org, graph_id: converter.convert_python_code_tool_config_to_pydantic(
-        PythonCodeToolConfig.objects.create(name="cfg", tool=_tool(org), org=org, configuration={}),
-        graph_id=graph_id,
-        session_id=2,
     ),
     "python-node": lambda converter, org, graph_id: converter.convert_python_node_to_pydantic(
         PythonNode.objects.create(

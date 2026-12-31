@@ -42,7 +42,7 @@ class OpenAIRealtimeConfig(OrgScopedModel, LastEditTrackedModel, models.Model):
     model_name = models.CharField(max_length=250, default="gpt-realtime-1.5")
     base_url = models.TextField(null=True, blank=True)
     transcription_model_name = models.CharField(
-        max_length=250, default="whisper-1", null=True, blank=True
+        max_length=250, default="gpt-transcribe", null=True, blank=True
     )
     transcription_api_key_secret = models.ForeignKey(
         "tables.Secret",

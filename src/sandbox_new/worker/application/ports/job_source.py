@@ -9,6 +9,8 @@ is decoded at the boundary and never reaches the application.
 
 import abc
 
+from common.result_recipients import ResultRecipient
+
 from worker.domain.models import Job
 
 __all__ = ["AbstractJobSource", "UndecodableJobError"]
@@ -22,11 +24,11 @@ class UndecodableJobError(Exception):
     """
 
     def __init__(
-        self, execution_id: str, *, reply_to_crew_channel: bool, session_id: int | None = None
+        self, execution_id: str, *, reply_to: ResultRecipient, session_id: int | None = None
     ) -> None:
         super().__init__(f"Job {execution_id} could not be decoded.")
         self.execution_id = execution_id
-        self.reply_to_crew_channel = reply_to_crew_channel
+        self.reply_to = reply_to
         self.session_id = session_id
 
 

@@ -1,4 +1,4 @@
-"""Custom python tools: CRUD, validation, per-tool configs and surface connections, org isolation.
+"""Custom python tools: CRUD, validation, surface connections, org isolation.
 
 Why: a tool is code that runs in the sandbox with the caller's settings, so what the API accepts
 (entrypoint, description, secrets the code reads, connection settings) decides what can reach a
@@ -6,8 +6,6 @@ run. The runs themselves are in test_python_tools.py; this file never starts a s
 
 Facts the tests rest on (src/django_app/tables/serializers/model_serializers/python_serializers.py,
 agents/validators/surface_validator.py):
-- a config write must carry `name` and `tool` (a PATCH of only `configuration` is a 400), so it is
-  replaced with a PUT;
 - a tool name is unique per organization, a description is sanitized (control characters stripped,
   at most 1024 characters) and must keep visible text, an entrypoint must be a Python name, the
   timeout at least 3 seconds, and code that calls `get_secret("<name>")` needs that secret in
@@ -36,7 +34,6 @@ from helpers.python_tools import (
 from helpers.redaction import register_secret
 
 TOOL_PATH = "/api/python-code-tool/"
-CONFIG_PATH = "/api/python-code-tool-configs/"
 MAX_DESCRIPTION_CHARS = 1024
 NESTED_SETTING = {
     "name": "options",
@@ -196,66 +193,6 @@ def test_a_label_of_another_organization_is_refused(
         TOOL_PATH, json=python_tool_body(labels=[foreign_label["id"]]), expect=None
     )
     assert_field_error(response, 400, "labels", "does_not_exist")
-
-
-# Per-tool configurations
-
-
-@pytest.fixture(scope="module")
-def configurable_tool(tools_client: ApiClient) -> dict:
-    return create_python_tool(tools_client, code=SETTINGS_TOOL_CODE, variables=SETTINGS_VARIABLES)
-
-
-def config_body(tool: dict, **configuration: object) -> dict:
-    return {"name": f"e2e-config-{unique_suffix()}", "tool": tool["id"], "configuration": configuration}
-
-
-def test_config_is_created_read_updated_and_deleted(tools_client: ApiClient, configurable_tool: dict) -> None:
-    created = tools_client.post(
-        CONFIG_PATH, json=config_body(configurable_tool, prefix="one", token="two"), expect=201
-    ).json()
-    # Only the tool's user-set variables are kept; the agent's argument `x` is not a setting.
-    assert created["configuration"] == {"prefix": "one", "token": "two"}
-    path = f"{CONFIG_PATH}{created['id']}/"
-    assert tools_client.get(path).json()["tool"] == configurable_tool["id"]
-    listed = page_results(tools_client.get(CONFIG_PATH, params={"tool": configurable_tool["id"]}).json())
-    assert created["id"] in {config["id"] for config in listed}
-    # A PUT, not a PATCH: the serializer asks for `name` and `tool` on every write.
-    replacement = {"name": created["name"], "tool": configurable_tool["id"]}
-    updated = tools_client.put(
-        path, json={**replacement, "configuration": {"prefix": "changed", "token": "two"}}
-    ).json()
-    assert updated["configuration"]["prefix"] == "changed"
-    tools_client.delete(path, expect=204)
-    assert_error(tools_client.get(path, expect=None), 404, "not_found")
-
-
-def test_config_values_are_cast_to_the_declared_type(tools_client: ApiClient, configurable_tool: dict) -> None:
-    created = tools_client.post(
-        CONFIG_PATH, json=config_body(configurable_tool, prefix=5, token="two"), expect=201
-    ).json()
-    assert created["configuration"]["prefix"] == "5"
-
-
-def test_config_must_set_every_required_variable(tools_client: ApiClient, configurable_tool: dict) -> None:
-    response = tools_client.post(CONFIG_PATH, json=config_body(configurable_tool, prefix="only"), expect=None)
-    # The config validator names no field and gives DRF's generic code: only its text names the variable.
-    error = assert_error(response, 400, "error")
-    assert "'token' is required" in error["detail"]
-
-
-def test_config_cannot_set_a_variable_the_agent_fills(tools_client: ApiClient, configurable_tool: dict) -> None:
-    response = tools_client.post(
-        CONFIG_PATH, json=config_body(configurable_tool, prefix="p", token="t", x=1), expect=None
-    )
-    error = assert_error(response, 400, "error")
-    assert "'x' is set by the agent" in error["detail"]
-
-
-def test_config_name_is_unique_per_tool(tools_client: ApiClient, configurable_tool: dict) -> None:
-    body = config_body(configurable_tool, prefix="p", token="t")
-    tools_client.post(CONFIG_PATH, json=body, expect=201)
-    assert_error(tools_client.post(CONFIG_PATH, json=body, expect=None), 400, "unique")
 
 
 # Surface connections
@@ -429,19 +366,3 @@ def test_other_organizations_tool_cannot_be_connected(tools_client: ApiClient, f
     assert_field_error(
         post_surface(tools_client, [connection(foreign_tool["id"])]), 400, "python_tools.0.python_tool", "does_not_exist"
     )
-
-
-def test_other_organization_does_not_see_the_tool_or_its_config(
-    tools_client: ApiClient, other_org_superadmin_client: ApiClient, configurable_tool: dict
-) -> None:
-    created = tools_client.post(
-        CONFIG_PATH, json=config_body(configurable_tool, prefix="p", token="t"), expect=201
-    ).json()
-    assert_error(other_org_superadmin_client.get(tool_path(configurable_tool), expect=None), 404, "not_found")
-    config_path = f"{CONFIG_PATH}{created['id']}/"
-    assert_error(other_org_superadmin_client.get(config_path, expect=None), 404, "not_found")
-    assert_error(other_org_superadmin_client.delete(config_path, expect=None), 404, "not_found")
-    foreign_config = other_org_superadmin_client.post(
-        CONFIG_PATH, json=config_body(configurable_tool, prefix="p", token="t"), expect=None
-    )
-    assert_field_error(foreign_config, 400, "tool", "does_not_exist")

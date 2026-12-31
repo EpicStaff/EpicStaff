@@ -8,7 +8,11 @@ import pytest_asyncio
 from foundation.transport.http import ClientUnauthorizedError
 from infrastructure.sandbox import sandbox_client as client_module
 from infrastructure.sandbox.sandbox_client import SandboxClient
-from src.shared.models.sandbox_execution import ExecutionRequest, ExecutionStorageCredentials
+from src.shared.models.sandbox_execution import (
+    CodeResultRecipient,
+    ExecutionRequest,
+    ExecutionStorageCredentials,
+)
 from src.shared.sandbox_errors import (
     SandboxError,
     SandboxExecutionLostError,
@@ -84,6 +88,7 @@ def make_request() -> ExecutionRequest:
         use_storage=True,
         storage_org_prefix="org-1",
         storage_credentials=ExecutionStorageCredentials(access_key="access", secret_key=SECRET),
+        reply_to=CodeResultRecipient.REALTIME,
     )
 
 
