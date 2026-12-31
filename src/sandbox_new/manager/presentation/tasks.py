@@ -11,23 +11,38 @@ from manager.application.orchestrators import (
 )
 from manager.application.ports import AbstractFileStorage
 from manager.application.registry import ExecutionRegistry
+from manager.application.venv_build_slots import VenvBuildSlots
 from manager.application.venv_builds import RunningVenvBuilds
 from manager.domain.enums import VenvStatus, WheelStatus
+from manager.domain.models import Venv
 from manager.infrastructure.database.unit_of_work import PiccoloUnitOfWork
 from manager.infrastructure.providers import UVProvider
 
 
-async def build_declared_venv(file_storage: AbstractFileStorage, running_builds: RunningVenvBuilds):
-    uow = PiccoloUnitOfWork()
-    orchestrator = VenvBuildOrchestrator(
-        uow, UVProvider(), file_storage, running_builds=running_builds
-    )
+async def build_declared_venv(
+    file_storage: AbstractFileStorage, running_builds: RunningVenvBuilds, slots: VenvBuildSlots
+):
+    """Start a build for every venv waiting for one that may take a build slot now.
 
+    Does not wait for the builds: a later tick starts the venvs skipped here, once their
+    organization's build or a slot is free.
+    """
+    uow = PiccoloUnitOfWork()
     async with uow:
         venvs = await uow.venv_repo.list_by_status(VenvStatus.DECLARED, VenvStatus.WAITING)
 
-    for venv in venvs:
+    async def build(venv: Venv):
+        # A unit of work per build: one holds a single transaction, and builds run at once.
+        orchestrator = VenvBuildOrchestrator(
+            PiccoloUnitOfWork(), UVProvider(), file_storage, running_builds=running_builds
+        )
         await orchestrator.build(venv)
+
+    # Declared first: a waiting venv only finds its library still building and lets go,
+    # yet would hold its organization's slot, and a global one, for the rest of the tick.
+    venvs.sort(key=lambda venv: venv.status is VenvStatus.WAITING)
+    for venv in venvs:
+        slots.try_start(venv, build)
 
 
 async def remove_orphaned_venv(registry: ExecutionRegistry):
