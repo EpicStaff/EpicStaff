@@ -18,14 +18,15 @@ Base URL in examples: `http://localhost:8000`.
 | POST | `/api/auth/login/` | public (throttled) | JWT login (email + password) |
 | POST | `/api/auth/refresh/` | public (refresh cookie) | Exchange the refresh cookie → new access; the rotated refresh replaces the cookie |
 | POST | `/api/auth/logout/` | Bearer JWT | Blacklist the refresh token in the caller's cookie and clear the cookie |
-| POST | `/api/auth/sse-ticket/` | Bearer JWT | Issue a single-use SSE ticket (30-second TTL) |
+| POST | `/api/auth/sse-ticket/` | Bearer JWT or USER ApiKey | Issue a single-use SSE ticket (30-second TTL) |
+| POST | `/api/auth/ws-ticket/` | Bearer JWT or USER ApiKey | Issue a single-use WebSocket ticket (30-second TTL) |
 | ~~GET~~ | ~~`/api/auth/me/`~~ | — | **REMOVED in Story 6** → use `GET /api/profile/`, see [user_profile.md](user_profile.md) |
 | POST | `/api/auth/introspect/` | System ApiKey | Validate a JWT, return claims |
 | GET | `/api/auth/api-key/validate/` | ApiKey (any) | Metadata about the calling key |
 | POST | `/api/auth/swagger-token/` | public (throttled), `DJANGO_DEBUG=True` only | OAuth2 password flow for Swagger; not mounted in production, like the Swagger UI itself |
 | POST | `/api/auth/reset-user/` | Bearer JWT (superadmin) | Destructive: wipe users+keys, recreate superadmin — response has no `api_key` |
 | POST | `/api/auth/password-reset/request/` | public (throttled) | Start password-recovery flow; a no-op without SMTP (operators use `manage.py reset_password`) — see [password_recovery.md](password_recovery.md) |
-| POST | `/api/auth/password-reset/confirm/` | public | Consume reset token + set new password |
+| POST | `/api/auth/password-reset/confirm/` | public (throttled) | Consume reset token + set new password |
 | ~~POST~~ | ~~`/api/auth/password-change/`~~ | — | **REMOVED in Story 6** → use two-step `/api/profile/password-change/{request,confirm}/`, see [user_profile.md](user_profile.md) § "Two-step password change" |
 | POST | `/api/auth/admin/password-reset/` | Bearer JWT (superadmin) | Superadmin resets another user's password |
 | GET, POST | `/api/profile/api-keys/` | Bearer JWT only | List / create my own API keys — see [api_keys.md](api_keys.md) |
@@ -62,7 +63,7 @@ Every `<ip>` above is DRF's `get_ident()`: the entry `NUM_PROXIES` positions fro
 - **nginx** (`src/nginx/templates/default.conf.template`) sets the forwarding headers itself, per location:
   - `X-Forwarded-Proto`: every location.
   - `X-Forwarded-For` (`$proxy_add_x_forwarded_for`) and `X-Real-IP`: every location except `/static/` and `/media/`, which serve files and run no throttle.
-  - `X-Forwarded-Host`: only `/webhooks/`, `/voice/` and `/voice/stream`.
+  - `X-Forwarded-Host`: only `/webhooks/`, `/voice/` and `/voice/stream`, plus requests to a plugin's backend or development server (`plugins-server-true.snippet.template`, `plugins-development-server-true.snippet.template`).
   - `X-Forwarded-Port`: never.
 
   Every proxying location also includes `strip-underscore-forwarding-headers.snippet`, which drops the spellings of `X-Forwarded-For`, `X-Forwarded-Proto`, `X-Forwarded-Host` and `X-Real-IP` that have an underscore in place of any dash (`X_Forwarded_For`, `X-Forwarded_For`, ...). Django maps a dash and an underscore to the same `META` key and joins the values, so without this a client-sent `X_Forwarded_For` lands after nginx's entry and becomes the throttle identity. A location added later must include the snippet too.
@@ -138,11 +139,13 @@ Shape comes from `utils/exception_handler.custom_exception_handler`.
 The `X-Organization-Id` header carries the **active organization** —
 the workspace the caller is currently operating in. It is required for
 active-context endpoints (those that need to know which workspace the
-caller is operating in): `/api/permissions/me/`, `/api/admin/roles/`
-(list and detail), and any future resource endpoint that scopes by
-current org. URL-nested admin endpoints
-(`/api/admin/organizations/{org_id}/...`) use the URL kwarg instead and
-do not need the header.
+caller is operating in): `/api/permissions/me/` and every resource
+endpoint that scopes by current org. `/api/admin/roles/` (list and
+detail) does not need it: the list takes `?org_ids=` or
+`?assignable_org_ids=`. URL-nested admin endpoints
+(`/api/admin/organizations/{id}/...`) take the org from the path instead and
+do not need the header. `PATCH /api/admin/organizations/settings/` does: it acts
+on the active org.
 
 When the header is missing or contains a non-integer value on a
 header-required endpoint, the response is `400` with code
@@ -222,12 +225,13 @@ create_superadmin` workflow).
 
     Accounts created before this rule keep working: only creation applies it.
   - `password` — must pass Django's `AUTH_PASSWORD_VALIDATORS` (min length,
-    not-too-common, not-all-numeric, not-too-similar-to-email).
+    not-too-common, not-all-numeric, not-too-similar-to-email, printable
+    ASCII without spaces only).
   - `display_name` — optional. Trimmed; must be a non-blank string of at
     most 255 characters. Omit it or send `null` to derive it from the email
     (`john.smith@acme.com` → `"John Smith"`).
   - Organization name is **not** taken from the request body; it comes from
-    the `DEFAULT_ORGANIZATION_NAME` setting (env-driven, default
+    the `DEFAULT_ORGANIZATION_NAME` setting (a constant,
     `"Organization"`). An `organization_name` field passed in the body is
     silently ignored.
 - **Response 201:**
@@ -294,7 +298,7 @@ row from the `DJANGO_API_KEY` env var.
 
 | Env var | Required | Default | Notes |
 |---|---|---|---|
-| `DJANGO_API_KEY` | optional | unset | Raw key value. If unset, the command logs a warning and skips seeding entirely — no system key exists, and internal services (realtime) cannot authenticate. |
+| `DJANGO_API_KEY` | yes (compose) | `none` in production | Raw key value. If blank or `none`, no system key is active and any earlier one is revoked: `realtime`, `crew` and `chat` cannot authenticate. |
 
 Behavior (`SystemKeyService.seed_from_env`, invariant: at most one active
 `SYSTEM` key exists at a time):
@@ -379,7 +383,7 @@ keeping the original remember-me choice. With no cookie it returns `401`:
 - A refresh token minted under a previous password — or before password
   binding was enabled, so it has no `hash_password` claim — returns `401`
   and clears the refresh cookie, the same as an expired token. The same
-  happens when the token's user no longer exists. The client must send the
+  happens when the token's user no longer exists or is deactivated. The client must send the
   user to login. The body:
   ```json
   {
@@ -510,7 +514,7 @@ with an API key**, and **the token in the body is the one being inspected**.
   without decoding claims by hand.
 
 `django_app` signs its own JWTs with `DJANGO_SECRET_KEY` and does not need this
-endpoint internally; it is exposed for future internal / edge callers and
+endpoint internally; `realtime` and `chat` call it, and it is handy
 for quick health-checks of the login chain.
 
 - **Auth:** `IsAuthenticated` (JWT or ApiKey both authenticate), **and** the
@@ -537,7 +541,7 @@ for quick health-checks of the login chain.
   that is NULL (never set on an older user, or cleared through
   `PATCH /api/profile/`) — the name derived from the email
   (`admin@acme.com` → `Admin`).
-  `org_ids` lists the organizations the user is a member of.
+  `org_ids` lists the active organizations the user is a member of.
   `scopes` is always `[]` — access tokens carry no scopes claim; the field
   is kept in the response shape for forward compatibility.
 - **Response 200 — expired/invalid/tampered token:** `{ "active": false }`
@@ -612,6 +616,8 @@ request.
     not found, or the key is revoked.
   - `401` (`authentication_failed`, detail `"API key has expired"`) — key
     found but `expires_at` is in the past.
+  - `401` (`authentication_failed`, detail `"API key owner is inactive"`) —
+    the owner's account is deactivated.
   - `401` (`authentication_failed`, detail `"API key is no longer valid for
     its organization"`) — a USER key whose organization is inactive, or whose
     non-superadmin owner is no longer a member of it.
@@ -633,10 +639,9 @@ cmd.exe or real bash are fine with the plain `curl` syntax.
 
 ### Swagger UI
 
-The current OpenAPI security scheme only advertises OAuth2 password flow, so
-Swagger's Authorize dialog offers a JWT login form only — there's no way to
-paste an API key. To test API-key-only endpoints from Swagger, either use
-the cURL example box or add an `apiKey` security definition.
+Swagger's Authorize dialog offers a JWT login form (OAuth2 password flow), an
+API key field (`X-Api-Key`) and an `X-Organization-Id` field for active-context
+endpoints.
 
 ---
 
@@ -689,17 +694,20 @@ or `reset_user` instead.
 
 ```bash
 # From inside the container
-docker exec -it django_app python manage.py reset_user --email admin@example.com --password 'StrongPass123!'
+docker exec -it django_app python manage.py reset_user --email admin@example.com --password '<strong password>'
 
 # Or via docker compose (run from src/)
-docker compose exec django_app python manage.py reset_user --email admin@example.com --password 'StrongPass123!'
+docker compose exec django_app python manage.py reset_user --email admin@example.com --password '<strong password>'
 ```
 
-PowerShell — use double quotes + escape `!` if needed:
+PowerShell — use single quotes, so a `$` in the password is kept:
 ```powershell
 docker exec django_app python manage.py reset_user `
-  --email admin@example.com --password "StrongPass123!"
+  --email admin@example.com --password '<strong password>'
 ```
+
+The password stays in your shell history and shows in the process list while the command runs. Use a
+temporary one and change it after you log in.
 
 Output:
 ```
@@ -737,7 +745,7 @@ are documented in [api_keys.md](api_keys.md).
 ## Setup → login → use: end-to-end
 
 ```bash
-# 1. Setup
+# 1. Setup (needs DJANGO_FIRST_SETUP_MODE=open)
 curl -s -X POST http://localhost:8000/api/auth/first-setup/ \
   -H "Content-Type: application/json" \
   -d '{"email":"admin@acme.com","password":"StrongPass123!"}' | jq .
@@ -750,8 +758,9 @@ ACCESS=$(curl -s -X POST http://localhost:8000/api/auth/login/ \
 # 3. Current user — Story 6+ uses /api/profile/ (replaces /api/auth/me/)
 curl -s http://localhost:8000/api/profile/ -H "Authorization: Bearer $ACCESS" | jq .
 
-# 4. Use any protected endpoint
-curl -s http://localhost:8000/api/graphs/ -H "Authorization: Bearer $ACCESS" | jq .
+# 4. Use any protected endpoint (the org id comes from memberships[] in step 3)
+curl -s http://localhost:8000/api/graphs/ -H "Authorization: Bearer $ACCESS" \
+  -H "X-Organization-Id: 1" | jq .
 ```
 
 ---
@@ -760,7 +769,7 @@ curl -s http://localhost:8000/api/graphs/ -H "Authorization: Bearer $ACCESS" | j
 
 | Area | Change |
 |---|---|
-| Login form | Field label must send **`email`** (not `username`) in the request body to `POST /api/auth/login/` (previously `/api/auth/token/`) and `POST /api/auth/swagger-token/`. Field in request JSON is literally `"email"`. |
+| Login form | Field label must send **`email`** (not `username`) in the request body to `POST /api/auth/login/` (previously `/api/auth/token/`). Field in request JSON is literally `"email"`. |
 | Logout flow | New — call `POST /api/auth/logout/` with no body and `withCredentials: true`, then drop the in-memory access token. The server blacklists the refresh token from the cookie and clears the cookie. 205 on success, 400 if the cookie's refresh is already dead. |
 | Refresh rotation | Call `POST /api/auth/refresh/` (renamed from `/api/auth/token/refresh/`) with no body and `withCredentials: true`. It returns only `{access}`; the rotated refresh replaces the HttpOnly cookie, which JS never reads or stores. The previous refresh is blacklisted; replaying it → 401. |
 | Login throttling | 6th credential attempt within the bucket window returns `429` with a `Retry-After` header. Surface a "too many attempts, retry in N seconds" message instead of generic error. |
@@ -795,12 +804,12 @@ curl -s http://localhost:8000/api/graphs/ -H "Authorization: Bearer $ACCESS" | j
 | `/api/auth/token/` → **`/api/auth/login/`** | `{username, password}` | `{email, password}` (renamed path) |
 | `/api/auth/token/refresh/` → **`/api/auth/refresh/`** | returns `{access}` only | no body; reads the refresh cookie, returns `{access}` and sets the rotated refresh as the cookie (rotation on) |
 | `/api/auth/logout/` | *did not exist* | new — no body; blacklists the cookie's refresh, clears the cookie → 205 |
-| `/api/auth/sse-ticket/` | *did not exist* | new — JWT-authed; returns `{ticket, expires_in}` |
+| `/api/auth/sse-ticket/` | *did not exist* | new — JWT or USER API key; returns `{ticket, expires_in}` |
 | `/api/auth/first-setup/` POST request | `{username, password, email?}` | `{email, password}` (org name comes from `DEFAULT_ORGANIZATION_NAME`) |
 | `/api/auth/first-setup/` POST response | `{access, refresh, api_key}` | `{user, organization, access}` + refresh cookie |
 | ~~`/api/auth/me/`~~ | `{id, username, email}` | **Removed** — replaced by `GET /api/profile/`, see [user_profile.md](user_profile.md). |
-| `/api/auth/introspect/` response | `{active, user_id, username, scopes}` | `{active, user_id, email, scopes}` |
-| `/api/auth/api-key/validate/` response | `{active, name, prefix, scopes}` | `{active, name, prefix, owner_user_id}` (no `scopes`) |
+| `/api/auth/introspect/` response | `{active, user_id, username, scopes}` | `{active, user_id, email, display_name, scopes, org_ids, is_superadmin}` |
+| `/api/auth/api-key/validate/` response | `{active, name, prefix, scopes}` | `{active, name, prefix, owner_user_id, org_id}` (no `scopes`) |
 | `/api/auth/reset-user/` request | `{username, password, email?}` | `{email, password}` |
 | `/api/auth/reset-user/` response | `{access, refresh, api_key}` (the `api_key` field crashed with `NameError` before it could be returned) | `{access}` only |
 | `/admin/` | Django admin UI | **Removed** |

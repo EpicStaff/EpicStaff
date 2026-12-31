@@ -71,18 +71,21 @@ threaded as `org_id` through `ImportService` into every strategy). Both reuse an
 creation are organization-scoped:
 
 - **Reuse (`find_existing`)** is filtered by `strategy.get_org_scope_q(org_id)`:
-  - **Strict** resources (Agent, LLM/Embedding/Realtime configs, McpTool, Label)
-    match only rows in the active org — `Q(org_id=org_id)`.
+  - **Strict** resources (AgentDefinition, Surface, LLM/Embedding/Decision/Realtime
+    configs, McpTool, SourceCollection, Venv, CustomLibrary, Label) match only rows in
+    the active org — `Q(org_id=org_id)`.
   - **Hybrid** resources (provider models, PythonCodeTool) match shared built-in
     rows **or** custom rows in the active org — e.g.
     `Q(is_custom=False) | Q(org_id=org_id)` (models) /
     `Q(built_in=True) | Q(org_id=org_id)` (python tools).
-  - **WebhookTrigger** is org-scoped directly — `Q(org_id=org_id)`. `path` is
-    globally unique, so `find_existing` tries the exact path first, then the
-    `<path>-org<org_id>` rename an earlier import may have created. If another
-    org owns the path, `create_entity` stores the trigger under a free variant
-    (`<path>-org<org_id>`, then `-2`, `-3`, …) instead of failing; the owning
-    org's trigger is never reused or modified.
+  - **WebhookTrigger** is org-scoped directly — `Q(org_id=org_id)`. A live
+    `path` is unique within its org (`unique_live_webhook_path_per_org`), so
+    `find_existing` looks for the exact path in the importing org only. The same
+    path in another org changes nothing: the import creates the trigger under its
+    own path. `create_entity` adds a suffix (`<path>-2`, then `-3`, …) only when
+    the importing org already has a live trigger on that path. Paths are unique
+    across orgs only among live triggers with `legacy_path_route=True`, which an
+    imported trigger never has.
   - **Tags** are global and never scoped (default `Q()`).
 - **Creation (`create_entity`)** stamps the active org, overriding any `org`
   carried in the export file. Org-scoped serializers that have a `(org, name)`
@@ -91,10 +94,12 @@ creation are organization-scoped:
   source org. A newly-created **hybrid** row is created as custom + org-owned
   (`is_custom=True` / `built_in=False`) — imports never create global built-ins.
 - **Naming** uniqueness (`ensure_unique_identifier`) is checked within the active
-  org, except provider models whose `(name, provider)` constraint is global.
+  org. A provider model is never renamed: the import reuses the org's own row of the
+  same name and provider.
 
-Every `get_org_scope_q` returns `Q()` when `org_id is None`, so direct/internal
-callers that do not pass an org are unaffected.
+`get_org_scope_q` returns `Q()` when `org_id is None`, so direct/internal callers that
+do not pass an org are unaffected. The exceptions are labels, which refuse such an
+import, and agent definitions and surfaces, which fall back to the default organization.
 
 **Secrets the file names.** Python code entries carry `secret_names`, the names of the secrets
 the code may read. Model configs (`extra_headers`, `connection`) and the Python tool connections of
@@ -129,7 +134,8 @@ are not checked.
 model before they are compared or stored (`BaseCatalogConfigStrategy`): settings the model does
 not take and connection fields its provider does not declare are dropped, values are kept as they
 are, and required connection fields are not demanded. A connection marker must sit in a secret
-field and name a secret of the importing organization (`ConfigValidationService.validate_import`).
+field (`ConfigValidationService.validate_import`); it may name a secret the importing organization
+does not have. When the import creates no placeholder for it, the config shows "needs review".
 
 **"Use Default" across organizations.** An agent definition or a Classification Decision
 Table node with `use_default_llm_config` on runs on its organization's current default of its role
@@ -206,7 +212,7 @@ An entity lives in the app that owns its model. Adding one takes these steps, in
      | `discard_created(created)` | The import creates something outside the database transaction that a failed import must undo |
    - A check or step that is not about one entity type registers through `import_export/hooks.py` instead: `register_import_guard`, `register_import_pre_transform`, `register_import_exclusion`, `register_import_setup`, `register_import_opening_step`, `register_export_post_processor`, `register_export_exclusion`, `register_composite_main_entity`. An inspect preview item registers with `register_review_projector`, and what the review tells about the caller (such as the outcome of the file's secret names) with `register_review_section` (both in `import_export/services/inspect_service.py`).
 
-4. **Register it** from the owner app's `AppConfig.ready()`: `entity_registry.register(MyEntityStrategy())`, plus every hook from step 3. Import inside `ready()`, as the existing apps do.
+4. **Register it** from the owner app's `AppConfig.ready()`: `entity_registry.register(MyEntityStrategy())` (with `is_enabled=...` when it follows a feature switch), plus every hook from step 3. Import inside `ready()`, as the existing apps do.
 
 5. **Its own jobs, if it has them**:
    - Export job: add a `TransferJob.MainEntity` choice (`import_export/models.py`, then `make django-makemigrations`), write an `ExportJobDefinition` in `<owner app>/import_export/export_definitions.py` and register it with `register_export_definition(main_entity, definition)` from `ready()`.
@@ -235,17 +241,18 @@ Nodes are entities owned by `tables`. To add one to import/export:
    - Define a strategy class inheriting from `EntityImportExportStrategy`.
    - Set `entity_type` to the new `EntityType`.
    - Set `serializer_class` to the new serializer.
-   - Override `create_entity()` if the node has custom import logic.
+   - Implement `get_instance()`, `extract_dependencies_from_instance()`, `export_entity()` and `create_entity()`; they are abstract on the base class.
 
 5. **Register the Node Relation**:
    - Add the new `NodeType` to `NODE_RELATIONS` in `tables/import_export/strategies/nodes/node_maps.py`, mapping it to the reverse-relation accessor name on the `Graph` model.
    - `NODE_TYPE_TO_ENTITY_TYPE` is derived automatically from `NODE_RELATIONS` — no manual update needed.
+   - Add the node's list key to `LIST_KEY_TO_ENTITY_TYPE` in `tables/import_export/services/partial_export_service.py`, or the node cannot be copied and pasted (partial export).
 
 6. **Register the Strategy**:
    - Open `tables/apps.py`.
    - Import the new strategy module and register it with `entity_registry.register(MyNodeStrategy())`.
 
-**Note:** Most nodes do not require a custom `create_entity()` override. Add one only if the node depends on other entities tracked by the `IDMapper` (e.g., `subgraph_node`).
+**Note:** For most nodes `create_entity()` only maps the graph id through the `IDMapper` and saves the serializer (see `start_node.py`). A node that depends on other entities tracked by the `IDMapper` (e.g., `subgraph_node`) maps their ids too.
 
 **Note — numbered nodes:** if the new node shows a `#N` badge (its model inherits `NumberedNode`), its strategy's `create_entity()` must pass `node_number=kwargs.get("node_number")` to `serializer.save(...)`. `node_number` is read-only on the serializer, so without this a version restore silently renumbers the node instead of keeping its stored number. See [Node numbers](#node-numbers).
 
@@ -294,7 +301,7 @@ A converter describes a past file format, so it never reads today's code: it imp
 
 ### What is the Main Entity?
 
-When we mark something as the main entity, it means we skip the step where we check for an existing object during import. In other words, if the main entity is the one being imported, we always create a new instance.
+When we mark something as the main entity, it means we skip the step where we check for an existing object during import. In other words, if the main entity is the one being imported, we always create a new instance. The exceptions are the strategies with `reuse_when_main = True` (knowledge collections and custom libraries).
 
 For example, if we import an Agent that already exists in the system and Agent is the main entity, a duplicate will be created. This behavior is intentional: when importing a single top-level entity, it makes sense to create it explicitly, even if a similar object already exists.
 

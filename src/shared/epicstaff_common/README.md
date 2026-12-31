@@ -27,10 +27,10 @@ they need.
 
 `resolve_setting(globals(), name, default)` / `require_setting(globals(), name)`
 read a tool's `args_schema.json` `user_input` config field, falling back to
-`default` (or raising `RuntimeError`) only on an actual `None` -- the sandbox
+`default` (or raising `RuntimeError`) only on `None` or an empty string -- the sandbox
 seeds these fields as module-level globals, and an unfilled, non-required
 field arrives as an explicit `None`, not a missing key, so `False`/`0` must
-stay real values. Pass `globals()` explicitly rather than relying on frame
+stay real values (`require_setting` still refuses them). Pass `globals()` explicitly rather than relying on frame
 inspection -- an extra token, no magic, IDE-resolvable.
 
 `safe_error_message(error)` returns `str(error)` for a `RuntimeError` the

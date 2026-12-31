@@ -44,9 +44,9 @@ Example message:
 {"triggers": [{"path": "orders", "org_id": 7, "public_id": "<32 hex>", "legacy_path_route": false, "source_mode": "any", "allowed_source_cidrs": [], "auth": {"kind": "webhook", "header_name": "EPICSTAFF_API_KEY", "secret": "<sealed>"}}]}
 ```
 
-Django side: `WebhookTriggerService.register_webhooks()` builds the set from `WebhookTrigger.enabled_objects` (live and online) with `ConverterService.convert_webhook_trigger_to_pydantic` and publishes it. A trigger whose secret cannot be read is logged and left out. `register_webhooks_after_commit` runs it once the transaction is saved; the signals in `tables/signals/webhook_signals.py` and `telegram_signals.py` call it for every saved or deleted trigger, trigger auth and trigger node. Django also answers each message on `REQUEST_WEBHOOK_UPDATE_CHANNEL` with the full set (`redis_pubsub.py`), and the management command `register_webhooks` publishes it by hand.
+Django side: `WebhookTriggerService.register_webhooks()` builds the set from `WebhookTrigger.enabled_objects` (live and online) with `ConverterService.convert_webhook_trigger_to_pydantic` and publishes it. A trigger whose secret cannot be read is logged and left out. `register_webhooks_after_commit` runs it once the transaction is saved; the signals in `tables/signals/webhook_signals.py` call it for every saved or deleted trigger, trigger auth and webhook trigger node, and for a changed or deleted secret a trigger uses. Saving a Telegram trigger node does not publish by itself: registering its bot saves the trigger auth, which does. Django also answers each message on `REQUEST_WEBHOOK_UPDATE_CHANNEL` with the full set (`redis_pubsub.py`), and the management command `register_webhooks` publishes it by hand.
 
-Webhook service side: pub/sub keeps no messages, so after every subscribe, the first one included, the listener publishes on `REQUEST_WEBHOOK_UPDATE_CHANNEL` and asks again at a growing interval (2s up to 30s) until a set arrives and is applied. Once synced it still asks for the full set every 300 seconds (`FULL_SYNC_INTERVAL_SECONDS`), which bounds how long a change whose publish failed stays unapplied. A subscription that delivers nothing for 30 seconds is pinged and dropped as dead when no reply comes within 10 seconds; a dropped subscription is resubscribed with a delay that doubles from 1s up to 30s. A message the service cannot read (malformed, or in the shape of another version) is logged without its content and skipped; it changes nothing. Until the first set is applied every request answers `503` with `Retry-After`. The health check `GET /` fails once the listener has gone 60 seconds without a synced subscription.
+Webhook service side: pub/sub keeps no messages, so after every subscribe, the first one included, the listener publishes on `REQUEST_WEBHOOK_UPDATE_CHANNEL` and asks again at a growing interval (2s up to 30s) until a set arrives and is applied. Once synced it still asks for the full set every 300 seconds (`FULL_SYNC_INTERVAL_SECONDS`), which bounds how long a change whose publish failed stays unapplied. A subscription that delivers nothing for 30 seconds is pinged and dropped as dead when no reply comes within 10 seconds; a dropped subscription is resubscribed with a delay that doubles from 1s up to 30s. A message the service cannot read (malformed, or in the shape of another version) is logged without its content and skipped; it changes nothing. Until the first set is applied every request answers `503` with `Retry-After`. The health check `GET /health`, on the internal port `WEBHOOK_MONITORING_PORT`, fails once the listener has gone 60 seconds without a synced subscription.
 
 On startup the webhook service deletes the Redis hash `tunnel_urls` (`STALE_TUNNEL_URLS_HASH_KEY`), where older versions published tunnel addresses; nothing reads it any more.
 
@@ -81,7 +81,7 @@ Telegram triggers and Twilio voice channels need `WEBHOOK_PUBLIC_BASE_URL` to be
 Core Logic: When a POST request hits `/webhooks/{custom_path}`, the `webhook` FastAPI service has **no database access at all** -- there are no Django/DB imports anywhere in it. Routing and auth are resolved purely in-memory / via Redis, and Django only gets involved after the fact:
 
 1. It resolves `custom_path` to a served trigger via `TriggerRegistry.resolve_by_path` -- an in-memory table of `WebhookTriggerConfigData` entries, the last config set Django published on `webhook_trigger_configs` -- by the routing rules above: each config carries `path`, `public_id` and `legacy_path_route`.
-2. It checks the sender against the trigger's allowed senders (`source_mode`, `allowed_source_cidrs`; see "Allowed senders" below). A sender the trigger does not accept -> `403` `{"detail": "Sender not allowed"}`, before the secret is checked and without reading the body or publishing anything.
+2. It checks the sender against the trigger's allowed senders (`source_mode`, `allowed_source_cidrs`; see "Allowed senders" below). A sender the trigger does not accept -> `403` with the detail `Sender not allowed`, before the secret is checked and without reading the body or publishing anything.
 3. The matched config carries a single inbound auth strategy (`config.auth`, resolved from that trigger's `WebhookTriggerAuth` row -- one per `WebhookTrigger`, not per node). It reads the header named by `auth.header_name` and compares it against `auth.secret` with `hmac.compare_digest` (see "Webhook Inbound Authentication" below). If `config.auth` is `None`, or the header is missing/doesn't match -> `401`. There is no auth-free passthrough: every trigger either has auth configured or the request is rejected (fail-closed).
 4. Only then it reads the JSON body: a body that is not a JSON object is a `400`.
 5. It republishes the payload -- plus the resolved `config_id` (`<org_id>:<path>`) and the trigger's `path`, never the URL path with the public id -- to Redis for Django to pick up. No `SessionData`/graph knowledge lives in this service. It answers `{}` instead of the usual body when the trigger's `path` is listed in `WEBHOOK_EMPTY_JSON_PATHS` (comma-separated trigger paths, compared without the public id, so a listed path applies on both URL forms and in every organization).
@@ -109,7 +109,7 @@ graph_builder.py: Compiles the langgraph graph from the schema.
 
 webhook_trigger_node.py: Executing Python code to process the incoming payload.
 
-model_view_sets.py / urls.py: Define Django API endpoints for creating configs and triggers.
+model_view_sets.py / urls.py: Define Django API endpoints for creating triggers and trigger nodes.
 
 
 Webhook-Related API Endpoints
@@ -163,7 +163,8 @@ are made in `validate()`, before anything is saved.
 
 **Stop the old URL:** `POST /api/webhook-triggers/{id}/stop-legacy-url/`, no body.
 Clears `legacy_path_route` and sends the webhook service the configs; the old URL
-then answers `404` while `live_url` keeps working. Returns `200` with the trigger. A second call, or a call on a trigger
+then answers `404` while `live_url` keeps working. The trigger's Telegram nodes are registered
+again at the new URL; a failure is returned as `telegram_registration_warning`. Returns `200` with the trigger. A second call, or a call on a trigger
 that never had the old URL, changes nothing and returns the same `200`.
 Permissions are those of an update: webhooks UPDATE, plus flows USE when a live
 webhook or Telegram trigger node is attached (`403`
@@ -194,11 +195,17 @@ received.
 - **graph** *(integer, required)*: ID of the graph that owns this node.
 - **python_code** *(object, required)*: Python code executed when the webhook
   fires.
-  - **libraries** *(string[])*: List of library names to import.
   - **code** *(string, required)*: Source code.
-  - **entrypoint** *(string, required)*: Name of the function to call.
+  - **entrypoint** *(string, optional)*: Name of the function to call; `main`
+    when omitted.
+  - **venv_id** *(integer, optional)*: The virtual environment the code runs in,
+    which holds its libraries. `null` runs it in the default one.
   - **global_kwargs** *(object, optional)*: Arbitrary key/value pairs available
     to the code.
+  - **secret_ids** *(integer[], optional, write)*: Secrets the code may read.
+  - **execution_timeout** *(integer, optional)*: Seconds one run may take.
+- **metadata** *(object, required)*: Canvas data such as the node's position;
+  `{}` is accepted.
 - **webhook_trigger** *(integer, optional, write)*: ID of an **existing**
   `WebhookTrigger` row to attach. This endpoint does not create a
   `WebhookTrigger` inline -- create it first via `POST /api/webhook-triggers/`
@@ -215,14 +222,14 @@ received.
   "node_name": "My Webhook Trigger",
   "graph": 1,
   "python_code": {
-    "libraries": ["requests", "json"],
-    "code": "def handler(event, context):\n    # your logic here\n    return event",
-    "entrypoint": "handler",
+    "code": "def main(trigger_payload, **kwargs):\n    # your logic here\n    return {\"event\": trigger_payload}",
+    "entrypoint": "main",
     "global_kwargs": {
       "some_flag": true
     }
   },
-  "webhook_trigger": 5
+  "webhook_trigger": 5,
+  "metadata": {}
 }
 ```
 
@@ -287,7 +294,7 @@ Allowed senders (`source_mode`, `allowed_source_cidrs`)
 
 Each `WebhookTrigger` can limit who may send to it. The `webhook` service checks the
 sender after the route is resolved and before the secret, so an unknown route is still
-`404`, and a refused sender gets `403` `{"detail": "Sender not allowed"}` even with a wrong
+`404`, and a refused sender gets `403` with the detail `Sender not allowed` even with a wrong
 secret. A refused request is logged with the path, the config id and the sender address;
 its body is not read and nothing reaches Django. The secret is still required for every
 sender the trigger accepts: the sender check narrows who may try, it does not replace
@@ -415,7 +422,7 @@ routes (`/webhooks/{public_id}/{path}`, and `/webhooks/{path}` while it has the 
   `setWebhook` is `<WEBHOOK_PUBLIC_BASE_URL>/webhooks/<public_id>/<path>/`. A bot
   registered at the old `<WEBHOOK_PUBLIC_BASE_URL>/webhooks/<path>/` keeps receiving through the
   legacy route; the node's webhook info then reports `is_match: false`, and
-  registering it again moves it to the new URL. Nothing re-registers bots on
+  registering it again, or stopping the old URL, moves it to the new URL. Nothing re-registers bots on
   upgrade by itself. While the bot key or this secret holds the placeholder value an
   import gave it, the node is not registered and reports the blocker `secret_needs_value`;
   the published config then carries the trigger's auth without a secret, so the `webhook`
@@ -443,8 +450,8 @@ a kind is detached.
 in `tables/serializers/base_serializers.py`), write-only fields
 `auth_kind` (`webhook` / `telegram`) and `auth_secret_id` (id of
 an existing `Secret`). The read-only nested `auth` object on the trigger
-representation exposes `{"kind": ..., "secret_tail": ...}` -- the resolved
-secret's plaintext is never returned through the API, only its `tail`
+representation exposes `{"kind": ..., "secret_id": ..., "secret_tail": ...}` -- the resolved
+secret's plaintext is never returned through the API, only its id and its `tail`
 (a truncated preview) via `Secret.tail`.
 
 **Response codes** from the `webhook` service's auth layer: `403` first when
@@ -455,3 +462,6 @@ auth-free passthrough), `400` when the body of an authenticated request is
 not a JSON object (the body is read only after authentication). Routing
 answers before auth: `404` for a URL no config answers on, `503` with
 `Retry-After` before the first config sync, or on the two-configs case above.
+An accepted event that no Django listener received (or that Redis failed to
+take) is also a `503` with `Retry-After`. Every error body is the shared
+envelope `{"type": ..., "errors": [{"code", "detail", "attr", "context"}]}`.

@@ -29,9 +29,9 @@ This document covers the EpicStaff storage system architecture, data models, sec
 
 EpicStaff Storage is an org-scoped file management system backed by S3-compatible object storage. It provides REST APIs for file CRUD, archive handling, graph-file linking, and an SDK for use within flow execution (Python nodes).
 
-Storage also integrates with the agent system (`AgentDefinition`) via Surfaces: a `Surface`/`InlineSurface`/`AgentInlineSurface` can grant an agent per-file access (`can_list` / `can_view` / `can_edit` / `can_delete`) to specific `StorageFile` records, independent of the Python-node SDK path. See [agent-definitions.md](../agents/agent-definitions.md).
+Storage also integrates with the agent system (`AgentDefinition`) via Surfaces: a `Surface`/`InlineSurface`/`AgentInlineSurface` can grant an agent per-file access (`can_list` / `can_view` / `can_edit` / `can_delete`) to specific `StorageFile` records, separately from the files attached to a flow. See [agent-definitions.md](../agents/agent-definitions.md).
 
-All file operations are namespaced per organization. The REST API layer (`StorageAPIView`) checks storage permissions: the caller's FILES permission in the active organization. `StorageManager` checks no permissions. Flow code that uses the storage SDK is limited to the paths in `STORAGE_ALLOWED_PATHS`, and Surface storage grants decide which files an agent is given (see [Architecture](#2-architecture)).
+All file operations are namespaced per organization. The REST API layer (`StorageAPIView`) checks storage permissions: the caller's FILES permission in the active organization. `StorageManager` checks no permissions. Flow code that uses the storage SDK is limited to the paths in `STORAGE_ALLOWED_PATHS` with the actions its node grants, plus the run's own folder, and Surface storage grants decide which files an agent is given (see [Architecture](#2-architecture)).
 
 ---
 
@@ -58,7 +58,8 @@ Storage SDK (EpicStaffStorage)
   └─ Direct S3 access with path allowlist
 
 Surface storage grants (SurfaceStorageItem / InlineSurfaceStorageItem / AgentInlineSurfaceStorageItem)
-  └─ Per-file ACLs (can_list/can_view/can_edit/can_delete) attached to an agent's Surface
+  └─ Per-file grants (can_list/can_view/can_edit/can_delete) attached to an agent's Surface;
+     the separate flags are not enforced on tool code, see below
   └─ Resolved to s3_refs on AgentSpec, dispatched to the agent microservice
 ```
 
@@ -70,7 +71,7 @@ Surface storage grants (SurfaceStorageItem / InlineSurfaceStorageItem / AgentInl
 
 **EpicStaffStorage SDK** is used inside flow execution (Python nodes). It operates with direct S3 access and is constrained by an allowlist of permitted paths (`STORAGE_ALLOWED_PATHS`).
 
-**Surface storage grants** are a separate, file-level access mechanism for the agent system: `SurfaceStorageItem`, `InlineSurfaceStorageItem`, and `AgentInlineSurfaceStorageItem` each attach per-file permissions (`can_list`/`can_view`/`can_edit`/`can_delete`, each `allow`/`unset`/`deny`) to a `Surface`. At dispatch time, `AgentTaskService._build_agent_spec` resolves these into `s3_refs` on the `AgentSpec` sent to the `agent` microservice — this does not go through the `EpicStaffStorage` SDK/path-allowlist path at all.
+**Surface storage grants** are a separate, file-level access mechanism for the agent system: `SurfaceStorageItem`, `InlineSurfaceStorageItem`, and `AgentInlineSurfaceStorageItem` each attach per-file permissions (`can_list`/`can_view`/`can_edit`/`can_delete`, each `allow`/`unset`/`deny`) to a `Surface`. `django_app` puts the files with at least one `allow` into the session payload, and crew's `AgentTaskService._build_agent_spec` passes them as `s3_refs` on the `AgentSpec` sent to the `agent` microservice. The agent reads and writes them through its python tools, which use the `EpicStaffStorage` SDK with these files as `STORAGE_ALLOWED_PATHS`. The separate `can_*` flags are only told to the model in its file list: tool code can do every action on a listed file.
 
 ---
 
@@ -85,12 +86,19 @@ Represents a single file or folder record within an organization's storage space
 | Field | Type | Notes |
 |-------|------|-------|
 | `org` | FK → Organization | CASCADE delete |
-| `path` | CharField(max_length=2048) | Org-relative, never starts with `/` |
+| `path` | CharField(max_length=1000) | Org-relative, never starts with `/` |
+| `name` | CharField(max_length=255) | Last path segment, used by search |
+| `item_type` | CharField | `file` or `folder` |
+| `size` | BigIntegerField | Null for folders and when unknown |
+| `s3_modified` | DateTimeField | Null when unknown |
+| `is_system` | BooleanField | True for files the platform writes itself |
+| `parent_path` | CharField(max_length=1000) | Folder the entry is in, `""` at the root |
 | `created_at` | DateTimeField | auto_now_add |
 | `updated_at` | DateTimeField | auto_now |
 
-- Unique constraint: `(org, path)`
-- Index: `(org, path)`
+- Also has the author, last-edit and soft-delete fields
+- Unique constraint: `(org, path)` among rows that are not in the recycle bin
+- Indexes: `(org, path)` and `(org, parent_path)`
 - Folder paths stored with trailing `/` (e.g., `reports/`)
 - File paths stored without trailing `/` (e.g., `reports/data.csv`)
 
@@ -126,9 +134,11 @@ Located at `tables/services/storage_service/db_sync.py`. Keeps the `StorageFile`
 
 | Method | Behavior |
 |--------|----------|
-| `on_upload(org_id, path, size)` | `get_or_create` StorageFile record |
+| `on_upload(org_id, path, size)` | Create or update the file row, and create the rows of its parent folders |
+| `on_mkdir(org_id, path)` | Create the folder row and the rows of its parent folders |
 | `on_bulk_upload(org_id, files, folders)` | Upsert many `(path, size)` file rows plus folder rows in two INSERTs |
-| `on_delete(org_id, path)` | Delete exact match; if no match, delete all files with that prefix (folder delete) |
+| `on_soft_delete(org_id, path)` | A user's delete: move the file, or the folder with everything in it, to the recycle bin and remove the links to flows, sessions and surfaces |
+| `on_delete(org_id, path)` | Delete the rows for good, for a cross-org move source and for files deleted by a run: exact match, or everything with that prefix (folder delete) |
 | `on_move(org_id, src, dst)` | Update path; if no exact match, bulk-update all paths under prefix via `Concat+Substr` |
 
 Copy and cross-org move have no sync method of their own: the manager records the copied rows through `quota.record_files_within_quota` (see §7).
@@ -143,7 +153,7 @@ Copy and cross-org move have no sync method of their own: the manager records th
 
 ## 5. File Validation Pipeline (FileValidator)
 
-Located at `tables/validators/file_upload_validator.py`. Applied during upload and rename operations.
+Located at `tables/validators/file_upload_validator.py`. The name checks apply to uploads and renames; `validate()` runs all of them for knowledge document uploads, and storage uploads inspect archives with the same `inspect_archive()` (§6).
 
 ### Blocked Executable Extensions
 
@@ -182,7 +192,7 @@ When a ZIP or TAR file is uploaded, it is automatically extracted rather than st
 3. `archive_unpacking/inspection.inspect_archive()` checks the whole archive before anything is written (password-protected, damaged, zip-slip, links, executables, entry count, declared size vs. free quota); bytes without an archive signature are stored as a plain file instead
 4. `_reserve_folder()` claims a subfolder named after the archive stem with a conditional marker write (e.g., `data.zip` → `data/`); a taken name auto-increments: `data` → `data (1)` → `data (2)`
 5. `upload/archive_members.ArchiveMemberUploader.upload()` streams the members into it, a few PUTs in parallel, counting the real inflated bytes
-6. `quota.record_files_within_quota()` writes all rows under the org lock; any failure removes exactly the objects this upload created
+6. `quota.record_files_within_quota()` writes all rows under the org lock; any failure removes exactly the objects this upload created. When the files do not fit, it first purges the oldest recycle bin entries if the caller may (see [Storage Backend Guide](STORAGE_BACKEND_GUIDE.md#upload-limits))
 
 ### Document Extensions Treated as Regular Files (Not Extracted)
 
@@ -190,18 +200,18 @@ When a ZIP or TAR file is uploaded, it is automatically extracted rather than st
 
 These formats use ZIP internally but represent document containers, not archives of arbitrary files.
 
-**Note:** `.jar`, `.war`, and `.ear` also appear in the blocked executable extensions list. Since upload validation runs first, these formats are rejected before the archive detection step. They appear in both lists as a defense-in-depth measure.
+**Note:** `.jar` and `.war` also appear in the blocked executable extensions list. Since upload validation runs first, these formats are rejected before the archive detection step. They appear in both lists as a defense-in-depth measure.
 
 ---
 
 ## 7. Cross-Org Operations
 
-Cross-org operations are restricted to **superadmin**, enforced at the REST API layer (`StorageAPIView`).
+Cross-org operations are restricted to a **superadmin** signed in with a session (not an API key), enforced at the REST API layer (`StorageAPIView`).
 
 ### `copy_cross_org`
 
 - Uses server-side S3 copy (no data round-trip through application server)
-- Same path as a same-org `copy`: the copied rows get the sizes S3 reports for the copied objects (not the source rows, which may predate size tracking) and are written by `record_files_within_quota` under the destination org's lock. Over quota the copied objects are deleted again (one batched `DeleteObjects` per 1000 keys, exactly the keys this copy created) and `413` is raised. If a single `copy_object` fails midway, the objects already copied are deleted and the original error propagates. An unlocked pre-check on the source rows rejects the obvious cases before anything is copied.
+- Same path as a same-org `copy`: the copied rows get the sizes S3 reports for the copied objects (not the source rows, which may predate size tracking) and are written by `record_files_within_quota` under the destination org's lock. Over quota, after purging the recycle bin where the caller may, the copied objects are deleted again (one batched `DeleteObjects` per 1000 keys, exactly the keys this copy created) and `413` is raised. If a single `copy_object` fails midway, the objects already copied are deleted and the original error propagates. An unlocked pre-check on the source rows rejects the obvious cases before anything is copied.
 
 ### `move_cross_org`
 
@@ -236,7 +246,7 @@ Authorization (superadmin) is enforced at the API layer; the `StorageManager` pe
 | Password-protected archives | Rejected at upload time before extraction begins |
 | Path traversal protection | `sanitize_storage_path` (`shared/epicstaff_storage/path_safety.py`), used by the Django storage service and the SDK, rejects a null byte and turns `\` into `/`. Request paths and SDK paths may start with `/`, which is removed first (root-relative). It then applies `posixpath.normpath` and rejects any result that is `..` or starts with `../`. File names, archive member names and S3 keys must not start with `/` and are rejected if they do. |
 | Authorization | Enforced at the REST API layer: `IsAuthenticated` + `HasOrgPermission(FILES)` + active-org membership (`StorageAPIView`) |
-| SDK allowlist | Flow execution constrains file access to paths listed in `STORAGE_ALLOWED_PATHS` env var |
+| SDK allowlist | Flow execution constrains file access to the paths in `STORAGE_ALLOWED_PATHS` and the actions in `STORAGE_ALLOWED_ACTIONS`; the policy of the run's temporary storage credential enforces the same limits |
 
 ---
 
@@ -271,9 +281,9 @@ Storage infrastructure is defined in `src/docker-compose.yaml`.
 | Service | Image | Purpose |
 |---------|-------|---------|
 | `storage` | `rustfs/rustfs:1.0.4` (pinned by digest) | S3-compatible object storage (RustFS), volume `storage_data` |
-| `storage-init` | `curlimages/curl:8.23.0` (pinned by digest) | One-shot container that creates the bucket on startup (SigV4-signed `curl`) |
+| `storage-init` | `curlimages/curl:8.23.0` (pinned by digest) | One-shot container that creates the two buckets and the public-read policy for avatars on startup (SigV4-signed `curl`) |
 
-`django_app` and `knowledge_new` depend on `storage` being healthy before starting.
+`django_app`, `knowledge_new`, `sandbox_new` and `sandbox_worker` depend on `storage` being healthy before starting.
 
 ### Configuration Environment Variables
 
@@ -282,8 +292,10 @@ The sandbox sets these in the user-code process env for storage-enabled executio
 | Variable | Purpose |
 |----------|---------|
 | `STORAGE_ENDPOINT` | S3 endpoint URL |
-| `STORAGE_ACCESS_KEY` | Scoped access key minted by `django_app` (MinIO Admin API service account) — one per Test-run execution, or one reused for the whole session/realtime chat; revoked when its owner reaches a terminal state. See [Storage Backend Guide](STORAGE_BACKEND_GUIDE.md) → Service Account Credential Management. |
+| `STORAGE_ACCESS_KEY` | Scoped access key minted by `django_app` (MinIO Admin API service account) — one per Test-run execution, one per realtime chat, and one per storage grant and flow in a session; revoked when its owner reaches a terminal state. See [Storage Backend Guide](STORAGE_BACKEND_GUIDE.md) → Service Account Credential Management. |
 | `STORAGE_SECRET_KEY` | Secret for that scoped key |
 | `STORAGE_BUCKET_NAME` | Target bucket name |
 | `STORAGE_ORG_PREFIX` | Org prefix used by SDK (set per execution context) |
 | `STORAGE_ALLOWED_PATHS` | JSON array of allowed paths for SDK access |
+| `STORAGE_OWN_PATHS` | JSON array of the run's own folders, where every action is allowed |
+| `STORAGE_ALLOWED_ACTIONS` | JSON array of the actions allowed outside the own folders |

@@ -2,13 +2,14 @@
 
 `src/agent/` is a standalone, async Python microservice that runs **single
 agents** via [LiteLLM](https://github.com/BerriAI/litellm) — a bespoke
-tool-calling loop, no agent framework. It consumes work items from Redis Streams, drives a streaming
+tool-calling loop, no agent framework. It consumes work items from Redis Streams, drives a
 ReAct tool-calling loop, optionally enforces a JSON-Schema structured output,
 and publishes results back to Redis Streams.
 
 The whole object graph is dependency-injected and wired by hand in
 [`main.py`](../../src/agent/main.py) — there is no DI framework, no FastAPI
-app, and no HTTP surface. The service is a long-running consumer loop.
+app, and no HTTP API: only a monitoring server that answers `/metrics` and
+`/health` on `AGENT_MONITORING_PORT`. The service is a long-running consumer loop.
 
 ## 1. Overview & Entry Point
 
@@ -18,8 +19,8 @@ web server.
 
 Startup sequence (`main()`):
 
-1. `load_settings()` (`src/agent/settings.py`) reads env vars into a frozen
-   `Settings` dataclass; `configure_litellm(settings.agent_drop_unsupported_llm_params)`
+1. `src/agent/settings.py` reads the env vars into module constants on import;
+   `configure_litellm(settings.AGENT_DROP_UNSUPPORTED_LLM_PARAMS)`
    sets `litellm.drop_params` process-wide.
 2. `consumer_name = f"{socket.gethostname()}-{uuid4().hex[:8]}"` — unique per
    process, used as the Redis Streams consumer identity.
@@ -29,22 +30,26 @@ Startup sequence (`main()`):
    `agent-executors`).
 4. Auxiliary transport clients are started: `SandboxClient`, `KnowledgeClient`,
    and the standalone `DataLoader` (its own Redis connection, used only for
-   K/V `GET`s).
+   K/V reads).
 5. The object graph is assembled:
    - `LiteLLMClient()` — the `LLMClient` implementation.
-   - `McpToolGateway(FastMCPClientFactory())`.
-   - `RunnerDependencies(resolver=AgentResolver(sandbox_client, mcp_gateway, knowledge_client), loop=DefaultAgentLoop(llm, settings.agent_context_warning_ratio))`.
+   - `McpToolGateway(FastMCPClientFactory(cryptographer), cryptographer, describe_cache_ttl_s=settings.AGENT_MCP_DESCRIBE_CACHE_TTL)`.
+   - `RunnerDependencies(resolver=AgentResolver(sandbox_client, mcp_gateway, knowledge_client), loop=DefaultAgentLoop(llm, cryptographer, settings.AGENT_CONTEXT_WARNING_RATIO, redis=spend_redis))`.
+     The cryptographer opens the secrets django_app seals for transport;
+     `spend_redis` is the spend ledger's own connection.
    - `RunnerFactory(deps)`, with `factory.register(RunType.SINGLE_TASK, SingleTaskRunner)`
      and `factory.register(RunType.LIST_OF_TASKS, ListOfTasksRunner)`.
    - `RequestHandler(loader, factory, redis_client, result_stream_prefix, result_stream_ttl_s, request_stream, consumer_group)`.
-6. Consume loop: `client.read(streams={agent_request_stream: ">"}, group=..., consumer=consumer_name, count=10, block_ms=5000)`.
+6. Consume loop (`consume_requests`): `client.read(streams={AGENT_REQUEST_STREAM: ">"}, group=..., consumer=consumer_name, count=free_slots, block_ms=5000)`.
+   It reads only as many messages as there are free run slots
+   (`AGENT_MAX_CONCURRENT_RUNS`, default 10) and handles each in its own task.
    For each message, `StreamEnvelope.from_fields(message.fields)` is parsed;
    a parse failure is logged, the message is **acked and dropped** (poison
    pill — never retried), and the loop continues. Successfully parsed
    envelopes are passed to `handler.handle(envelope, message_id, stream)`.
 7. `SIGTERM`/`SIGINT` set an `asyncio.Event` (`stop`) that breaks the consume
-   loop gracefully; `NotImplementedError` from `add_signal_handler` (e.g. on
-   Windows) is swallowed. On shutdown, `loader`, `client`, `sandbox_client`,
+   loop gracefully, after every in-flight run has finished; `NotImplementedError` from `add_signal_handler` (e.g. on
+   Windows) is swallowed. On shutdown, `loader`, `spend_redis`, `client`, `sandbox_client`,
    and `knowledge_client` are all closed/stopped.
 
 ## 2. Request Flow
@@ -59,9 +64,12 @@ load (DataLoader) → build (RunnerFactory) → execute (Runner) → ack (finall
 - Pre-runner failures (load or build) are caught and published via a
   **fallback** `RedisStreamBatchEmitter` constructed on the spot — this is the
   only place `RequestHandler` builds an emitter itself.
-- Once a `(runner, emitter)` pair exists, `runner.execute(request, emitter)`
+- Once a `(runner, emitter)` pair exists, `runner.execute(request, emitter, is_cancelled=...)`
   owns the **entire** emitter lifecycle (`on_start` → `on_final` | `on_error`);
   `RequestHandler` does not touch the emitter again.
+- Crew withdraws a run by deleting its request key. The loop checks this before
+  every LLM and tool call and raises `RunCancelled`: the run stops and publishes
+  neither a result nor an error.
 - The stream message is **acked unconditionally** in the `finally` block,
   regardless of success or failure — the agent service never redelivers a
   message once it has been read once.
@@ -105,6 +113,9 @@ Top-level hydrated input produced by `DataLoader`.
 | `collections` | `list[CollectionSpec]` | RAG resource pool; referenced by `AgentSpec.collection_refs`. |
 | `s3_files` | `list[S3FileSpec]` | S3 resource pool; referenced by `AgentSpec.s3_refs`. |
 | `payload` | `dict` | Run-type-specific: `task_instructions`/`prompt`/`output_schema` for `SINGLE_TASK`; `tasks` list for `LIST_OF_TASKS`. |
+| `storage_credentials` | `StorageCredentials \| None` | Passed to the sandbox with each Python-code tool call. |
+| `org_id` / `session_id` | `int \| None` | Whose spend limit and session token total each LLM call is checked against and added to. |
+| `token_budget` | `int \| None` | The session's token budget; `None` → no budget. |
 
 ### `AgentSpec`
 
@@ -122,8 +133,8 @@ Per-agent configuration with resource references.
 | `max_rpm` | `int \| None` | Forwarded to `LiteLLMClient` as `runtime_config["max_rpm"]`. |
 | `max_execution_time` | `float \| None` | Wall-clock seconds; enforced via `asyncio.wait_for` in `DefaultAgentLoop.run`. |
 | `max_retry_limit` | `int \| None` | Max LLM call retry attempts; `None` → client default. |
-| `default_temperature` | `float \| None` | |
-| `max_tool_calls` | `int \| None` | Max tool calls executed **per iteration**; `None` → unlimited. |
+| `default_temperature` | `float \| None` | Not used by the agent service today. |
+| `max_tool_calls` | `int \| None` | Max tool calls executed **per loop run** (per task); `None` → unlimited. |
 | `tool_timeout` | `int \| None` | Per-tool-call timeout in seconds; `None` → no timeout. |
 | `max_consecutive_failures` | `int \| None` | Consecutive failed tool calls before graceful stop; `None` disables the check. |
 | `tool_refs` | `list[str]` | `unique_name` values into `AgentRequest.tools`. |
@@ -134,16 +145,17 @@ Per-agent configuration with resource references.
 
 | Type | Values / Fields |
 |---|---|
-| `RunType` (`str, Enum`) | `SINGLE_TASK`, `LIST_OF_TASKS`. (`CHAT`/`TEAM` are documented as reserved for future runners but are **not yet enum members**.) |
-| `StopReason` (`str, Enum`) | `completed`, `max_iter_reached`, `schema_satisfied`, `llm_error`, `timeout`, `max_consecutive_failures`. |
+| `RunType` (`StrEnum`) | `SINGLE_TASK`, `LIST_OF_TASKS`. (`CHAT`/`TEAM` are documented as reserved for future runners but are **not yet enum members**.) |
+| `StopReason` (`StrEnum`) | `completed`, `max_iter_reached`, `schema_satisfied`, `llm_error`, `timeout`, `max_consecutive_failures`, `max_tool_calls_reached`, `spend_limit_reached`, `token_budget_reached`. |
 | `FAILURE_STOP_REASONS` | `frozenset({StopReason.LLM_ERROR, StopReason.TIMEOUT})` — checked to decide whether a run counts as a hard failure. |
+| `REFUSAL_STOP_REASONS` | `frozenset({StopReason.SPEND_LIMIT_REACHED, StopReason.TOKEN_BUDGET_REACHED})` — the spend ledger refused an LLM call; the run ends there without a retry. |
 | `AgentTaskSpec` | `name: str`, `instructions: str`, `output_schema: dict \| None`, `context: list[str]` (names of prior tasks whose output to inject). |
 | `CollectionSpec` | `unique_name`, `collection_id`, `name`, `description: str \| None`, `search_configs: list[SearchConfigEntry]` (min length 1). |
-| `SearchConfigEntry` | `rag_id: int`, `rag_type: Literal["naive", "graph"]`, `search_config: RagSearchConfig`, `embedder: EmbedderData` (forward-compat only). |
+| `SearchConfigEntry` | `rag_id: int`, `rag_type: Literal["naive", "graph"]`, `search_config: RagSearchConfig`, `embedder: EmbedderData`, `llm: LLMData \| None` (graph entries only). |
 | `S3FileSpec` | `id: int`, `path: str`, `metadata: dict`. |
 | `ToolResult` | `tool_call_id: str`, `content: str`, `is_error: bool = False`. |
-| `TokenUsage` | `prompt_tokens`, `completion_tokens`, `total_tokens`, `cached_prompt_tokens` (subset of `prompt_tokens`, informational only), `total_cost_usd` (display-only, best-effort). |
-| `TaskRunSummary` | `name`, `order`, `final_text: str \| None`, `token_usage`, `iterations`, `tool_invocations`, `stop_reason: str \| None`. |
+| `TokenUsage` | `prompt_tokens`, `completion_tokens`, `total_tokens`, `cached_prompt_tokens` and `cache_write_prompt_tokens` (subsets of `prompt_tokens`, informational only), `total_cost_usd` (display-only, best-effort). |
+| `TaskRunSummary` | `name`, `order`, `final_text: str \| None`, `structured_output`, `token_usage`, `iterations`, `tool_invocations`, `stop_reason: str \| None`. |
 | `ContextAttachment` | `role: Literal["system", "user"]`, `content: str`, `source: str` — a message injected before the first LLM call. |
 
 `LoopResult` is internal to the agent service (`app/loop/result.py`), not a shared model: `final_text`, `tool_invocations`, `iterations`, `stop_reason`, `token_usage`, `tasks`, `structured_output`, and `failure: LoopTimedOut | LoopCallFailed | None`, set exactly when `stop_reason` is `llm_error` or `timeout`. A failure records what happened (the timeout's limit, or the LLM failure's kind and model), not text: the `{code, detail}` crew shows is worded only in `app/emitters/failure_details.py`. `tasks` is populated only for `LIST_OF_TASKS`.
@@ -177,11 +189,13 @@ are not unique), resolves the agent **once**, then runs each task
 sequentially through `run_task_through_loop` with a **fresh** `AgentContext`
 per task. `AgentTaskSpec.context` names earlier tasks whose outputs are
 injected as an instructions preamble via `format_context_preamble`, delimited
-by `"===== PREVIOUS TASKS OUTPUTS ====="` / `"===== END PREVIOUS TASKS OUTPUTS ====="`;
+by `"===== PREVIOUS TASKS OUTPUTS <nonce> ====="` / `"===== END PREVIOUS TASKS OUTPUTS <nonce> ====="`
+(the nonce is random per call);
 referencing a task that has not yet produced output (unknown name, or a task
 later in the sequence) raises `AgentServiceError`. If any task's
 `result.stop_reason` is in `FAILURE_STOP_REASONS`, the runner raises
-`AgentServiceError` for the whole request. Per-task outcomes accumulate into
+`LoopFailedError` (an `AgentServiceError`) for the whole request; a stop reason in
+`REFUSAL_STOP_REASONS` ends the sequence, and the later tasks do not run. Per-task outcomes accumulate into
 `TaskRunSummary` objects, and `emitter.on_task_start` / `on_task_finish` are
 called around each task.
 
@@ -189,7 +203,7 @@ Shared helper `run_task_through_loop`
 ([`src/agent/app/runners/task_execution.py`](../../src/agent/app/runners/task_execution.py)):
 
 - `max_iter = agent.max_iter or max_iter_fn()` (defaults to
-  `settings.agent_default_max_iter`, injectable for tests).
+  `settings.AGENT_DEFAULT_MAX_ITER`, injectable for tests).
 - If `output_schema` is set, `as_object_schema(output_schema)` validates its
   shape **before any LLM call** (fail-fast on an unrecognizable schema).
 - If `output_schema` **and no tools** are registered: skip the plain loop
@@ -198,11 +212,15 @@ Shared helper `run_task_through_loop`
 - Otherwise: run the plain loop (`MaxIterAndNoToolCalls(max_iter)` stop
   policy via `deps.loop.run`) first. If `output_schema` was requested and the
   plain loop's `stop_reason` is in `FAILURE_STOP_REASONS`, raise
-  `AgentServiceError` without ever invoking the enforcer. If the plain loop
-  succeeded and `output_schema` was requested, run the enforcer and fold its
-  usage into the plain loop's `TokenUsage`; the merged `stop_reason` becomes
-  `SCHEMA_SATISFIED` unless the plain loop already stopped with
-  `MAX_CONSECUTIVE_FAILURES` (that reason is preserved).
+  `LoopFailedError` without ever invoking the enforcer. A run the spend ledger
+  refused (`REFUSAL_STOP_REASONS`) returns as it is. If the plain loop
+  succeeded and `output_schema` was requested, its final text is used when it is
+  JSON that already matches the schema (unless the loop hit `max_iter`);
+  otherwise run the enforcer and fold its
+  usage into the plain loop's `TokenUsage`. The merged `stop_reason` becomes
+  `SCHEMA_SATISFIED` only when the plain loop stopped with `COMPLETED`; a loop
+  cut off by a limit (`MAX_ITER_REACHED`, `MAX_TOOL_CALLS_REACHED`,
+  `MAX_CONSECUTIVE_FAILURES`) keeps its own reason.
 
 ## 5. Agent Loop
 
@@ -215,25 +233,35 @@ deliberately ignorant of `RunType`.
 (`iterations`, `tool_invocations`, `final_text`, `usage`, `context_warned`,
 `consecutive_failures`) is created **outside** `_run_inner` so a timeout or
 unexpected exception still returns a partial `LoopResult` built from whatever
-progress was made (`stop_reason=TIMEOUT` or `LLM_ERROR` respectively).
+progress was made (`stop_reason=TIMEOUT` or `LLM_ERROR` respectively). A call the
+spend ledger refuses ends the run the same way, with `TOKEN_BUDGET_REACHED` or
+`SPEND_LIMIT_REACHED`.
 
 `_run_inner` is the ReAct loop body:
 
 1. **Context-window warning**: if `context_warning_ratio > 0`, `litellm.get_model_info`
-   resolves the model's context window once per run; each iteration,
-   `litellm.token_counter` estimates the current input tokens and
+   resolves the model's context window (again only after a switch to the fallback
+   LLM); after each LLM call, the provider-reported `prompt_tokens` are compared
+   with it and
    `emitter.on_warning(...)` fires **once** (`state.context_warned` latches)
-   when usage reaches `ratio` (default `0.8`) of the window. Both litellm
-   calls are wrapped to return `None` on any exception rather than raising.
-2. One streamed LLM call:
-   `self._llm.chat(messages=context.messages, tools=tools.tool_specs(), model_config=_build_model_config(context), stream=True, runtime_config={"max_retry_limit": ..., "max_rpm": ...})`.
+   when usage reaches `ratio` (default `0.8`) of the window. The litellm
+   call is wrapped to return `None` on any exception rather than raising.
+2. One non-streamed LLM call:
+   `self._llm.chat(messages=context.messages, tools=tools.tool_specs(), model_config=_build_model_config(context, ...), stream=False, runtime_config={"max_retry_limit": ..., "max_rpm": ...})`.
+   Before it, the session's token budget and the organization's spend limits are
+   checked. If the call fails with one of the `FALLBACK_TRIGGERS`
+   ([`src/shared/llm_fallback_triggers.py`](../../src/shared/llm_fallback_triggers.py))
+   and a `fallback_llm` is set, the loop switches to it once, for the rest of the
+   task.
 3. Chunks are accumulated: `delta_text` into a text buffer, tool-call
    fragments keyed by `id` into `tool_buf` (name + concatenated argument
    deltas), usage dicts folded into `state.usage`. An assistant message is
    only appended if there was text or tool calls.
-4. Tool dispatch, in order, enforcing two caps per iteration:
-   - `max_tool_calls` — calls beyond the cap are **not executed** and get a
-     synthetic `ToolResult(is_error=True, ...)` explaining the limit.
+4. Tool dispatch, in order, enforcing two caps:
+   - `max_tool_calls` — counted over the whole loop run. Calls beyond the cap are
+     **not executed** and get a
+     synthetic `ToolResult(is_error=True, ...)` explaining the limit; the loop then
+     finalizes (see below).
    - `max_consecutive_failures` — once the running `consecutive_failures`
      counter reaches the limit, `failure_limit_hit` latches and all
      **remaining** calls in the same iteration are also short-circuited with
@@ -245,15 +273,18 @@ progress was made (`stop_reason=TIMEOUT` or `LLM_ERROR` respectively).
 `ToolResult(is_error=True, ...)` — invalid JSON arguments, unknown tool name
 (`KeyError` from `ToolRegistry.execute`), per-call timeout
 (`asyncio.wait_for(..., timeout=context.agent.tool_timeout)` →
-`asyncio.TimeoutError`), and any other exception raised by the executor. Tool
+`TimeoutError`), and any other exception raised by the executor. Tool
 errors **never** abort the loop; they are fed back to the LLM as a `"tool"`
-role message.
+role message. The one exception is `SpendLimitReached`, which ends the run. Every
+tool result reaches the LLM inside the untrusted-data envelope of
+`wrap_untrusted_tool_result`.
 
-`_finalize_after_failures` runs once `max_consecutive_failures` consecutive
-tool failures are hit: it injects a user message instructing the model to
-stop calling tools and summarize, makes **one** final streamed LLM call with
+`_finalize_without_tools` runs once `max_consecutive_failures` consecutive
+tool failures are hit or the `max_tool_calls` budget is exhausted: it injects a user message instructing the model to
+stop calling tools and summarize, makes **one** final LLM call with
 `tools=[]` (and `tool_choice` stripped from `model_config`), and returns a
-`LoopResult` with `stop_reason = StopReason.MAX_CONSECUTIVE_FAILURES.value` —
+`LoopResult` with `stop_reason` `MAX_CONSECUTIVE_FAILURES` or
+`MAX_TOOL_CALLS_REACHED` —
 this is a **graceful** stop, not a failure.
 
 `StopPolicy` ABC and `MaxIterAndNoToolCalls`
@@ -267,21 +298,24 @@ iteration produced no tool calls (`COMPLETED`); otherwise continue.
 `LLMClient` ABC with a single abstract `chat(...)` returning
 `AsyncIterator[LLMChunk]`. `LLMChunk{delta_text, tool_call_fragment,
 finish_reason, usage}` — normalized output unit; `ToolCallFragment{id, name,
-arguments_delta}` — one streaming fragment of a tool call.
+arguments_delta}` — one fragment of a tool call (the whole call when not streaming).
 
 `litellm_client.py` ([`src/agent/app/llm/litellm_client.py`](../../src/agent/app/llm/litellm_client.py)):
-`LiteLLMClient` is **streaming-only** — `chat()` asserts `stream is True`.
-Converts `ToolSpec`s into the litellm/OpenAI function-call format, resolves a
+`LiteLLMClient` supports both modes; the agent loop calls `chat(stream=False)`, and the
+complete response is split into the same `LLMChunk` kinds. It converts `ToolSpec`s into the litellm/OpenAI function-call format, resolves a
 `Router` from the process-wide `RouterPool`, resolves a `RetryPolicy`
 (default `AGENT_DEFAULT_MAX_RETRIES`, overridable per-call via
 `runtime_config["max_retry_limit"]`), strips Router-owned/runtime keys before
 forwarding to `router.acompletion`
-(`_STRIPPED_MODEL_CONFIG_KEYS = {"model", "api_key", "base_url", "api_version", "max_retry_limit", "max_rpm"}`),
-calls `router.acompletion(stream=True, stream_options={"include_usage": True}, ...)`
-wrapped in `retry.aretry(...)`. Usage/cost normalization happens per chunk:
+(`_STRIPPED_MODEL_CONFIG_KEYS`: `model`, `connection`, `max_retry_limit`, `max_rpm` and
+the token prices),
+calls `router.acompletion(stream=..., ...)`
+wrapped in `retry.aretry(...)`. Usage/cost normalization:
 `_usage_dict` normalizes prompt/completion/total tokens plus
 `cached_prompt_tokens` (OpenAI `prompt_tokens_details.cached_tokens`,
-Anthropic `cache_read_input_tokens` fallback); `_usage_cost_usd` calls
+Anthropic `cache_read_input_tokens` fallback) and `cache_write_prompt_tokens`. The cost
+comes from the config's own token prices when it sets both base prices; otherwise
+`_usage_cost_usd` calls
 `litellm.cost_per_token` best-effort, swallowing any exception to `0.0`.
 
 **Prompt caching.** Prompt caching is a setting of the LLM config, not of the
@@ -309,17 +343,19 @@ takes `cache_control`; other Bedrock models keep the Converse route.
 
 `router_pool.py` ([`src/agent/app/llm/router_pool.py`](../../src/agent/app/llm/router_pool.py)):
 `RouterPool` is a process-singleton (`get_router_pool()`) keyed by a
-SHA-256 hash of `(model, api_key, base_url, api_version, rpm)`, using
+SHA-256 hash of `(model, connection arguments, rpm)`, using
 double-checked locking (`asyncio.Lock`) so a Router is built at most once per
 config. Each Router holds a **single** deployment (`model_name = key[:12]`)
 with `disable_cooldowns=True` — deliberately avoiding the ~60s
 "no-deployments-available" outage that cooldowns would otherwise cause on a
-single-deployment router. `rpm` is set on the deployment's `litellm_params`
+single-deployment router — and `num_retries=0`, because `RetryPolicy` owns the
+retries. `rpm` is set on the deployment's `litellm_params`
 when provided.
 
 `retry.py` ([`src/agent/app/llm/retry.py`](../../src/agent/app/llm/retry.py)):
 `RetryPolicy` — exponential backoff with jitter
-(`base_delay * 2**attempt + jitter`, capped at `max_delay`). Retryable
+(`base_delay * 2**attempt + jitter`), or the provider's `Retry-After` when the error
+carries one; both capped at `max_delay`. Retryable
 exception names: `RateLimitError`, `APIConnectionError`, `Timeout`,
 `InternalServerError`, `ServiceUnavailableError`; non-retryable:
 `AuthenticationError`, `BadRequestError`, `ContextWindowExceededError`,
@@ -346,14 +382,16 @@ attempt:
    the tool; escalates wording on repeated failures).
 4. Runs the loop for exactly one turn:
    `self._loop.run(context, registry, emitter, MaxIterAndNoToolCalls(max_iter=1))`.
-5. A `stop_reason` in `FAILURE_STOP_REASONS` raises `AgentServiceError`
-   immediately (clearing `tool_choice` first).
+5. A `stop_reason` in `FAILURE_STOP_REASONS` raises `LoopFailedError`
+   immediately (clearing `tool_choice` first); one in `REFUSAL_STOP_REASONS`
+   ends enforcement without an answer (`refused_stop_reason` is set).
 6. If the tool was never called (`capture.args is None`), the corrective
    message escalates and the loop retries.
 7. Otherwise the captured args (unwrapped from `{"result": ...}` if the
    schema was non-object and had to be wrapped) are validated via
    `validate_output` (`app/output/validation_worker.py`, in a child
-   process). Success returns `(candidate, usage)`; failure feeds the
+   process). Success returns an `EnforcementResult` (`parsed`, `token_usage`,
+   `iterations`, `tool_invocations`); failure feeds the
    validation error back into the next corrective message.
 8. Exhausting all attempts raises `SchemaValidationError`.
 
@@ -389,12 +427,14 @@ for an unregistered name (caught by `DefaultAgentLoop._execute_tool`).
 `tools/registry_builder.py` ([`src/agent/app/tools/registry_builder.py`](../../src/agent/app/tools/registry_builder.py)):
 `ToolRegistryBuilder` — fluent, single-use (`RuntimeError` on reuse). All
 names are sanitized to `^[A-Za-z0-9_-]{1,64}$` via `sanitize_tool_name`; a
-collision after sanitisation raises `DuplicateToolNameError`.
-`add_system_tools()`, `add_python_code_tool(data)`, `add_mcp_tool(data, *, name, description, args_schema)`,
+collision after sanitisation raises `DuplicateToolNameError`, except for an MCP tool,
+which gets another free name.
+`add_system_tools()`, `add_python_code_tool(data, storage_credentials)`, `add_mcp_tool(data, *, name, description, args_schema)`,
 `add_knowledge_tools(collection)`. Knowledge tools: one `_naive`-suffixed
 tool per naive `SearchConfigEntry`, and one `_graph`-suffixed tool per unique
 graph `rag_id` (entries with the same `rag_id` merge into a single tool
-exposing a `search_method` enum parameter — `basic`/`local`). Name
+exposing a `search_method` enum parameter with the configured methods:
+`basic`/`local`/`global`/`drift`). Name
 collisions are disambiguated by appending `_{rag_id}`.
 
 `resources/resolver.py` ([`src/agent/app/resources/resolver.py`](../../src/agent/app/resources/resolver.py)):
@@ -404,37 +444,38 @@ on `":"`):
 - `python-code-tool` → `builder.add_python_code_tool(entry.data)`.
 - `mcp-tool` → `mcp_gateway.describe(entry.data)` then
   `builder.add_mcp_tool(...)`.
-- any other prefix (e.g. `configured-tool`, `proxy-tool`) → raises
-  `AgentServiceError` — those tool types are **crew-only**, not supported in
-  the agent service.
+- any other prefix → raises `AgentServiceError`.
 
 Missing refs raise `UnknownToolRefError` / `UnknownCollectionRefError` /
 `UnknownS3RefError`. `collection_refs` → `builder.add_knowledge_tools(...)`.
-`s3_refs` are validated for presence only — `AgentResolver` does **not**
-fetch S3 content this pass, it only carries the path forward. Returns a
+`s3_refs` are validated for presence and rendered into one system
+`ContextAttachment` that lists each path with what the agent may and may not do
+(`build_s3_manifest`) — `AgentResolver` does **not** fetch S3 content. Returns a
 `ResolvedAgent{agent_id, context: AgentContext, tools: ToolRegistry, attachments}`.
 
 Executors (`tools/executors/`), all returning `ToolResult`:
 - `python_code.py` `PythonCodeToolExecutor` → `SandboxClient.submit(CodeTaskData(...))`.
 - `mcp_tool.py` `McpToolExecutor` → `McpToolGateway.call`, mapping `McpToolError` to an error `ToolResult`.
 - `knowledge_search.py` `KnowledgeSearchExecutor` (single target) and
-  `GraphKnowledgeSearchExecutor` (method-dispatched: `basic`/`local`, falling
+  `GraphKnowledgeSearchExecutor` (method-dispatched by `search_method`, falling
   back to the default method for an unknown/missing `search_method`) → both
-  call `KnowledgeClient.search`, with `NAIVE_RAG_SEARCH_TIMEOUT = 20.0`s and
-  `GRAPH_RAG_SEARCH_TIMEOUT = 120.0`s (env-overridable).
+  call `KnowledgeClient.search_with_usage`, with the env vars
+  `NAIVE_RAG_SEARCH_TIMEOUT` (default 40s) and `GRAPH_RAG_SEARCH_TIMEOUT` (default 3m).
 
-Out-of-process transport clients (`sandbox/client.py`, `knowledge/client.py`,
-`tools/mcp/gateway.py`):
+Out-of-process transport clients (`sandbox/client.py`,
+`src/shared/knowledge/client.py`, `tools/mcp/gateway.py`):
 - `SandboxClient` ([`src/agent/app/sandbox/client.py`](../../src/agent/app/sandbox/client.py)) —
-  Redis pub/sub on `code_exec_tasks` (request) / `code_results` (response),
+  submits over HTTP (`POST /executions` on `sandbox_new`); results arrive on the Redis
+  pub/sub channel `CODE_RESULT_CHANNEL` (`code_results`),
   correlated by `execution_id`; a background reader task resolves pending
-  `asyncio.Future`s.
-- `KnowledgeClient` ([`src/agent/app/knowledge/client.py`](../../src/agent/app/knowledge/client.py)) —
-  Redis pub/sub on `knowledge:search:get` (request) / `knowledge:search:response`
-  (response), correlated by a generated `uuid`.
+  `asyncio.Future`s. A full sandbox is retried for up to `SANDBOX_QUEUE_TIMEOUT`, and
+  status checks catch an execution the sandbox lost.
+- `KnowledgeClient` ([`src/shared/knowledge/client.py`](../../src/shared/knowledge/client.py)) —
+  HTTP `POST rags/{rag_type}/{rag_id}/search/` on `knowledge_new`.
 - `McpToolGateway` ([`src/agent/app/tools/mcp/gateway.py`](../../src/agent/app/tools/mcp/gateway.py)) —
   in-process FastMCP client (`FastMCPClientFactory`); `describe()` calls
-  `list_tools()`, `call()` calls `call_tool()`. Both wrap client-level
+  `list_tools()` and caches the result for `AGENT_MCP_DESCRIBE_CACHE_TTL`, `call()`
+  calls `call_tool()`. Both wrap client-level
   exceptions into `McpToolError`.
 
 ## 9. Result Streaming (`src/agent/app/emitters/`)
@@ -443,16 +484,18 @@ Out-of-process transport clients (`sandbox/client.py`, `knowledge/client.py`,
 a Bridge between the execution layers (`Runner`, `AgentLoop`) and the output
 transport. Hooks: `on_start`, `on_chunk`, `on_tool_call`, `on_tool_result`,
 `on_warning`, `on_final`, `on_error` (all abstract), plus optional
-`on_task_start` / `on_task_finish` (default no-ops, overridden only by
-`RedisStreamToolEventEmitter`). All publish to the run's own stream
+`on_task_start` / `on_task_finish` / `on_llm_fallback` / `on_llm_request` /
+`on_llm_reply` / `on_knowledge_search` / `register_knowledge_tool` (default no-ops,
+overridden only by `RedisStreamToolEventEmitter`) and `register_secret`, which masks an
+opened secret out of everything the run publishes except `agent.result`. All publish to the run's own stream
 `agent_result_stream(prefix, correlation_id)` (`agent.results:<correlation_id>`)
 and refresh its TTL (`AGENT_RESULT_STREAM_TTL`) on every publish.
 
 `redis_batch.py` ([`src/agent/app/emitters/redis_batch.py`](../../src/agent/app/emitters/redis_batch.py)):
-`RedisStreamBatchEmitter` buffers every event internally and publishes
+`RedisStreamBatchEmitter` drops mid-run events (it keeps only warnings) and publishes
 **exactly one** envelope on `on_final` (`type="agent.result"`, payload:
-`final_text`, `tool_invocations`, `iterations`, `stop_reason`, `token_usage`,
-`error`, `events` (buffered), `warnings`, `tasks`) or `on_error`
+`final_text`, `structured_output`, `tool_invocations`, `iterations`, `stop_reason`,
+`token_usage`, `error`, `warnings`, `tasks`) or `on_error`
 (`type="agent.error"`, payload: `error`, `warnings`).
 
 `redis_tool_events.py` ([`src/agent/app/emitters/redis_tool_events.py`](../../src/agent/app/emitters/redis_tool_events.py)):
@@ -462,7 +505,10 @@ envelopes in addition to the terminal batch payload: `agent.tool_call` /
 `agent.tool_result` (content/arguments truncated at `LIVE_CONTENT_MAX_CHARS`
 / `LIVE_ARGUMENTS_MAX_CHARS` = 2000 chars each, with a per-event token-usage
 delta via `TokenUsageAccumulator.consume_delta()`), plus `agent.task_start` /
-`agent.task_finish` for `ListOfTasksRunner` runs. A live-publish failure is
+`agent.task_finish` for `ListOfTasksRunner` runs, `agent.knowledge_search` (sent instead
+of the tool call and result of a knowledge search), `agent.llm_fallback`, and
+`agent.llm_request` / `agent.llm_reply` for the session audit. Secrets the run opened
+and values under sensitive key names are masked. A live-publish failure is
 logged and swallowed — it never aborts the run.
 
 `EmitterMode` enum (`app/enums.py`): `BATCH`, `TOOL_EVENTS` (both
@@ -475,25 +521,30 @@ implemented), `STREAM` (reserved for a future `ChatRunner` /
 ```
 src/agent/
 ├── main.py                          # entry point, consumer loop, DI wiring
-├── settings.py                      # Settings dataclass + load_settings()
+├── settings.py                      # env vars as module constants
 └── app/
-    ├── constants.py                 # re-exports FAILURE_STOP_REASONS, StopReason
+    ├── constants.py                 # re-exports FAILURE_STOP_REASONS, REFUSAL_STOP_REASONS, StopReason
     ├── data_loader.py                # DataLoader
     ├── enums.py                     # EmitterMode; re-exports RunType
     ├── exceptions.py                # AgentServiceError hierarchy
     ├── factory.py                   # RunnerFactory
     ├── request_handler.py           # RequestHandler
     ├── usage.py                     # TokenUsageAccumulator
-    ├── logging_utils.py             # redact()/redacted_dump()
+    ├── logging_utils.py             # redact() and other log-masking helpers
+    ├── secret_decryption.py         # opens transport-sealed secret markers
+    ├── monitoring/
+    │   └── metrics.py                # Prometheus LLM call metrics
     ├── llm/
     │   ├── client.py                 # LLMClient ABC, LLMChunk, ToolCallFragment
     │   ├── litellm_client.py         # LiteLLMClient
     │   ├── router_pool.py            # RouterPool (process singleton)
     │   ├── retry.py                  # RetryPolicy
+    │   ├── failure_kinds.py          # LlmFailureKind, classify_llm_failure()
     │   └── config.py                 # configure_litellm()
     ├── loop/
     │   ├── agent_loop.py              # AgentLoop ABC, DefaultAgentLoop
     │   ├── context.py                 # AgentContext
+    │   ├── result.py                  # LoopResult, LoopFailure
     │   └── stop_policy.py             # StopPolicy ABC, MaxIterAndNoToolCalls
     ├── runners/
     │   ├── base.py                    # Runner ABC
@@ -503,16 +554,20 @@ src/agent/
     │   └── task_execution.py          # run_task_through_loop()
     ├── output/
     │   ├── enforcer.py                # StructuredOutputEnforcer
-    │   └── schema.py                  # as_object_schema, validate_output, add_usage
+    │   ├── schema.py                  # as_object_schema, ValidationOutcome, add_usage
+    │   ├── validation_worker.py       # validate_output (starts the child process)
+    │   └── validation_child.py        # the child process
     ├── emitters/
     │   ├── base.py                    # Emitter ABC
+    │   ├── failure_details.py         # words the {code, detail} of a failed run
     │   ├── redis_batch.py             # RedisStreamBatchEmitter
     │   └── redis_tool_events.py       # RedisStreamToolEventEmitter
     ├── prompt/
     │   ├── base.py                     # PromptBuilder ABC
     │   └── single_task.py              # SingleTaskPromptBuilder
     ├── resources/
-    │   └── resolver.py                 # AgentResolver, ResolvedAgent
+    │   ├── resolver.py                 # AgentResolver, ResolvedAgent
+    │   └── s3_manifest.py              # build_s3_manifest()
     ├── tools/
     │   ├── registry.py                  # ToolRegistry, ToolSpec
     │   ├── registry_builder.py          # ToolRegistryBuilder
@@ -523,14 +578,15 @@ src/agent/
     │   │   └── knowledge_search.py        # KnowledgeSearchExecutor, GraphKnowledgeSearchExecutor
     │   ├── mcp/
     │   │   ├── client_factory.py          # FastMCPClientFactory
-    │   │   └── gateway.py                 # McpToolGateway
+    │   │   ├── gateway.py                 # McpToolGateway
+    │   │   └── schema_sanitizer.py        # cleans MCP input schemas
     │   └── system_tools/
     │       └── structured_output.py       # submit_final_answer tool, AnswerCapture
     ├── sandbox/
-    │   └── client.py                     # SandboxClient (Redis pub/sub)
+    │   ├── client.py                     # SandboxClient (HTTP submit, Redis results)
+    │   └── http_client.py                # SandboxHttpClient
     └── knowledge/
-        ├── client.py                     # KnowledgeClient (Redis pub/sub)
-        └── target.py                     # KnowledgeSearchTarget
+        └── events.py                     # KnowledgeEventSink
 ```
 
 ## 11. End-to-End Sequence Diagram
@@ -568,8 +624,8 @@ sequenceDiagram
     Runner->>Exec: run_task_through_loop(deps, agent, context, tools, output_schema, emitter)
     Exec->>Loop: run(context, tools, emitter, MaxIterAndNoToolCalls)
     loop until StopPolicy says stop
-        Loop->>LLM: chat(messages, tools, model_config, stream=True)
-        LLM-->>Loop: LLMChunk stream (text / tool_call_fragment / usage)
+        Loop->>LLM: chat(messages, tools, model_config, stream=False)
+        LLM-->>Loop: LLMChunks (text / tool_call_fragment / usage)
         Loop->>Emitter: on_chunk(chunk)
         Loop->>Tools: execute(name, args)
         Tools->>Backend: dispatch (sandbox / MCP / knowledge search)
@@ -581,7 +637,7 @@ sequenceDiagram
         Exec->>Enforcer: enforce(context, output_schema, emitter)
         Enforcer->>Loop: run(context, single-turn registry, emitter, max_iter=1)
         Loop-->>Enforcer: LoopResult (submit_final_answer call)
-        Enforcer-->>Exec: (validated candidate, usage)
+        Enforcer-->>Exec: EnforcementResult
     end
     Exec-->>Runner: final LoopResult
     Runner->>Emitter: on_final(result)

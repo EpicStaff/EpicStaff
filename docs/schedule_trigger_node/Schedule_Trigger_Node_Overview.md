@@ -55,6 +55,7 @@ Persisted in Django (`tables_scheduletriggernode`). One row per node.
 | `end_date_time` | datetime, nullable | Required when `end_type="on_date"`. Stored in UTC. |
 | `max_runs` | int, nullable | Required when `end_type="after_n_runs"`. |
 | `current_runs` | int | Read-only counter maintained by the service. Reset to 0 on reactivation or `max_runs` change. Excluded from `content_hash` so runtime increments don't invalidate client-held hashes. |
+| `next_run_date_time` | datetime, nullable | Read-only. The next fire time (UTC), computed by Django with the same trigger builder Manager uses. `null` when the node is inactive or has no fire time left. Excluded from `content_hash`. |
 | `missed_run_at` | datetime, nullable | Read-only. The start time of a once-mode run that was missed (§5.5); set together with `is_active=False`. Cleared on reactivation or any change to the schedule configuration, reset on import and copy, excluded from `content_hash`. |
 
 The model exposes `RunMode`, `TimeUnit`, and `EndType` as `TextChoices`.
@@ -90,22 +91,25 @@ unless the client also re-sends the datetime fields.
 
 The HTTP serializer intentionally groups all schedule-related columns under a
 single nested `schedule` block (with its own `timezone`, `start_date_time`,
-`interval`, `end`), while the DB keeps the flat columns. The serializer
-translates both directions:
+`interval`, `end`), while the DB keeps the flat columns.
+`ScheduleTriggerInputParser` (`tables/validators/schedule_trigger_validator.py`)
+translates both directions for the serializer:
 
-- **Input**: `to_internal_value` pops `schedule`, validates it against
-  `_ScheduleConfigInputSerializer`, then flattens `run_mode`, `timezone`,
-  `start_date_time`, `every`, `unit`, `weekdays`, `end_type`, `end_date_time`,
-  `max_runs` onto the validated data before hitting `ModelSerializer.create`/
-  `update`. Per-key partial semantics: only keys actually present in the
+- **Input**: `to_internal_value` pops `schedule` and hands it to
+  `ScheduleTriggerInputParser.parse_to_internal_value`, which validates it
+  against `_ScheduleConfigInputSerializer`, then flattens `run_mode`,
+  `timezone`, `start_date_time`, `every`, `unit`, `weekdays`, `end_type`,
+  `end_date_time`, `max_runs` onto the validated data. The serializer's
+  `create` / `update` pass it to `ScheduleTriggerService.create_node` /
+  `update_node`. Per-key partial semantics: only keys actually present in the
   payload's `schedule` block are written; absent keys preserve existing flat
-  columns. `schedule: null` clears all flat columns and forces draft.
+  columns (except that `run_mode: "once"` sent without `interval` or `end`
+  resets those). `schedule: null` clears all flat columns and forces draft.
   Datetime parsing is delegated to
-  `tables.services.schedule_trigger_service.parse_naive_to_utc`.
-- **Output**: `_ScheduleConfigInputSerializer.to_representation` builds the
-  nested block from the flat model columns (via DRF `source="*"`), rendering
-  datetimes via
-  `tables.services.schedule_trigger_service.format_utc_to_local_naive_iso`.
+  `ScheduleTriggerValidator.parse_naive_to_utc`.
+- **Output**: `ScheduleTriggerInputParser.render_to_representation` builds the
+  nested block from the flat model columns, rendering datetimes via
+  `ScheduleTriggerValidator.format_utc_to_local_naive_iso`.
 
 See `docs/schedule_trigger_node/Schedule_Trigger_Node_Endpoints.md` for the
 exact request/response JSON shape and per-endpoint rules.
@@ -113,26 +117,25 @@ exact request/response JSON shape and per-endpoint rules.
 3. Cross-field Validation
 -------------------------
 
-Validation is split between the activation gate (in the serializer's
-`validate()`) and `ScheduleTriggerValidator` (DB-bound rules).
+The serializer's `validate()` builds the post-write state with
+`ScheduleTriggerValidator.compose_state` and checks it with
+`ScheduleTriggerValidator.validate`: the activation gate and the
+schedule-coherence rules.
 
 ### Activation gate
 
 If the request results in `is_active=true`, the node must already have
 `run_mode`, `start_date_time`, and `end_type` set (after merging incoming
-`attrs` with the existing instance for partial updates). Otherwise the
-serializer returns `400` with:
+`attrs` with the existing instance for partial updates). Otherwise the API
+answers `400` with `Cannot activate: schedule is not fully configured.` on
+`is_active`.
 
-```json
-{ "is_active": ["Cannot activate: schedule is not fully configured."] }
-```
-
-The gate looks at `self.initial_data["is_active"]` first to distinguish "the
+The gate looks at `initial_data["is_active"]` first to distinguish "the
 client explicitly set `is_active=true`" from "the client didn't touch it" —
-the latter falls through to the instance's current value (or `True` for
-brand-new nodes when `schedule` is also provided).
+the latter falls through to the instance's current value (inactive for a
+brand-new node).
 
-### Schedule-coherence rules (`ScheduleTriggerValidator`)
+### Schedule-coherence rules
 
 Enforced before any DB write, on any payload that touches schedule fields
 (including drafts, where most fields are simply `null`):
@@ -143,6 +146,9 @@ Enforced before any DB write, on any payload that touches schedule fields
   (equivalently, `interval` is `null` in the API shape), and `end_type`
   must be `"never"`.
 - `run_mode="repeat"` → `every >= 1` is mandatory and `unit` is required.
+  `every` is capped per unit (`max_every_for_unit`, one year in that unit);
+  an inactive node saved before the cap existed keeps its value until the
+  interval changes or the node is activated.
 - `end_type="never"` → `end_date_time` and `max_runs` must both be `null`.
 - `end_type="on_date"` → `end_date_time` is mandatory and must be **later
   than** `start_date_time`.
@@ -163,50 +169,63 @@ Every POST creates a new node; node names may repeat within a graph.
 ### 4.2 Django — `schedule_trigger_post_save_handler` / `schedule_trigger_post_delete_handler`
 
 Django `post_save` / `post_delete` signal handlers on `ScheduleTriggerNode`.
-After every commit they build a **flat wire-protocol payload** via
-`_flat_schedule_payload(instance)` and publish a message to Redis
-`schedule_channel`:
+They build a **flat wire-protocol payload**, `ScheduleTriggerNodePayload`
+(`src/shared/models/graph_nodes.py`), and after the commit publish a message
+to Redis `schedule_channel`:
 
 ```json
 {"action": "node_update", "data": {"action": "create" | "update" | "delete", "node": {...}}}
 ```
 
-Flat payload keys (in order):
+A `delete` carries only the node's `id`. `is_active` is `false` for a node in
+the recycle bin, whatever its own flag says. Flat payload keys (in order):
 
 ```
 id, node_name, graph, is_active, timezone, run_mode, start_date_time,
 every, unit, weekdays, end_type, end_date_time, max_runs, current_runs
 ```
 
-Datetimes are emitted as ISO strings in **UTC** (`isoformat()` on the
-stored aware datetime). `timezone` carries the IANA name so Manager can
+Datetimes are emitted as ISO strings in **UTC**. `timezone` carries the IANA
+name so Manager can
 build APScheduler triggers in the right wall-clock context. The flat
-projection is the inter-service contract with Manager — Manager consumers
-read these keys directly from the dict; they do not parse the nested HTTP
-JSON. `_flat_schedule_payload` must stay in sync with
-`ScheduleTriggerNodeRepository.get_all_active_schedule_nodes()` in Manager.
+projection is the inter-service contract with Manager — Manager validates the
+message into the same `ScheduleTriggerNodePayload`; it does not parse the
+nested HTTP JSON. The columns selected by
+`ScheduleTriggerNodeRepository.get_all_active_schedule_nodes()` in Manager
+must stay in sync with that model.
 
 ### 4.3 Manager — `ScheduleService`
 
 Manager-side APScheduler service. On startup:
 
-1. `load_schedules_from_django()` — initial sync: reads all active nodes
+1. Subscribes to `schedule_channel`, so a node update published during the
+   next step is buffered instead of lost.
+2. `load_schedules_from_django()` — initial sync: reads all active nodes
    directly from the DB via `ScheduleTriggerNodeRepository`
    (`SELECT id, node_name, graph_id, is_active, timezone, run_mode,
    start_date_time, every, unit, weekdays, end_type, end_date_time,
    max_runs, current_runs FROM tables_scheduletriggernode WHERE is_active
-   = true`) and registers an APScheduler job for each. Retries indefinitely
+   = true AND active = true`) and registers an APScheduler job for each.
+   Retries indefinitely
    on DB error (repository returns `None`); an empty list is a valid
    terminal state.
-2. `scheduler.start()` — starts `AsyncIOScheduler` with `MemoryJobStore`.
-3. `_start_redis_listener()` — subscribes to `schedule_channel` (async).
+3. `scheduler.start()` — starts `AsyncIOScheduler` with `MemoryJobStore`.
+4. `_start_redis_listener()` — applies the node updates. After any error it
+   re-subscribes and runs `reconcile_schedules_with_db()`, because pub/sub
+   does not replay what was published meanwhile.
+5. `_retry_pending_signals_until_acknowledged()` — republishes signals Django
+   has not applied yet (see §5.5).
 
-The scheduler has a global `EVENT_JOB_REMOVED` listener: `_on_job_removed`
-(see 4.6).
+The scheduler has two global listeners: `_on_job_removed` for
+`EVENT_JOB_REMOVED` (see 4.6) and `_on_job_missed` for `EVENT_JOB_MISSED`
+(see 5.5).
 
-### 4.4 Manager — Trigger building (`_build_trigger`)
+### 4.4 Trigger building (`build_trigger`)
 
-Each node's tz is resolved via `_resolve_tz(node_data["timezone"])` (falls
+`build_trigger` lives in `src/shared/schedule/trigger_builder.py` and is used
+by both sides: Manager registers jobs with it, Django computes
+`next_run_date_time` with it. In Manager each node's tz is resolved via
+`_resolve_tz(node.timezone)` (falls
 back to the server tz on unknown name, with a log warning). The trigger is
 built in that tz so a CronTrigger's "9am" means 9am of the node's wall
 clock, and an IntervalTrigger's `start_date` is anchored at the node's
@@ -217,26 +236,27 @@ Two semantics, picked per `(unit, weekdays, every)`:
 - **Pure interval** (`IntervalTrigger`, anchored at `start_date_time`):
   - `unit` ∈ `{seconds, minutes, hours}` — for any `every`.
   - `unit ∈ {days}` with `every > 1` and no `weekdays`.
-  - `unit == "weeks"` with `every > 1` is implemented as `CronTrigger` with
-    `week=*/N` (so it picks every Nth ISO week aligned to the start day),
-    not `IntervalTrigger`.
 
   Example: "every 2 minutes from 19:01" fires at 19:01, 19:03, 19:05 …
   (true delta-from-start; it does **not** snap to the wall clock).
 
-- **Calendar-aligned** (`CronTrigger`, wall-clock H:M of `start_date_time`):
-  - `unit == "days"` with `every == 1`.
-  - `unit == "days"` with `weekdays` set.
-  - `unit == "weeks"` with `every == 1` (with optional `weekdays`; if no
-    weekdays, derived from the start date's weekday).
-  - `unit == "weeks"` with `every > 1` (cron + `week=*/N`).
-  - `unit == "months"` (cron + `month=*/N`, day = start day).
+- **Calendar-aligned** (wall-clock H:M of `start_date_time`):
+  - `unit == "days"` with `every == 1` (`CronTrigger`).
+  - `unit == "days"` with `weekdays` set (`CronTrigger`; `every` is ignored).
+  - `unit == "weeks"` (`EveryNWeeksTrigger`): every Nth week counted from the
+    start's week, on `weekdays` (if none, the start date's weekday).
+  - `unit == "months"` (`EveryNMonthsTrigger`): every Nth month counted from
+    the start's month, on the start day, or on the month's last day when the
+    month is shorter.
+
+  The two last triggers are in `src/shared/schedule/anchored_triggers.py`.
 
   Example: "Mon at 9am" or "every day at 9am" fires at exactly that
   wall-clock time in the node's tz.
 
 `run_mode == "once"` always uses `DateTrigger(run_date=start_date_time,
-timezone=node_tz)`. Returns `None` on missing/invalid config (logged).
+timezone=node_tz)`. `build_trigger` returns `None` on missing/invalid config;
+Manager logs it and does not schedule the node.
 
 ### 4.5 Manager — `ScheduleTriggerNodeRepository`
 
@@ -252,18 +272,20 @@ Two in-memory structures inside `ScheduleService`:
 - `self.schedule_nodes: dict[int, str]` — `node_id → job_id` (where
   `job_id = f"schedule_{node_id}"`). Used to:
   - Find `job_id` by `node_id` in `remove_schedule`.
-  - Detect **create vs update** (`node_id in self.schedule_nodes` → update).
+  - Find the tracked nodes a reconcile must remove or leave alone.
   - Reverse-lookup `job_id → node_id` in `_on_job_removed` when
     APScheduler auto-removes a job.
 
 - `self._manual_removals: set[str]` — one-shot flag set. The
-  `EVENT_JOB_REMOVED` listener fires on **every** job removal — including
-  APScheduler's own `replace_existing=True` path, which removes the old job
-  before installing the new one. If we didn't flag these manual removals,
-  `_on_job_removed` would publish `deactivate` for a node we just updated.
-  Before any known-manual removal (`remove_schedule`, or `replace_existing`
-  when the job already exists) we add the `job_id` to `_manual_removals`;
-  `_on_job_removed` pops it and exits without publishing.
+  `EVENT_JOB_REMOVED` listener fires on **every** job removal, also the ones
+  Manager asked for. If we didn't flag those,
+  `_on_job_removed` would publish `deactivate` for a node we just removed.
+  `remove_schedule` adds the `job_id` right before removing the job, and
+  `add_schedule` adds it up front for a once-mode job, which APScheduler
+  removes itself when it fires; `_on_job_removed` pops it and exits without
+  publishing. Replacing a job (`replace_existing=True`) updates it in place
+  and fires no `EVENT_JOB_REMOVED`, so `add_schedule` drops any flag left for
+  a repeat-mode job.
 
 5. End-to-End Lifecycles
 ------------------------
@@ -287,7 +309,7 @@ Activation gate + ScheduleTriggerValidator (cross-field rules)
 Model.save()   →   post_save signal
                          │
                          ▼
-       _flat_schedule_payload(instance) →  Redis `schedule_channel`
+       ScheduleTriggerNodePayload       →  Redis `schedule_channel`
                                            {"action": "node_update",
                                             "data": {"action": "create"|"update",
                                                      "node": {...flat..., timezone}}}
@@ -302,16 +324,14 @@ Branch on payload:
         │                           scheduler.remove_job; idempotent if
         │                           already gone)
         │
-        └─ is_active = True   → add_schedule(node_data):
-                                  • _resolve_tz(node_data["timezone"])
-                                  • _build_trigger(node_data, node_tz) picks
-                                    DateTrigger / IntervalTrigger /
-                                    CronTrigger per §4.4
-                                  • if node_id ALREADY in self.schedule_nodes
-                                    → add job_id to _manual_removals
-                                    (so the replace_existing-driven
-                                     EVENT_JOB_REMOVED is ignored)
+        └─ is_active = True   → add_schedule(node):
+                                  • _resolve_tz(node.timezone)
+                                  • build_trigger(node, node_tz) picks
+                                    the trigger per §4.4
+                                  • no fire time left → §5.6
                                   • self.schedule_nodes[node_id] = job_id
+                                  • once-mode → add job_id to
+                                    _manual_removals, otherwise drop it
                                   • scheduler.add_job(
                                         id=f"schedule_{node_id}",
                                         replace_existing=True,
@@ -324,7 +344,7 @@ Branch on payload:
 APScheduler timer reaches run_date
         │
         ▼ (Manager side)
-execute_schedule(node_data):
+execute_schedule(node):
     • Redis publish {"action": "run_session", "node_id": N}
     • if run_mode == "once":
         Redis publish {"action": "deactivate", "node_id": N}
@@ -359,14 +379,16 @@ Wrapped in `@transaction.atomic`:
    silently (row is locked or node is inactive).
 2. **Pre-fire guards**:
    - `end_type == "on_date"` and `end_date_time <= now` → flip `is_active`
-     to `False` via `.save(update_fields=["is_active", "updated_at"])` and
+     to `False` and clear `next_run_date_time` via `.save()` and
      exit. The post_save echo carries `is_active=false` to Manager which
      drops the job.
    - `end_type == "after_n_runs"` and `current_runs >= max_runs` → exit
      (the post-fire branch below already handled the actual transition the
      previous time).
 3. Start a session:
-   `session_manager_service.run_session(graph_id, variables={}, entrypoint=<node_name>)`.
+   `session_manager_service.run_session(graph_id=…, variables={}, trigger=TriggerSpec.schedule(node))`.
+   A run refused at admission (`RunAdmissionRefusedError`) is logged and
+   skipped: nothing about the node changes and it keeps firing.
 4. Atomically increment `current_runs` via `UPDATE … SET current_runs =
    current_runs + 1` (`F("current_runs") + 1`) — safe under concurrent
    increments.
@@ -374,6 +396,8 @@ Wrapped in `@transaction.atomic`:
    - If `end_type == "after_n_runs"` and `current_runs >= max_runs` → flip
      `is_active=False` via `.save()` (same as the pre-fire guard). The
      post_save echo to Manager removes the job.
+   - Otherwise store the new `next_run_date_time` via `.update()`, which
+     sends no signal.
 
 Note: terminal-condition deactivation is intentionally done via
 `.save()` (not by publishing `deactivate` directly) so the channel
@@ -388,7 +412,7 @@ the job itself. The global `EVENT_JOB_REMOVED` listener
 (`_on_job_removed`) fires:
 
 1. If `job_id` is in `self._manual_removals` → pop and return (it was our own
-   replace/remove).
+   remove, or a once-mode job).
 2. Otherwise reverse-lookup `job_id → node_id` via `self.schedule_nodes`,
    pop the entry, and publish `{"action": "deactivate", "node_id": N}`.
    Django may be restarting at that moment, so the `deactivate` is kept in
@@ -414,7 +438,8 @@ is registered. A schedule that ran out while Manager was down (or a node
 activated with an end already in the past) never produces
 `EVENT_JOB_REMOVED` — see §5.6.
 
-Together with §5.5 and §5.6 these are the only paths where Manager itself
+Together with the once-mode `deactivate` of §5.2, §5.5 and §5.6 these are the
+only paths where Manager itself
 initiates the `is_active=False` write — all others are initiated by Django.
 
 ### 5.5 Missed once-mode run
@@ -499,9 +524,9 @@ registered", not as "added or replaced".
 -------------
 
 - All datetime columns (`start_date_time`, `end_date_time`) are stored in
-  **UTC**. Naive-string handling lives only at the API boundary (serializer
-  helpers `parse_naive_to_utc` / `format_utc_to_local_naive_iso` in
-  `schedule_trigger_service`). Inside the service layer, datetimes are
+  **UTC**. Naive-string handling lives only at the API boundary
+  (`ScheduleTriggerValidator.parse_naive_to_utc` /
+  `format_utc_to_local_naive_iso`). Inside the service layer, datetimes are
   always tz-aware UTC.
 - `timezone` is a **per-node display/scheduling context**, not a storage
   format. Changing it does not move the underlying instants — only how they
@@ -519,12 +544,12 @@ registered", not as "added or replaced".
   never triggered a removal (e.g. `scheduler.add_job` raised), discard the
   flag (`add_schedule` does this in its `except` branch).
 - `current_runs` is written **only** by Django, and always via
-  `UPDATE … SET current_runs = F('current_runs') + 1` or by the serializer's
-  custom `update()` (which resets it to 0 on reactivation or `max_runs`
-  change). Never mutate it from Python attribute assignment.
+  `UPDATE … SET current_runs = F('current_runs') + 1` or by
+  `ScheduleTriggerService.update_node` (which resets it to 0 on reactivation
+  or `max_runs` change). Never increment it from Python attribute assignment.
 - The wire-protocol payload to Redis must stay flat. Manager is not aware of
   the nested HTTP `schedule` block; changing the flat keys requires
-  coordinated changes in both `_flat_schedule_payload` (Django) and
+  coordinated changes in both `ScheduleTriggerNodePayload` (shared) and
   `ScheduleTriggerNodeRepository.get_all_active_schedule_nodes()` (Manager).
 - Every Manager→Django signal that Manager may repeat must be idempotent and
   ignore a stale copy on the Django side: `mark_missed` checks the node is
@@ -544,31 +569,37 @@ registered", not as "added or replaced".
 
 Django:
 - `tables/models/graph_models.py` — `ScheduleTriggerNode` model.
-- `tables/migrations/0171_scheduletriggernode_timezone_and_more.py` — adds
-  `timezone` and makes `run_mode`/`start_date_time`/`end_type` nullable.
-- `tables/migrations/0172_alter_scheduletriggernode_is_active.py` — flips
-  `is_active` default to `False` for draft semantics.
-- `tables/serializers/model_serializers.py` — `ScheduleTriggerNodeSerializer`,
+- `tables/migrations/0176_create_schedule_trigger_node.py` — creates the table.
+- `tables/serializers/model_serializers/node_serializers/trigger_serializers.py`
+  — `ScheduleTriggerNodeSerializer`,
   `_ScheduleConfigInputSerializer`, `_ScheduleIntervalInputSerializer`,
   `_ScheduleEndInputSerializer`.
-- `tables/validators/schedule_trigger_validator.py` — `ScheduleTriggerValidator`.
+- `tables/validators/schedule_trigger_validator.py` —
+  `ScheduleTriggerInputParser`, `ScheduleTriggerValidator` (with the helpers
+  `parse_naive_to_utc` and `format_utc_to_local_naive_iso`).
 - `tables/views/model_view_sets.py` — `ScheduleTriggerNodeViewSet`.
-- `tables/signals/schedule_signals.py` — `_flat_schedule_payload`,
+- `tables/signals/schedule_signals.py` —
   `schedule_trigger_post_save_handler`,
   `schedule_trigger_post_delete_handler`.
-- `tables/services/schedule_trigger_service.py` — `ScheduleTriggerService`,
-  `handle_schedule_trigger`, plus the module-level helpers
-  `parse_naive_to_utc` and `format_utc_to_local_naive_iso` used by the
-  serializer.
+- `tables/services/schedule_trigger_service.py` — `ScheduleTriggerService`
+  (`create_node`, `update_node`, `handle_schedule_trigger`, `deactivate_node`,
+  `mark_missed`).
+- `tables/services/schedule_condition_strategies.py` — the `end_type` guards.
 - `tables/services/redis_pubsub.py` — Redis listener that routes
   `schedule_channel` messages into `ScheduleTriggerService`.
 - `tables/services/graph_bulk_save_service/registry.py` — bulk-save
   registration of the node type.
 
+Shared (`src/shared`):
+- `models/graph_nodes.py` — `ScheduleTriggerNodePayload` and the
+  `node_update` message.
+- `schedule/trigger_builder.py`, `schedule/trigger_strategies.py`,
+  `schedule/anchored_triggers.py` — `build_trigger` and the triggers.
+
 Manager:
 - `services/schedule_service.py` — `ScheduleService`, `add_schedule`,
-  `remove_schedule`, `execute_schedule`, `_resolve_tz`, `_build_trigger`,
-  `_make_cron`, `_local_start`, `_on_job_removed`, `_start_redis_listener`.
+  `remove_schedule`, `execute_schedule`, `reconcile_schedules_with_db`,
+  `_resolve_tz`, `_on_job_removed`, `_on_job_missed`, `_start_redis_listener`.
 - `repositories/schedule_trigger_repository.py` —
   `ScheduleTriggerNodeRepository.get_all_active_schedule_nodes` (SELECT
   includes `timezone`).

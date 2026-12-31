@@ -40,9 +40,10 @@ differs:
 The shared abstract bases in
 [surface_models.py](../../src/django_app/agents/models/surface_models.py) are:
 `BaseSurfacePythonTool`, `BaseSurfaceMcpTool`, `BaseSurfaceStorageItem`,
-`BaseSurfaceKnowledge`, plus the three search-config bases
+`BaseSurfaceKnowledge`, plus the five search-config bases
 (`BaseSurfaceNaiveSearchConfig`, `BaseSurfaceGraphBasicSearchConfig`,
-`BaseSurfaceGraphLocalSearchConfig`). Each family (`Surface*`, `InlineSurface*`,
+`BaseSurfaceGraphLocalSearchConfig`, `BaseSurfaceGraphGlobalSearchConfig`,
+`BaseSurfaceGraphDriftSearchConfig`). Each family (`Surface*`, `InlineSurface*`,
 `AgentInlineSurface*`) subclasses these bases and adds its own parent FK/O2O.
 
 ### `Surface` fields
@@ -53,6 +54,7 @@ The shared abstract bases in
 | `name` | `CharField(max_length=255)` | unique per organization via `UniqueConstraint("org", "name")` over active rows (`condition=Q(active=True)`) named `uniq_surface_org_name` |
 | `instructions` | `TextField`, blank/default `""` | appended to the agent prompt when the surface is active |
 | `owner_agent` | FK → `AgentDefinition`, `CASCADE`, nullable | `None` = shared (any agent may use it); set = agent-specific (only that agent) |
+| `labels` | `ManyToManyField` → `tables.Label` (scope `surface`), blank | only shared surfaces carry labels; a surface that is or becomes owned has none |
 | `created_at` / `updated_at` | via `TimestampMixin` | standard timestamps |
 
 ### `InlineSurface` / `AgentInlineSurface` fields
@@ -115,7 +117,7 @@ respectively, and unique constraints renamed accordingly (e.g.
 | `SurfaceStorageItem` | `surface` | `storage_file` (FK → `tables.StorageFile`), `can_list`, `can_view`, `can_edit`, `can_delete` (each `StorageAccess`, default `UNSET`) | `(surface, storage_file)` — `uniq_surface_storage_item` |
 | `SurfaceKnowledge` | `surface` | `collection` (FK → `knowledge.SourceCollection`) | `(surface, collection)` — `uniq_surface_knowledge` |
 
-`SurfaceKnowledge` optionally has up to three `OneToOneField` search-config rows
+`SurfaceKnowledge` optionally has up to five `OneToOneField` search-config rows
 attached to it (at most one of each is expected to be set per collection, chosen
 by the collection's configured RAG type):
 
@@ -124,6 +126,11 @@ by the collection's configured RAG type):
 | `SurfaceNaiveSearchConfig` | `search_limit` (`PositiveIntegerField`, default 3), `similarity_threshold` (`DecimalField(3,2)`, default 0.20) |
 | `SurfaceGraphBasicSearchConfig` | `prompt` (nullable `TextField`), `k` (`IntegerField`, default 10), `max_context_tokens` (`IntegerField`, default 12000) |
 | `SurfaceGraphLocalSearchConfig` | `prompt` (nullable `TextField`), `text_unit_prop` (`FloatField`, default 0.5), `community_prop` (`FloatField`, default 0.15), `conversation_history_max_turns` (`IntegerField`, default 5), `top_k_entities` (`IntegerField`, default 10), `top_k_relationships` (`IntegerField`, default 10), `max_context_tokens` (`IntegerField`, default 12000) |
+| `SurfaceGraphGlobalSearchConfig` | `map_prompt`, `reduce_prompt`, `knowledge_prompt` (nullable `TextField`s), token and length limits, and the `dynamic_*` community selection settings |
+| `SurfaceGraphDriftSearchConfig` | `prompt`, `reduce_prompt` (nullable `TextField`s), the `reduce_*`, `drift_k_followups`, `primer_*`, `n_depth`, `community_level` and `local_search_*` settings |
+
+Every search config also has `is_suggested` (`BooleanField`, default `False`): the
+values came from parameter suggestion.
 
 ## Attachment to agents
 
@@ -184,10 +191,14 @@ Both are combined at runtime (see [Runtime resolution](#runtime-resolution)).
 | `/api/surfaces/` | `POST` | create, atomic, returns `SurfaceReadSerializer` |
 | `/api/surfaces/{id}/` | `GET` | retrieve, `SurfaceReadSerializer` |
 | `/api/surfaces/{id}/` | `PATCH` | partial update via `SurfacePatchWriteSerializer`, atomic, returns `SurfaceReadSerializer` |
-| `/api/surfaces/{id}/` | `DELETE` | standard `ModelViewSet` delete |
+| `/api/surfaces/{id}/` | `DELETE` | moves the surface to the recycle bin |
+| `/api/surfaces/{id}/usage/` | `GET` | agents that default to the surface and flow nodes that attach it |
+| `/api/surfaces/combine/` | `POST` | merges N surfaces (by id) into one combined payload |
+
+`RecycleBinActionsMixin` adds the recycle bin routes (`recycle-bin/`,
+`{id}/restore/`, `{id}/purge/`, …).
 
 `PUT` is not allowed (`http_method_names` omits it) and returns 405; use `PATCH`.
-| `/api/surfaces/combine/` | `POST` | merges N surfaces (by id) into one combined payload |
 
 Organization comes from the caller's active organization: `OrgScopedViewSetMixin`
 (`rbac/scoping/mixins.py`) filters the queryset to `get_active_org_id()` and stamps
@@ -234,7 +245,7 @@ Serializer split
 
 2. **Validate** — `SurfaceService.validate_surface_data` builds a candidate
    `Surface` instance and calls `full_clean()`; a `django.core.exceptions.ValidationError`
-   (including the duplicate-name `IntegrityError` Django converts during
+   (including the duplicate-name error of the unique constraint check in
    `full_clean`) is re-raised as `SurfaceValidationError` (400). Then
    `SurfaceValidator`
    ([surface_validator.py](../../src/django_app/agents/validators/surface_validator.py))
@@ -332,10 +343,14 @@ the concrete runtime resource pools:
   `mode == "allow"` are hydrated into `BaseToolData`.
 - `_build_s3_pool` — only `storage_items` entries where **any** of
   `can_list`/`can_view`/`can_edit`/`can_delete` is `"allow"` are hydrated into
-  `S3FileSpec` (the per-flag values ride along in `metadata.flags` for the
-  consuming service to check).
+  `S3FileSpec`. The per-flag values travel in `metadata.flags` and are only told
+  to the model, not enforced: the code of the agent's python tools can read,
+  change and delete every file in the pool, so do not grant a file you need
+  protected. In a flow run, a file is kept only if its path is
+  attached to the flow (`GraphStorageFile`) or sits inside an attached folder.
 - `_build_collection_pool` — each `knowledge` entry is resolved against the
-  latest completed `NaiveRag`/`GraphRag` for its collection and turned into a
+  searchable `NaiveRag`/`GraphRag` of its collection (one with a usable index,
+  see `RagLookupService`) and turned into a
   `CollectionSpec` with one `SearchConfigEntry` per configured search type.
 
 ### Realtime (voice) sessions
@@ -354,13 +369,14 @@ is present (a warning is logged).
 ## Lifecycle
 
 - **Catalog `Surface`** is org-scoped and reusable across many agents/nodes.
-- `owner_agent` `CASCADE` — deleting an `AgentDefinition` deletes every surface
-  it owns (and, transitively, all their content rows).
+- `owner_agent` `CASCADE` — deleting an `AgentDefinition` moves it to the recycle
+  bin together with every surface it owns (and, transitively, all their content
+  rows); a purge removes them for good.
 - **Inline surfaces** (`InlineSurface`, `AgentInlineSurface`) are `OneToOneField`
   to their node with `CASCADE` — deleting the node deletes its inline surface
   and all its content rows.
 - All content rows (`*PythonTool`, `*McpTool`, `*StorageItem`, `*Knowledge`, and
-  the three search-config O2Os) `CASCADE` from their parent surface.
+  the five search-config O2Os) `CASCADE` from their parent surface.
 - **Content is replaced as a whole, not row by row.** Each content type is
   replaced as a list: the request's list for a type becomes the stored set.
   `SurfaceContentService` deletes the rows the list no longer names, updates
@@ -386,6 +402,8 @@ erDiagram
     SurfaceKnowledge ||--o| SurfaceNaiveSearchConfig : "naive_search_config"
     SurfaceKnowledge ||--o| SurfaceGraphBasicSearchConfig : "graph_basic_search_config"
     SurfaceKnowledge ||--o| SurfaceGraphLocalSearchConfig : "graph_local_search_config"
+    SurfaceKnowledge ||--o| SurfaceGraphGlobalSearchConfig : "graph_global_search_config"
+    SurfaceKnowledge ||--o| SurfaceGraphDriftSearchConfig : "graph_drift_search_config"
 
     TaskNode }o--o{ Surface : "surface_list"
     TaskNode ||--o| InlineSurface : "inline_surface"

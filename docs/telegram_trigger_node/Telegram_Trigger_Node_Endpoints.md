@@ -96,11 +96,12 @@ Webhook trigger registration happens automatically:
 - **Automatically**: `WebhookTrigger` and `WebhookTriggerAuth` save/delete
   signals (`webhook_signals.py`) publish the config set with
   `WebhookTriggerService().register_webhooks()` after commit. The
-  `TelegramTriggerNode` signals (`telegram_signals.py`) publish it immediately,
-  not after commit, so a freshly attached node's trigger is served before
-  Telegram is told to call it; its lifecycle signals also call
-  `TelegramTriggerService().register_telegram_trigger()` directly. No HTTP call
-  is needed for normal operation.
+  `TelegramTriggerNode` signals (`telegram_signals.py`) do not publish it
+  themselves (a registration that updates the trigger's `WebhookTriggerAuth`
+  row publishes it through that row's signal); a save registers the node's bot through
+  `TelegramTriggerService().register_telegram_trigger()`, and a delete, or a
+  change of the bot key or the trigger, removes the old bot's webhook after
+  commit. No HTTP call to EpicStaff is needed for normal operation.
 - **Manually** (global re-sync of every organization's webhook triggers): run
   the management command from `src/django_app`:
 

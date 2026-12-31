@@ -1,7 +1,7 @@
 # SSE Authentication — Frontend Migration Guide
 
 **Audience:** frontend developers.
-**Scope:** all `text/event-stream` (SSE) endpoints — `run-session` live stream (`/api/run-session/subscribe/<session_id>/`), flow-assistant conversation stream (`/api/flow-assistants/<graph_id>/conversations/<conversation_id>/stream/`), and any future SSE route.
+**Scope:** all `text/event-stream` (SSE) endpoints — `run-session` live stream (`/api/run-session/subscribe/<session_id>/`), flow-assistant conversation stream (`/api/flow-assistants/<graph_id>/conversations/<conversation_id>/stream/`), approval request events (`/api/approval-requests/subscribe/<org_id>/`), and any future SSE route.
 
 ---
 
@@ -110,7 +110,7 @@ If `POST /api/auth/sse-ticket/` returns `401`, the JWT is expired. Call `POST /a
 | Status | Body | When |
 |---|---|---|
 | 401 | `{"type": "client_error", "errors": [{"code": "invalid_sse_ticket", "detail": "Invalid or expired SSE ticket.", "attr": null, "context": null}]}` | Missing, expired, or already-consumed ticket on an SSE URL. |
-| 403 / 404 | the same shape, with the refusal's own `code` (`permission_denied`, `not_found`) | The ticket is valid, but its user may not read what the stream shows. |
+| 403 / 404 | the same shape, with the refusal's own `code` (`permission_denied`, `session_not_found`, `organization_not_found`, `not_found`) | The ticket is valid, but its user may not read what the stream shows. |
 | 401 | the same shape, `code` `token_not_valid` or `not_authenticated` | Bad JWT on `/api/auth/sse-ticket/`. |
 
 The `text/event-stream` handshake never starts when the ticket is rejected; you get a normal JSON response with HTTP 401.

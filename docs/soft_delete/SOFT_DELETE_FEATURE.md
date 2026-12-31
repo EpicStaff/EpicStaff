@@ -14,7 +14,7 @@ This document covers the EpicStaff soft-delete mechanism (the recycle bin): the 
    - [SoftDeleteFields](#softdeletefields)
    - [SoftDeleteMixin](#softdeletemixin)
 4. [Managers](#4-managers)
-5. [The 4 Soft-Delete Roots](#5-the-4-soft-delete-roots)
+5. [The Soft-Delete Roots](#5-the-soft-delete-roots)
 6. [DeleteService Cascade Rules](#6-deleteservice-cascade-rules)
 7. [Manager Configuration Per Model](#7-manager-configuration-per-model)
 8. [Data Integrity](#8-data-integrity)
@@ -24,9 +24,9 @@ This document covers the EpicStaff soft-delete mechanism (the recycle bin): the 
 
 ## 1. System Overview
 
-Deleting a `Graph`, `GraphVersion`, `SourceCollection`, or `PythonCodeTool` never removes rows on its own. `.delete()` on one of these roots always marks the row (and every soft-delete-capable row it cascades into) as `active=False`, which moves it to the recycle bin. Deleted flows, collections and tools can then be restored, or referenced by historical data (e.g. session snapshots), without the referential-integrity headaches of undoing a hard delete.
+Deleting a soft-delete root (a flow, an agent, a tool, a secret, … — the full list is in §5) never removes rows on its own. `.delete()` on a root always marks the row (and every soft-delete-capable row it cascades into) as `active=False`, which moves it to the recycle bin. Deleted flows, collections and tools can then be restored, or referenced by historical data (e.g. session snapshots), without the referential-integrity headaches of undoing a hard delete.
 
-A permanent delete is always explicit: `purge()` on a root removes it and its whole subtree through Django's normal `Model.delete()`, so the database's own `on_delete` behavior (real `CASCADE`, `SET_NULL`, etc.) applies. The recycle bin's "delete permanently" action and the retention cleanup use it.
+A permanent delete is always explicit: `purge()` on a binned root removes it and its whole subtree through Django's deletion `Collector`, so the database's own `on_delete` behavior (real `CASCADE`, `SET_NULL`, etc.) applies. The recycle bin's "delete permanently" action and the retention cleanup use it.
 
 ## 2. Batches and Retention
 
@@ -44,6 +44,7 @@ Both live in `src/django_app/tables/models/base_models.py`.
 class SoftDeleteFields(models.Model):
     active = models.BooleanField(default=True, db_default=True)
     soft_deleted_at = models.DateTimeField(null=True, blank=True)
+    soft_delete_batch = models.UUIDField(null=True, blank=True, db_index=True)
 
     objects = ActiveManager()
     deleted_objects = DeletedManager()
@@ -56,7 +57,7 @@ class SoftDeleteFields(models.Model):
         constraints = [...]  # active/soft_deleted_at consistency, see §8
 ```
 
-This is the **fields-only** mixin: it adds the two tracking columns and the managers, but does **not** override `delete()`. A model that only inherits `SoftDeleteFields` (not `SoftDeleteMixin`) always performs a normal, unconditional Django hard delete when `.delete()` is called directly on an instance. It only ever gets soft-deleted when it's reached as a *dependent* of a `SoftDeleteMixin` root's cascade (see §6): `DeleteService` explicitly flips its flags and writes them, bypassing the (nonexistent) `delete()` override.
+This is the **fields-only** mixin: it adds the tracking columns and the managers, but does **not** override `delete()`. A model that only inherits `SoftDeleteFields` (not `SoftDeleteMixin`) always performs a normal, unconditional Django hard delete when `.delete()` is called directly on an instance. It only ever gets soft-deleted when it's reached as a *dependent* of a `SoftDeleteMixin` root's cascade (see §6): `DeleteService` explicitly flips its flags and writes them, bypassing the (nonexistent) `delete()` override.
 
 Use `SoftDeleteFields` for every node/child model that should participate in a soft-delete cascade but is never deleted directly by application code (nodes, edges, condition groups, surface attachments, etc. — essentially every non-root model in the graph/agent/knowledge domain).
 
@@ -73,10 +74,11 @@ class SoftDeleteMixin(SoftDeleteFields):
         return DeleteService.delete(self, using=using)
 
     def purge(self, using=None, keep_parents=False):
-        return super().delete(using=using, keep_parents=keep_parents)
+        # Lock the row, refuse a live one, check the organization, run Django's Collector.
+        ...
 ```
 
-This is the **entry-point** mixin: `.delete()` on an instance always delegates to `DeleteService` and returns the batch id. `purge()` falls back to Django's normal `Model.delete()` (real DB `CASCADE`/`SET_NULL`/etc. apply); the Collector walks reverse relations through each model's base manager (`all_objects`), so it reaches rows already in the bin. Use `SoftDeleteMixin` only on the 4 roots (§5) — the models application code actually calls `.delete()` on directly.
+This is the **entry-point** mixin: `.delete()` on an instance always delegates to `DeleteService` and returns the batch id. `purge()` does what Django's normal `Model.delete()` does (real `CASCADE`/`SET_NULL`/etc. apply), but only to a row in the bin: a live one raises `NotInRecycleBinError`. The Collector walks reverse relations through each model's base manager (`all_objects`), so it reaches rows already in the bin. Use `SoftDeleteMixin` only on the roots (§5) — the models application code actually calls `.delete()` on directly.
 
 ## 4. Managers
 
@@ -86,7 +88,7 @@ This is the **entry-point** mixin: `.delete()` on an instance always delegates t
 
 ## 5. The Soft-Delete Roots
 
-These models use `SoftDeleteMixin` (their `.delete()` goes to the recycle bin and they have `purge()`). Every one but `GraphVersion` has a bin tab, listed in `tables/services/recycle_bin/registry.py` (`bin_resources()`):
+These models use `SoftDeleteMixin` (their `.delete()` goes to the recycle bin and they have `purge()`). Every one is shown in a bin tab and listed by `bin_resources()` in `tables/services/recycle_bin/registry.py`:
 
 | Model | File |
 |---|---|
@@ -101,16 +103,19 @@ These models use `SoftDeleteMixin` (their `.delete()` goes to the recycle bin an
 | `Secret` | `tables/models/secret_models.py` |
 | `RealtimeChannel` | `realtime/models/channel_models.py` |
 | `WebhookTrigger` | `tables/models/webhook_models.py` |
+| `SandboxVenvBinding` (a virtual environment) | `proxies/sandbox/models.py` |
 
 Everything else that participates in soft delete (nodes, edges, condition groups, surface attachments, RAG documents, a voice channel's `TwilioChannel`, etc.) uses `SoftDeleteFields` only, and is soft-deleted purely as a side effect of a root's cascade.
 
-**Restore names.** A restore renames a root whose name was taken meanwhile (`name #2`). A `WebhookTrigger` path is unique across all organizations and can't hold spaces or `#`, so it gets `path-2` instead, checked against every org's live paths. A `RealtimeChannel` name isn't unique and never changes. A Twilio phone number can't be renamed: if a live channel took it meanwhile, the restored channel comes back without one, and its bin row warns about that first.
+**Restore names.** A restore renames a root whose name was taken meanwhile (`name #2`). A `WebhookTrigger` path can't hold spaces or `#`, and a `Secret` name can't hold `#`, so they get `path-2` instead. The path is unique within its organization, so only that organization's live paths are checked. Paths are unique across organizations only among live triggers with `legacy_path_route=True`, which also answer on the old URL `/webhooks/<path>`: a restored trigger loses that flag, and so its old URL, when its path was renamed or another live trigger with the flag has the path. The names of a `RealtimeChannel` and a `GraphVersion` aren't unique and never change. A Twilio phone number can't be renamed: if a live channel took it meanwhile, the restored channel comes back without one, and its bin row warns about that first.
 
 ## 6. DeleteService Cascade Rules
 
 `src/django_app/tables/services/soft_delete.py`. Entry point: `DeleteService.delete(obj, using=None)`, called by `SoftDeleteMixin.soft_delete()`. Runs inside `transaction.atomic(using=using)` — a `PROTECT`/`RESTRICT` anywhere in the subtree rolls back the whole cascade, leaving the root untouched.
 
-Priority order per reverse relation (evaluated once per relation, not once per row — all rows reached through a given relation share the same target model and the same FK's `on_delete`):
+First, a relation whose FK is listed in the child model's `soft_delete_kept_link_fields` (e.g. a flow's sessions) is skipped: the rows stay as they are and keep the link.
+
+For every other relation, except the reference links described below, this is the priority order (evaluated once per relation, not once per row — all rows reached through a given relation share the same target model and the same FK's `on_delete`):
 
 1. **`PROTECT`** → raises `django.db.models.deletion.ProtectedError`.
 2. **`RESTRICT`** → raises `django.db.models.deletion.RestrictedError`.
@@ -124,7 +129,7 @@ Priority order per reverse relation (evaluated once per relation, not once per r
 
 An explicit `PROTECT`/`RESTRICT`/`SET_NULL`/`SET_DEFAULT`/`SET(...)` on the FK is always a stronger, deliberate signal than "this model happens to support soft deletion", and wins over rule 6. SoftDeleteFields only overrides the default hard-delete/`CASCADE` behavior.
 
-**Batching:** all rows reached through a single reverse relation that resolve to rule 6 are soft-deleted with one `UPDATE ... WHERE pk IN (...)` instead of one `.save()` per row. Recursion into each row's own descendants (further reverse relations + M2M) still happens per-object, exactly as before batching was introduced — only the terminal `active`/`soft_deleted_at` write is batched. Cycle-safety (a `visited` set keyed by `(model_class, pk)`) is unchanged.
+**Batching:** all rows reached through a single reverse relation that resolve to rule 6 are soft-deleted with one `UPDATE ... WHERE pk IN (...)` instead of one `.save()` per row. A model with a `post_save` receiver (e.g. the trigger nodes) is the exception: its rows are saved one by one, so the signal fires. Recursion into each row's own descendants (further reverse relations + M2M) still happens per-object, exactly as before batching was introduced — only the terminal `active`/`soft_deleted_at`/`soft_delete_batch` write is batched. Cycle-safety (a `visited` set keyed by `(model_class, pk)`) is unchanged.
 
 **Hidden relations (`related_name="+"`):** `_get_reverse_relations` walks hidden reverse relations too (`include_hidden=True`); `_get_related_objects` fetches every relation's rows with a direct queryset through the related model's base manager, so binned rows are included. The hidden reverse FKs of Django's auto-created M2M through tables are skipped: their rows are M2M links (next paragraph).
 
@@ -132,11 +137,11 @@ An explicit `PROTECT`/`RESTRICT`/`SET_NULL`/`SET_DEFAULT`/`SET(...)` on the FK i
 
 **M2M:** a deleted row keeps its own links (a flow's labels, a node's surfaces, a task's context tasks), so a restore brings them back. At the end of the call, `finish()` removes links that point at a binned row from live rows, in one query per relation; links from any binned row stay. M2M fields with an explicit `through=` model are real rows and follow the normal rules.
 
-**Kept references:** a root that other rows *use* (a `Secret`, a `WebhookTrigger`, a `RealtimeChannel`) sets `soft_delete_keeps_references = True`. Deleting it then leaves the `SET_NULL` / `SET_DEFAULT` / `SET(...)` links and the incoming M2M links that point at it untouched, so a restore brings everything back working. While it's binned, every lookup through `objects` treats it as missing: `SecretResolver` only reads live secrets, so a binned secret never decrypts. Its encrypted value stays in the table until the purge. A purge (Django's Collector) clears the links. A forward FK still reads the binned row, because it goes through the base manager, so code that follows one checks `active` (`WebhookTriggerService.get_public_base_url`, the Telegram registration).
+**Kept references:** a root that other rows *use* (a `Secret`, a `WebhookTrigger`, a `RealtimeChannel`, a `SandboxVenvBinding`) sets `soft_delete_keeps_references = True`. Deleting it then leaves the `SET_NULL` / `SET_DEFAULT` / `SET(...)` links and the incoming M2M links that point at it untouched, so a restore brings everything back working. While it's binned, every lookup through `objects` treats it as missing: `SecretResolver` only reads live secrets, so a binned secret never decrypts. Its encrypted value stays in the table until the purge. A purge (Django's Collector) clears the links. A forward FK still reads the binned row, because it goes through the base manager, so code that follows one checks `active` (`WebhookTriggerService.get_public_base_url`, the Telegram registration).
 
 A row that links to a binned secret or webhook trigger keeps that link when it's saved unchanged: every serializer field for them is a `KeptLinkPrimaryKeyRelatedField`, which accepts the binned rows the row already points at and still refuses a new link to any binned row. `tests/services_tests/test_kept_reference_coverage.py` fails on a field that's missed. "What the row links to now" comes from `current_linked_ids` (`tables/serializers/utils/persisted_links.py`), which nested serializers reach through their `parent_attribute` / `get_current_secret_reference` hooks. The secret Use checks count the same binned links as linked, so an unchanged binned secret needs no secrets:USE. In the UI, the trigger select and every secret picker show such an item as "<name> (in the recycle bin)" with a warning note, instead of an empty field.
 
-**Reference links:** a link model can list FK names in `soft_delete_reference_fields` (e.g. `("python_tool",)` on the surface tool links, `("collection",)` on the surface knowledge links, `("naive_rag",)` on `AgentNaiveRag`). A delete arriving through one of them means the link only *points at* the deleted row, so `finish()` hard-deletes the link: restoring a tool never re-links the surfaces that used it. A delete arriving through the link's owner FK bins it with the owner, so it comes back on restore. A link reached both ways in one call stays in the batch. Unlike M2M links, a reference link is removed even when its owner is already in the bin: deleting a tool permanently edits flows that are binned at that moment, which come back from a restore without that tool.
+**Reference links:** a link model can list FK names in `soft_delete_reference_fields` (e.g. `("python_tool",)` on the surface tool links, `("collection",)` on the surface knowledge links, `("surface",)` on `AgentDefaultSurface`). A delete arriving through one of them means the link only *points at* the deleted row, so `finish()` hard-deletes the link: restoring a tool never re-links the surfaces that used it. A link model can except rows with `soft_delete_owned_references()`: the default-surface rows of a surface's owner agent are binned with the surface instead. A delete arriving through the link's owner FK bins it with the owner, so it comes back on restore. A link reached both ways in one call stays in the batch. Unlike M2M links, a reference link is removed even when its owner is already in the bin: deleting a tool permanently edits flows that are binned at that moment, which come back from a restore without that tool.
 
 ## 7. Manager Configuration Per Model
 

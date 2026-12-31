@@ -59,13 +59,17 @@ value that breaks its rule gets `400 invalid_authorize_request` as JSON, with `e
 each parameter. A plugin that is not running or has no backend gets `404 plugin_not_found`.
 Neither is a redirect.
 
-Otherwise EpicStaff decides in this order, and answers with a redirect (all but step 3's refusal):
+Otherwise EpicStaff decides in this order, and answers with a redirect (all but step 1's refusal):
 
-1. **The session.** EpicStaff reads its own refresh cookie, as its refresh endpoint does, but
+1. **The host.** With a template that has a prefix or a suffix, the plugin's host must prove that
+   this EpicStaff serves it ([the host check](../operator/enable-plugins.md#the-host-check)).
+   Otherwise the answer is `503 plugin_host_not_served_here` as JSON on EpicStaff's origin, not a
+   redirect: a code never goes to a host another server answers for.
+2. **The session.** EpicStaff reads its own refresh cookie, as its refresh endpoint does, but
    only reads it: the cookie is neither rotated nor changed. Without a valid session, a silent
    request goes back with `login_required`; any other goes to EpicStaff's login page, which
    continues the same request after the person logs in.
-2. **The organization.** The person may use the plugin in an organization when they are an
+3. **The organization.** The person may use the plugin in an organization when they are an
    active member of it, the organization is active, the plugin is granted to it, and their role
    there has the plugin's `read` action ([user permissions](../how-to/user-permissions.md)).
    Being a SuperAdmin gives nothing here: only memberships count.
@@ -75,10 +79,6 @@ Otherwise EpicStaff decides in this order, and answers with a redirect (all but 
    - A person who may use the plugin once an upgrade finishes (the plugin is stopped for its
      upgrade, or their organization's upgrade has not finished) gets `temporarily_unavailable`
      instead of `access_denied`.
-3. **The host.** With a template that has a prefix or a suffix, the plugin's host must prove that
-   this EpicStaff serves it ([the host check](../operator/enable-plugins.md#the-host-check)).
-   Otherwise the answer is `503 plugin_host_not_served_here` as JSON on EpicStaff's origin, not a
-   redirect: a code never goes to a host another server answers for.
 4. **The code.** EpicStaff issues a one-time code and redirects to the plugin's callback page.
 
 | Redirect | Target |

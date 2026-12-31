@@ -88,6 +88,12 @@ The images, at the time this page was written (`images.txt` is the exact list of
 | `docker.io/library/postgres` (tag `17.11`) | plugins_db | profile `plugins` |
 | `docker.io/opensearchproject/opensearch` | opensearch | profile `auditor` |
 | `docker.io/axllent/mailpit` | mailpit | profile `dev` (development only) |
+| `docker.io/prom/prometheus` | prometheus | profile `monitoring` |
+| `docker.io/grafana/grafana` | grafana | profile `monitoring` |
+| `docker.io/burningalchemist/sql_exporter` | crewdb_exporter, chatdb_exporter | profile `monitoring` |
+| `docker.io/oliver006/redis_exporter` | redis_exporter | profile `monitoring` |
+| `docker.io/prometheuscommunity/elasticsearch-exporter` | opensearch_exporter | profile `monitoring` |
+| `docker.io/prom/node-exporter` | node_exporter | profile `monitoring` |
 
 One more image is not in the compose file: the Python image. INSTALL.md uses it to run the setup
 tool and, in an upgrade, to copy the stored files. The commands below copy it with the others:
