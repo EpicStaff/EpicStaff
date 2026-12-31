@@ -36,7 +36,7 @@ def test_access_denied_becomes_a_permission_error_naming_path_and_storage_operat
     message = str(exc_info.value)
     assert "docs/a.txt" in message
     assert storage_operation in message
-    assert "Files permissions" in message
+    assert "Flow files" in message
 
 
 def test_exists_refused_by_storage_without_list_raises_instead_of_answering_false(

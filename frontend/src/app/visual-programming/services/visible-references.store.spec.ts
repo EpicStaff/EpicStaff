@@ -31,7 +31,12 @@ describe('VisibleReferencesStore', () => {
             page(flowIds.map((id) => ({ id, name: `flow ${id}` })))
         );
         http.expectOne((request) => request.url.endsWith('/source-collections/')).flush(
-            collectionIds.map((collection_id) => ({ collection_id, collection_name: `collection ${collection_id}` }))
+            page(
+                collectionIds.map((collection_id) => ({
+                    collection_id,
+                    collection_name: `collection ${collection_id}`,
+                }))
+            )
         );
     }
 

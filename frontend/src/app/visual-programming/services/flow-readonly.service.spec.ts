@@ -215,16 +215,16 @@ describe('FlowReadOnlyService', () => {
             TestBed.inject(VisibleReferencesStore).load();
             if (listsLoaded) {
                 const http = TestBed.inject(HttpTestingController);
-                const results = (ids: number[]) => ({
+                const results = (ids: number[], idField = 'id') => ({
                     count: ids.length,
                     next: null,
                     previous: null,
-                    results: ids.map((id) => ({ id })),
+                    results: ids.map((id) => ({ [idField]: id })),
                 });
                 http.expectOne((request) => request.url.endsWith('/agent-definitions/')).flush(results(LISTED.agents));
                 http.expectOne((request) => request.url.endsWith('/graph-light/')).flush(results(LISTED.flows));
                 http.expectOne((request) => request.url.endsWith('/source-collections/')).flush(
-                    LISTED.collections.map((collection_id) => ({ collection_id }))
+                    results(LISTED.collections, 'collection_id')
                 );
             }
             return TestBed.inject(FlowReadOnlyService);
