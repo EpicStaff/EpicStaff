@@ -68,6 +68,12 @@ def _cdt_prompts_of(data):
     return cdt_node["prompt_configs"]
 
 
+def _assert_keys_are_named_without_their_values(data):
+    named = {c["custom_name"]: c["api_key_secret_name"] for c in data[EntityType.DECISION_CONFIG]}
+    assert named == {"jev": "TS", "llm-decision": None}
+    assert "ts-key" not in json.dumps(data)
+
+
 def _imported_prompts(id_mapper, target_org):
     new_graph_id = id_mapper.get_created_ids(EntityType.GRAPH)[0]
     return {
@@ -79,7 +85,7 @@ def _imported_prompts(id_mapper, target_org):
 
 
 @pytest.mark.django_db
-def test_flow_export_carries_decision_configs_and_no_secret(source_flow, export_service):
+def test_flow_export_carries_decision_configs_and_only_the_names_of_their_secrets(source_flow, export_service):
     graph, _ = source_flow
 
     data = export_service.export_entities(
@@ -88,7 +94,7 @@ def test_flow_export_carries_decision_configs_and_no_secret(source_flow, export_
 
     assert sorted(c["custom_name"] for c in data[EntityType.DECISION_CONFIG]) == ["jev", "llm-decision"]
     assert [c["custom_name"] for c in data[EntityType.LLM_CONFIG]] == ["MyGPT-4o"]
-    assert "api_key_secret" not in json.dumps(data)
+    _assert_keys_are_named_without_their_values(data)
     exported = {p["prompt_key"]: p for p in _cdt_prompts_of(data)}
     assert exported["jev_check"]["kind"] == "decision"
     assert exported["jev_check"]["questions"] == QUESTIONS
@@ -142,7 +148,7 @@ def test_partial_export_of_the_cdt_node_carries_its_decision_configs(source_flow
         "llm-decision",
     ]
     assert [c["custom_name"] for c in result.data[EntityType.LLM_CONFIG]] == ["MyGPT-4o"]
-    assert "api_key_secret" not in json.dumps(result.data)
+    _assert_keys_are_named_without_their_values(result.data)
 
 
 def _node_data(**prompt_overrides):

@@ -29,7 +29,7 @@ export interface ImportedStoragesInvalidation {
 /**
  * Drops the cached model and config lists an import brought new rows into, so the pages showing them
  * reload. An import of flows or of knowledge collections can bring the models and configs they use.
- * An import whose code reads secrets the org lacked creates them with a placeholder value (its `Secret` entry lists
+ * An import that names secrets the org lacked creates them with a placeholder value (its `Secret` entry lists
  * them as created): the cached secrets list is reloaded then, so a secrets field of an imported node or tool shows
  * them selected. Secrets it only reused are in the list already.
  */

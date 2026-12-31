@@ -1187,6 +1187,9 @@ def test_inspect_lists_a_flow_nodes_secret_names_per_code_field_and_a_tools_as_o
     }
 
 
+NAMES_WITH_EVERY_OUTCOME = ["BINNED_KEY", "LIVE_KEY", "MISSING_KEY", 'bad"name']
+
+
 def _file_with_every_outcome(acme, beta) -> dict:
     """A flow file naming a live, a missing, a binned and an invalid name, in Acme's terms."""
     _secret(acme, "LIVE_KEY")
@@ -1233,6 +1236,7 @@ def test_inspect_tells_what_the_import_would_do_with_each_name_and_writes_nothin
         "BINNED_KEY": missing_outcome,
         'bad"name': "invalid_name",
     }
+    assert response.data["secret_names"] == NAMES_WITH_EVERY_OUTCOME
     assert _row_counts() == before
     assert not Secret.all_objects.filter(name="MISSING_KEY").exists()
 
@@ -1248,7 +1252,7 @@ def test_inspect_tells_what_the_import_would_do_with_each_name_and_writes_nothin
         pytest.param(NO_SECRETS, False, id="no-secrets-permission"),
     ],
 )
-def test_inspect_gives_no_outcomes_to_a_caller_without_read_or_use(
+def test_inspect_gives_a_caller_without_read_or_use_the_files_names_but_no_outcomes(
     importer, acme, beta, secrets_permissions, creates_missing_secrets
 ):
     export_data = _file_with_every_outcome(acme, beta)
@@ -1257,16 +1261,19 @@ def test_inspect_gives_no_outcomes_to_a_caller_without_read_or_use(
 
     assert response.status_code == status.HTTP_200_OK, response.content
     assert response.data["secret_outcomes"] is None
+    # The same names whatever the caller may do, and whether or not a secret has them.
+    assert response.data["secret_names"] == NAMES_WITH_EVERY_OUTCOME
     assert response.data["creates_missing_secrets"] is creates_missing_secrets
     assert response.data["review_items"]
 
 
-def test_inspect_of_a_file_naming_no_secret_has_empty_outcomes(importer, beta):
+def test_inspect_of_a_file_naming_no_secret_has_no_names_and_empty_outcomes(importer, beta):
     export_data = _file_naming(PYTHON_NODE_SITE, beta, [])
 
     response = _inspect(importer(SECRETS_USE_CREATE), GRAPH_INSPECT_URL, export_data)
 
     assert response.status_code == status.HTTP_200_OK, response.content
+    assert response.data["secret_names"] == []
     assert response.data["secret_outcomes"] == {}
     assert response.data["creates_missing_secrets"] is True
 
