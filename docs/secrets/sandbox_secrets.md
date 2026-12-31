@@ -21,8 +21,7 @@ that is its job.
 | Redis `sessions:schema` | django_app → crew | the whole resolved graph, once per session |
 | HTTP `POST /executions` | crew (or django_app, for a Test-mode run) → `sandbox_new` | one execution request, its secrets sealed with the transport key |
 | HTTP job pull on the manager's internal endpoints | `sandbox_new` → `sandbox_worker` | the job, its secrets already opened |
-| Redis `code_results` | `sandbox_new` → whoever asked | stdout / stderr / result, already scrubbed |
-| Redis `code_results:crew` | `sandbox_new` → crew (requests sent with `reply_to_crew_channel`) | the same result, read only by crew |
+| Redis `code_results:<reply_to>` | `sandbox_new` -> the service the request named in `reply_to` (`crew`, `agent`, `realtime`, `django`) | stdout / stderr / result, already scrubbed; each channel is read only by its service |
 
 **Step 1 — the allow-list gate, before anything is published.**
 `session_manager_service.run_session` calls
@@ -45,11 +44,11 @@ because it arrived that way. `run_python_code_service.run_code` forwards it verb
 execution_request = ExecutionRequest(
     ...,
     secrets=python_code_data.secrets,
-    reply_to_crew_channel=True,
+    reply_to=CodeResultRecipient.CREW,
 )
 ```
 
-It sets `reply_to_crew_channel`, registers the `execution_id` with its one process-wide
+It sets `reply_to=crew`, registers the `execution_id` with its one process-wide
 subscription to `code_results:crew` *before* submitting, then waits for that result.
 
 **Step 4 — the sandbox opens the secrets.** The manager (`JobOrchestrator._open_secrets`,

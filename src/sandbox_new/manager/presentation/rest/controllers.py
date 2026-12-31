@@ -348,7 +348,7 @@ class ExecutionController(Controller):
                 None if data.storage_credentials is None else data.storage_credentials.to_domain()
             ),
             timeout=data.timeout,
-            reply_to_crew_channel=data.reply_to_crew_channel,
+            reply_to=data.reply_to,
             scope=data.scope,
         )
         return schemas.ExecutionAcceptedSchema(execution_id=data.execution_id, status=status)

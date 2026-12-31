@@ -104,6 +104,7 @@ from .knowledge_new import (
     SearchUsage,
 )
 from .sandbox_execution import (
+    CodeResultRecipient,
     ExecutionRequest,
     ExecutionStorageCredentials,
     sandbox_scope,
@@ -206,6 +207,7 @@ __all__ = [
     "ClassificationConditionGroupData",
     "ClassificationDecisionTableNodeData",
     "CodeResultData",
+    "CodeResultRecipient",
     "CodeTaskData",
     "CollectionSpec",
     "CombinedSurfaceData",

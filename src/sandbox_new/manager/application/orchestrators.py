@@ -14,6 +14,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 
 from common.failure_codes import SandboxFailureCode
+from common.result_recipients import ResultRecipient
 from foundation.cryptographer import AbstractCryptographer, CryptographerError
 from litestar.datastructures import UploadFile
 from loguru import logger
@@ -720,7 +721,7 @@ class JobOrchestrator:
         storage_org_prefix: str | None,
         storage_credentials: StorageCredentials | None,
         timeout: float | None,
-        reply_to_crew_channel: bool,
+        reply_to: ResultRecipient,
         scope: str | None,
         system_venv: str | None = None,
     ) -> ExecutionStatus:
@@ -784,7 +785,7 @@ class JobOrchestrator:
                 storage_org_prefix=storage_org_prefix,
                 storage_credentials=storage_credentials,
                 timeout=timeout,
-                reply_to_crew_channel=reply_to_crew_channel,
+                reply_to=reply_to,
                 error=None,
             )
         except BaseException:
@@ -884,7 +885,7 @@ class JobOrchestrator:
             job.execution_id,
             failure,
             session_id=job.session_id,
-            reply_to_crew_channel=job.reply_to_crew_channel,
+            reply_to=job.reply_to,
         )
 
     async def _resolve_venv(self, venv_id: int | None, system_venv: str | None) -> Venv:

@@ -22,6 +22,8 @@ def without_outside_services(monkeypatch):
     monkeypatch.setattr(main, "init_db", AsyncMock())
     monkeypatch.setattr(main, "redis_listener", AsyncMock())
     monkeypatch.setattr(main.pending_connection_sweeper, "run", AsyncMock())
+    monkeypatch.setattr(main.redis_service, "connect", AsyncMock())
+    monkeypatch.setattr(main.python_code_executor_service, "listen_for_results", AsyncMock())
     for client in (main.knowledge_client, main.django_auth_client):
         monkeypatch.setattr(client, "start", AsyncMock())
         monkeypatch.setattr(client, "stop", AsyncMock())

@@ -7,7 +7,11 @@ import pytest
 from app.sandbox import http_client as client_module
 from app.sandbox.http_client import SandboxHttpClient
 from foundation.transport.http import ClientUnauthorizedError
-from shared.models.sandbox_execution import ExecutionRequest, ExecutionStorageCredentials
+from shared.models.sandbox_execution import (
+    CodeResultRecipient,
+    ExecutionRequest,
+    ExecutionStorageCredentials,
+)
 from shared.sandbox_errors import (
     SandboxError,
     SandboxExecutionLostError,
@@ -83,6 +87,7 @@ def make_request() -> ExecutionRequest:
         use_storage=True,
         storage_org_prefix="org-1",
         storage_credentials=ExecutionStorageCredentials(access_key="access", secret_key=SECRET),
+        reply_to=CodeResultRecipient.AGENT,
     )
 
 
