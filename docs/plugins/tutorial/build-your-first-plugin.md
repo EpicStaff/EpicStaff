@@ -40,7 +40,7 @@ Read the sample's files alongside: each part explains them in the order they mat
 
 | Path | What it is |
 |---|---|
-| `plugin-samples/weather/manifest.json` | What the plugin is, what it may do in EpicStaff, who may use it, its database and its outbound host |
+| `plugin-samples/weather/manifest.json` | What the plugin is, what it may do in EpicStaff, who may use it, its database and its outbound hosts |
 | `plugin-samples/weather/icon.svg` | The icon in EpicStaff's Apps list |
 | `plugin-samples/weather/backend/requirements.in` | The backend's dependencies; `requirements.lock` pins them with hashes |
 | `plugin-samples/weather/backend/src/weather_plugin/app.py` | The FastAPI app: the routes the page calls, the lifespan that opens the database, and the organization removed hook (part 4) |
@@ -248,7 +248,7 @@ if person is None or not all(
 Weather cannot read, change or delete a Secret, so an attempt that fails between creating the
 Secret and the LLM config leaves the Secret behind. The next attempt uses it when the admin
 enters the same key, which Weather tells from the last four characters EpicStaff shows of every
-Secret. With another key it answers `409 secret_exists`, with a message asking the admin to
+Secret of nine characters or more. With another key it answers `409 secret_exists`, with a message asking the admin to
 delete "Weather · LLM key" in Settings → Secrets first.
 
 [Call EpicStaff from your backend](../how-to/call-epicstaff-from-the-backend.md) covers the
@@ -764,7 +764,7 @@ until you tick "I approve the new access".
   "Weather forecast" flow are refused.
 - The Runtime tab lists the backup, "Before upgrade to 0.7.1", and the migrations that ran.
 - The Organizations tab shows each organization "Upgrading…" while its upgrade hook runs, then
-  "Active · 0.7.1". The hook did nothing for organizations already at 0.7.0. From 0.6.0, it
+  "Active", with 0.7.1 in the Version column. The hook did nothing for organizations already at 0.7.0. From 0.6.0, it
   gives their flow the new description.
 - The Activity tab lists the upgrade, the backup and each organization's upgrade hook.
 

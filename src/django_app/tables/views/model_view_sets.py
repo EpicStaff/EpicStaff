@@ -241,6 +241,7 @@ from tables.services.delete_services import (
 )
 from tables.services.graph_bulk_save_service import GraphBulkSaveService
 from tables.services.graph_bulk_save_service.registry import TRIGGER_NODE_LIST_KEYS
+from tables.services.graph_content_write_service import GraphContentWriteService
 from tables.services.key_value_table_service import KeyValueTableService
 from tables.services.machine_file_access.flow_file_access_preview import FlowFileAccessPreview
 from tables.services.machine_file_access.flow_file_access_summary import FlowFileAccessSummary
@@ -303,10 +304,10 @@ from tables.swagger_schemas.webhook_schemas import (
 )
 from tables.utils.helpers import natural_sort_key
 from tables.validators.knowledge_node_validator import KnowledgeNodeValidator
+from tables.views.graph_content_writes import GraphContentWriteViewSetMixin
 from tables.views.mixins import (
     BulkDeleteActionMixin,
     CopyActionMixin,
-    FlowNodeSaveLockViewSetMixin,
     TriggerNodeUsePermissionMixin,
 )
 from tables.views.recycle_bin_mixins import (
@@ -1185,7 +1186,7 @@ class GraphVersionViewSet(
 
 
 class PythonNodeViewSet(
-    FlowNodeSaveLockViewSetMixin,
+    GraphContentWriteViewSetMixin,
     SecretUseCheckedViewSetMixin,
     _FlowContentViewSetMixin,
     OrgScopedChildViewSetMixin,
@@ -1203,6 +1204,7 @@ class PythonNodeViewSet(
 
 
 class FileExtractorNodeViewSet(
+    GraphContentWriteViewSetMixin,
     _FlowContentViewSetMixin,
     OrgScopedChildViewSetMixin,
     LastEditDestroyViewSetMixin,
@@ -1220,6 +1222,7 @@ class FileExtractorNodeViewSet(
 
 
 class KnowledgeNodeViewSet(
+    GraphContentWriteViewSetMixin,
     _FlowContentViewSetMixin,
     OrgScopedChildViewSetMixin,
     LastEditDestroyViewSetMixin,
@@ -1254,6 +1257,7 @@ class KnowledgeNodeViewSet(
 
 
 class AudioTranscriptionNodeViewSet(
+    GraphContentWriteViewSetMixin,
     _FlowContentViewSetMixin,
     OrgScopedChildViewSetMixin,
     LastEditDestroyViewSetMixin,
@@ -1271,7 +1275,7 @@ class AudioTranscriptionNodeViewSet(
 
 
 class TaskNodeViewSet(
-    FlowNodeSaveLockViewSetMixin,
+    GraphContentWriteViewSetMixin,
     SecretUseCheckedViewSetMixin,
     _FlowContentViewSetMixin,
     OrgScopedChildViewSetMixin,
@@ -1323,7 +1327,7 @@ class TaskNodeViewSet(
 
 
 class AgentNodeViewSet(
-    FlowNodeSaveLockViewSetMixin,
+    GraphContentWriteViewSetMixin,
     SecretUseCheckedViewSetMixin,
     _FlowContentViewSetMixin,
     OrgScopedChildViewSetMixin,
@@ -1377,7 +1381,10 @@ class AgentNodeViewSet(
 
 
 class AgentNodeTaskViewSet(
-    EntityPermissionQuerysetMixin, OrgScopedChildViewSetMixin, viewsets.ModelViewSet
+    GraphContentWriteViewSetMixin,
+    EntityPermissionQuerysetMixin,
+    OrgScopedChildViewSetMixin,
+    viewsets.ModelViewSet,
 ):
     permission_classes = [IsAuthenticated, HasOrgPermission]
     rbac_resource_type = ResourceType.FLOWS
@@ -1394,23 +1401,19 @@ class AgentNodeTaskViewSet(
 
     filterset_class = AgentNodeTaskFilter
 
-    def _clean_and_save(self, serializer):
-        instance = serializer.save()
-        try:
-            instance.full_clean()
-        except ValidationError as error:
-            raise serializers.ValidationError(
-                error.message_dict if hasattr(error, "message_dict") else error.messages
-            ) from error
+    def get_target_graph(self, validated_data: dict) -> Graph | None:
+        agent_node = validated_data.get("agent_node")
+        return agent_node.graph if agent_node is not None else None
 
-    # Both save through `_clean_and_save`, not the mixin's own save, so they check the
-    # parent themselves: a task goes only under an agent node of a flow in the active
-    # org that the caller may Edit, and a PATCH cannot move it elsewhere.
+    # The parent is checked before the node lock reads it: a task goes only under an agent
+    # node of a flow in the active org that the caller may Edit. One transaction with the
+    # write: a task that fails the model's own validation is undone.
     @transaction.atomic
     def perform_create(self, serializer):
         self._assert_parent_in_active_org(serializer)
         with self._judged_as_changes_of(serializer.validated_data["agent_node"]):
-            self._clean_and_save(serializer)
+            super().perform_create(serializer)
+            self._assert_clean(serializer.instance)
 
     @transaction.atomic
     def perform_update(self, serializer):
@@ -1419,7 +1422,8 @@ class AgentNodeTaskViewSet(
             serializer.instance.agent_node,
             serializer.validated_data.get("agent_node", serializer.instance.agent_node),
         ):
-            self._clean_and_save(serializer)
+            super().perform_update(serializer)
+            self._assert_clean(serializer.instance)
 
     @transaction.atomic
     def perform_destroy(self, instance):
@@ -1443,8 +1447,18 @@ class AgentNodeTaskViewSet(
                 )
             yield
 
+    @staticmethod
+    def _assert_clean(task: AgentNodeTask) -> None:
+        try:
+            task.full_clean()
+        except ValidationError as error:
+            raise serializers.ValidationError(
+                error.message_dict if hasattr(error, "message_dict") else error.messages
+            ) from error
+
 
 class EdgeViewSet(
+    GraphContentWriteViewSetMixin,
     _FlowContentViewSetMixin,
     OrgScopedChildViewSetMixin,
     LastEditDestroyViewSetMixin,
@@ -1492,6 +1506,7 @@ class GraphSessionMessageReadOnlyViewSet(
 
 
 class StartNodeModelViewSet(
+    GraphContentWriteViewSetMixin,
     _FlowContentViewSetMixin,
     OrgScopedChildViewSetMixin,
     LastEditDestroyViewSetMixin,
@@ -1507,6 +1522,7 @@ class StartNodeModelViewSet(
 
 
 class EndNodeModelViewSet(
+    GraphContentWriteViewSetMixin,
     _FlowContentViewSetMixin,
     OrgScopedChildViewSetMixin,
     LastEditDestroyViewSetMixin,
@@ -1522,6 +1538,7 @@ class EndNodeModelViewSet(
 
 
 class SubGraphNodeModelViewSet(
+    GraphContentWriteViewSetMixin,
     _FlowContentViewSetMixin,
     OrgScopedChildViewSetMixin,
     LastEditDestroyViewSetMixin,
@@ -1541,6 +1558,7 @@ class SubGraphNodeModelViewSet(
 
 
 class DecisionTableNodeModelViewSet(
+    GraphContentWriteViewSetMixin,
     _FlowContentViewSetMixin,
     OrgScopedChildViewSetMixin,
     LastEditDestroyViewSetMixin,
@@ -1596,34 +1614,40 @@ class DecisionTableNodeModelViewSet(
             },
         )
         node_serializer.is_valid(raise_exception=True)
-        # Saved here, not in perform_create / perform_update, so the parent flow is
-        # checked here: Edit on the flow the node goes into or moves to.
+        # Saved here rather than through perform_create / perform_update, so the checks of
+        # GraphContentWriteViewSetMixin are repeated: the flow is the active org's, and its
+        # save_version is raised.
         self._assert_parent_in_active_org(node_serializer)
-        node = node_serializer.save()
+        with GraphContentWriteService().write(
+            self.request.user,
+            instance=instance,
+            target_graph=self.get_target_graph(node_serializer.validated_data),
+        ):
+            node = node_serializer.save()
 
-        # Org isolation: each condition group's next_node_id must reference a node
-        # in this decision table's own graph (⇒ same org). Condition groups are
-        # created here rather than by the serializer (they're popped from `data`
-        # before validation), so the same same-graph check the serializer applies
-        # to default_next_node_id / next_error_node_id is enforced here too. A
-        # cross-graph, cross-org, or non-existent id is rejected identically
-        # ("Invalid pk ..."), so existence never leaks
-        for group in condition_groups_data or []:
-            assert_node_ref_in_graph(
-                group.get("next_node_id"), node.graph, "condition_groups.next_node_id"
-            )
+            # Org isolation: each condition group's next_node_id must reference a node
+            # in this decision table's own graph (⇒ same org). Condition groups are
+            # created here rather than by the serializer (they're popped from `data`
+            # before validation), so the same same-graph check the serializer applies
+            # to default_next_node_id / next_error_node_id is enforced here too. A
+            # cross-graph, cross-org, or non-existent id is rejected identically
+            # ("Invalid pk ..."), so existence never leaks
+            for group in condition_groups_data or []:
+                assert_node_ref_in_graph(
+                    group.get("next_node_id"), node.graph, "condition_groups.next_node_id"
+                )
 
-        # If PATCH and no condition_groups provided, skip nested updates
-        if not (partial and condition_groups_data is None):
-            # Delete existing groups and conditions (for update)
-            if instance:
-                self._delete_existing_groups(node)
+            # If PATCH and no condition_groups provided, skip nested updates
+            if not (partial and condition_groups_data is None):
+                # Delete existing groups and conditions (for update)
+                if instance:
+                    self._delete_existing_groups(node)
 
-            # Create new groups and conditions
-            if condition_groups_data:
-                self._create_condition_groups(node, condition_groups_data)
+                # Create new groups and conditions
+                if condition_groups_data:
+                    self._create_condition_groups(node, condition_groups_data)
 
-        last_edit_tracker.finish()
+            last_edit_tracker.finish()
         return node, condition_groups_data
 
     def _delete_existing_groups(self, node: DecisionTableNode):
@@ -1660,6 +1684,7 @@ class DecisionTableNodeModelViewSet(
     export_jobs=extend_schema(request=ClassificationDecisionTableExportJobCreateSerializer),
 )
 class ClassificationDecisionTableNodeModelViewSet(
+    GraphContentWriteViewSetMixin,
     _FlowContentViewSetMixin,
     OrgScopedChildViewSetMixin,
     LastEditDestroyViewSetMixin,
@@ -1815,7 +1840,7 @@ class GraphOrganizationUserViewSet(
     partial_update=extend_schema(**WEBHOOK_TRIGGER_NODE_PARTIAL_UPDATE),
 )
 class WebhookTriggerNodeViewSet(
-    FlowNodeSaveLockViewSetMixin,
+    GraphContentWriteViewSetMixin,
     SecretUseCheckedViewSetMixin,
     TriggerNodeUsePermissionMixin,
     _FlowContentViewSetMixin,
@@ -1955,6 +1980,7 @@ class WebhookTriggerViewSet(
 # NOTE: no FlowNodeSaveLockViewSetMixin. The node runs no code and has no file access, so
 # there is no access of it that two saves in flight could widen together.
 class TelegramTriggerNodeViewSet(
+    GraphContentWriteViewSetMixin,
     SecretUseCheckedViewSetMixin,
     TriggerNodeUsePermissionMixin,
     _FlowContentViewSetMixin,
@@ -2004,6 +2030,7 @@ class TelegramTriggerNodeViewSet(
     partial_update=extend_schema(**SCHEDULE_TRIGGER_NODE_WRITE),
 )
 class ScheduleTriggerNodeViewSet(
+    GraphContentWriteViewSetMixin,
     TriggerNodeUsePermissionMixin,
     _FlowContentViewSetMixin,
     OrgScopedChildViewSetMixin,
@@ -2022,6 +2049,7 @@ class ScheduleTriggerNodeViewSet(
 
 
 class GraphNoteViewSet(
+    GraphContentWriteViewSetMixin,
     _FlowContentViewSetMixin,
     OrgScopedChildViewSetMixin,
     LastEditDestroyViewSetMixin,

@@ -26,7 +26,7 @@ or install it as a tool once: `uv tool install ./src/store_cli`, then call `epic
 directly. The examples below use the short form. Use the EpicStaff version your deployment runs:
 [Get the tools](../README.md#get-the-tools) has the details.
 
-Every command exits with `0` when it succeeds, `1` when the package or source breaks a rule
+Each command on this page exits with `0` when it succeeds, `1` when the package or source breaks a rule
 (the problems are printed grouped by file), and `2` when it was called wrongly. The
 [command-line reference](../reference/cli.md) lists every option and output.
 

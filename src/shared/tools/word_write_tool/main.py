@@ -1,9 +1,7 @@
-import re
-from collections import Counter
-from collections.abc import Iterable
+from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from itertools import takewhile
+from itertools import groupby
 
 import docx
 from docx.enum.style import WD_STYLE_TYPE
@@ -13,6 +11,7 @@ from docx.oxml import OxmlElement, parse_xml
 from docx.oxml.ns import nsdecls, qn
 from docx.oxml.numbering import CT_Num
 from docx.shared import RGBColor, Twips
+from epicstaff_common.markdown_tokens import inline_texts, parse_markdown, table_rows
 from epicstaff_common.office import (
     OfficeStorage,
     OfficeToolError,
@@ -22,30 +21,20 @@ from epicstaff_common.office import (
     open_document,
     save_document,
 )
-from markdown_it import MarkdownIt
 
 _MODES = ("create", "append", "replace")
 _AUTHOR = "EpicStaff agent"
 
 _CODE_FONT = "Courier New"
 _LINK_COLOR = RGBColor(0x05, 0x63, 0xC1)
-# Other addresses can start programs or open files on the reader's computer.
-_LINK_ADDRESS = re.compile(r"(?:https?|mailto|tel):", re.IGNORECASE)
 _BULLETS = "•◦▪"
 # Word has nine list levels; deeper items stay on the last one.
 _DEEPEST_LEVEL = 8
 _LEVEL_INDENT = 360
 _ALIGNMENTS = {
-    "text-align:center": WD_ALIGN_PARAGRAPH.CENTER,
-    "text-align:right": WD_ALIGN_PARAGRAPH.RIGHT,
+    "center": WD_ALIGN_PARAGRAPH.CENTER,
+    "right": WD_ALIGN_PARAGRAPH.RIGHT,
 }
-
-
-def _parse(content: str) -> list:
-    # lheading is off, so "---" under a line of text is a page break, not a heading. Above
-    # maxNesting the parser drops content without a word; its own limit is 20.
-    parser = MarkdownIt("commonmark", {"html": False, "maxNesting": 200})
-    return parser.enable(["table", "strikethrough"]).disable("lheading").parse(content)
 
 
 @dataclass
@@ -165,7 +154,7 @@ class _MarkdownWriter:
                     if self._lists[-1].is_marker_due:
                         self._add_paragraph(None)
                 case "table_open":
-                    self._add_table(takewhile(lambda part: part.type != "table_close", tokens))
+                    self._add_table(tokens)
 
     def _open_list(self, *, is_numbered: bool) -> None:
         style = "List Number" if is_numbered else "List Bullet"
@@ -215,16 +204,8 @@ class _MarkdownWriter:
             )
         return paragraph
 
-    def _add_table(self, tokens: Iterable) -> None:
-        rows: list[list] = []
-        for token in tokens:
-            if token.type == "tr_open":
-                rows.append([])
-            elif token.type in ("th_open", "td_open"):
-                alignment = _ALIGNMENTS.get(token.attrGet("style"))
-            elif token.type == "inline":
-                rows[-1].append((token.children, alignment))
-
+    def _add_table(self, tokens: Iterator) -> None:
+        rows = table_rows(tokens)
         # Word joins two tables that have nothing between them.
         blocks = self._document.element.body.xpath("*[not(self::w:sectPr)]")
         if blocks and blocks[-1].tag == qn("w:tbl"):
@@ -237,7 +218,7 @@ class _MarkdownWriter:
         for row_index, (row, cells) in enumerate(zip(table.rows, rows, strict=True)):
             for cell, (children, alignment) in zip(row.cells, cells, strict=True):
                 paragraph = cell.paragraphs[0]
-                paragraph.alignment = alignment
+                paragraph.alignment = _ALIGNMENTS.get(alignment)
                 self._add_inline(paragraph, children, is_bold=row_index == 0)
         table.rows[0]._tr.get_or_add_trPr().append(OxmlElement("w:tblHeader"))
 
@@ -261,49 +242,19 @@ class _MarkdownWriter:
         )
 
     def _add_inline(self, paragraph, tokens: list, *, is_bold: bool) -> None:
-        depths = Counter()
-        link = None
-        unlinked_address = ""
-
-        def add_run(text: str, *, is_code: bool = False) -> None:
-            run = paragraph.add_run(text)
-            run.bold = is_bold or depths["strong"] > 0 or None
-            run.italic = depths["em"] > 0 or None
-            run.font.strike = depths["s"] > 0 or None
-            if is_code:
-                run.font.name = _CODE_FONT
-            if link is not None:
-                run.font.color.rgb = _LINK_COLOR
-                run.underline = True
-                link.append(run._r)
-
-        for token in tokens:
-            match token.type:
-                case "text":
-                    add_run(token.content)
-                case "code_inline":
-                    add_run(token.content, is_code=True)
-                case "softbreak":
-                    add_run(" ")
-                case "hardbreak":
-                    add_run("\n")
-                case "image":
-                    add_run(f"![{token.content}]({token.attrGet('src')})")
-                case "link_open":
-                    address = token.attrGet("href")
-                    if _LINK_ADDRESS.match(address):
-                        link = self._add_link(paragraph, address)
-                    else:
-                        unlinked_address = address
-                case "link_close":
-                    if unlinked_address:
-                        add_run(f" ({unlinked_address})")
-                    link = None
-                    unlinked_address = ""
-                case "strong_open" | "em_open" | "s_open":
-                    depths[token.type.removesuffix("_open")] += 1
-                case "strong_close" | "em_close" | "s_close":
-                    depths[token.type.removesuffix("_close")] -= 1
+        for address, texts in groupby(inline_texts(tokens), key=lambda piece: piece.address):
+            link = None if address is None else self._add_link(paragraph, address)
+            for piece in texts:
+                run = paragraph.add_run(piece.text)
+                run.bold = is_bold or "strong" in piece.formats or None
+                run.italic = "em" in piece.formats or None
+                run.font.strike = "s" in piece.formats or None
+                if "code" in piece.formats:
+                    run.font.name = _CODE_FONT
+                if link is not None:
+                    run.font.color.rgb = _LINK_COLOR
+                    run.underline = True
+                    link.append(run._r)
 
     def _add_link(self, paragraph, url: str):
         relationship_id = self._document.part.relate_to(
@@ -340,7 +291,7 @@ def main(file_path: str, content: str, mode: str = "create") -> str:
             "overwrite it, or choose another file_path."
         )
     document = open_document(storage, file_path) if mode == "append" else _new_document()
-    _MarkdownWriter(document).write(_parse(content))
+    _MarkdownWriter(document).write(parse_markdown(content))
     save_document(storage, file_path, document)
 
     if mode == "append":

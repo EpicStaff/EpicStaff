@@ -16,7 +16,7 @@ RustFS starts automatically as a core service (compose service name `storage`). 
 docker compose up
 ```
 
-The `storage-init` service creates the bucket on first start. The RustFS web console is disabled (`RUSTFS_CONSOLE_ENABLE=false`), because the service is reachable from `sandbox-worker-network`.
+The `storage-init` service creates the two buckets (`STORAGE_BUCKET` and `KNOWLEDGE_STORAGE_BUCKET`) on first start and allows anonymous reads of `system/avatars/` only. The RustFS web console is disabled (`RUSTFS_CONSOLE_ENABLE=false`), because the service is reachable from `sandbox-worker-network`.
 
 ---
 
@@ -32,9 +32,10 @@ Set in `.env` (generated from `src/env.yaml`). Services build the endpoint as `h
 | `STORAGE_USER` | — | Root access key |
 | `STORAGE_PASSWORD` | — | Root secret key |
 | `STORAGE_BUCKET` | `epicstaff` | Bucket for file storage |
-| `KNOWLEDGE_STORAGE_BUCKET` | `epicstaff-knowledge` | Bucket for knowledge (GraphRAG) data |
+| `KNOWLEDGE_STORAGE_BUCKET` | `epicstaff-knowledge` | Bucket for knowledge data: collection document content (`documents/`) and GraphRAG artifacts |
 | `STORAGE_MUTATION_CHANNEL` | `storage_mutations` | Redis pub/sub channel for storage mutation events |
-| `MAX_TOTAL_FILE_SIZE` | `10485760` (10 MB) | Maximum total upload size per request |
+| `STORAGE_TEMP_CREDENTIALS_TTL_HOURS` | `24` | Lifetime of the temporary credentials minted for a run |
+| `DJANGO_ORG_STORAGE_QUOTA` | `50gb` | Storage space per organization |
 
 ---
 
@@ -66,7 +67,7 @@ StorageAPIView (REST endpoints)
 | `tables/views/storage_views.py` | `StorageAPIView` REST endpoints |
 | `tables/swagger_schemas/storage_schema.py` | Swagger/OpenAPI schema definitions |
 | `tables/urls.py` | Router registration (`/api/storage/`) |
-| `django_app/settings.py` | `STORAGE_*` settings (read from env) |
+| `django_app/settings/storage.py` | `STORAGE_*` settings (read from env) |
 | `shared/epicstaff_storage/storage.py` | Storage SDK for Python nodes in flows |
 
 ---
@@ -86,7 +87,8 @@ StorageAPIView (REST endpoints)
 - `delete(path)` -- delete a file or folder
 - `mkdir(path)` -- create a folder
 - `claim_folder(path)` -- create a folder marker only if none exists (atomic in S3); False if taken
-- `move(src, dst)` -- move / rename
+- `move(src, dst)` -- move into the destination folder, under the first free name; returns the new key
+- `rename(src, dst)` -- move to exactly this path
 - `copy(src, dst)` -- copy into a folder; returns `(key, size)` of every created object, sizes from the store; a failure midway deletes what it created
 - `delete_keys(keys)` -- delete exactly these keys (batched `DeleteObjects`, ≤1000 per call)
 - `info(path)` -- file metadata
@@ -110,8 +112,8 @@ All paths are automatically prefixed with `org_{org_id}/`. The caller works with
 The `StorageManager` performs **no** authorization — it only composes org-scoped
 keys and delegates to the backend. Access control is enforced at the REST API layer
 (`StorageAPIView`): `IsAuthenticated` + `HasOrgPermission(FILES)` + active-org
-membership (via `OrgContextService`), with cross-org transfers restricted to
-superadmin. See `docs/rbac/organization_scoping.md`.
+membership (via `OrgContextService`), with cross-org transfers restricted to a
+superadmin signed in with a session (an API key is refused). See `docs/rbac/organization_scoping.md`.
 
 ### Archive auto-extraction
 
@@ -137,9 +139,15 @@ written. The org quota is checked once the slot is held, in
 `save_stream` before the body is read, and again on the real byte count under
 the org row lock (`record_files_within_quota`).
 
+Files in the recycle bin count against the quota. A write that does not fit first
+purges the organization's oldest storage entries from the recycle bin, only as many
+as it needs. This happens only for a user signed in with a session who has
+`FILES:DELETE` in the destination organization; for anyone else, or when purging
+cannot free enough, the write fails with `413`.
+
 `GET /api/storage/upload-limits/` (`FILES:READ`) returns what
 `upload/limits.py`'s `upload_limits()` assembles: `max_file_size` (null =
-unlimited), `max_archive_size`, `free_bytes`, and the sorted `archive_suffixes` /
+unlimited), `max_archive_size`, `max_knowledge_file_size`, `free_bytes`, and the sorted `archive_suffixes` /
 `document_extensions` from `archive_unpacking/names.py`, so the frontend can apply
 `is_archive_name()`'s rule itself. `free_bytes` ignores uploads in flight and does
 not credit a file an upload would overwrite; the upload's own 413 is
@@ -151,7 +159,7 @@ but no ZIP/gzip/bzip2/xz/tar signature is stored as a plain file; one that has
 the signature but does not parse is rejected as damaged), and rejects empty or
 encrypted archives, symlinks, hardlinks and any other tar member that is not a
 plain file or folder (FIFOs, devices, sparse files), ZIP members compressed with
-a method `zipfile` cannot inflate (Deflate64, implode, ...), zip-slip names, names
+any method other than Stored and Deflate (bzip2, LZMA, Deflate64, ...), zip-slip names, names
 with control characters or blank segments, a file and a folder with the same
 name, embedded executables, more than `DJANGO_MAX_ARCHIVE_ENTRIES` entries
 (folders included), and a declared unpacked size past the free quota (413).
@@ -163,8 +171,8 @@ headers stacked on one member, and global pax headers over 64 KiB in total,
 before `tarfile` reads them into memory; iteration drops members already passed.
 `zip_entry_count()` counts the central directory before `ZipFile` builds an
 object per entry, so the entry cap fires first. The knowledge upload validator
-(`FileValidator`) does not use these readers yet: it still calls `tarfile` and
-`zipfile` directly.
+(`FileValidator`) runs the same `inspect_archive()`, with
+`DJANGO_MAX_ARCHIVE_UNCOMPRESSED_SIZE` as the unpacked-size cap.
 
 Members are read in archive order through `archive_unpacking/extraction.py`'s `iter_archive_members()`,
 and `ArchiveExtractionGuard` (capped at the same free quota) is charged as each
@@ -194,15 +202,15 @@ and commits interleave.
 
 Document formats (`.xlsx`, `.docx`, `.pptx`, `.epub`, `.jar`, `.apk`, `.war`, `.xpi`, etc.) are NOT extracted even though they are ZIP-based.
 
-**Note:** `.jar`, `.war`, and `.ear` also appear in the blocked executable extensions list. Since upload validation runs first, these formats are rejected before the archive detection step. They appear in both lists as a defense-in-depth measure.
+**Note:** `.jar` and `.war` also appear in the blocked executable extensions list. Since upload validation runs first, these formats are rejected before the archive detection step. They appear in both lists as a defense-in-depth measure.
 
 ### Cross-org operations
 
 - `copy_cross_org(src_org_id, src_path, dst_org_id, dst_path)` -- copy between orgs
 - `move_cross_org(src_org_id, src_path, dst_org_id, dst_path)` -- move between orgs (non-atomic: if delete fails after copy, file exists in both)
 
-Cross-org transfers are restricted to **superadmin**, enforced at the API layer
-(`StorageAPIView`); the manager itself does not check permissions.
+Cross-org transfers are restricted to a **superadmin** signed in with a session, enforced at
+the API layer (`StorageAPIView`); the manager itself does not check permissions.
 
 ---
 
@@ -213,7 +221,9 @@ Cross-org transfers are restricted to **superadmin**, enforced at the API layer
 - Blocks executable file extensions (Windows, Unix, Java, shared libs)
 - Blocks unsupported archive formats (only ZIP and TAR allowed)
 - Scans ZIP/TAR contents for embedded executable files without extracting
-- Rename operations also validate the destination extension
+
+A knowledge document upload runs all of these checks and the size limits. A storage upload uses the
+name check and the same archive inspection; a rename checks the destination extension.
 
 ---
 
@@ -221,13 +231,12 @@ Cross-org transfers are restricted to **superadmin**, enforced at the API layer
 
 `StorageFileSync` (in `tables/services/storage_service/db_sync.py`) maintains `StorageFile` records in the database:
 
-- Creates records on upload
-- Deletes records (or prefix-matched records for folders) on delete
+- Creates file records and the records of their parent folders on upload, folder creation and copy
+- Moves records (with everything inside a folder) to the recycle bin on delete, and removes their links to flows, sessions and surfaces
 - Updates paths (or bulk-updates folder children) on move/rename
-- Bulk-creates on copy
 - Handles cross-org operations
 
-The DB mirror powers the search endpoint (`GET /api/storage/search/`). Normal mutations stay in sync automatically; the commands below exist for initial import and drift repair.
+The DB mirror powers the list, tree, info and search endpoints; they do not read the storage backend. Normal mutations stay in sync automatically; the commands below exist for initial import and drift repair.
 
 ---
 
@@ -268,11 +277,11 @@ docker exec django_app python manage.py backfill_storage_files --org-id 1
 
 Dry-run output:
 ```
-[org=1] dry-run: 142813 keys found
-[org=2] dry-run: 37 keys found
+[org=1] dry-run: 142813 objects found
+[org=2] dry-run: 37 objects found
 ```
 
-Live run logs progress per 1000-row batch: `[org=1] upserted 12000/142813`.
+A live run prints `[org=1] reconcile_tree complete` for each organization.
 
 ### `prune_storage_files` — DB → S3
 
@@ -295,6 +304,12 @@ Dry-run output:
 ```
 [org=1] 142813 keys in S3, 142850 rows in DB, 37 orphans to prune
 ```
+
+**Folder rows count as orphans.** The command does not list folder markers, so it also counts and
+deletes the row of every folder, together with the folder's links to graphs and sessions and its
+surface (agent) access. Running `backfill_storage_files` afterwards recreates only the folders that
+contain files: empty folders, all the links and the author data are not restored. If `--dry-run`
+counts more orphans than the files you know are missing, do not run the command.
 
 Memory: the command loads all S3 keys per org into a `set` (~20 MB at 200k keys) and streams DB rows via `.iterator()`, so it's safe at 140k+ scale.
 
@@ -338,19 +353,26 @@ Base path: `/api/storage/`
 | GET | `/tree/` | Recursive folder tree (one nested JSON response, up to 50 000 entries) | `path`, `max_depth` (query) |
 | GET | `/search/` | Substring search on filename (DB-backed) | `q`, `path`, `limit`, `offset` (query) |
 | GET | `/info/` | File/folder metadata + the flows using it (Flow files, or a surface of an agent or task node) | `path` (query) |
+| GET | `/files/` | Files and folders by id | `ids` (query) |
+| POST | `/usage/` | Flows, surfaces and agents linked to the given paths | `paths` (JSON body) |
 | GET | `/download/` | Download a file | `path` (query) |
+| GET | `/preview/` | Show a file inline | `path` (query) |
 | GET | `/upload-limits/` | Size limits, free quota and archive-name rules of the streaming upload | — |
 | POST | `/upload/stream` | Stream one file (raw body, no trailing slash) | `path`, `filename` (query) |
 | POST | `/download-zip/` | Download multiple files/folders as ZIP | `paths` (JSON body) |
 | POST | `/mkdir/` | Create a folder | `path` (body) |
-| DELETE | `/delete/` | Bulk delete files/folders | `paths` (JSON body, min 1) |
-| POST | `/rename/` | Rename file/folder | `from`, `to` (body) |
-| POST | `/move/` | Move (same-org + cross-org) | `from`, `to`, `source_org_id`, `destination_org_id` (body) |
-| POST | `/copy/` | Copy (same-org + cross-org) | `from`, `to`, `source_org_id`, `destination_org_id` (body) |
+| DELETE | `/delete/` | Move files/folders to the recycle bin | `paths` (JSON body, min 1) |
+| POST | `/rename/` | Rename file/folder | `from_path`, `to_path` (body) |
+| POST | `/move/` | Move (same-org + cross-org) | `from_path`, `to_path`, `source_org_id`, `destination_org_id` (body) |
+| POST | `/copy/` | Copy (same-org + cross-org) | `from_path`, `to_path`, `source_org_id`, `destination_org_id` (body) |
+| GET | `/recycle-bin/` | List deleted files and folders | `search`, `item_type`, `ordering`, `limit`, `offset` (query) |
+| GET | `/recycle-bin/{id}/contents/` | What a deleted folder holds | — |
+| POST | `/recycle-bin/restore/` | Restore deleted entries | `ids` or `all` (body) |
+| POST | `/recycle-bin/purge/` | Delete entries for good | `ids` or `all` (body) |
 
 `GET /api/sessions/{id}/output-files/` lives on the `SessionViewSet` and returns files tracked during session execution.
 
-Archive uploads are auto-detected and extracted. Cross-org move/copy is triggered when `source_org_id` and `destination_org_id` differ.
+Archive uploads are auto-detected and extracted. Cross-org move/copy is triggered when `source_org_id` and `destination_org_id` are both given; they must differ.
 
 Full Swagger documentation is available at the `/swagger/` endpoint.
 
@@ -407,7 +429,7 @@ through the same `_mint_accounts()`:
 2. **Test run** — `issue_for_test_run()`, called from the django "Test run"
    endpoint. One account per execution.
 3. **Realtime chat** — `issue_for_realtime_chat()`, called once per chat from
-   `converter_service.py` when the agent's tools require storage. One account
+   `realtime/services/chat_converter.py` when the agent's tools require storage. One account
    is reused for the whole chat, not re-minted per tool call.
 
 Minting itself (`_mint_accounts()`):
@@ -457,7 +479,8 @@ Revocation is also django-only, via `session_credential_service.revoke_for_sessi
 natural end-of-life signal for its owner:
 
 - **Session** — a terminal status (`end`/`error`/`stop`/`expired`) seen by
-  `redis_pubsub.py`'s `session_status_handler`.
+  `redis_pubsub.py`'s `session_status_handler`. A session that pauses, is stopped
+  before it starts, or fails to be published is revoked too.
 - **Test run** — the result message on `code_results_handler`.
 - **Realtime chat** — `RealtimeAgentChatViewSet.end`.
 
@@ -518,9 +541,9 @@ calls the storage backend itself.
 The storage server is a core service — it starts with every `docker compose up`. No profiles are needed.
 
 - **`storage`** — RustFS (`rustfs/rustfs:1.0.4`, pinned by digest), volume: `storage_data`. The volume is external, like `crew_pgdata`, so `docker compose down -v` keeps the stored files the database points at; create it once before the first start. When `docker volume ls` lists the old project volume `src_rustfs_data` but not `<INSTANCE_PREFIX>storage_data` (releases up to v1.7.x and `developer` checkouts from before this change), the stored files need a one-time copy: see step 5 of [Upgrading to a newer release](../../.github/release-bundle/INSTALL.md#upgrading-to-a-newer-release).
-- **`storage-init`** — one-shot container (`curlimages/curl:8.23.0`, pinned by digest) that creates the bucket with a SigV4-signed `curl` request; restarts on failure until successful
+- **`storage-init`** — one-shot container (`curlimages/curl:8.23.0`, pinned by digest) that creates both buckets and sets the avatars read policy with SigV4-signed `curl` requests; restarts on failure until successful
 
-The `django_app` and `knowledge_new` services depend on `storage` being healthy before starting.
+The `django_app`, `knowledge_new`, `sandbox_new` and `sandbox_worker` services depend on `storage` being healthy before starting.
 
 ---
 

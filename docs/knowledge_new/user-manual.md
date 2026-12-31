@@ -41,11 +41,11 @@ collection to an agent → at runtime the agent searches the collection for answ
 
 Creation runs through a three-step wizard.
 
-### Step 1 — "Upload Files"
+### Step 1 — "Upload files"
 
 - **`Collection Name`** — a unique collection name (required, up to **255** characters). It
   identifies the collection in the list and when attaching it to agents.
-- **`Guidance for Agents`** — a collection description (up to **250** characters). This is more than
+- **`Guidance for Agents`** — a collection description (up to **2000** characters). This is more than
   a note: the agent reads it to **decide when to search this collection**. Be specific — what is
   inside and which questions it answers. Example: "Returns and warranty policy. Answers questions
   about return windows, warranty terms, and exchanges."
@@ -53,7 +53,7 @@ Creation runs through a three-step wizard.
   types are shown: `Allowed file types: PDF, CSV, MD, DOCX, TXT, JSON, HTML`. The `Selected Files: (N)`
   counter shows how many files are selected.
 
-### Step 2 — "Select RAG Type"
+### Step 2 — "Select RAG"
 
 This is where you choose the search strategy. Three cards are available:
 
@@ -67,12 +67,13 @@ Below the type selection is the **`AI Model Configuration`** block:
 
 - **`Embedder`** — the embedding model that turns documents into vectors. Models differ in quality
   and speed. Selection is required.
-- **`LLM Model`** — appears **only for Graph RAG**. The language model that builds the graph of
+- **`AI Model`** — appears **only for Graph RAG**. The language model that builds the graph of
   entities and relationships during indexing.
 
 > **Important:** the chosen embedding model is baked into the index. If you change the embedder later,
 > the old and new vectors become incompatible and search starts returning garbage or empty results.
-> After changing the embedder, re-index the collection (see section 8).
+> After a change that produces other vectors the RAG becomes `Outdated`: re-index the collection
+> (see section 8).
 
 ### Step 3 — "Configure"
 
@@ -81,7 +82,8 @@ The contents of this step depend on the chosen RAG type:
 - chose **Naive RAG** → the chunk configuration table opens (section 3);
 - chose **Graph RAG** → the index parameters panel opens (section 4).
 
-After configuring, indexing starts — the system splits documents into chunks and computes embeddings.
+After configuring, check the files and click **`Index selected`** to start indexing — the system
+splits documents into chunks and computes embeddings.
 You can follow the status right in the interface (section 8).
 
 ---
@@ -111,8 +113,8 @@ On the left is the list of uploaded files as a table with these columns:
 ### Tuning a single file — the "Tune" button
 
 The **`Tune`** button in a file row opens the detailed chunking dialog for that document. In the
-dialog you can page through documents with previous/next buttons and see a **live chunk preview**
-(`Chunk Preview`) — that is, exactly how the document will be split with the current parameters,
+dialog you can page through documents with previous/next buttons and click **`Show`** to see a
+**chunk preview** (`Chunk Preview`) — that is, exactly how the document will be split with the current parameters,
 before indexing runs. The preview has a search-within-chunks box.
 
 Chunking strategies and their parameters are described in detail in section 5.
@@ -121,8 +123,8 @@ Chunking strategies and their parameters are described in detail in section 5.
 
 To apply the same settings to several files at once:
 
-1. Click **`Bulk configuration`** — a bulk-edit row appears along with checkboxes on the files.
-2. Check the files you want.
+1. Check the files you want.
+2. Click **`Bulk configuration`** — a bulk-edit row appears.
 3. In the row set the strategy, **`Chunk Size`**, and **`Overlap`**, then click **`Apply`**.
 
 Value limits in bulk edit: **`Chunk Size`** — from **20** to **8000**, **`Overlap`** — from **0** to
@@ -131,7 +133,7 @@ section 5).
 
 ### Other actions
 
-- **`Re-include Files`** — restore files that were previously marked for deletion.
+- **`Re-include files`** — restore files that were previously marked for deletion.
 - The trash icon — delete the checked files (enabled once at least one file is checked).
 
 ---
@@ -140,7 +142,7 @@ section 5).
 
 Graph RAG builds a **graph of entities and the relationships** between them, which helps answer more
 complex questions. Unlike Naive RAG, parameters here are set **for the whole collection at once**
-(a shared index), not per file. There is no live chunk preview for Graph RAG.
+(a shared index), not per file. There is no chunk preview for Graph RAG.
 
 > Graph RAG works reliably mainly with text files. The interface warns:
 > `Non-txt files may not be properly processed, resulting in empty search results.` For non-txt files
@@ -159,12 +161,12 @@ complex questions. Unlike Naive RAG, parameters here are set **for the whole col
 |---|---|---|
 | **`Chunk Strategy`** | How to split text: by tokens (`tokens`) or by sentences (`sentences`) | default `tokens` |
 | **`Chunk Size`** | Maximum chunk size | 100–10000, default **1200** |
-| **`Chunk Overlap`** | Overlap between chunks | 0–5000, default **100** |
+| **`Chunk Overlap`** | Overlap between chunks | 0–5000 and at most half of the chunk size, default **100** |
 | **`Entity Types`** | Entity types to recognize (entered as tags) | default `organization`, `person`, `geo`, `event` |
 | **`Max Gleanings`** | How many "gleaning" passes over the text to run when extracting entities | 1–10, default **1** |
 | **`Max Cluster Size`** | Maximum graph cluster size to export | 1–100, default **10** |
 
-The **`Reset to Origin`** button returns all parameters to their defaults.
+The **`Reset to origin`** button returns all parameters to their defaults.
 
 For fine tuning there is also a JSON editor for the index configuration — usually for advanced users;
 for most tasks the form fields above are enough.
@@ -181,7 +183,7 @@ Two parameters appear almost everywhere:
 - **`Chunk Size`** — the maximum chunk size. Smaller chunks are more precise but may lose context;
   larger chunks preserve more context but are less precise. (Range 20–8000.)
 - **`Chunk Overlap`** — how many characters/tokens overlap between adjacent chunks. Helps avoid
-  "cutting" a thought at a boundary. Must be **smaller** than the chunk size. (Range 0–1000.)
+  "cutting" a thought at a boundary. Must be **at most half** of the chunk size. (Range 0–1000.)
 
 ### Character
 General-purpose splitting by character count. Good for plain text.
@@ -207,8 +209,8 @@ Structure-aware Markdown splitting.
   `# Header 1` … `###### Header 6`.
 - **`Return Each Line`** *(additional, toggle)* — treat each line as a separate chunk. Handy for
   lists and structured content.
-- **`Strip Headers`** *(additional, toggle)* — remove Markdown header syntax (`#`, `##`) from the
-  content while keeping the text.
+- **`Strip Headers`** *(additional, toggle)* — leave the header lines the text is split on out of the
+  chunks.
 
 ### JSON
 Splitting of JSON documents.
@@ -237,14 +239,15 @@ Opening a collection takes you to its details page: the file list, the built RAG
 info.
 
 **Collection-level actions:**
-- The collection name can be edited directly in the header.
-- The trash icon (`Delete collection`) — delete the entire collection (requires delete permission).
+- The collection name and guidance can be edited directly in the `Basics` section.
+- The `More actions` menu (three dots) → `Delete` — delete the entire collection (requires delete
+  permission).
 
 **Files section (`Collection Files`):**
 - The `download` icon — download all files in the collection.
-- The copy icon (`Copy files`) — copy files into another collection.
-- The `plus` icon (`Add file`) — upload a new file (requires update permission).
-- In each file row: `Preview` (eye icon), `Download`, `Remove file` (x icon).
+- The copy icon (`Copy files to other collection`) — copy files into another collection.
+- The `plus` icon (`Add file`) — upload a new file (requires create permission).
+- Click a file row to preview the file. Each row also has `Download file` and `Remove file` (x icon).
 
 **RAG section:** shows all RAGs built for the collection with their statuses. The "+" button builds a
 new RAG or updates an existing one. A single collection can have both a Naive and a Graph RAG built —
@@ -268,7 +271,7 @@ Steps:
 
 ### Naive RAG settings
 
-- **`Similarity Threshold`** — the semantic similarity threshold (0–1, step 0.1, default **0.2**).
+- **`Similarity Threshold`** — the semantic similarity threshold (0–1, step 0.01, default **0.2**).
   Lower returns more but less relevant results; higher is more precise but may miss useful info.
 - **`Search Limit`** — the maximum number of fragments to return (1–1000, default **3**). More gives
   richer context but slower answers.
@@ -287,22 +290,22 @@ Steps:
   beyond the first-hit entities.
 
 **`Basic` parameters:**
-- **`Prompt`** — a custom general-knowledge instruction (up to 1000 characters). Empty = default.
-- **`K`** — how many text units to retrieve from the vector store (1–100, step 5, default **10**).
-- **`Max Context Tokens`** — the maximum context size in tokens (100–100000, step 100,
+- **`Prompt`** — a custom general-knowledge instruction (up to 10000 characters). Empty = default.
+- **`K`** — how many text units to retrieve from the vector store (1–100, default **10**).
+- **`Max Context Tokens`** — the maximum context size in tokens (100–2000000,
   default **12000**).
 
 **`Local` parameters:**
-- **`Prompt`** — a custom instruction (up to 1000 characters, empty = default).
+- **`Prompt`** — a custom instruction (up to 10000 characters, empty = default).
 - **`Text Unit Proportion`** — the proportion of text fragments in the context (0–1, step 0.01,
   default **0.5**).
 - **`Community Proportion`** — the proportion of graph "community" data (0–1, step 0.01,
   default **0.15**).
-- **`Conversation History Max Turns`** — how many recent dialog turns to include (1–50, default **5**).
-- **`Top K Entities`** — how many most-relevant entities to take (1–100, step 5, default **10**).
-- **`Top K Relationships`** — how many most-relevant relationships to take (1–100, step 5,
+- **`Conversation History max Turns`** — how many recent dialog turns to include (1–50, default **5**).
+- **`Top K Entities`** — how many most-relevant entities to take (1–100, default **10**).
+- **`Top K Relationships`** — how many most-relevant relationships to take (1–100,
   default **10**).
-- **`Max Context Tokens`** — the maximum context size in tokens (100–100000, step 100,
+- **`Max Context Tokens`** — the maximum context size in tokens (100–2000000,
   default **12000**).
 
 ---

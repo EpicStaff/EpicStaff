@@ -1,5 +1,8 @@
 # Organization × Storage / File-Manager Integration Roadmap
 
+> **Historical record.** The work listed here is done. Paths and line numbers describe
+> the code at the date below, not the current code.
+
 This document is a **planning artifact**, not runtime code. It tracks every
 old-organization-ish surface still alive in the codebase, what it currently
 does, and which RBAC story takes it over.

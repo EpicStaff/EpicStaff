@@ -6,7 +6,7 @@ Both replace the removed `CrewNode` and `CodeAgentNode`.
 
 ## TaskNode
 
-File: `src/django_app/tables/models/graph_models.py` (class at line 958).
+File: `src/django_app/tables/models/graph_models.py`.
 
 | Field | Type | Notes |
 |---|---|---|
@@ -17,7 +17,7 @@ File: `src/django_app/tables/models/graph_models.py` (class at line 958).
 | `remember_output` | `BooleanField`, default `False` | If `True`, output is remembered for the run and injected as context into subsequent task nodes in the same session. |
 | `surface_list` | M2M → `agents.Surface` | `related_name="task_nodes"`. Zero or more catalog surfaces attached. |
 
-Inherited from `BaseNode` (abstract, line 97):
+Inherited from `BaseNode` (abstract):
 
 | Field | Type | Notes |
 |---|---|---|
@@ -30,7 +30,7 @@ Inherited from `BaseGraphEntity` → `TimestampMixin`, `MetadataMixin`, `Content
 | Field | Notes |
 |---|---|
 | `metadata` | `JSONField` — free-form UI/client data. |
-| `content_hash` | From `ContentHashMixin`. |
+| `content_hash` | From `ContentHashMixin`: a property computed on read, not a column. |
 | `created_at` / `updated_at` | From `TimestampMixin`. |
 
 Inherited from `BaseGlobalNode`:
@@ -41,7 +41,7 @@ Inherited from `BaseGlobalNode`:
 
 ## AgentNode
 
-File: same file, class at line 996.
+File: same file.
 
 Same shape as `TaskNode` minus `instructions`, `output_schema`,
 `remember_output`. Those live on `AgentNodeTask` children instead.
@@ -57,11 +57,11 @@ Plus all `BaseNode` / `BaseGraphEntity` / `BaseGlobalNode` inherited fields
 
 ## AgentNodeTask
 
-File: same file, class at line 1022.
+File: same file.
 
 Not a graph node — a child sub-task owned by an `AgentNode`. Executes
-sequentially within the parent. Extends `TimestampMixin` only (NOT
-`BaseNode`).
+sequentially within the parent. Extends `TimestampMixin` and
+`SoftDeleteFields` (NOT `BaseNode`).
 
 | Field | Type | Notes |
 |---|---|---|
@@ -100,13 +100,14 @@ Key differences:
 
 ## Surface resolution
 
-Three surface sources are merged at runtime:
+Two surface sources are merged at runtime:
 
-1. **Agent defaults** — `AgentDefinition.default_surface_list` (filtered by
-   `place`).
-2. **Node surfaces** — `surface_list` M2M on the node itself.
-3. **Inline surface** — optional `InlineSurface` (TaskNode) or
+1. **Node surfaces** — `surface_list` M2M on the node itself.
+2. **Inline surface** — optional `InlineSurface` (TaskNode) or
    `AgentInlineSurface` (AgentNode), a one-off ad-hoc surface.
+
+The agent's default surfaces are not merged at runtime. The flow editor adds them
+to the node's `surface_list` when the agent is picked (filtered by `place`).
 
 `NodeSurfaceService.build_combined_surface(node)` (in
 `src/django_app/agents/services/node_surface_service.py`) serializes node
@@ -138,8 +139,9 @@ Node serializers live in
 - `AgentNodeTaskReadSerializer` — `id`, `name`, `order`, `instructions`,
   `output_schema`, `context_tasks`, timestamps.
 
-These are NOT standalone REST endpoints. They're consumed by the graph bulk
-save API, which creates/updates entire flows atomically.
+The graph bulk save API, which creates/updates entire flows atomically, uses
+them. The same nodes also have their own endpoints: `/api/tasknodes/`,
+`/api/agentnodes/` and `/api/agentnodetasks/`.
 
 ## Runtime dispatch
 
@@ -202,7 +204,7 @@ classDiagram
     class AgentDefinition {
         +id
         +name
-        +instructions
+        +instruction_list
         +llm_config
         ...
     }

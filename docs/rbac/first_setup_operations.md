@@ -73,14 +73,14 @@ superadmin with no active organization would have nowhere to operate. The
 organization name resolves in this order:
 
 1. `--org-name`, if given.
-2. `settings.DEFAULT_ORGANIZATION_NAME` (env var `DEFAULT_ORGANIZATION_NAME`).
-3. `"Organization"`, as a last-resort fallback.
+2. `settings.DEFAULT_ORGANIZATION_NAME`, a constant: `"Organization"`. It is not an env var.
 
 If an organization already exists flagged as the default (`is_default=True`),
 that organization is joined as-is — its name is never changed by this
-command, and `--org-name` is silently ignored in that case (the command
+command, and `--org-name` is ignored in that case (the command
 prints a warning naming the ignored value and the existing organization's
-real name).
+real name). The same applies to an existing organization named `"Organization"`:
+it becomes the default.
 
 ---
 

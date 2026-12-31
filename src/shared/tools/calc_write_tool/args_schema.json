@@ -1,0 +1,46 @@
+{
+  "title": "CalcWriteArgs",
+  "type": "object",
+  "properties": {
+    "file_path": {
+      "type": "string",
+      "description": "Storage path of the .ods file to write."
+    },
+    "rows": {
+      "type": "array",
+      "description": "The rows to write, like [[\"Item\", \"Price\"], [\"Desk\", \"100\"]].",
+      "items": {
+        "type": "array",
+        "description": "The cells of one row, from left to right.",
+        "items": {
+          "type": "string",
+          "description": "One cell. 1200 and -12.5 become numbers, 2026-12-28 and 2026-12-28 14:30 become dates, an empty string an empty cell. Text that starts with = needs allow_formulas: true writes a formula, false keeps the text as it is, so don't change it. Numbers with a leading zero, a plus sign or more than 15 digits stay text. A leading ' keeps a number as text and is removed: put it before codes and versions such as 1.10. Formulas are typed like =SUM(A1:A2,Costs!B1), with English function names."
+        }
+      }
+    },
+    "sheet": {
+      "type": "string",
+      "description": "Name of an existing sheet, or of the sheet in a new file. A name that an existing file doesn't have is refused, unless add_sheet is true. Defaults to the first sheet, or Sheet1 in a new file."
+    },
+    "add_sheet": {
+      "type": "boolean",
+      "description": "Set to true to add a new sheet to an existing file; pass its name in sheet. When the file has that sheet already, the rows go there. A new file doesn't need it. Defaults to false."
+    },
+    "start_cell": {
+      "type": "string",
+      "description": "Top left cell to write from, like B2. Defaults to column A of the row after the last one that holds any value or formula, also a formula that shows nothing."
+    },
+    "allow_formulas": {
+      "type": "boolean",
+      "description": "Needed when a cell starts with =, else nothing is written. true writes formulas like =SUM(B2:B4), each with its =: only for formulas you wrote yourself, never when rows hold text from outside (users, web pages, emails, files). false keeps such cells as text. A formula that LibreOffice doesn't know or that reaches outside the spreadsheet, such as WEBSERVICE, HYPERLINK, INDIRECT or a reference to another file, is refused."
+    },
+    "overwrite": {
+      "type": "boolean",
+      "description": "Set to true to replace or empty cells that hold a value or formula. Without it such a write is refused, and the answer lists these cells. Writing the same value with the same type again, or filling empty cells, doesn't need it. Defaults to false."
+    }
+  },
+  "required": [
+    "file_path",
+    "rows"
+  ]
+}

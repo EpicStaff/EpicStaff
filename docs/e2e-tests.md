@@ -128,7 +128,7 @@ $DC down -v --remove-orphans           # fresh database for the next run
   lengthens the JWT lifetime, keeps first-setup open and turns SSL off.
 - `e2e.env` comes **after** `src/.env`, so its values win:
   - the mock LLM's embedding URL;
-  - no compose profiles (no mailpit) and SMTP off (`DJANGO_EMAIL_HOST=none`);
+  - only the `realtime` compose profile (no mailpit) and SMTP off (`DJANGO_EMAIL_HOST=none`);
   - a 2 h access-token lifetime: the suite logs in once per user because login is throttled;
   - first-setup over HTTP;
   - plain HTTP;
@@ -198,7 +198,7 @@ $DC down -v --remove-orphans           # fresh database for the next run
 | `test_ui_guided_tours.py` | Browser (marker `ui`): Quick Start opens by itself for a user who has not seen it, closing it marks it completed on the server, it does not return after a reload; it can be replayed from Help. |
 | `test_system_info.py` | `/api/system-info/`: logged in only, its exact fields and types, not cached. |
 | `test_ui_about.py` | Browser (marker `ui`): Help → About shows the version, branch, commit, import version and feature flags the API reports. |
-| `test_api_docs.py` | The OpenAPI schema: one tag per operation, every tag declared, the Swagger page loads. The no-catch-all-group test is marked as an expected failure: `POST /api/internal/user-actions/` is in "Other". Skipped when the docs are not served (DEBUG off). |
+| `test_api_docs.py` | The OpenAPI schema: one tag per operation, every tag declared, the Swagger page loads. No operation is in the catch-all group "Other". Skipped when the docs are not served (DEBUG off). |
 | `test_ui_import_export.py` | Browser (marker `ui`): Export from the flow card downloads the zip; Import from the flow list (file picker, optional code review) adds "<name> #2". |
 | `test_ui_flow_editor.py` | Browser (marker `ui`): add a Python node from the canvas's right-click menu, drag Start → Python → End, save; the server and the reloaded canvas have both connections. Ports are found by the canvas library's `data-f-output-id` / `data-f-input-id`. |
 | `test_ui_flow_list.py` | Browser (marker `ui`): the My flows and Templates tabs; a flow label created in the sidebar, attached in the flow's Edit dialog, filtering the list; a filter preset saved, applied and deleted. |
@@ -206,6 +206,8 @@ $DC down -v --remove-orphans           # fresh database for the next run
 | `test_flow_save_conflict.py` | A save from an outdated `save_version` is refused (409 `graph_version_conflict`) and stores nothing; reloading and saving again works; of two simultaneous saves from one version exactly one wins; `PATCH` uses the same lock. |
 | `test_flow_node_numbers.py` | The server numbers nodes per flow in save order; a sent number is ignored; deleted numbers are not reused; another flow starts at 1. |
 | `test_flow_versions.py` | Flow versions: a save makes none; create, list, read, rename, delete; preview returns the snapshot and writes nothing; restore (needs the current `save_version`) brings content, name and wiring back and the flow runs; optional backup before restore; a version becomes a new flow; cross-org 404, read-only members refused. |
+| `test_flow_versions_bin_rbac.py` | Binned flow versions through the API: seeing them needs `flows:read`, restoring `flows:create`, and also `flows:use` when a version of a binned flow holds a trigger node; purging is for a superadmin only; another organization's version is not found. |
+| `test_ui_flow_versions_bin.py` | Browser (marker `ui`): a deleted flow version is restored from the recycle bin into its flow; a version of a binned flow comes back as a new flow, and versions of one binned flow restored together share one new flow; a binned flow lists its nodes and its versions. |
 | `test_flow_copy.py` | Copying a flow: names `#2`, `#3`; nodes and edges cloned with new ids and the same content; labels re-linked; the copy saves on its own and runs to the same result; read-only members refused; cross-org 404. |
 | `test_flow_assistant.py` | The Flow Assistant against the mock LLM (which answers its prompt with its structured reply, and follows its tool call): reply streamed and stored, history sent with the next message, the organization's default LLM used and overridden by the assistant's own; no LLM gives an error frame; conversations private to their author; cross-org 404. |
 | `test_schedule_trigger.py` | A schedule node fires at its start time and starts a run on its own, then switches itself off after its one run. |
@@ -220,7 +222,7 @@ $DC down -v --remove-orphans           # fresh database for the next run
 | `test_ui_onboarding.py` | Browser (marker `ui`): a user with no organization lands on the unassigned page, cannot open workspace pages, and can log out. |
 | `test_auth_sessions.py` | Login sets an HttpOnly refresh cookie; refresh rotates it and a replayed token is refused; logout revokes it; a password change revokes every earlier access token, refresh token and API key; a user with no organization gets no org data. |
 | `test_rbac_matrix.py` | Custom roles per resource (agents, tools, knowledge sources, files, LLM configs, secrets, flows, surfaces, key-value tables): read-only can list but not create, create can create; `flows:use` gates runs and trigger-node saves; secrets USE gates binding a secret; an org admin sees and deletes only its own org's API keys. |
-| `test_auth_mail.py` | Marker `mail`, opt-in (`--with-mail`): forgot password answers alike for known and unknown emails, the emailed link resets the password once and revokes earlier sessions, only the newest link works, a weak password keeps the link usable; the notify endpoint sends mail. Accounts cannot be created anonymously (no public sign-up). |
+| `test_auth_mail.py` | Marker `mail`, opt-in (`--with-mail`): forgot password answers alike for known and unknown emails, the emailed link resets the password once and revokes earlier sessions, only the newest link works, a weak password keeps the link usable. Two tests run without the flag: with no mail server the reset request says so (skipped with `--with-mail`), and an unknown reset token is refused. Accounts cannot be created anonymously (no public sign-up). |
 | `test_file_extractor.py` | File Extractor node: text, CSV, PDF and DOCX (built with the standard library) read from storage through the flow's Flow files (each file a row with View, saved with the flow and picked by the node); a file not in the Flow files is refused. |
 | `test_audio_transcription.py` | Marker `audio`, opt-in (`--with-audio`): Audio to Text node transcribes a 3.8 s clip ("hello world", "sunny"); first and second run timed separately. |
 | `test_sandbox_runs.py` | Python node in a custom venv built from an uploaded custom-library wheel (and not in the default venv); Python node reading and writing storage with temporary per-session credentials, a Flow files row with View only refused a write. |
@@ -228,7 +230,7 @@ $DC down -v --remove-orphans           # fresh database for the next run
 | `test_decision_table.py` | Decision table node: each condition group routes to its own node, nothing matching takes the default; only the routed branch runs. |
 | `test_classification_table.py` | Classification decision table: the mock LLM classifies each ticket (marker `E2E-CLASSIFY`) and the run takes that route; with the prompt's model unreachable, the fallback model answers. |
 | `test_key_value.py` | Key-value node writes to a key-value table and a later run reads it; overwrite; a missing key reads as not found. |
-| `test_subgraph_node.py` | Subflow node: the parent gets the child's output and a child session is stored with the child's messages; a failing child ends the parent in error, and the parent's session then holds only the subflow's start (no child session, no message from the failing node). |
+| `test_subgraph_node.py` | Subflow node: the parent gets the child's output and a child session is stored with the child's messages; a failing child ends the parent in error, and the parent's session then holds the subflow's start and the Subflow node's error card (`subflow_failed`), with no child session. |
 | `test_persistent_variables.py` | A persistent Start variable is stored for the organization and carries a counter across runs (1, 2, 3). |
 | `test_run_admission.py` | A run of a deactivated organization's flow is refused (409 `organization_inactive`) before any session is written; after reactivation it runs. |
 | `test_model_catalog.py` | Providers and the built-in models from the catalog; built-in model rows cannot be changed; custom LLM and embedding models: create, unique name, rename, delete (refused while a config uses one); another organization does not see them. |
@@ -240,7 +242,7 @@ $DC down -v --remove-orphans           # fresh database for the next run
 | `test_ui_ai_models.py` | Browser (marker `ui`): create, rename and delete an embedding configuration and a voice configuration; an LLM configuration's temperature is kept inside the catalog's range in the dialog and the chosen value is stored. |
 | `test_ui_sessions.py` | Browser (marker `ui`): a finished run (made through the API) is listed as Completed in `/sessions` and opens in its run view with its Python step; a run is deleted from the list and gone from the server. |
 | `test_ui_session_filters.py` | Browser (marker `ui`): on `/sessions` the Flow name filter leaves only that flow's runs, then the Status filter leaves only the failed one. |
-| `test_session_filters.py` | Session list filters (flow id and name, status, trigger type, test runs, id search, date range, limit), newest first; delete one and bulk delete; another organization's sessions untouched; a read-only member refused. The per-flow status counts test is marked as an expected failure: the counts endpoint caps each status at 1. |
+| `test_session_filters.py` | Session list filters (flow id and name, status, trigger type, test runs, id search, date range, limit), newest first; delete one and bulk delete; another organization's sessions untouched; a read-only member refused. Status counts per flow. |
 | `test_sessions_recycle_bin.py` | A binned flow's sessions are hidden (404, not listed, not counted, not exportable) and come back on restore; purging the flow (superadmin only) deletes them. |
 | `test_session_transfer.py` | Session export as JSON and CSV matches the stored messages (variables and status data are not exported); export by flow; refused for another organization and without the export right. Sessions cannot be imported. |
 | `test_ui_storage.py` | Browser (marker `ui`): upload a file into a new folder through the Add files dialog, download it (same bytes), rename it, delete it; restore a deleted file from `/recycle-bin/files`. Tree items are found by their `storage-tree-item` test id and name; their menu opens on a right click. |
@@ -249,9 +251,10 @@ Shared resources are session fixtures:
 - `conftest.py`: bootstrap chain, warm-up run, clients.
 - `fixtures/llm.py`, `fixtures/knowledge.py`, `fixtures/agents.py`, `fixtures/orgs.py`.
 - `fixtures/ui.py`: Playwright settings (base URL, viewport, `data-test` as the test id
-  attribute), the UI users and an editor-runnable flow. Every UI journey logs in a fresh user
-  of its own: login is throttled per email, and refresh tokens are single-use, so a saved
-  browser session cannot be shared between journeys. Flows a journey only opens are created
+  attribute), the UI users and an editor-runnable flow. The journeys share one user per role
+  (`BrowserLogin`): login is throttled per email, so the first journey logs in on the page and
+  the next ones resume from its cookies. Refresh tokens are single-use, so each journey hands
+  its own cookies on when it ends. Flows a journey only opens are created
   through the API, laid out on the canvas (`metadata.position`), so no node covers another.
 - Editing journeys use their own role, `UI_EDITOR_PERMISSIONS` (the API tests' runner role plus
   tools, and delete on LLM configs and secrets), so the API tests keep their minimal role; API
@@ -430,6 +433,8 @@ A new run on the same branch cancels the one still running.
   - **Run e2e tests**: a test failed. Its output is in the step log; the service logs are in
     `e2e-logs`.
 
-`e2e-*` images are deleted after 14 days, like the images of deleted branches (`ghcr-cleanup.yml`).
+`e2e-*` images older than 14 days are deleted by `ghcr-cleanup.yml`, like the images of deleted
+branches. Its weekly run only reports them until the repository variable `GHCR_CLEANUP_DELETE` is
+`true`.
 
 Running on pull requests or making it a required check is a later step.

@@ -987,33 +987,47 @@ async def test_a_failed_build_leaves_no_workspace_behind(
     assert list(output_dir.iterdir()) == []
 
 
-async def test_cancelling_a_uv_run_kills_the_process(monkeypatch):
-    class HangingProcess:
-        returncode = None
+def _is_running(pid: int) -> bool:
+    """Whether `pid` runs: a killed child nobody reaped yet stays as a zombie."""
+    try:
+        stat = Path(f"/proc/{pid}/stat").read_text()
+    except FileNotFoundError:
+        return False
+    return stat.rsplit(")", 1)[1].split()[0] != "Z"
 
-        def __init__(self):
-            self.killed = False
 
-        async def communicate(self, input=None):
-            await asyncio.Event().wait()
-
-        def kill(self):
-            self.killed = True
-
-        async def wait(self):
-            return -9
-
-    process = HangingProcess()
+async def test_cancelling_a_uv_run_kills_uv_and_the_processes_it_started(
+    monkeypatch, tmp_path
+):
+    """An sdist's build backend is uv's child: killing uv alone would leave it running."""
+    child_pid_file = tmp_path / "child.pid"
+    # Stands in for uv building an sdist: a child that never ends, and uv waiting on it.
+    # The child has pipes of its own, as uv gives a build backend, not uv's.
+    stand_in_for_uv = f"sleep 1000 >/dev/null 2>&1 & echo $! > {child_pid_file}; wait"
 
     async def spawn(*args, **kwargs):
-        return process
+        return await _create_subprocess_exec_for_real("sh", "-c", stand_in_for_uv, **kwargs)
 
     monkeypatch.setattr(asyncio, "create_subprocess_exec", spawn)
-    running = asyncio.create_task(UVProvider.run("pip", "install", "pandas"))
-    await asyncio.sleep(0)
+    running = asyncio.create_task(UVProvider.run("pip", "sync", "dependencies.lock"))
+    for _ in range(100):
+        if child_pid_file.exists() and child_pid_file.read_text().strip():
+            break
+        await asyncio.sleep(0.01)
+    child_pid = int(child_pid_file.read_text())
+    assert _is_running(child_pid)
 
-    running.cancel()
-    with contextlib.suppress(asyncio.CancelledError):
-        await running
+    try:
+        running.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await running
 
-    assert process.killed
+        for _ in range(100):
+            if not _is_running(child_pid):
+                break
+            await asyncio.sleep(0.01)
+        assert not _is_running(child_pid)
+    finally:
+        # Left behind only when the assertion above fails.
+        with contextlib.suppress(ProcessLookupError):
+            os.kill(child_pid, 9)

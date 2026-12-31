@@ -327,8 +327,8 @@ class TestTelegramTriggerServicePublicAddressGuard:
         # signal's own config publish must be stubbed to report delivery.
         mocker.patch.object(WebhookTriggerService, "register_webhooks", return_value=True)
 
-        # .objects.create() fires the real post_save registration once it commits,
-        # which is the ONE real registration exercised by this test.
+        # Committing .objects.create() fires the real post_save registration, which
+        # is the ONE real registration exercised by this test.
         with django_capture_on_commit_callbacks(execute=True):
             node = TelegramTriggerNode.objects.create(
                 node_name="PublicNode",

@@ -75,8 +75,8 @@ package](../how-to/sign-and-package.md#keep-secrets-out-of-a-package)).
   the ones it created. A run it starts, and an indexing job, are refused when a model configuration's headers name
   another secret ([Declare what your backend may do](../how-to/declare-access.md#what-the-declaration-does-not-give),
   [Accepted risks](accepted-risks.md#declared-access-covers-every-item-of-a-type)).
-- **Never EpicStaff's administration.** Organizations, memberships, roles, API keys, the audit log and chats cannot be
-  declared, and the endpoints only people use refuse a plugin ([Manifest](../reference/manifest.md#access)).
+- **Never EpicStaff's administration.** Organizations, memberships, roles, API keys, the audit logs, chats and the
+  dashboard cannot be declared, and the endpoints only people use refuse a plugin ([Manifest](../reference/manifest.md#access)).
 - **"On behalf of" is the plugin's statement.** EpicStaff checks only that the person is an active member who may use
   the plugin in the organization, and still allows only the plugin's declared access. A plugin checks the person's own
   rights through the people endpoint before it does something for them they could not do themselves

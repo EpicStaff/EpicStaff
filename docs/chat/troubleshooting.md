@@ -11,7 +11,8 @@ Logs, from `src/`: `docker compose logs chat` for the chat service, and `logs ep
   use `none` where a value is optional. Compose checks the chat variables even when the `chat`
   profile is off.
 - **The container exits with `EnvironmentNotFoundError`** (a variable is missing) or
-  **`EnvironmentBlankError`** (`CHAT_DB_PASSWORD` or `DJANGO_API_KEY` is empty or `none`).
+  **`EnvironmentBlankError`** (`CHAT_DB_PASSWORD`, `DJANGO_API_KEY`, `CHAT_INTERNAL_API_KEY`,
+  `CHAT_ENCRYPTION_KEY` or `SECRETS_TRANSPORT_KEY` is empty or `none`).
 - **The container exits with a pydantic `ValidationError`** naming the variable. The checks in
   `src/chat/settings.py`:
   - `CHAT_DJANGO_URL`: must be `http(s)://host[:port]` with no path, query or fragment and a
@@ -33,11 +34,11 @@ Logs, from `src/`: `docker compose logs chat` for the chat service, and `logs ep
   - `CHAT_ACTION_MAX_BYTES`, `CHAT_EXTRA_DATA_MAX_BYTES`: plain positive numbers.
 - **Migration failure in the log**: `alembic upgrade head` runs before uvicorn. Check that
   `CHAT_DB_*` match the `chatdb` container and that `chatdb` is healthy.
-- **`Can't locate revision identified by '0002'`** (or `'0003'`, `'0004'`), or **`column … does
-  not exist`** right after an upgrade: the database was created by an earlier development build.
-  Its migrations were folded into a single `0001` twice, the second time for the conversation
-  lifecycle (closed conversations, desk styles and inactivity rules), so a database at `0001`
-  or `0002` from before either fold is stamped current but has an older schema. No production
+- **`column … does not exist`**, or another schema error, right after an upgrade: the database was
+  created by an earlier development build. Its migrations were folded into a single `0001` twice,
+  the second time for the conversation lifecycle (closed conversations, desk styles and inactivity
+  rules), so a database from before either fold carries a revision number that is in use today but
+  has an older schema. No production
   database used those schemas, so nothing in them is worth keeping: empty the database and
   restart `chat`, which creates the schema again.
 
@@ -87,9 +88,10 @@ tables below is `errors[0].code`; a field the error names is in `attr`, and its 
 ## Replies never arrive
 
 1. **The run never started.** The visitor sees "Something went wrong. Please try again later."
-   and the chat log shows `run-session failed for conversation … HTTP 400: …`. If the body says
-   "Host is not an allowed callback target", add the host of `CHAT_CALLBACK_URL` to EpicStaff's
-   `DJANGO_SESSION_CALLBACK_ALLOWED_HOSTS` (host only, no port) and restart `django_app`.
+   and the chat log shows `run-session failed for conversation … HTTP 400`. The log never holds
+   Django's reason. One cause is that the host of `CHAT_CALLBACK_URL` is not allowed: add it to
+   EpicStaff's `DJANGO_SESSION_CALLBACK_ALLOWED_HOSTS` (host only, no port) and restart
+   `django_app`.
 2. **The callback is not delivered.** Ask Django for the session:
    ```bash
    curl -H "X-Api-Key: $DJANGO_API_KEY" -H "X-Organization-Id: <org id>" <EpicStaff origin>/api/sessions/<session id>/

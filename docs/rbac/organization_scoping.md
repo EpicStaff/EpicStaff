@@ -14,9 +14,10 @@ Every resource request carries the active organization in the `X-Organization-Id
 
 Every org-scoped resource is one of:
 
-- **Strict** — owned by exactly one org (an `org` foreign key). Examples: Graph, Agent, Crew, Task,
+- **Strict** — owned by exactly one org (an `org` foreign key). Examples: `Graph`, `AgentDefinition`, `Surface`,
   the config rows (`LLMConfig`, `EmbeddingConfig`, `OpenAIRealtimeConfig`,
-  `ElevenLabsRealtimeConfig`, `GeminiRealtimeConfig`), `McpTool`, `SourceCollection`, `Label`.
+  `ElevenLabsRealtimeConfig`, `GeminiRealtimeConfig`), `McpTool`, `SourceCollection`,
+  `Label` (built-in tool labels have no org and are visible to every org).
 - **Hybrid** — either a **shared built-in** (visible to every org, no owning org) **or** an org's own
   **custom** row (org-private). Examples: `LLMModel` / `EmbeddingModel` (built-ins have
   `is_custom = false`); `PythonCodeTool` (built-ins have `built_in = true`).
@@ -44,19 +45,23 @@ not exist" as a reference. See [per_entity_permissions.md](per_entity_permission
 
 This rule is applied uniformly wherever such references appear, including (non-exhaustive):
 
-- **Agent** — `llm_config`, `fcm_llm_config`, `knowledge_collection`, `rag`, `tool_ids`.
-- **Task** — `agent`, `crew`, `tool_ids`.
-- **Crew** — `manager_llm_config`, `memory_llm_config`, `planning_llm_config`, `embedding_config`, `agents`.
-- **Task** — context tasks must belong to the task's own crew (⇒ same org).
+- **AgentDefinition** — `llm_config`, `fallback_llm_config`, `labels`, and the `surface` of each
+  default surface.
+- **Surface** — `owner_agent`, `labels`, and each connection's `python_tool` (hybrid), `mcp_tool`
+  and `collection`. Exception: a `storage_file` that is not a live file of the active org is
+  dropped from the write without an error, so the caller can't tell whether it exists elsewhere.
+- **Agent and task nodes** — `agent_definition`, `surface_list`; an agent node's tasks also
+  `agent_node` and `context_tasks`.
 - **Graph** — `label_ids`.
-- **Every graph-child node's `graph` FK** (crew/python/file-extractor/audio/subgraph/edge/
-  start/end/decision-table/webhook-trigger/telegram-trigger/schedule-trigger/note) is
+- **Every graph-child node's `graph` FK** (python/file-extractor/audio/knowledge/task/agent/subgraph/edge/
+  start/end/decision-table/classification-decision-table/key-value/human-approval/webhook-trigger/
+  telegram-trigger/schedule-trigger/note) is
   scoped, so a node cannot be created under, or repointed (on update) to, another org's graph.
 - **Node-id references must live in the same graph** (⇒ same org): `Edge.start_node_id`/`end_node_id`,
   `DecisionTableNode.default_next_node_id`/`next_error_node_id`, and each decision-table condition
   group's `next_node_id`.
-- **init-realtime** (`POST /api/init-realtime/`) requires `AGENTS.READ` and an `agent_id` in the active
-  org.
+- **init-realtime** (`POST /api/init-realtime/`) requires `AGENTS.READ` and an `agent_definition_id` in the active
+  org. The `realtime` service's SYSTEM key is exempt: the org is then the agent's own.
 - **Configs → model** (hybrid targets — shared built-ins allowed, other orgs' custom rows rejected):
   `LLMConfig.model`, `EmbeddingConfig.model`.
 - **Tool connections** (hybrid target): `python_tool` of a surface's `python_tools`.
@@ -78,7 +83,8 @@ Some endpoints expose execution artifacts or platform-wide infrastructure. Their
 - **`/api/realtime-session-items/`** — read-only, needs View on voice. An item follows the agent of
   its conversation: an item of an agent the caller cannot view, or of no conversation, is 404.
 - **`POST /api/run-python-code/`** — needs Edit on flows, and Edit on the item that owns the code: the
-  node's flow, or the Python tool. Code a trigger node owns also needs Run on that flow. Code of
+  node's flow, or the Python tool. Code a trigger node owns also needs Run on that flow. The request names
+  the code by exactly one of `python_code_id` and `target` (a code slot of a node). Code of
   another org, or of an item the caller cannot view, is rejected like a missing one
   (`Invalid pk … - object does not exist.`, HTTP 400).
 - **`GET /api/quickstart/`** — returns `last_config` (the org's most recent quickstart config) scoped
@@ -94,7 +100,17 @@ X-Organization-Id: <A>
 { "name": "my-agent", "llm_config": 42 }
 
 HTTP 400 Bad Request
-{ "llm_config": ["Invalid pk \"42\" - object does not exist."] }
+{
+  "type": "client_error",
+  "errors": [
+    {
+      "code": "does_not_exist",
+      "detail": "Invalid pk \"42\" - object does not exist.",
+      "attr": "llm_config",
+      "context": null
+    }
+  ]
+}
 ```
 
 The same request with an org-A config id (or, for a hybrid target, a shared built-in id) succeeds.

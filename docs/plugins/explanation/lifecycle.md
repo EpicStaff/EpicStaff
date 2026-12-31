@@ -17,7 +17,7 @@ deletes, and what plugin authors should do about it.
 | `active` | Active | People with the plugin's View open it from the Apps list, and its backend acts in the organization |
 | `install_failed` | Install failed | The install hook failed. A SuperAdmin can retry it ("Retry install") |
 | `upgrading` | Upgrading… | The plugin is being upgraded, or is back on a new version and its upgrade hook has not finished in this organization. Its service account holds a key; people see that the plugin is being updated, and runs that use what it owns wait |
-| `upgrade_failed` | Upgrade failed | The upgrade hook failed in this organization after its automatic retries. People cannot use the plugin there until the SuperAdmin retries it ("Retry") or a newer version is approved |
+| `upgrade_failed` | Upgrade failed | The upgrade hook failed in this organization after its automatic retries. People cannot use the plugin there until the SuperAdmin retries it ("Retry upgrade") or a newer version is approved |
 | `suspended` | Suspended, Removed by the organization, or Suspended (plugin uninstalled) | A SuperAdmin suspended the plugin in this organization, one of its admins removed it from the organization in the Store, or a SuperAdmin uninstalled it from the deployment. Nothing it owns there runs, and its data is kept until the date shown |
 | `purging` | Deleting data | The plugin's data in the organization is being deleted; the row goes once that is done |
 
@@ -80,8 +80,7 @@ settings that point at the plugin's configurations, and the date until which the
 
 Default-model settings are not changed by a suspension: new agents and features outside runs
 keep using them. The agent, Flow Assistant, Classification Decision Table and embedding defaults
-can be repointed on the **AI Models** page; the preview also lists the voice and transcription
-defaults that point at the plugin's configurations, which that page does not show.
+can be repointed on the **AI Models** page.
 
 ## What a suspension does not stop
 
@@ -123,7 +122,7 @@ version installed now: the plugin's backend gets its keys again, with its declar
 succeeded. People see the plugin again after a reload, custom roles keep their permissions, and
 runs work again. The old keys never work again: the plugin node's next credentials fetch,
 within seconds, mints new ones and the organization is back in the runtime file. Resuming
-calls no hook.
+calls no hook, except the upgrade hook when the plugin was upgraded meanwhile ([Upgrades](#upgrades)).
 
 Granting the plugin to the organization again, or adding it from the Store, is not possible
 while it is suspended (409 `plugin_already_granted`): resume it instead.
@@ -202,7 +201,7 @@ plugin's data deletes them all. Copy anything worth keeping first.
 
 "Uninstall…" takes a plugin out of service in every organization at once, and keeps its data:
 
-- every grant that is active, being granted or whose install failed is suspended, with the cause
+- every grant that is active, being granted or upgraded, or whose install or upgrade failed is suspended, with the cause
   "plugin uninstalled", until the plugin's own "Data kept until" date; a grant already suspended
   on its own keeps its own date;
 - the plugin's process is stopped, and runs again only to call an organization removed hook;
@@ -337,7 +336,8 @@ organization removed hooks run once the plugin node does.
 - A suspended organization disappears from the runtime file's `service_accounts`, and the
   Python SDK raises `ServiceAccountUnavailable` for it
   ([Call EpicStaff from your backend](../how-to/call-epicstaff-from-the-backend.md)).
-- No hook is called on suspend, resume, uninstall or reinstall. Stop your per-organization
+- No hook is called on suspend, resume, uninstall or reinstall, except the upgrade hook when an
+  organization comes back to a newer version. Stop your per-organization
   background work when the organization leaves the runtime file, and start it again when it
   comes back.
 - When an organization's data must go, your organization removed hook is called, with no key for

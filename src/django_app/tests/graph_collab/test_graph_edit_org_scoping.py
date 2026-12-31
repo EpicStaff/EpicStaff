@@ -10,7 +10,6 @@ caller never enters presence.
 import pytest
 
 from rbac.models.enums import Permission, ResourceType
-from tables.graph_collab.presence_service import presence_service
 
 
 @pytest.mark.asyncio
@@ -74,6 +73,11 @@ async def test_rejected_foreign_user_is_invisible_to_connected_editors(
 
     assert not connected
     assert await observer.receive_nothing()
-    assert not presence_service.has_user(test_graph.pk, admin_acme.pk)
+    # A new socket is told which editors the server counts as present.
+    newcomer = make_communicator(test_graph.pk, test_user)
+    await newcomer.connect()
+    presence_state = await newcomer.receive_json_from()
+    assert [editor["user_id"] for editor in presence_state["editors"]] == [test_user.pk]
 
+    await newcomer.disconnect()
     await observer.disconnect()

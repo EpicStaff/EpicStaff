@@ -19,7 +19,7 @@ that is its job.
 | Hop | Direction | Carries |
 |---|---|---|
 | Redis `sessions:schema` | django_app → crew | the whole resolved graph, once per session |
-| HTTP `POST /executions` | crew (or django_app, for a Test-mode run) → `sandbox_new` | one execution request, its secrets sealed with the transport key |
+| HTTP `POST /executions` | crew, agent or realtime (or django_app, for a Test-mode run) → `sandbox_new` | one execution request, its secrets sealed with the transport key |
 | HTTP job pull on the manager's internal endpoints | `sandbox_new` → `sandbox_worker` | the job, its secrets already opened |
 | Redis `code_results:<reply_to>` | `sandbox_new` -> the service the request named in `reply_to` (`crew`, `agent`, `realtime`, `django`) | stdout / stderr / result, already scrubbed; each channel is read only by its service |
 
@@ -35,7 +35,7 @@ deep-copies and fills each secret into the copy sealed with the transport key
 unresolved and keeps only carrier ids, which are `Field(exclude=True)` and so never
 serialize.
 
-**Step 3 — crew is a courier for code secrets.** `crew` has no `SECRET_KEY`. The
+**Step 3 — crew is a courier for code secrets.** `crew` has no `SECRETS_ENCRYPTION_KEY`. The
 `PythonCodeData` it builds a `PythonNode` from already contains `{name: sealed value}`
 because it arrived that way. `run_python_code_service.run_code` forwards it verbatim in the
 `ExecutionRequest` it submits:
@@ -189,7 +189,7 @@ its own.
 | Behavior | Why |
 |---|---|
 | One fixed marker `MASK = "[REDACTED]"` | A per-secret mask would carry the secret's **name** into stdout, the SSE stream and the LLM's observation. None of them need it to understand something was withheld. |
-| **No minimum length** — a 1-character secret is masked | Garbling nearby output is loud and self-correcting; leaking is silent and permanent. `test_a_short_value_masks_incidental_matches` pins the accepted cost. |
+| **No minimum length** — a 1-character secret is masked | Garbling nearby output is loud and self-correcting; leaking is silent and permanent. The `one-character-value` case of `test_scrub` pins the accepted cost. |
 | Empty values are the one exclusion | `str.replace("")` matches between every character, so an empty literal would replace the entire output with masks. Not a length policy. |
 | Both the raw value **and** its JSON-escaped form are matched | `result_data` is the return value under `json.dumps`, so a value containing a quote, backslash or non-ASCII character appears there only escaped. |
 | Literals sorted **longest first** | If one value is a substring of another and the shorter is replaced first, the longer value's tail is left sitting beside the mask. |
@@ -237,8 +237,10 @@ instead of reading as False. `none` is no exception — other `Env` readers turn
 but `Env.bool` rejects it, because a `None` flag is falsy. Only an explicit false disables
 masking.
 
-`SANDBOX_BLOCK_NETWORK`, `SANDBOX_REQUIRE_ISOLATION` and `SANDBOX_REQUIRE_SIGNAL_ISOLATION` are
-read the same way, each defaulting to the confining value `true`.
+`SANDBOX_BLOCK_NETWORK`, `SANDBOX_BLOCK_PRIVATE_NETWORK`, `SANDBOX_REQUIRE_ISOLATION` and
+`SANDBOX_REQUIRE_SIGNAL_ISOLATION` are read the same way. An unset variable (possible only outside
+compose) falls back to the confining value `true`. The value `src/env.yaml` generates for
+`SANDBOX_BLOCK_NETWORK` is `false`: code can reach the internet unless you turn it on.
 
 The worker does not log the masking state at startup, so a disabled scrubber shows only as
 output that is no longer redacted.
@@ -252,7 +254,8 @@ output that is no longer redacted.
 
 Scope is **accidental disclosure by an author who is already permitted to read the secret**.
 A determined author can still exfiltrate by encoding the value, chunking it, or sending it
-over the network. Blocking that needs network egress controls, which is separate work.
+over the network. By default code can reach the internet and only private addresses are blocked
+(`SANDBOX_BLOCK_PRIVATE_NETWORK`); `SANDBOX_BLOCK_NETWORK=true` cuts it off the internet.
 
 This is documented in the module docstring too, so nobody mistakes the scrubber for a
 boundary. It is a safety net.

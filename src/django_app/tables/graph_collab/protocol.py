@@ -2,7 +2,7 @@ from pydantic import BaseModel, ConfigDict
 
 
 class EditorInfo(BaseModel):
-    # None for an editor that is not a user (a plugin service account).
+    # None for an editor that is not a user (a plugin service account, the system API key).
     user_id: int | None
     display_name: str | None
     avatar_url: str | None

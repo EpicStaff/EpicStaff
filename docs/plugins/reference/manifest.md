@@ -159,9 +159,9 @@ backend needs, in the same terms as the Roles page:
 - `reason`: 1–200 characters, shown to the SuperAdmin who approves the plugin, and to the Org
   Admins of every organization the plugin is granted to.
 
-Six resource types cannot be declared, because their endpoints never accept a plugin's
-credentials: `organizations`, `memberships`, `roles`, `api_keys`, `audit` and `chats`. An upload
-that declares one is refused with `invalid_plugin` at `manifest.access[<i>].resource_type`
+Eight resource types cannot be declared, because their endpoints never accept a plugin's
+credentials: `organizations`, `memberships`, `roles`, `api_keys`, `audit`, `user_audit`, `chats`
+and `dashboard`. An upload that declares one is refused with `invalid_plugin` at `manifest.access[<i>].resource_type`
 ("'audit' cannot be declared by a plugin").
 
 `access` is everything the plugin's backend may do in an organization it is granted to, and
@@ -364,7 +364,7 @@ So the lock is a pip requirements file that holds nothing but exact pins with ha
   (`; sys_platform == 'win32'`), and has at least one `--hash=sha256:<64 hex digits>`;
 - no other option (`--index-url`, `-e`, `-r`, `--find-links`, ...) and no URL or path
   requirement;
-- it pins `uvicorn` and `epicstaff-store`, which run every backend
+- it pins `uvicorn` and `epicstaff-plugin`, which run every backend
   ([Runtime](runtime.md#how-the-backend-is-started));
 - it does not pin `pip`: the node installs a backend with its own pip, never one from the package.
   The error reads `line N: pip may not be pinned: the plugin node installs a backend with its own

@@ -355,7 +355,7 @@ def telegram_api(monkeypatch):
 
 
 def _telegram_node_on(trigger: WebhookTrigger) -> TelegramTriggerNode:
-    """A fully configured Telegram node; saving it registers it unless something blocks."""
+    """A fully configured Telegram node, committed: that registers it unless something blocks."""
     org = trigger.org
     WebhookTriggerService().set_trigger_auth_secret(
         trigger,
@@ -364,7 +364,6 @@ def _telegram_node_on(trigger: WebhookTrigger) -> TelegramTriggerNode:
         ),
         kind=WebhookTriggerAuthKind.TELEGRAM,
     )
-    # The node registers once its save commits, as a real request's save does.
     with TestCase.captureOnCommitCallbacks(execute=True):
         return TelegramTriggerNode.objects.create(
             node_name="bot",

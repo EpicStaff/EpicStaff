@@ -1,5 +1,5 @@
 🛠️ Auditor Developer Guide
-This guide is task-oriented: how to actually do things in the audit-trail system, not a status summary. If you just need to understand the shape of the data, read `src/auditor/app/domains/sessions/mappings/README.md` (mapping/field decisions) first — this doc assumes you've seen it. For the code map (the audit-domain abstraction, file-by-file roles, cross-layer contracts), see `wiki/services/auditor.md`. For the search request body's field/operator/query-language reference (what you actually type into `filters`/`query`), see [`Filtering_And_Query_Language.md`](./Filtering_And_Query_Language.md).
+This guide is task-oriented: how to actually do things in the audit-trail system, not a status summary. If you just need to understand the shape of the data, read `src/auditor/app/domains/sessions/mappings/README.md` (mapping/field decisions) first — this doc assumes you've seen it. For the code map, see [Key files reference](#key-files-reference). For the search request body's field/operator/query-language reference (what you actually type into `filters`/`query`), see [`Filtering_And_Query_Language.md`](./Filtering_And_Query_Language.md).
 
 ## Architecture in one paragraph
 
@@ -11,9 +11,7 @@ and `user_actions` (`app/domains/user_actions/`) today, but nothing under `app/f
 `app/repositories/`, or `app/services/` is sessions-specific; a domain
 supplies its own field catalog, computed fields, match-scope expansion, and
 OpenSearch mapping. Every route is mounted under `/api/audit/{domain.name}/...`
-so each domain's routes, repository, and export-job storage never collide (see "How to add a new `auditor` route" below). See
-`wiki/services/auditor.md` for the full code map — this doc stays
-task-oriented (how to actually do things), not a repeat of that map.
+so each domain's routes, repository, and export-job storage never collide (see "How to add a new `auditor` route" below).
 
 ```
 crew (sessions) / django_app (user_actions) → AuditClient → POST /api/audit/{domain}/events (X-API-Key) → auditor → AuditRepository (OpenSearchAuditRepository) → OpenSearch
@@ -44,7 +42,7 @@ This is the seam the whole `auditor` service is built around — swapping backen
 2. **Write a client wrapper**: `src/auditor/app/db/<newdb>_client.py`, mirroring `db/opensearch_client.py` — built during `lifespan` (`app/main.py`), never at import time.
 3. **Register it**: add one entry to `_BACKEND_BUILDERS` in `repositories/factory.py`, keyed by whatever value `AUDIT_STORAGE_BACKEND` should be set to.
 4. **Replace `index_setup/`** with the new DB's schema-init equivalent (or delete it if the new DB is schemaless) — this runs from `entrypoint.sh` on every boot today (`python -m app.index_setup.runner`), idempotently: it installs the ISM retention policies, puts the `audit_events` index template, and drops the legacy single index (see "How audit events are stored and expired" below). The new DB needs its own answer to per-tier expiry, not just schema init.
-5. **Update compose**: swap the `opensearch` service block for the new DB's in `docker-compose.yaml`/`.dev.yaml`/`.override.yaml`; update the auditor service's env vars.
+5. **Update compose**: swap the `opensearch` service block for the new DB's in `src/docker-compose.yaml`; update the auditor service's env vars.
 6. `controllers/{ingest,query,export}_routes.py` need **zero changes** — they only ever call the `AuditRepository` interface (`repositories/base.py`), never a concrete backend class.
 
 Before committing to a new backend, confirm it can do the two things that ruled out earlier candidates:
@@ -84,7 +82,7 @@ Also re-derive the type-drift answer for `input`/`output`/`details`: these hold 
 1. Add the field to `src/shared/models/audit/session_audit.py`.
 2. Add it to the OpenSearch mapping (`app/domains/sessions/mappings/0001_audit_events.json`) — additive, so no migration is needed: new monthly indices pick it up from the template, and a `PUT audit_events-*/_mapping` adds it to the existing ones.
 3. Populate it from wherever it's sourced — most likely `SessionAuditWriter` (`src/shared/audit/writers/session_writer.py`) if it's a session/node-level field, or, for a user action, `UserActionEvent` (`src/shared/models/audit/user_action_audit.py`) built in `src/django_app/user_audit/recorder.py`.
-4. If it should be exportable, it's already covered — `app/services/export_write_service.py` derives its CSV columns from `SessionAuditEvent.model_fields`, not from the first row, so a new field appears in every export automatically (including an all-empty column on a zero-result export, rather than a broken zero-byte file).
+4. If it should be exportable, it's already covered — `app/services/export_write_service.py` derives its CSV columns from the event model (`public_field_names()`: every field except those in `STORAGE_ONLY_FIELDS`), not from the first row, so a new field appears in every export automatically (including an all-empty column on a zero-result export, rather than a broken zero-byte file).
 
 ---
 
@@ -92,7 +90,7 @@ Also re-derive the type-drift answer for `input`/`output`/`details`: these hold 
 
 The whole search/export request body is one `FilterNode` AST (`app/filtering/ast.py`) — `filters` (the AST directly) and `query` (text that parses to the identical AST via `app/filtering/query_language.py`) are two front-ends for the same tree, compiled by `app/repositories/compiler.py::QueryCompiler` against whatever domain's `FieldCatalog` is in play. There is no per-route fixed key list to extend anymore. To add a new filterable field to the `sessions` domain:
 
-1. Add the field to `KNOWN_FIELDS` in `app/domains/sessions/fields.py` (`FieldSpec(allowed_ops, computed=False, allowed_values=None)`), composing the op-sets from `app/filtering/constants.py` (`TEXT_CONDITION_OPS`, `SELECT_OPS`, `RANGE_OPS`, `FLATTENED_OPS`, ...). If it's a deep-filter alias into `details`/`input`/`output` (like `agent` → `details.agent_id`), add it to `DEEP_FILTER_ALIASES` instead/also.
+1. Add the field to `KNOWN_FIELDS` in `app/domains/sessions/fields.py` (`FieldSpec(allowed_ops, computed=False, allowed_values=None, numeric=False)`), composing the op-sets from `app/filtering/constants.py` (`TEXT_CONDITION_OPS`, `SELECT_OPS`, `RANGE_OPS`, `FLATTENED_OPS`, ...). If it's a deep-filter alias into `details`/`input`/`output` (like `agent` → `details.agent_id`), add it to `DEEP_FILTER_ALIASES` instead/also.
 2. If the field needs bespoke OpenSearch DSL beyond the generic structured/flattened handling already in `QueryCompiler` (`repositories/compiler.py`), add a case there — e.g. `_compile_structured_leaf` for a plain indexed field, `_compile_flattened_leaf` for a dotted `input`/`output`/`details` path.
 3. If the field targets a dotted path inside `input`/`output`/`details` (the `flat_object` fields), remember: no native numeric range queries there — equality/exists works directly, but `>`/`<` needs the Painless-script runtime filter (`compiler.py::_compile_numeric_runtime_filter`) or promoting that specific key to a real top-level typed field if it's hot enough to be worth a dedicated column.
 4. If the field is **computed** (not translatable to OpenSearch DSL at all — `duration` is the only one today), implement a `ComputedField` in `app/domains/sessions/computed.py` instead of steps 2-3, and add it to `SESSIONS_COMPUTED`. It gets split out of the AST by `app/filtering/computed.py::split_computed_leaves` before the remainder reaches the compiler.
@@ -129,7 +127,9 @@ schedules the actual query/write as a `BackgroundTasks` task, returning
 
 - `POST /api/audit/{domain.name}/export` — same `filters`/`query`/`match_scope`
   body shape as the browse routes (`ExportRequest`, `filters` xor `query`),
-  plus `format` (`json`/`csv`, default `json`). Use
+  plus `format` (`json`/`csv`, default `json`) and an optional `time_zone` for
+  the file's timestamps. A file holds at most `AUDITOR_EXPORT_MAX_ROWS` rows
+  (100000 by default); a job cut there is marked `truncated`. Use
   `match_scope.full_session_history` (or `ancestors`/`children`/`rows_before`)
   if the export needs more than just the matched rows — same `MatchScope`
   toggles the search endpoint uses (`app/domains/sessions/expansion.py`),
@@ -138,12 +138,12 @@ schedules the actual query/write as a `BackgroundTasks` task, returning
   `too_many_jobs`, and starts nothing, past the limit of unfinished exports
   (see [Export limits](#export-limits)).
 - `GET /api/audit/{domain.name}/export/{job_id}` — poll status; while
-  pending/failed returns `{"status": ...}` (`404` if the job isn't found,
+  pending returns `202` with `{"status": ...}` (`404` if the job isn't found,
   isn't yours, or belongs to a different domain; `500` with code
   `export_failed` if it failed). Once
   `completed`, streams the file back as a `FileResponse` (`410` if the file
   already expired off disk). CSV columns come from
-  `SessionAuditEvent.model_fields`, not from the first row, so an empty result
+  the event model's `public_field_names()`, not from the first row, so an empty result
   set still produces a valid header-only file rather than a zero-byte one.
 - `GET /api/audit/{domain.name}/export` — lists the caller's own jobs
   (pending, completed, or failed) for that domain, scoped to the
@@ -272,13 +272,14 @@ python -c "import uuid; ns = uuid.UUID('c6e6a7c0-6b3b-4c2b-9f2e-8e6a2a2b6b3a'); 
 python -c "import uuid; ns = uuid.UUID('c6e6a7c0-6b3b-4c2b-9f2e-8e6a2a2b6b3a'); print(str(uuid.uuid5(ns, '<session_id>:<node_name>:<execution_order>')))"
 
 # the month (and tier) of the doc is not known up front, so search the pattern by id
-curl -u admin:<password> "https://localhost:9200/audit_events-*/_search" -H 'content-type: application/json' -d '{"query": {"ids": {"values": ["<id>"]}}}'
+# curl asks for the password, so it stays out of the shell history and the process list
+docker compose exec opensearch curl --cacert /usr/share/opensearch/config/tls/root-ca.pem -u admin "https://localhost:9200/audit_events-*/_search" -H 'content-type: application/json' -d '{"query": {"ids": {"values": ["<id>"]}}}'
 ```
 
 Then range-scan everything else in that session/node with `parent_id`/`session_id`:
 
 ```bash
-curl -u admin:<password> "https://localhost:9200/audit_events-*/_search" -H 'content-type: application/json' -d '{"query": {"term": {"parent_id": "<node_or_session_id>"}}}'
+docker compose exec opensearch curl --cacert /usr/share/opensearch/config/tls/root-ca.pem -u admin "https://localhost:9200/audit_events-*/_search" -H 'content-type: application/json' -d '{"query": {"term": {"parent_id": "<node_or_session_id>"}}}'
 ```
 
 Remember `kind="session"`/`kind="node"` wrapper docs always have `status: null` — that's permanent, not a sign anything's stuck. The real outcome is on the sibling `kind="event"` row ("Finish"/"Error"/"Session End").
@@ -287,13 +288,13 @@ Remember `kind="session"`/`kind="node"` wrapper docs always have `status: null` 
 
 ## How to run the dev stack locally
 
-`opensearch` + `auditor` are gated behind the `auditor` compose profile, so a bare `docker compose up -d` skips them. Name them explicitly:
+`opensearch` + `auditor` are gated behind the `auditor` compose profile, so a bare `docker compose up -d` skips them unless `COMPOSE_PROFILES` contains `auditor` (the dev default does). Otherwise name them explicitly:
 
 ```bash
 docker compose -f docker-compose.yaml --env-file ./.env up -d --build auditor opensearch
 ```
 
-**If OpenSearch calls start 401-ing**, don't trust the literal value in `.env` — an unescaped `$` in a password (e.g. `OPENSEARCH_PASSWORD=Q7$mR2!vK9@xP4`) gets partially stripped by compose's variable interpolation, so the real runtime value differs from the file. Get the actual value from inside the container before debugging further:
+**If OpenSearch calls start 401-ing**, don't trust the literal value in `.env` — an unescaped `$` in a password (e.g. `OPENSEARCH_PASSWORD=<part1>$<part2>`) gets partially stripped by compose's variable interpolation, so the real runtime value differs from the file. Get the actual value from inside the container before debugging further:
 
 ```bash
 docker compose exec auditor sh -lc 'echo $OPENSEARCH_PASSWORD'
@@ -301,9 +302,9 @@ docker compose exec auditor sh -lc 'echo $OPENSEARCH_PASSWORD'
 
 Use *that* value for manual `curl`s. (Fix at the source by escaping as `$$` in `.env` if this keeps biting you.)
 
-There is no `opensearch-dashboards` service in compose. To browse the indices ad-hoc, run the image directly against the compose project's `backend-network`, mounting `src/auditor/dev/opensearch_dashboards.yml` as its config. Pass `OPENSEARCH_USERNAME=admin` and the `OPENSEARCH_PASSWORD` value: `admin` is the only OpenSearch user. `src/auditor/opensearch-entrypoint.sh` replaces the security plugin's demo users (`kibanaserver`, `readall`, …, each with its user name as password) with that one user on every start.
+There is no `opensearch-dashboards` service in compose. To browse the indices ad-hoc, run the image directly against the compose project's `backend-network`, mounting `src/auditor/dev/opensearch_dashboards.yml` as its config. Pass `OPENSEARCH_USERNAME=admin` and the `OPENSEARCH_PASSWORD` value: `admin` is the only OpenSearch user that can read an index. `src/auditor/opensearch-entrypoint.sh` replaces the security plugin's demo users (`kibanaserver`, `readall`, …, each with its user name as password) on every start with `admin` and `epicstaff_monitoring`, which `opensearch_exporter` signs in with (`OPENSEARCH_MONITORING_PASSWORD`; it reads node and cluster state only).
 
-A data volume the demo configuration set up holds the demo users in its security index, together with anything a holder of the demo admin certificate wrote there (see the upgrade note below). So while `opensearch_data` lacks the flag file `.epicstaff-security-config-reset`, the node binds to loopback only and no other container can reach it, and the entrypoint pushes the **whole** security configuration over the index: the image's default `config.yml`, `roles.yml`, `roles_mapping.yml`, `action_groups.yml`, `tenants.yml`, `nodes_dn.yml`, `allowlist.yml`, `whitelist.yml` (the older name of `allowlist.yml`) and `audit.yml`, plus an `internal_users.yml` holding only `admin`, and then clears the SSL dual mode cluster settings `plugins.security_config.ssl_dual_mode_enabled` and its legacy name `opendistro_security_config.ssl_dual_mode_enabled` (see the upgrade note). Once both succeed it writes the flag and restarts OpenSearch inside the container, now on all interfaces; the container itself keeps running. A new data volume takes the same path, so the first start of any install includes that one restart (about a minute longer). Later starts push only `internal_users.yml` and clear SSL dual mode again, so a changed `OPENSEARCH_PASSWORD` takes effect while roles or mappings an operator changed as `admin` stay. Pushing `internal_users.yml` replaces the whole user list, so **every start removes any internal user other than `admin`**, including one an operator created as `admin`. That is by design: EpicStaff needs no other user, and a user it does not know of is how the demo users stayed. A user that has to persist belongs in `write_internal_users` in the entrypoint. The auditor starts as soon as the `opensearch` container does and waits up to 5 minutes for the cluster to report healthy, counted from the `opensearch` container's start; on a slow first start that wait can run out, the auditor exits once, and its `unless-stopped` restart policy starts it again to connect to the restarted node. If a push keeps failing (a full disk makes the security index read-only, for example), the entrypoint retries it, logs an `ERROR` every 240 s, and the healthcheck reports unhealthy; before the reset the node stays on loopback all that time. After the reset, a failing push only leaves a changed `OPENSEARCH_PASSWORD` out of effect.
+A data volume the demo configuration set up holds the demo users in its security index, together with anything a holder of the demo admin certificate wrote there (see the upgrade note below). So while `opensearch_data` lacks the flag file `.epicstaff-security-config-reset`, the node binds to loopback only and no other container can reach it, and the entrypoint pushes the **whole** security configuration over the index: the image's default `config.yml`, `roles.yml`, `roles_mapping.yml`, `action_groups.yml`, `tenants.yml`, `nodes_dn.yml`, `allowlist.yml`, `whitelist.yml` (the older name of `allowlist.yml`) and `audit.yml`, plus an `internal_users.yml` holding only those two users, and then clears the SSL dual mode cluster settings `plugins.security_config.ssl_dual_mode_enabled` and its legacy name `opendistro_security_config.ssl_dual_mode_enabled` (see the upgrade note) and writes the `epicstaff_monitoring` role. Once all three succeed it writes the flag and restarts OpenSearch inside the container, now on all interfaces; the container itself keeps running. A new data volume takes the same path, so the first start of any install includes that one restart (about a minute longer). Later starts push only `internal_users.yml`, clear SSL dual mode and write that role again, so a changed `OPENSEARCH_PASSWORD` takes effect while roles or mappings an operator changed as `admin` stay. Pushing `internal_users.yml` replaces the whole user list, so **every start removes any internal user other than `admin` and `epicstaff_monitoring`**, including one an operator created as `admin`. That is by design: EpicStaff needs no other user, and a user it does not know of is how the demo users stayed. A user that has to persist belongs in `write_internal_users` in the entrypoint. The auditor starts as soon as the `opensearch` container does and waits up to 5 minutes for the cluster to report healthy, counted from the `opensearch` container's start; on a slow first start that wait can run out, the auditor exits once, and its `unless-stopped` restart policy starts it again to connect to the restarted node. If a push keeps failing (a full disk makes the security index read-only, for example), the entrypoint retries it, logs an `ERROR` every 240 s, and the healthcheck reports unhealthy; before the reset the node stays on loopback all that time. After the reset, a failing push only leaves a changed `OPENSEARCH_PASSWORD` out of effect.
 
 **Upgrade note for installs that ran before EpicStaff's own security setup.** Until then OpenSearch ran the security plugin's public demo configuration: anyone who could reach it on `backend-network` could log in as a demo user, or use the public `kirk.pem` certificate as a super-admin. The first start after the upgrade **resets the security index** (users, roles, role mappings, tenants, action groups, authentication settings, audit settings) to the defaults above, which undoes anything written there, such as anonymous access, an extra role mapping or a foreign JWT or proxy authentication domain. It also clears the persistent and transient cluster settings `plugins.security_config.ssl_dual_mode_enabled` and `opendistro_security_config.ssl_dual_mode_enabled` (the legacy name, which the security plugin still honours while the new one is unset); either would otherwise keep the transport port 9300 accepting plaintext. Every later start clears both again.
 
@@ -337,7 +338,7 @@ route on an *existing* domain's concern goes inside that concern's factory
 function; a genuinely new concern gets its own `build_<x>_router(domain)`
 factory following the same shape. Pick the right auth dependency:
 - Producer-only write path → `Depends(verify_ingest_api_key)` (`app/core/security.py`).
-- End-user read/export path → `Depends(require_audit_action(domain, "read"))` or `Depends(require_audit_action(domain, "export"))` — these are independently gated by the token's `actions` claim, so don't reuse one for the other. Always build the scope with `BaseScopeArgs.from_claims(claims)`, never from a request parameter — `org_id`, `org_created_at` and `retention_days` must never be client-widenable.
+- End-user read/export path → `Depends(require_audit_action(domain, "read"))` or `Depends(require_audit_action(domain, "export"))` — these are independently gated by the token's per-resource claim (`AUDIT` or `USER_AUDIT`), so don't reuse one for the other. Always build the scope with `BaseScopeArgs.from_claims(claims)`, never from a request parameter — `org_id`, `org_created_at` and `retention_days` must never be client-widenable.
 - If you add a new tag/route group, add a matching entry to `OPENAPI_TAGS` in `app/swagger_schemas.py` (imported into `main.py`) so `/docs` documents which auth scheme it uses — that's the single least-obvious thing about this API (two schemes on different route groups).
 
 ---
@@ -354,7 +355,7 @@ factory following the same shape. Pick the right auth dependency:
 - `src/auditor/app/domains/user_actions/` — the `user_actions` domain (flat example for a new domain).
 - `src/django_app/tables/views/audit_token_views.py` — token minting.
 - `src/auditor/app/main.py`, `controllers/*.py`, `core/security.py` — the service itself.
-- `src/auditor/app/domains/base.py`, `domains/registry.py` — the audit-domain abstraction (`AuditDomain`, `ApiSpec`, `ScopingPolicy`, the per-domain registry; see `wiki/services/auditor.md` for the full code map).
+- `src/auditor/app/domains/base.py`, `domains/registry.py` — the audit-domain abstraction (`AuditDomain`, `ApiSpec`, `ScopingPolicy`, the per-domain registry).
 - `src/auditor/app/domains/sessions/` — the `sessions` domain: `fields.py` (field catalog), `computed.py` (`duration`), `expansion.py` (match-scope), `index.py`/`mappings/` (OpenSearch index family and template mapping), `domain.py` (assembles the `AuditDomain`), `docs.py` (sessions-specific swagger content).
 - `src/auditor/app/repositories/{base,opensearch_repository,factory}.py` — the backend-swap seam.
 - `src/auditor/app/repositories/compiler.py` — `QueryCompiler`: FilterNode AST → OpenSearch DSL.

@@ -110,7 +110,10 @@ _RULES = (
     _Rule({"surfaces": _CREATE | _UPDATE}, _REFERENCED_BY_SURFACES),
     _Rule({"agents": _CREATE}, _REFERENCED_BY_SURFACES),
 )
-_RESOURCE_TYPES = {resource_type for rule in _RULES for resource_type in rule.held}
+# Held and added: a row of a type a rule only adds to is widened too, never inserted twice.
+_RESOURCE_TYPES = {
+    resource_type for rule in _RULES for resource_type in (*rule.held, *rule.added)
+}
 
 
 @dataclass(frozen=True)

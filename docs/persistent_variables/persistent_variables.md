@@ -42,7 +42,7 @@ Whenever you copy a node between flows with a different variable layout, double-
 
 1. **Declaration** — edit the start node's `persistent_variables` block (adding a path to `organization`, or removing one).
 2. **Seed on save** — `sync_from_start_node()` runs on every start-node create/update: a newly declared path is seeded into storage from its default in `variables`; an already-declared path keeps its remembered value (a default-value edit doesn't clobber what's stored); a path no longer declared is dropped from storage.
-3. **Run-time merge** — `build_run_variables()` (called from `run_session`, gated on `enable_persistent_variables`) deep-merges `GraphOrganization.persistent_variables` (base) under the request payload (override) — explicit run input always wins over remembered state.
+3. **Run-time merge** — `build_run_variables()` (called from `run_session`, gated on `enable_persistent_variables`) deep-merges `GraphOrganization.persistent_variables` (base) under the request payload (override). The payload can set a declared path only when the caller has the flows Update permission and the run was not started by a parent session (the Subflow tool), or in webhook, Telegram and editor test runs; otherwise a declared path keeps its stored value.
 4. **Session-end write-back** — `persist_session_results()`, invoked when a session reaches `END` or `ERROR`: for each declared organization path, compares the session's final variables against what's stored and writes back only the paths that changed. Runs inside `transaction.atomic()` with `select_for_update()` to serialize concurrent session-end writes for the same flow. Any exception here is logged and swallowed — a persistence failure must never fail session termination.
 5. **Copy / new version** — `seed_for_copy()`: copying a flow, or creating a new flow from an old graph version, seeds a fresh `GraphOrganization` row from the copied start node's declared organization values.
 
@@ -57,7 +57,7 @@ Whenever you copy a node between flows with a different variable layout, double-
 
 ## Visibility
 
-There is currently no API endpoint that exposes `GraphOrganization.persistent_variables` directly. The only ways to see the current remembered values are direct DB access, or indirectly by inspecting the merged variables of a freshly started session.
+`GET /api/graph-organizations/` (read-only) returns `GraphOrganization.persistent_variables` of the active organization's flows. The merged variables of a freshly started session show them too.
 
 ## Related
 

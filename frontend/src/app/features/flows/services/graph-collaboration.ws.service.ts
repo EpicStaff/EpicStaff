@@ -4,7 +4,7 @@ import { Subject } from 'rxjs';
 import { WsTicketService } from '../../../services/auth/ws-ticket.service';
 import { ConfigService } from '../../../services/config';
 
-/** Who changed or saved a graph: a person, or a plugin's service account, which is no person (`user_id` `null`). */
+/** Who changed or saved a graph: a person, or (`user_id` `null`) a plugin's service account or the system API key. */
 export interface EditorInfo {
     user_id: number | null;
     display_name: string | null;
@@ -38,7 +38,7 @@ export type GraphSavedMessage = {
     type: 'graph_saved';
     graph_id: number;
     new_save_version: number;
-    /** A plugin saving through its service account: `user_id` `null`, its name as "Weather (plugin)". */
+    /** Not a person: `user_id` `null`, the name as "Weather (plugin)" for a plugin or "System API key". */
     saved_by: EditorInfo;
     saved_at: string;
 };
@@ -212,7 +212,7 @@ export class GraphCollaborationWsService {
         return Math.min(this.baseReconnectDelayMs * Math.pow(2, this.reconnectAttempts - 1), this.maxReconnectDelayMs);
     }
 
-    /** Refreshes a present person's name and avatar; a plugin (no user id) is never among them. */
+    /** Refreshes a present person's name and avatar; an editor without a user id is never among them. */
     private updateEditorInfo(editor: EditorInfo): void {
         const userId = editor.user_id;
         if (userId === null) return;

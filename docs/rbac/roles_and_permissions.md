@@ -49,7 +49,7 @@ session-persisted setting. Two distinct concepts:
   active-context request. The backend resolves the caller's role +
   permissions in that org and gates the response.
 - **Target org (URL path)** — embedded in admin URLs like
-  `/api/admin/organizations/{org_id}/...`. The header is ignored on
+  `/api/admin/organizations/{id}/...`. The header is ignored on
   these endpoints; the path wins. Used by superadmin and cross-org
   admins to operate on one specific org without switching active
   context.
@@ -101,22 +101,28 @@ of caller and org. Cache-friendly.
     { "code": "use",    "label": "Use",    "bit": 64 }
   ],
   "resource_types": [
-    { "code": "organizations",     "label": "Organizations",       "group": "admin",     "description": "Rename and manage organization settings",        "applicable_actions": ["read", "update"], "platform_actions": ["create", "delete"] },
-    { "code": "memberships",       "label": "Memberships",             "group": "admin",     "description": "Add, remove, and re-role members within an organization", "applicable_actions": ["create", "read", "update", "delete"] },
-    { "code": "roles",             "label": "Roles",               "group": "admin",     "description": "Create/edit custom roles and assign to users",   "applicable_actions": ["create", "read", "update", "delete"] },
-    { "code": "api_keys",          "label": "API Keys",            "group": "admin",     "description": "Members' personal API keys — view and revoke",   "applicable_actions": ["read", "delete"] },
-    { "code": "flows",             "label": "Flows",               "group": "workspace", "description": "Workflow definitions and their nodes",           "applicable_actions": ["create", "read", "update", "delete", "export", "use"] },
-    { "code": "agents",            "label": "Agents",              "group": "workspace", "description": "AI agent configurations",                        "applicable_actions": ["create", "read", "update", "delete", "export"] },
-    { "code": "tools",             "label": "Tools",               "group": "workspace", "description": "Tool definitions and configurations",            "applicable_actions": ["create", "read", "update", "delete", "export"] },
-    { "code": "surfaces",          "label": "Surfaces",            "group": "workspace", "description": "Agent tool/storage/knowledge access surfaces",   "applicable_actions": ["create", "read", "update", "delete"] },
-    { "code": "knowledge_sources", "label": "Knowledge",   "group": "workspace", "description": "RAG collections and embeddings",                 "applicable_actions": ["create", "read", "update", "delete", "export"] },
-    { "code": "files",             "label": "Storage (Files)",     "group": "workspace", "description": "Files and folders in organization storage",      "applicable_actions": ["create", "read", "update", "delete", "export"] },
-    { "code": "projects",          "label": "Projects",            "group": "workspace", "description": "Organize AI agents and tasks",                   "applicable_actions": ["create", "read", "update", "delete", "export"] },
-    { "code": "llm_configs",       "label": "LLM Configs",         "group": "config",    "description": "LLM model configurations and settings",          "applicable_actions": ["create", "read", "update", "delete"] },
-    { "code": "secrets",           "label": "Secrets",             "group": "config",    "description": "Provider credentials and sensitive configuration. Edit replaces a value for everything that uses the secret", "applicable_actions": ["create", "read", "update", "delete", "use"] },
-    { "code": "voice",             "label": "Voice",               "group": "config",    "description": "Voice model configurations and settings",        "applicable_actions": ["create", "read", "update", "delete"] },
-    { "code": "webhooks",          "label": "Webhooks",            "group": "config",    "description": "Webhook trigger ingress routes and their auth configuration", "applicable_actions": ["create", "read", "update", "delete"], "platform_actions": [] },
-    { "code": "key_value_tables",  "label": "Key-Value Tables",    "group": "workspace", "description": "Key-value tables that flows read and write across runs", "applicable_actions": ["create", "read", "update", "delete"], "platform_actions": [] }
+    { "code": "organizations",     "label": "Organizations",        "group": "admin",     "description": "Rename and manage organization settings", "applicable_actions": ["read", "update"], "platform_actions": ["create", "delete"] },
+    { "code": "memberships",       "label": "Memberships",          "group": "admin",     "description": "Add, remove, and re-role members within an organization", "applicable_actions": ["create", "read", "update", "delete"], "platform_actions": [] },
+    { "code": "roles",             "label": "Roles",                "group": "admin",     "description": "Create/edit custom roles and assign to users", "applicable_actions": ["create", "read", "update", "delete"], "platform_actions": [] },
+    { "code": "api_keys",          "label": "API Keys",             "group": "admin",     "description": "Members' personal API keys — view and revoke", "applicable_actions": ["read", "delete"], "platform_actions": [] },
+    { "code": "flows",             "label": "Flows",                "group": "workspace", "description": "Workflow definitions and their nodes", "applicable_actions": ["create", "read", "update", "delete", "export", "use"], "platform_actions": [] },
+    { "code": "agents",            "label": "Agents",               "group": "workspace", "description": "AI agent configurations", "applicable_actions": ["create", "read", "update", "delete", "export"], "platform_actions": [] },
+    { "code": "tools",             "label": "Tools",                "group": "workspace", "description": "Tool definitions and configurations", "applicable_actions": ["create", "read", "update", "delete", "export"], "platform_actions": [] },
+    { "code": "surfaces",          "label": "Surfaces",             "group": "workspace", "description": "Agent tool/storage/knowledge access surfaces", "applicable_actions": ["create", "read", "update", "delete"], "platform_actions": [] },
+    { "code": "knowledge_sources", "label": "Knowledge",            "group": "workspace", "description": "RAG collections and embeddings", "applicable_actions": ["create", "read", "update", "delete", "export"], "platform_actions": [] },
+    { "code": "files",             "label": "Storage (Files)",      "group": "workspace", "description": "Files and folders in organization storage", "applicable_actions": ["create", "read", "update", "delete", "export"], "platform_actions": [] },
+    { "code": "projects",          "label": "Projects",             "group": "workspace", "description": "Organize AI agents and tasks", "applicable_actions": ["create", "read", "update", "delete", "export"], "platform_actions": [] },
+    { "code": "llm_configs",       "label": "LLM Configs",          "group": "config",    "description": "LLM model configurations and settings", "applicable_actions": ["create", "read", "update", "delete"], "platform_actions": [] },
+    { "code": "secrets",           "label": "Secrets",              "group": "config",    "description": "Provider credentials and sensitive configuration. Edit replaces a value for everything that uses the secret", "applicable_actions": ["create", "read", "update", "delete", "use"], "platform_actions": [] },
+    { "code": "audit",             "label": "Flow Session Audit",   "group": "admin",     "description": "Org-wide session execution trace: browse and export", "applicable_actions": ["read", "export"], "platform_actions": [] },
+    { "code": "user_audit",        "label": "User Actions Audit",   "group": "admin",     "description": "Org-wide log of who changed what: browse and export", "applicable_actions": ["read", "export"], "platform_actions": [] },
+    { "code": "voice",             "label": "Voice",                "group": "config",    "description": "Voice model configurations and settings", "applicable_actions": ["create", "read", "update", "delete"], "platform_actions": [] },
+    { "code": "webhooks",          "label": "Webhooks",             "group": "config",    "description": "Webhook trigger ingress routes and their auth configuration", "applicable_actions": ["create", "read", "update", "delete"], "platform_actions": [] },
+    { "code": "key_value_tables",  "label": "Key-Value Tables",     "group": "workspace", "description": "Key-value tables that flows read and write across runs", "applicable_actions": ["create", "read", "update", "delete"], "platform_actions": [] },
+    { "code": "venvs",             "label": "Venvs",                "group": "workspace", "description": "Python virtual environments that back code nodes and python tools", "applicable_actions": ["create", "read", "update", "delete", "export"], "platform_actions": [] },
+    { "code": "custom_libraries",  "label": "Custom Libraries",     "group": "workspace", "description": "Private Python packages the organization uploads for its venvs to install", "applicable_actions": ["create", "read", "update", "delete", "export"], "platform_actions": [] },
+    { "code": "chats",             "label": "Conversations",        "group": "workspace", "description": "Flows exposed as chats, their conversations and the operator inbox", "applicable_actions": ["create", "read", "update", "delete", "use"], "platform_actions": [] },
+    { "code": "dashboard",         "label": "Dashboard",            "group": "admin",     "description": "Organization statistics: sessions, token usage and resource totals", "applicable_actions": ["read"], "platform_actions": [] }
   ]
 }
 ```
@@ -148,6 +154,9 @@ may hold it.
 
 Each entry additionally carries **`recommended_with`**, elided from the
 listing above for brevity — see the next section.
+
+The `chats`, `dashboard` and `voice` rows are left out while `CHAT_ENABLED`,
+`DASHBOARD_ENABLED` or `REALTIME_ENABLED` is false.
 
 ### `recommended_with`
 
@@ -199,9 +208,9 @@ The shape of the advice:
   configs, a surface at tools, files and knowledge sources.
 - **Creating or editing** suggests the resource's own `read` plus everything
   that read suggests. You cannot sensibly author what you cannot see.
-- **Deleting, exporting and running** suggest only the resource's own `read`
-  (exceptions: exporting tools suggests nothing, exporting venvs also suggests reading
-  custom libraries).
+- **Deleting, exporting and running** suggest only the resource's own `read`.
+  Exceptions: `venvs:export` also suggests `custom_libraries:read`, and
+  `tools:export`, `audit:export` and `user_audit:export` suggest nothing.
 
 Suggestions are direct, not transitive: `projects:create` recommends
 `flows:create`, and `flows:create` has recommendations of its own. Look up
@@ -254,16 +263,21 @@ gating.
   "is_superadmin": false,
   "role": { "id": 3, "name": "Member" },
   "permissions": {
+    "organizations": [],
+    "memberships": [],
+    "roles": [],
+    "api_keys": [],
     "flows": ["create", "read", "update", "use"],
-    "knowledge_sources": ["read"],
-    "api_keys": []
+    "agents": ["create", "read", "update"],
+    "projects": ["create", "read", "update"],
+    "llm_configs": ["read"]
   }
 }
 ```
 
-Every `resource_types[].code` from the catalog is always present in
-`permissions`, with `[]` for resources the role has no permission on
-— the FE can index by key without nil-checks (the example is shortened).
+The example is shortened to eight resource types. Every `resource_types[].code` from the
+catalog is always present in `permissions`, with `[]` for resources the role has no permission on
+— the FE can index by key without nil-checks.
 
 A permission is listed when the role holds it in its future permissions **or on at least
 one item**. What the caller may do on one item is in that item's `entity_actions_allowed`.
@@ -360,8 +374,8 @@ below). **Header:** none.
   the forbidden id and returns the rest.
 - Omitted — every custom role in every org the caller can READ.
   Superadmin gets every custom role in every org, unfiltered.
-- `?search=` — part of the name or description, ignoring case; narrows
-  `results` and `built_in_roles`.
+- `?search=` — case-insensitive substring match on the name or
+  description. Applies to `results` and to `built_in_roles`.
 - `?page=`, `?page_size=` — standard pagination over `results` only
   (default page size 50, max 200).
 
@@ -390,18 +404,6 @@ below). **Header:** none.
   ],
   "built_in_roles": [
     {
-      "id": 1,
-      "name": "Superadmin",
-      "description": "Global administrator. Authority comes from the account's superadmin flag, so this role holds no permissions.",
-      "is_built_in": true,
-      "scope": "global",
-      "org_id": null,
-      "org": null,
-      "assigned_count": 0,
-      "assigned_by_org": [],
-      "permissions": []
-    },
-    {
       "id": 2,
       "name": "Org Admin",
       "description": "Full administrative authority within the organization.",
@@ -415,8 +417,20 @@ below). **Header:** none.
         { "org": { "id": 2, "name": "Beta" }, "count": 1 }
       ],
       "permissions": [
-        { "resource_type": "flows", "actions": ["create", "read", "update", "delete", "export"] }
+        { "resource_type": "flows", "actions": ["create", "read", "update", "delete", "export", "use"] }
       ]
+    },
+    {
+      "id": 1,
+      "name": "Superadmin",
+      "description": "Global administrator. Authority comes from the account's superadmin flag, so this role holds no permissions.",
+      "is_built_in": true,
+      "scope": "global",
+      "org_id": null,
+      "org": null,
+      "assigned_count": 0,
+      "assigned_by_org": [],
+      "permissions": []
     }
   ]
 }
@@ -427,8 +441,9 @@ Field notes:
 - `results` — **custom roles only** (`is_built_in: false`), paginated.
   `count` / `next` / `previous` describe this list alone.
 - `built_in_roles` — the unpaginated set of the four built-in roles
-  (Superadmin, Org Admin, Member, Viewer). Not affected by `?org_ids=` or
-  pagination; narrowed by `?search=` and `?assignable_org_ids=`.
+  (Superadmin, Org Admin, Member, Viewer), ordered by name. Not affected
+  by `?org_ids=` or pagination — every caller who passes the door gate
+  sees all four, unless `?search=` or `?assignable_org_ids=` narrows them.
   Their `assigned_count` and `assigned_by_org` do vary by caller and by
   `?org_ids=`, because those describe holders rather than the role itself.
 - `is_built_in: true` — protected from edit / delete (see "Built-in
@@ -455,8 +470,9 @@ Field notes:
   the flag, not the bitmask. Render Superadmin as "all cells checked"
   without consulting `permissions`.
 
-**Errors:** `403 permission_denied` (forbidden `org_ids` entry, or the
-door gate itself).
+**Errors:** `400 org_context_required` (malformed `org_ids`),
+`403 permission_denied` (forbidden `org_ids` entry, or the door gate
+itself).
 
 ---
 
@@ -505,10 +521,11 @@ the target org is `org_id` in the body.
 }
 ```
 
-`name` is required: non-blank, 255 characters or fewer. A built-in name
-(`Superadmin`, `Org Admin`, `Member`, `Viewer`) or `Editor`, in any case,
-answers `400 invalid` on `name`; a name already used in the organization,
-in any case, answers `400 role_name_conflict`. `description`
+`name` is required: non-blank and 255 characters or fewer. A reserved
+name, compared case-insensitively (`Superadmin` / `Org Admin` / `Member`
+/ `Viewer` / `Editor`), is a `400 invalid` on `name`; the name of an
+existing custom role in the same org, also case-insensitively, is
+`400 role_name_conflict`. `description`
 is optional, 1000 characters or fewer. `permissions` is a list of
 `{resource_type, actions}`, where the `actions` key lists the
 permissions; a permission outside that resource's `applicable_actions`
@@ -896,10 +913,11 @@ distinction is what decides the status code:
 A custom role is **visible** to a caller who is a member of its
 organization and holds, in that organization, either `roles` `read`
 **or** the permission the request needs. Everything else — a missing id,
-a non-integer id, a role in an organization the caller does not belong
+a role in an organization the caller does not belong
 to, and a role in an organization where the caller holds no relevant
 `roles` permission — is `404 role_not_found`, indistinguishable by
-design.
+design. (A non-integer id matches no route, so it is a plain 404
+without that code.)
 
 The practical consequences:
 
@@ -1062,7 +1080,7 @@ change to that file — see [DEV_rbac_backend_guide.md](DEV_rbac_backend_guide.m
 ```
 
 Active-context endpoint called without the header, or with a value
-that is not a positive integer.
+that is not an integer.
 
 ### `403 org_membership_required`
 
@@ -1072,7 +1090,7 @@ that is not a positive integer.
   "errors": [
     {
       "code": "org_membership_required",
-      "detail": "You are not a member of the requested organization.",
+      "detail": "You are not a member of this organization.",
       "attr": null,
       "context": null
     }
@@ -1081,16 +1099,22 @@ that is not a positive integer.
 ```
 
 Caller is authenticated but is not a member of the org pointed to by
-the header (and is not superadmin). FE should clear the cached header
-and redirect to the org picker.
+the header (and is not superadmin). The FE shows the message, reloads
+the profile and switches to another available org.
 
 ### `403 organization_deactivated`
 
 ```json
 {
-  "status_code": 403,
-  "code": "organization_deactivated",
-  "message": "This organization has been deactivated."
+  "type": "client_error",
+  "errors": [
+    {
+      "code": "organization_deactivated",
+      "detail": "This organization has been deactivated.",
+      "attr": null,
+      "context": null
+    }
+  ]
 }
 ```
 
@@ -1143,7 +1167,7 @@ duplicate (the whole copy), membership create and edit (the whole role), and the
 of a role that has holders, `?dry_run=true` included (they move to Viewer). When the
 refusal is about items, `detail` and `context` name at most 20 the caller can view.
 
-Superadmin bypasses it. See "The ceiling rule" below.
+Superadmin bypasses it. See "The ceiling rule" above.
 
 ### `403 cannot_delete_own_role`
 
@@ -1183,7 +1207,8 @@ Superadmins never hit it: they hold no membership rows.
 ```
 
 Raised by `POST` / `PATCH` on `/api/admin/roles/` when `name` collides
-case-insensitively with an existing role in the same org. The caller renames; names are never silently
+case-insensitively with an existing custom role in the same org (a
+reserved name is a `400 invalid` on `name` instead). The caller renames; names are never silently
 overwritten.
 
 ### `404 role_not_found`
@@ -1202,10 +1227,10 @@ overwritten.
 }
 ```
 
-Returned for a genuinely missing role id, a non-integer id, and a role
+Returned for a genuinely missing role id and a role
 the caller cannot see — a role in an org they do not belong to, or one
 in an org where they hold neither `roles` `read` nor the permission the
-request needs. All of these are indistinguishable by design; see
+request needs. These are indistinguishable by design; see
 "Visibility vs. permission".
 
 ### `404 organization_not_found`
@@ -1285,10 +1310,9 @@ the next step of the chain.
    in FE state.
 5. On org switch: update the header, refetch `/api/profile/`, replace
    cached state.
-6. On mid-session `403 org_membership_required` (membership removed):
-   clear the header, clear cached permissions, redirect to the org
-   picker. On `403 organization_deactivated` (org deactivated): reload the
-   profile and switch to another available org.
+6. On mid-session `403 org_membership_required` (membership removed) or
+   `403 organization_deactivated` (org deactivated): show the message,
+   reload the profile and switch to another available org.
 
 ---
 
@@ -1298,12 +1322,12 @@ the next step of the chain.
 |---|---|---|
 | Header missing on active-context endpoint | `400 org_context_required` | Treat as bug — interceptor must always set the header after login. |
 | Header value is `"abc"` or empty | `400 org_context_required` | Treat as bug — sanitize before send. |
-| Header points to org caller isn't a member of | `403 org_membership_required` | Clear header, redirect to org picker. |
+| Header points to org caller isn't a member of | `403 org_membership_required` | Show the message, reload the profile and switch to another available org. |
 | Header points to deactivated org (caller is a member, or superadmin) | `403 organization_deactivated` | Reload the profile and switch to another available org. The org is filtered from `memberships[]` on `/api/profile/` so it won't be re-suggested. A non-member gets `org_membership_required` instead. |
 | Header missing on `/api/profile/` | `200` with both active fields `null` | Show org picker; do not gate UI yet. |
 | Header malformed on `/api/profile/` | `200` with both active fields `null` (soft-fail) | Same as above. |
 | Zero-membership user calls `/api/profile/` | `200` with `memberships: []` and both active fields `null` | Show "ask an admin to invite you" empty state. |
-| Superadmin sets header to any org (member or not) | `200` — superadmin bypasses membership check | No special handling. |
+| Superadmin sets header to any active org (member or not) | `200` — superadmin bypasses membership check | No special handling. |
 
 ---
 
@@ -1375,7 +1399,7 @@ its own yet, so it asks Run in the role's future flow permissions:
 | `POST /api/graphs/{id}/partial-import/` | Run on the target flow (the target flow's own trigger nodes don't count) |
 | `POST /api/graph-versions/{id}/create-graph/` | Run in the future flow permissions |
 | `POST /api/graph-versions/{id}/restore/` | Run on the version's flow |
-| `POST /api/graphs/{id}/restore/` (recycle bin) | Run on the binned flow |
+| `POST /api/graphs/{id}/restore/` (recycle bin) | Run on the binned flow. A bulk restore reports the flow as failed instead of answering 403 |
 
 Each of these answers, and writes nothing:
 
@@ -1395,9 +1419,13 @@ Each of these answers, and writes nothing:
 
 A different code from `trigger_nodes_require_use_permission`, so a client can tell a
 refused copy, import or restore from a refused trigger-node edit. Without trigger
-nodes, or with `flows:use`, these endpoints work as before; restoring a snapshot that
+nodes, or with `flows:use`, this check never refuses; restoring a snapshot that
 has no trigger nodes needs no `flows:use` even when it removes the flow's current
 ones. Another organization's flow or version is still a 404.
+
+The same operations, and copying or importing a Python tool, also need `secrets:use` when
+they bring in code that declares secrets: 403
+`code_with_secrets_requires_secrets_use_permission`.
 
 Built-in roles: Org Admin and Member hold `flows:use`; Viewer is read-only and does
 not, so a Viewer cannot run or stop flows. On upgrade, migration
@@ -1426,11 +1454,11 @@ Three cases differ from plain org ownership:
 
 | Resource type | Endpoints (examples) | Member | Org Admin |
 |---|---|---|---|
-| FLOWS | graphs, nodes, sessions, **labels**, **webhook-triggers** | C R U Use | C R U D E Use |
+| FLOWS | graphs, nodes, sessions, **labels** | C R U Use | C R U D E Use |
+| WEBHOOKS | webhook-triggers | C R U D | C R U D |
 | AGENTS | agent-definitions, realtime-agent-definitions | C R U | C R U D E |
-| PROJECTS | crews, tasks | C R U | C R U D E |
-| TOOLS | python-code-tool(-configs), mcp-tools | C R U | C R U D |
-| KNOWLEDGE_SOURCES | source-collections, documents, naive-rag, graph-rag, indexing | **R** | C R U D |
+| TOOLS | python-code-tool(-configs), mcp-tools | C R U E | C R U D E |
+| KNOWLEDGE_SOURCES | source-collections, documents, naive-rag, graph-rag, indexing | **R** | C R U D E |
 | LLM_CONFIGS | llm/embedding/realtime configs **and custom models** | **R** | C R U D |
 | FILES | storage | C R U E | C R U D E |
 | API_KEYS † | admin/api-keys | — | R D |
@@ -1458,10 +1486,11 @@ includes items the role cannot view. For example, a role with View on one flow o
 Dashboard permission, still sees every flow's name and run numbers on the dashboard. Give the
 Dashboard permission only to roles that may see all of that.
 
-**Deprecated / deferred (not gated):** `/api/tools/`, `/api/tool-configs/`, `*-tags`,
-`template-agents`, `environment/config` (deprecating); `memory`, `realtime-session-items`,
-`python-code-result` (opaque runtime — pending a denormalized org); and the run/voice/trigger
-execution callbacks.
+**Runtime records:** `python-code-result` and `realtime-session-items` are scoped to the active
+org. A result needs `flows:read` and is read only by whoever started the run; a session item needs
+`voice:read` and View on the agent of its conversation. The internal callbacks of the run and voice services
+(for example subflow dispatch, session pause and chat end) are not gated by a role: they accept
+only the SYSTEM API key.
 
 ---
 

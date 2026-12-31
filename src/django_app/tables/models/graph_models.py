@@ -1525,6 +1525,11 @@ class AgentNodeTask(TimestampMixin, SoftDeleteFields):
             ),
         ]
 
+    @property
+    def graph_id(self) -> int:
+        """The flow this task belongs to, through its agent node."""
+        return self.agent_node.graph_id
+
     def clean(self):
         super().clean()
 

@@ -627,6 +627,102 @@ async def test_a_build_called_off_while_it_runs_is_stopped_and_leaves_no_staging
     assert not (venvs_dir / "builds" / f"venv-{stored.id}").exists()
 
 
+def apply_that_never_ends(uv_provider) -> dict[str, asyncio.Event]:
+    """Make uv hang; the events say when it started and when it was killed."""
+    events = {"resolving": asyncio.Event(), "killed": asyncio.Event()}
+
+    async def apply(venv_path, *libs, wheelhouse=None, offline=False):
+        events["resolving"].set()
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            events["killed"].set()
+            raise
+
+    uv_provider.apply = apply
+    return events
+
+
+async def test_a_build_past_the_timeout_is_killed_and_the_venv_failed_not_stopped(
+    uow, uv_provider, venvs_dir, file_storage, monkeypatch
+):
+    monkeypatch.setattr(_manager_settings, "VENV_BUILD_TIMEOUT", 0.05)
+    stored = uow.venv_repo.seed(make_venv(libs=[make_library(name="hangs")]))[0]
+    events = apply_that_never_ends(uv_provider)
+
+    # Bounded, so a timeout that is ignored fails the test instead of hanging the suite.
+    await asyncio.wait_for(
+        VenvBuildOrchestrator(
+            uow, uv_provider, file_storage, running_builds=RunningVenvBuilds()
+        ).build(stored),
+        timeout=5,
+    )
+
+    failed = uow.venv_repo.rows[stored.id]
+    assert failed.status is VenvStatus.FAILED
+    assert failed.error_code == "build_timeout"
+    assert events["killed"].is_set()
+
+
+async def test_without_a_timeout_a_long_build_runs_to_its_end(
+    uow, uv_provider, venvs_dir, file_storage, monkeypatch
+):
+    monkeypatch.setattr(_manager_settings, "VENV_BUILD_TIMEOUT", None)
+    stored = uow.venv_repo.seed(make_venv(libs=[make_library(name="pandas")]))[0]
+    apply = uv_provider.apply
+
+    async def slow_apply(venv_path, *libs, wheelhouse=None, offline=False):
+        await asyncio.sleep(0.2)
+        await apply(venv_path, *libs, wheelhouse=wheelhouse, offline=offline)
+
+    uv_provider.apply = slow_apply
+
+    await VenvBuildOrchestrator(uow, uv_provider, file_storage).build(stored)
+
+    assert uow.venv_repo.rows[stored.id].status is VenvStatus.COMPLETED
+
+
+async def test_a_build_stopped_before_the_timeout_is_stopped_not_failed(
+    uow, uv_provider, venvs_dir, file_storage, monkeypatch
+):
+    monkeypatch.setattr(_manager_settings, "VENV_BUILD_TIMEOUT", 60)
+    stored = uow.venv_repo.seed(make_venv(libs=[make_library(name="pandas")]))[0]
+    events = apply_that_never_ends(uv_provider)
+    builds = RunningVenvBuilds()
+    building = asyncio.create_task(
+        VenvBuildOrchestrator(uow, uv_provider, file_storage, running_builds=builds).build(stored)
+    )
+    await events["resolving"].wait()
+
+    assert await builds.stop(stored.id) is True
+    await building
+
+    assert uow.venv_repo.rows[stored.id].status is VenvStatus.STOPPED
+    assert events["killed"].is_set()
+
+
+async def test_cancelling_the_builder_under_a_timeout_kills_uv_and_leaves_the_venv_alone(
+    uow, uv_provider, venvs_dir, file_storage, monkeypatch
+):
+    """The manager shutting down is not a client's stop: nothing is recorded."""
+    monkeypatch.setattr(_manager_settings, "VENV_BUILD_TIMEOUT", 60)
+    stored = uow.venv_repo.seed(make_venv(libs=[make_library(name="pandas")]))[0]
+    events = apply_that_never_ends(uv_provider)
+    building = asyncio.create_task(
+        VenvBuildOrchestrator(uow, uv_provider, file_storage).build(stored)
+    )
+    await events["resolving"].wait()
+
+    building.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await building
+
+    # Already killed when the builder ends: shutdown must not leave uv behind.
+    assert events["killed"].is_set()
+
+    assert uow.venv_repo.rows[stored.id].status is VenvStatus.PROCESSING
+
+
 async def test_a_build_keeps_the_scope_and_name_a_client_set_while_it_ran(
     uow, uv_provider, venvs_dir, file_storage
 ):

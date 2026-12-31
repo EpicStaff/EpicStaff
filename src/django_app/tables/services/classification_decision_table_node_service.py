@@ -1,7 +1,6 @@
 from dataclasses import dataclass
 
 from django.db import transaction
-from django.utils import timezone
 from rbac.authorship import LAST_EDIT_TRACKER_CONTEXT_KEY, LastEditTracker
 from tables.exceptions import ClassificationDecisionTableNodeNotFoundError
 from tables.graph_collab.notifications import GraphEditNotifier
@@ -18,6 +17,7 @@ from tables.services.classification_decision_table_node_children import (
     assert_unique_route_codes,
     sync_classification_decision_table_children,
 )
+from tables.services.graph_content_write_service import GraphContentWriteService
 from tables.services.machine_file_access.ceiling import _ceiling_for_request
 from tables.services.machine_file_access.flow_files import FlowFilesOfRun
 from tables.services.machine_file_access.node_lock import (
@@ -51,7 +51,7 @@ class ClassificationDecisionTableNodeService:
         children: dict,
         *,
         partial: bool = False,
-        request=None,
+        request,
     ) -> tuple[ClassificationDecisionTableNode, list | None]:
         """Save a node with its children.
 
@@ -82,9 +82,8 @@ class ClassificationDecisionTableNodeService:
 
         # One tracker spans the node and its children, which are synced outside the
         # serializer, so a children-only change still edits the node.
-        last_edit_tracker = LastEditTracker(request.user) if request is not None else None
-        if last_edit_tracker is not None:
-            serializer.context[LAST_EDIT_TRACKER_CONTEXT_KEY] = last_edit_tracker
+        last_edit_tracker = LastEditTracker(request.user)
+        serializer.context[LAST_EDIT_TRACKER_CONTEXT_KEY] = last_edit_tracker
 
         prompt_configs_data = self._validate_children(
             serializer_class=ClassificationDecisionTablePromptSerializer,
@@ -106,29 +105,31 @@ class ClassificationDecisionTableNodeService:
         if condition_groups_data is not None:
             assert_unique_route_codes(condition_groups_data)
 
-        # After every validation, so a malformed payload reports its own errors first. The
-        # node's picks of Flow files are checked as the serializer saves them.
-        check_cdt_node_write(actor_from_request(request), instance, serializer.validated_data)
+        with GraphContentWriteService().write(
+            request.user, instance=instance, target_graph=serializer.validated_data.get("graph")
+        ):
+            # After every validation, so a malformed payload reports its own errors first. The
+            # node's picks of Flow files are checked as the serializer saves them.
+            check_cdt_node_write(actor_from_request(request), instance, serializer.validated_data)
 
-        node = serializer.save()
+            node = serializer.save()
 
-        children_untouched = (
-            partial
-            and condition_groups_data is None
-            and prompt_configs_data is None
-            and sections_data is None
-        )
-        if not children_untouched:
-            sync_classification_decision_table_children(
-                node,
-                prompt_configs_data=prompt_configs_data,
-                condition_groups_data=condition_groups_data,
-                sections_data=sections_data,
+            children_untouched = (
+                partial
+                and condition_groups_data is None
+                and prompt_configs_data is None
+                and sections_data is None
             )
+            if not children_untouched:
+                sync_classification_decision_table_children(
+                    node,
+                    prompt_configs_data=prompt_configs_data,
+                    condition_groups_data=condition_groups_data,
+                    sections_data=sections_data,
+                )
 
-        if node_lock is not None:
-            node_lock.assert_locked_nodes_unchanged()
-        if last_edit_tracker is not None:
+            if node_lock is not None:
+                node_lock.assert_locked_nodes_unchanged()
             last_edit_tracker.finish()
         return node, None if children_untouched else condition_groups_data
 
@@ -185,15 +186,8 @@ class ClassificationDecisionTableNodeService:
             locked_node.metadata = {**(locked_node.metadata or {}), "explanations": explanations}
             locked_node.save(update_fields=["metadata", "updated_at"])
 
-            transaction.on_commit(
-                lambda: GraphEditNotifier.notify_graph_saved(
-                    graph_id=graph_id,
-                    new_save_version=new_save_version,
-                    user=user,
-                    saved_at=timezone.now().isoformat(),
-                ),
-                # The save is already committed; a failed broadcast must not turn it into a 500.
-                robust=True,
+            GraphEditNotifier.notify_graph_saved_after_commit(
+                graph_id=graph_id, new_save_version=new_save_version, user=user
             )
 
         return ExplanationsSaveResult(explanations=explanations, save_version=new_save_version)

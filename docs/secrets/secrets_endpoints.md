@@ -55,35 +55,46 @@ The bases filter the queryset to the secrets of the active org the caller can vi
 
 | Role | Bitmask | Effect |
 |---|---|---|
-| Org Admin | 207 (CRUD + use + list) | full management |
-| Member | 192 (use + list) | may reference secrets, cannot create or delete |
-| Viewer | 192 (use + list) | same as Member |
+| Org Admin | 79 (CRUD + use) | full management |
+| Member | 0 (no grant) | cannot list, reference, create or delete secrets |
+| Viewer | 0 (no grant) | same as Member |
 
-So a Member can select an existing secret for a node but cannot create or delete one.
+So a Member cannot select a secret for a node. To allow it, give the user a custom role that has
+the Member permissions they need plus `secrets` · `read` and `use` (a user has one role per
+organization). Grant `use` only to people you trust with the values: whoever holds it and can edit
+and run code can read any secret of the organization from that code, and output masking does not
+prevent it ([sandbox_secrets.md](sandbox_secrets.md)).
 
 ---
 
 ## `GET /api/secrets/`
 
-Every secret of the active org the caller can view. Includes `usage_count` and
-`entity_actions_allowed` (the caller's permissions on that secret) per row.
+Every secret of the active org the caller can view, except the ones in the recycle bin and the
+system secrets EpicStaff keeps for itself. Paged with `?limit=` (50 by default, 1000 at most) and
+`?offset=`. Includes `usage_count` and `entity_actions_allowed` (the caller's permissions on that
+secret) per row.
 
 ```json
-[
-  {
-    "id": 12,
-    "name": "STRIPE_KEY",
-    "tail": "ab12",
-    "is_placeholder": false,
-    "metadata": {},
-    "org": 1,
-    "created_by": 3,
-    "created_at": "2026-08-01T10:00:00Z",
-    "updated_at": "2026-08-01T10:00:00Z",
-    "usage_count": { "readable": 2, "hidden": 1 },
-    "entity_actions_allowed": ["read", "use"]
-  }
-]
+{
+  "count": 1,
+  "next": null,
+  "previous": null,
+  "results": [
+    {
+      "id": 12,
+      "name": "STRIPE_KEY",
+      "tail": "ab12",
+      "is_placeholder": false,
+      "metadata": {},
+      "org": 1,
+      "created_by": { "id": 3, "display_name": "Jane Doe", "avatar_url": null },
+      "created_at": "2026-08-01T10:00:00Z",
+      "updated_at": "2026-08-01T10:00:00Z",
+      "usage_count": { "readable": 2, "hidden": 1 },
+      "entity_actions_allowed": ["read", "use"]
+    }
+  ]
+}
 ```
 
 `value` is **never** in a response — it is `write_only`. `tail` is the last 4 plaintext
@@ -112,8 +123,8 @@ Three states the UI has to tell apart:
 | `{"readable": 2, "hidden": 1}` | referenced 3 times; 2 are inspectable |
 | `{"readable": 0, "hidden": 1}` | referenced, but by nothing the caller can see — **not** the same as unused |
 
-**Deletion warnings must use `readable + hidden`, never `readable` alone.** Deleting nulls
-the reference on *every* referencing resource, including the ones the caller cannot see, so a
+**Deletion warnings must use `readable + hidden`, never `readable` alone.** Deleting breaks
+*every* referencing resource, including the ones the caller cannot see, so a
 warning computed from `readable` would fall silent on exactly the case where it matters most.
 What permission filtering hides is *which* resources, never *whether* there are any.
 
@@ -127,14 +138,14 @@ this is not simply a row count.
 One secret, same shape as a list row. Another org's secret, or one the caller cannot view, is a **404**, not a 403 — a 403
 would confirm the row exists.
 
-Unlike the list, this computes the count for that one secret only, in a single query,
+Unlike the list, this computes the count for that one secret only, in a few queries,
 instead of building the whole org's map to read one key out of it. It reports the same
 numbers the list reports for that secret.
 
 ## `POST /api/secrets/`
 
 ```json
-{ "name": "STRIPE_KEY", "value": "sk-live-51H...", "metadata": {} }
+{ "name": "STRIPE_KEY", "value": "<the key>", "metadata": {} }
 ```
 
 `value` is required and write-only. The response is the created row (with
@@ -146,7 +157,7 @@ numbers the list reports for that secret.
 | `value` over 8192 bytes | 400 | `secret_too_large` |
 | `value` missing or blank | 400 | standard DRF field error |
 | Role lacks CREATE on `secrets` | 403 | |
-| Authenticated with an API key | 403 | `DenyApiKeyAuth` |
+| Authenticated with a USER or SYSTEM API key | 403 | `DenyPersonalAndSystemApiKeys` |
 
 Uniqueness is enforced by `OrgScopedUniqueTogetherValidator` on `["name"]`, which scopes
 the check to the active org — a plain `UniqueTogetherValidator` would leak the existence of
@@ -156,12 +167,20 @@ another org's identically-named secret.
 
 ## `DELETE /api/secrets/{id}/`
 
-Hard delete. No soft-delete, no `is_active`.
+Moves the secret to the recycle bin. It leaves the list and its name is free again. Its
+encrypted value and every link to it stay until the purge, so
+`POST /api/secrets/{id}/restore/` (needs CREATE on `secrets`) brings them back working. If another secret
+took the name meanwhile, the restored one is renamed (`<name>-2`): links by id work again, but an
+`epicstaff_secret(<name>)` marker with the old name reaches the other secret, and code that calls
+`get_secret("<name>")` is refused when the session starts, until you change the name in the code or
+select the other secret. The purge
+deletes the value and clears the links for good: every referencing FK is `on_delete=SET_NULL` and
+the `PythonCode.secrets` M2M rows disappear. See
+[SOFT_DELETE_FEATURE.md](../soft_delete/SOFT_DELETE_FEATURE.md).
 
-**It always succeeds, and it does not check usage.** Every referencing FK is
-`on_delete=SET_NULL` and the `PythonCode.secrets` M2M rows simply disappear, so nothing
-raises — an LLM config quietly loses its key, and a Python node that calls
-`get_secret("NAME")` starts failing at runtime with `SecretNotAvailableError`.
+**It always succeeds, and it does not check usage.** A binned secret never resolves, so what
+uses it breaks: a run with an LLM config that holds it fails with `SecretResolutionError`, and a
+flow whose code calls `get_secret("NAME")` is refused when the session starts.
 
 That is exactly why the usage endpoint exists: the UI is expected to call it first and warn.
 The backend deliberately does not block the delete, because "this secret is in use" is a
@@ -177,7 +196,7 @@ new value from its next run, with no node or config edited. A run already in pro
 the value it resolved at its start.
 
 ```json
-{ "value": "sk-live-51J..." }
+{ "value": "<the new key>" }
 ```
 
 The response is the secret, same shape as retrieve; the value is not echoed back.
@@ -231,7 +250,7 @@ and counted in `hidden_total` otherwise.
           "id": 12,
           "name": "Payments flow",
           "nodes": [
-            { "name": "charge_card", "node_type": "python", "code_field": "python_code" }
+            { "id": 48, "node_number": 3, "name": "charge_card", "node_type": "python", "code_field": "python_code" }
           ]
         }
       ]
@@ -302,6 +321,7 @@ Secrets are selected by **id**, never by sending a plaintext key. Two shapes:
 | --- | --- |
 | `/api/llm-configs/` | `api_key_secret_id` |
 | `/api/embedding-configs/` | `api_key_secret_id` |
+| `/api/decision-configs/` | `api_key_secret_id` |
 | `/api/openai-realtime-configs/` | `api_key_secret_id`, `transcription_api_key_secret_id` |
 | `/api/elevenlabs-realtime-configs/`, `/api/gemini-realtime-configs/` | `api_key_secret_id` |
 | `/api/mcp-tools/` | `auth_secret_id` |
@@ -321,7 +341,7 @@ secrets that code may read:
 
 ```json
 { "code": "def main(**kwargs):\n    return get_secret(\"STRIPE_KEY\")\n",
-  "entrypoint": "main", "libraries": [], "secret_ids": [12] }
+  "entrypoint": "main", "secret_ids": [12] }
 ```
 
 Both use org-scoped related fields, so **another org's secret id is rejected exactly like a
@@ -331,7 +351,7 @@ nonexistent one** — `Invalid pk "N" - object does not exist`, revealing nothin
 `secret_ids` is rejected at save time:
 
 ```json
-{ "secret_ids": ["Code calls get_secret(\"STRIPE_KEY\") but that secret is not selected for this node. Selected: none. Available in this organization: STRIPE_KEY. Select them under Secrets, or remove the calls."] }
+{"type": "client_error", "errors": [{"code": "invalid", "detail": "Code calls get_secret(\"STRIPE_KEY\") but that secret is not selected for this node. Selected: none. Available in this organization: STRIPE_KEY. Select them under Secrets, or remove the calls.", "attr": "python_code.secret_ids", "context": null}]}
 ```
 
 That save-time check is a convenience, not the boundary — the enforced gate runs at session
@@ -374,21 +394,27 @@ node's list key and position (`python_node_list.0.python_code.secret_ids`).
 
 An `extra_headers` or `connection` marker is a secret reference too: **adding** an
 `epicstaff_secret(<name>)` name to an LLM or embedding config's `extra_headers` or `connection`
-needs `secrets:USE`; keeping or removing markers does not. Importing a config that carries markers
+needs `secrets:USE`; keeping or removing markers does not. The same goes for a marker in the
+`settings` of a Python tool connected to a surface. Importing a config that carries markers
 needs it as well, since every marker in a new row is new.
 
 Pointing a resource that carries a secret at a new destination needs `secrets:USE` the same
 way: an LLM or embedding config's `connection` endpoint fields (`connection.base_url`, an Azure
 `deployment_id`, a cloud region or project), a decision config's `provider` and
 `connection.base_url`, an OpenAI realtime config's `base_url` and an MCP
-tool's `transport`. `null`, `""` and a missing key are the same destination. Those refusals name the field too, with this message: *"Changing where this sends
+tool's `transport`. `null`, `""` and a missing key are the same destination. So does switching such a
+config to a model that is sent to another provider or URL, and changing the name or provider of a
+model that a config carrying a secret uses, when that sends its requests to another provider or
+URL. Those refusals name the field too, with this message: *"Changing where this sends
 its secrets requires the "Use" permission on Secrets. The existing value was left unchanged.
 Ask an organization admin to grant it."*
 
-Changing Python code that declares secrets (its code, entrypoint, virtual environment or global
-arguments) needs Use on each declared secret, and so do copying such code or an MCP tool with an auth
-secret, restoring a graph version that newly links a secret, and creating a flow from a version. An
-import links only secrets the importer may use ([secret_usage.md](secret_usage.md), "Import and export").
+Changing Python code that declares secrets needs Use on each declared secret, because the new code
+reads them: its `code`, `entrypoint`, `venv_id` or `global_kwargs`, a Python tool's `variables`, a
+surface connection's `settings`, and the libraries of a venv such code runs in. Copying such code or an
+MCP tool with an auth secret, restoring a graph version that newly links a secret, creating a flow
+from a version and restoring such code from the recycle bin need it too. An import links only secrets
+the importer may use ([secret_usage.md](secret_usage.md), "Import and export").
 
 A destination change is **not** gated for the Telegram bot key, ElevenLabs and Gemini realtime
 keys and Twilio auth token, which have no user-chosen destination.
@@ -401,10 +427,9 @@ mechanism, write points and coverage guarantees are in
 
 ## Quickstart
 
-`POST /api/quickstart/` accepts an optional `api_key`. When the org already has a secret
-holding that credential it is **reused** rather than duplicated; `api_key` being optional is
-the only breaking change this made to the existing contract. Passing an existing
-`api_key_secret_id` counts as a secret reference and needs `secrets:USE`; a raw `api_key` does
-not. Quickstart attaches the key to the built-in catalog model when there is one, and refuses
-(`400`, nothing created) when the only match is the org's own model with a custom `base_url`.
+`POST /api/quickstart/` takes exactly one of `api_key` and `api_key_secret_id`. A raw `api_key`
+always creates a new secret; `api_key_secret_id` **reuses** an existing one, counts as a secret
+reference and needs `secrets:USE`; a raw `api_key` does not. Quickstart refuses with `400`, nothing
+created, when the provider has no quickstart defaults or the organization's model policy blocks one
+of its models.
 

@@ -9,6 +9,7 @@ exactly as on a normal disconnect. A user who keeps access stays connected. A re
 cannot run closes the socket as a server error (1011) rather than leaving it open unchecked.
 """
 
+import threading
 import time
 
 import pytest
@@ -269,3 +270,37 @@ async def test_user_closed_for_lost_access_leaves_even_when_the_channel_layer_fa
     ]
     assert newcomer_connected
     assert [editor["user_id"] for editor in presence_state["editors"]] == [test_user.pk]
+
+
+@pytest.mark.asyncio
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("redis_state", ["unreachable", "hanging"])
+async def test_user_who_lost_access_is_closed_even_when_presence_cannot_be_left(
+    test_graph,
+    test_user,
+    make_communicator,
+    monkeypatch,
+    presence_redis,
+    presence_redis_server,
+    redis_state,
+):
+    monkeypatch.setattr(consumers, "LEAVE_WAIT_BEFORE_CLOSE_SECONDS", RECHECK_SECONDS)
+    editor = await _connected_editor(make_communicator, test_graph.pk, test_user)
+    redis_answers = threading.Event()
+    working_pipeline = presence_redis.pipeline
+
+    def pipeline_once_redis_answers(*args, **kwargs):
+        redis_answers.wait(timeout=CLOSE_DEADLINE_SECONDS * 5)
+        return working_pipeline(*args, **kwargs)
+
+    if redis_state == "unreachable":
+        presence_redis_server.connected = False
+    else:
+        monkeypatch.setattr(presence_redis, "pipeline", pipeline_once_redis_answers)
+
+    await sync_to_async(_remove_membership)(test_user)
+    close_code = await _close_code_within(editor, CLOSE_DEADLINE_SECONDS)
+    redis_answers.set()
+    await editor.disconnect()
+
+    assert close_code == 4404

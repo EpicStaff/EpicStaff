@@ -111,6 +111,11 @@ def restore_latest_schema():
         ),
         # Editing a flow references subflows (Run) and agents, tools, sources, files.
         ({"flows": VIEW | EDIT}, {"flows": VIEW | EDIT | RUN, **VIEW_REFERENCED_BY_FLOWS}),
+        # A row the role already has is widened, never added a second time.
+        (
+            {"flows": VIEW | EDIT, "tools": CREATE},
+            {"flows": VIEW | EDIT | RUN, **VIEW_REFERENCED_BY_FLOWS, "tools": VIEW | CREATE},
+        ),
         # Realtime part (Edit), copy (the owned surfaces' references).
         (
             {"agents": VIEW | CREATE},

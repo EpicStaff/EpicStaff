@@ -197,9 +197,9 @@ Body: `{ "user_id": <int>, "new_password": "<pw>" }`.
 
 * JWT only: any API key (including the SYSTEM key) gets 403
   (`DenyApiKeyAuth`).
-* Gate: `actor.is_superadmin` — non-superadmins get 403
-  (`superadmin_required`). The gate lives in the service so the CLI
-  and the HTTP surface share one authorization path.
+* Gate: superadmin only — non-superadmins get 403
+  (`permission_denied`) from the `IsSuperadmin` permission class. The
+  service checks `actor.is_superadmin` again (see Security invariants).
 * Target user not found → 404.
 * Weak password → 400 (same validators as everywhere else).
 * On success: writes the new password, invalidates any pending reset
@@ -390,4 +390,3 @@ without SMTP; operators use `manage.py reset_password` instead.
 
 * HTML email templates.
 * Per-organization admin reset (only global `is_superadmin` today).
-* Audit log entries — no audit surface exists yet.

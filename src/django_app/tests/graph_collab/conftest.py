@@ -1,3 +1,4 @@
+import importlib.util
 import unittest.mock
 
 import fakeredis
@@ -6,14 +7,15 @@ import pytest
 from django.contrib.auth import get_user_model
 from django.test import override_settings
 from django.urls import re_path
+from asgiref.testing import ApplicationCommunicator
 from channels.routing import URLRouter
 from channels.testing import WebsocketCommunicator
 
 from rbac.models import OrganizationUser
 from tables.models import Graph
+from tables.graph_collab import consumers
 from tables.graph_collab.consumers import GraphEditConsumer
-from tables.graph_collab.presence_service import presence_service, GraphPresenceService
-from tables.graph_collab.protocol import EditorInfo
+from tables.graph_collab.presence_service import GraphPresenceService
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 
 
@@ -22,15 +24,23 @@ application = URLRouter(
 )
 
 
+class GraphEditCommunicator(WebsocketCommunicator):
+    """A communicator under which database calls give their connection back, as in production.
+
+    The one of channels turns that off to protect a test's transaction. The socket tests use
+    no such transaction, and presence reads the database on a new thread in every test: each
+    would keep one connection, until the pool is empty and an unrelated test waits for it.
+    """
+
+    send_input = ApplicationCommunicator.send_input
+    receive_output = ApplicationCommunicator.receive_output
+
+
 CHANNEL_LAYERS_OVERRIDE = {
     "default": {
         "BACKEND": "channels.layers.InMemoryChannelLayer",
     }
 }
-
-
-def _editor(user_id: int, name: str = "Alice") -> EditorInfo:
-    return EditorInfo(user_id=user_id, display_name=name, avatar_url=None)
 
 
 @pytest.fixture(autouse=True)
@@ -80,12 +90,20 @@ def fake_redis():
         yield fake
 
 
+@pytest.fixture
+def presence_redis_server():
+    """The Redis every worker keeps presence in; `connected = False` makes it unreachable."""
+    return fakeredis.FakeServer()
+
+
 @pytest.fixture(autouse=True)
-def reset_presence_store():
-    """Reset the module-level presence store between tests to prevent state leakage."""
-    presence_service._store.clear()
-    yield
-    presence_service._store.clear()
+def presence_redis(presence_redis_server):
+    fake = fakeredis.FakeStrictRedis(server=presence_redis_server)
+    with unittest.mock.patch(
+        "tables.graph_collab.presence_service.get_redis_connection",
+        return_value=fake,
+    ):
+        yield fake
 
 
 @pytest.fixture
@@ -113,7 +131,7 @@ def make_communicator():
     from django.contrib.auth.models import AnonymousUser
 
     def _make(graph_id: int, user=None):
-        communicator = WebsocketCommunicator(application, f"ws/graphs/{graph_id}/edit/")
+        communicator = GraphEditCommunicator(application, f"ws/graphs/{graph_id}/edit/")
         communicator.scope["user"] = user or AnonymousUser()
         return communicator
 
@@ -121,5 +139,33 @@ def make_communicator():
 
 
 @pytest.fixture
-def service():
-    return GraphPresenceService()
+def make_worker():
+    """Start one more Django worker; returns its counterpart of `make_communicator`.
+
+    The worker runs its own copy of the consumer module with its own presence service, so it
+    shares with the other workers only what they share in production: Redis, the channel
+    layer and the database.
+    """
+
+    def _make_worker(presence_service=None, presence_heartbeat_interval=None):
+        spec = importlib.util.spec_from_file_location("worker_consumers", consumers.__file__)
+        worker_consumers = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(worker_consumers)
+        worker_consumers.presence_service = presence_service or GraphPresenceService()
+        consumer_class = worker_consumers.GraphEditConsumer
+        if presence_heartbeat_interval is not None:
+            consumer_class.presence_heartbeat_interval = presence_heartbeat_interval
+        worker_application = URLRouter(
+            [re_path(r"ws/graphs/(?P<graph_id>\d+)/edit/$", consumer_class.as_asgi())]
+        )
+
+        def _make(graph_id: int, user):
+            communicator = GraphEditCommunicator(
+                worker_application, f"ws/graphs/{graph_id}/edit/"
+            )
+            communicator.scope["user"] = user
+            return communicator
+
+        return _make
+
+    return _make_worker

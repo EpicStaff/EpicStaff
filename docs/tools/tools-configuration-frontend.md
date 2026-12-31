@@ -16,21 +16,21 @@ The `variables` field is a list sent as part of `POST /api/python-code-tool/` or
 | `type` | Dropdown | Always |
 | `description` | Textarea | Always |
 | `input_type` | Dropdown / radio | Always |
-| `required` | Checkbox | Always; disable when `input_type === "mixed"` (mixed is never required in schema) |
-| `default_value` | Type-sensitive input | Hide when `input_type === "agent_input"` |
+| `required` | Checkbox | Hide when `input_type === "mixed"` |
+| `default_value` | Type-sensitive input | Always |
 | `properties` | Nested key→type editor | Show only when `type === "object"` |
 | `required_properties` | Multi-select / tag input | Show only when `type === "object"` |
 | `item` | Sub-schema editor | Show only when `type === "array"` |
 
 ### Allowed `type` values (for dropdown)
 
-`string`, `number`, `boolean`, `object`, `array`
+`string`, `integer`, `number`, `boolean`, `object`, `array`
 
 ### Conditional rules summary
 
 ```
 input_type === "agent_input"
-  → hide default_value
+  → show default_value (only a hint in the LLM schema)
   → required checkbox is active
 
 input_type === "user_input"
@@ -39,7 +39,7 @@ input_type === "user_input"
 
 input_type === "mixed"
   → show default_value
-  → disable / hide required checkbox (always optional in LLM schema)
+  → hide required checkbox
 
 type === "object"
   → show properties editor
@@ -74,7 +74,6 @@ Content-Type: application/json
   "python_code": {
     "code": "from epicstaff_common import resolve_setting\n\n\ndef main(**kwargs):\n    return search(kwargs[\"query\"], resolve_setting(globals(), \"api_key\"))",
     "entrypoint": "main",
-    "libraries": [],
     "global_kwargs": {}
   },
   "variables": [
@@ -122,6 +121,14 @@ A tool connection links a Python tool to a surface. This form lets users set the
 6. Mark the variable as required if `input_type === "user_input"`, `required === true` and it has no `default_value`.
 7. For an existing connection: pre-fill from its `settings`.
 
+| `type` | Control |
+|--------|---------|
+| `string` | Text input |
+| `integer`, `number` | Number input |
+| `boolean` | Toggle / checkbox |
+| `object` | JSON textarea |
+| `array` | JSON textarea |
+
 The editor is `ToolConnectionEditorComponent` (`features/agent-definitions/.../surface-card/tool-connection-editor/`).
 
 ### Submit
@@ -166,7 +173,13 @@ Errors are keyed by the index of the connection in the list and by its field.
 
 ---
 
-## 3. Tool detail / read-only view
+## 3. Wiring tools to an agent
+
+An agent has no tool list. In a flow it gets the tools connected on the surfaces of the node that runs it; in a voice session, those of its default surfaces. See [../agents/surfaces.md](../agents/surfaces.md).
+
+---
+
+## 4. Tool detail / read-only view
 
 When displaying a tool's variables (e.g., on a detail page or tooltip), suggest this layout per variable:
 
@@ -183,11 +196,11 @@ Badge colours (suggestion):
 
 ---
 
-## 4. Import / Export
+## 5. Import / Export
 
 The `variables` field is included in tool export payloads by default. No special handling is needed — it serializes as a plain JSON array alongside the other tool fields.
 
-Files from older releases are converted during the import.
+Old exports that contain `args_schema` or `python_code_tool_config_fields` are converted to `variables` on import.
 
 ---
 
@@ -200,4 +213,5 @@ Files from older releases are converted during the import.
 | `GET /api/python-code-tool/{id}/` | Read variables to build the connection form |
 | `PUT/PATCH /api/python-code-tool/{id}/` | Update tool variables |
 | `POST /api/python-code-tool/{id}/copy/` | Duplicate tool |
+| `GET /api/surfaces/{id}/` | Load the tool connections of a surface |
 | `PATCH /api/surfaces/{id}/` | Save the tool connections of a surface |
