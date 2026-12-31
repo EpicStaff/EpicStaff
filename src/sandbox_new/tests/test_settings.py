@@ -108,6 +108,8 @@ def test_the_max_result_size_is_read_as_a_byte_size(reload_settings_with_env):
         ("manager", "SANDBOX_MAX_ACCEPTED_EXECUTIONS", "0"),
         ("manager", "SANDBOX_MAX_HELD_EXECUTIONS", "0"),
         ("manager", "SANDBOX_MAX_ACCEPTED_EXECUTIONS_PER_ORGANIZATION", "0"),
+        ("manager", "SANDBOX_MAX_CONCURRENT_VENV_BUILDS", "0"),
+        ("manager", "SANDBOX_VENV_BUILD_TIMEOUT", "0s"),
         ("manager", "SANDBOX_VENV_UPDATE_CHECK_EVERY_DAYS", "0"),
         ("manager", "SANDBOX_VENV_UPDATE_CHECK_TIME", "25:00"),
         ("manager", "SANDBOX_VENV_UPDATE_CHECK_TIME", "noon"),
