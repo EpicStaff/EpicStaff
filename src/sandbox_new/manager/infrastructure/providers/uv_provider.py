@@ -3,6 +3,7 @@ import hashlib
 import html
 import os
 import re
+import signal
 import tempfile
 from collections import defaultdict
 from collections.abc import AsyncIterator, Sequence
@@ -201,8 +202,10 @@ class UVProvider(AbstractUVProvider):
     ):
         """Run uv with `args`; under `launcher`, a command that execs what follows it.
 
-        Cancelling the call kills uv: asyncio would otherwise leave the child running
-        after the awaiting task is gone (a stopped venv build would keep downloading).
+        Cancelling the call kills uv and every process it started: asyncio would
+        otherwise leave uv running after the awaiting task is gone (a stopped venv build
+        would keep downloading), and killing uv alone would leave the build backend of
+        an sdist it was building running on, reparented to init.
         """
         process = await asyncio.create_subprocess_exec(
             *launcher,
@@ -216,6 +219,9 @@ class UVProvider(AbstractUVProvider):
             user=user,
             group=group,
             extra_groups=extra_groups,
+            # A process group of its own, so a cancel reaches uv's children too. A child
+            # that leaves the group on purpose (setsid) escapes it.
+            start_new_session=True,
         )
         if input is not None:
             input = input.encode()
@@ -223,7 +229,7 @@ class UVProvider(AbstractUVProvider):
             _, error = await process.communicate(input)
         except asyncio.CancelledError:
             with suppress(ProcessLookupError):
-                process.kill()
+                os.killpg(process.pid, signal.SIGKILL)
             await process.wait()
             raise
         if process.returncode != 0:
