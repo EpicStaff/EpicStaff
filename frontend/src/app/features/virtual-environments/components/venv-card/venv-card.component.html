@@ -45,6 +45,13 @@
                 [status]="venv().status"
                 [error]="venv().error"
             />
+            @if (venv().is_default) {
+                <app-status-badge
+                    data-test="venv-card-default-badge"
+                    label="Default"
+                    tone="accent"
+                />
+            }
         </div>
 
         <div class="venv-card__actions">
