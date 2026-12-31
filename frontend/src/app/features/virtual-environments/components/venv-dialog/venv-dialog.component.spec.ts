@@ -28,6 +28,7 @@ function storedVenv(libs: VenvLib[]): Venv {
         owner: null,
         created_at: null,
         is_favorite: false,
+        is_default: false,
     };
 }
 

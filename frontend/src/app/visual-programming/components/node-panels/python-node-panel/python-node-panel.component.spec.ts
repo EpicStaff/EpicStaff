@@ -762,7 +762,17 @@ describe('PythonNodePanelComponent Input List and main() signature', () => {
 
 describe('PythonNodePanelComponent venv selection', () => {
     function venv(id: number, name: string, status: VenvStatus): Venv {
-        return { id, name, libs: [], status, error: null, owner: null, created_at: null, is_favorite: false };
+        return {
+            id,
+            name,
+            libs: [],
+            status,
+            error: null,
+            owner: null,
+            created_at: null,
+            is_favorite: false,
+            is_default: false,
+        };
     }
 
     const BUILDING = venv(5, 'ml base', 'processing');
