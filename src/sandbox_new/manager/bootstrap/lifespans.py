@@ -11,6 +11,7 @@ from piccolo.engine import Engine, engine_finder
 
 from manager import settings
 from manager.application.orchestrators import VenvBuildOrchestrator, VenvCRUDOrchestrator
+from manager.application.venv_build_slots import VenvBuildSlots
 from manager.application.venv_builds import RunningVenvBuilds
 from manager.domain.enums import VenvStatus
 from manager.domain.models import SYSTEM_VENV_LIBS
@@ -98,6 +99,9 @@ async def start_scheduled_tasks(app: Litestar):
     # One record for the builder and the stop endpoint, which meet in this process.
     running_builds = RunningVenvBuilds()
     app.state.running_venv_builds = running_builds
+    # Outlives every tick: a tick only starts builds, and the next must see them running.
+    venv_build_slots = VenvBuildSlots(settings.MAX_CONCURRENT_VENV_BUILDS)
+    app.state.venv_build_slots = venv_build_slots
 
     # Closures rather than `partial`: the scheduler names the work by `__name__` when it
     # reports a failure, and a partial has none -- it would raise inside the handler that
@@ -109,7 +113,7 @@ async def start_scheduled_tasks(app: Litestar):
         await tasks.reap_deleted_custom_libraries(file_storage)
 
     async def build_declared_venv():
-        await tasks.build_declared_venv(file_storage, running_builds)
+        await tasks.build_declared_venv(file_storage, running_builds, venv_build_slots)
 
     async def remove_orphaned_venv():
         # Read per run: the runtime publishes the registry in a startup hook of its own.
@@ -139,5 +143,9 @@ async def stop_monitoring(app: Litestar):
 
 
 @lifespan.on_shutdown
-async def stop_scheduled_tasks():
+async def stop_scheduled_tasks(app: Litestar):
     await task_scheduler.stop()
+    # After the scheduler, so no tick starts a build once these are called off.
+    slots = app.state.get("venv_build_slots")
+    if slots:
+        await slots.close()
