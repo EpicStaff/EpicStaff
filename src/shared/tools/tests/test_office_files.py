@@ -589,7 +589,7 @@ def _break_storage(monkeypatch, fake_client) -> None:
             (
                 "writing-not-allowed",
                 _refuse_writing,
-                "writing files needs the Files: Create and Files: Update permissions",
+                "writing a file needs Edit on it",
             ),
             ("storage-error", _break_storage, "Storage error for 'docs/"),
         )

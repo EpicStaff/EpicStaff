@@ -62,7 +62,7 @@ def declared_access_problems(manifest: PluginManifest) -> list[Problem]:
         problems.extend(
             Problem(
                 f"{loc}.actions[{action_index}]",
-                f"'{action}' is not an action of {declaration.resource_type}",
+                f"'{action}' is not a permission of {declaration.resource_type}",
             )
             for action_index, action in enumerate(declaration.actions)
             if action not in applicable or not actions_to_bitmask([action]) & grantable

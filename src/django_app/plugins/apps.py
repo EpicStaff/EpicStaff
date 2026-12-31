@@ -11,11 +11,13 @@ class PluginsConfig(AppConfig):
         from dashboard.services.report import register_plugin_counter
         from rbac.governance.organization_deletion import register_participant
         from rbac.governance.role_assignment_checks import register_role_assignment_check
+        from rbac.governance.role_copy_participants import register_role_copy_participant
         from tables.services.plugin_run_scope import register_plugin_run_scope
         from tables.services.run_admission import register_run_admission_check
 
         from plugins import checks  # noqa: F401
         from plugins.access.role_assignment_check import PluginRoleAssignmentCheck
+        from plugins.access.role_copy_participant import PluginRoleCopyParticipant
         from plugins.dashboard import count_installed_plugins
         from plugins.organization_deletion import PluginsOrganizationDeletion
         from plugins.ownership.ownership_recorder import connect_ownership_recorder
@@ -27,6 +29,8 @@ class PluginsConfig(AppConfig):
         register_participant(PluginsOrganizationDeletion())
         # Assigning a role must not hand out plugin actions beyond the assigner's own.
         register_role_assignment_check(PluginRoleAssignmentCheck())
+        # Copying a role copies its plugin actions, under the same ceiling as editing them.
+        register_role_copy_participant(PluginRoleCopyParticipant())
         connect_ownership_recorder()
         # Whether or not the plugin platform is on: switching it off must never let a
         # suspended plugin's resources run again.

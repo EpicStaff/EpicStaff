@@ -50,6 +50,7 @@ import {
 } from '@shared/services';
 import {
     buildPreviewImportResult,
+    canOnEntity,
     enrichImportResult,
     escapeHtml,
     exportEnvelopeFile,
@@ -59,6 +60,7 @@ import {
     LEGACY_CREWAI_NODE_TYPES,
     pluralize,
     readExportEnvelope,
+    selectionDenialReason,
 } from '@shared/utils';
 import { EMPTY, from, Observable, of, Subject } from 'rxjs';
 import {
@@ -182,6 +184,7 @@ export class FlowsListPageComponent implements OnInit, OnDestroy {
     private bulkDeleteService = inject(BulkDeleteService);
     private configService = inject(ConfigService);
     private recycleBinSettings = inject(RecycleBinSettingsService);
+    private permissions = inject(PermissionsService);
     private readonly listSortMemory = inject(ListSortMemoryService);
     private readonly listPreferences = inject(ListPreferencesService);
     private readonly flowFilterPresetsApi = inject(FlowFilterPresetsApiService);
@@ -202,6 +205,15 @@ export class FlowsListPageComponent implements OnInit, OnDestroy {
         () => `Export ${pluralize(this.selectedFlowIds().length, 'flow', 'flows')}`
     );
     public isDeleting = this.flowStorageService.isDeleting;
+    /** A bulk action is offered when the user may do it on every selected flow; the reason says why not. */
+    protected readonly exportDenialReason = computed(() => this.selectionDenial(ActionCode.Export, 'export'));
+    protected readonly deleteDenialReason = computed(() => this.selectionDenial(ActionCode.Delete, 'delete'));
+    protected readonly canExportSelection = computed(
+        () => this.selectedFlowIds().length > 0 && this.exportDenialReason() === null
+    );
+    protected readonly canDeleteSelection = computed(
+        () => this.selectedFlowIds().length > 0 && this.deleteDenialReason() === null
+    );
 
     public readonly filterState = this.flowStorageService.filter;
 
@@ -757,6 +769,17 @@ export class FlowsListPageComponent implements OnInit, OnDestroy {
 
     public navigateToApprovals() {
         this.router.navigate(['/approvals']);
+    }
+
+    /** A selected id missing from the flow list is a flow the user cannot see: it counts as refused. */
+    private selectionDenial(action: ActionCode, verb: string): string | null {
+        const flowsById = new Map(this.flowStorageService.flows().map((flow) => [flow.id, flow]));
+        const selected = this.selectedFlowIds().map((id) => flowsById.get(id));
+        return selectionDenialReason(
+            selected,
+            (flow) => !!flow && canOnEntity(flow, action, this.permissions, ResourceCode.Flows),
+            verb
+        );
     }
 
     protected readonly ResourceCode = ResourceCode;

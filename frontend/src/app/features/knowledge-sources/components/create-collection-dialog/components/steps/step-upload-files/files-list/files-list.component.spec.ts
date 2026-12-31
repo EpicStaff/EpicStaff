@@ -19,6 +19,7 @@ function renderList(documents: unknown[]): HTMLElement {
     });
     const fixture = TestBed.createComponent(FilesListComponent);
     fixture.componentRef.setInput('documents', documents);
+    fixture.componentRef.setInput('canEdit', true);
     fixture.detectChanges();
     return fixture.nativeElement;
 }

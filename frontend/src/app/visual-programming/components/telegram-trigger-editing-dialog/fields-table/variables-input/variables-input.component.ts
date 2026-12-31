@@ -6,6 +6,7 @@ import { VARIABLE_PREFIX } from '../../../../core/constants/telegram-field-varia
 import { canCreateVariableAtPath } from '../../../../core/helpers/create-variable.validator';
 import { buildVariablePickerItems, VariablePathPicker } from '../../../../core/helpers/variable-path-picker';
 import { FlowService } from '../../../../services/flow.service';
+import { NodePanelWriteGate } from '../../../../services/node-panel-write-gate.service';
 import { CreateProposal, PickerItem } from '../../../input-map/var-picker-flat.component';
 
 /** The row index this single-input picker always uses; the component holds exactly one row. */
@@ -24,6 +25,7 @@ export class VariablesInputComponent {
     readonly updatedValue = output<string>();
 
     private readonly flowService = inject(FlowService);
+    private readonly nodePanelWriteGate = inject(NodePanelWriteGate);
 
     private readonly pickerItems = computed<PickerItem[]>(() => {
         const state = this.flowService.startNodeInitialState();
@@ -50,7 +52,7 @@ export class VariablesInputComponent {
             return { segments, label: trimmed };
         },
         create: (_rowIndex, segments): void => {
-            const result = this.flowService.addVariableAtPath(segments, null);
+            const result = this.nodePanelWriteGate.addVariableAtPath(segments, null);
             if (!result.ok) return;
             this.updatedValue.emit(VARIABLE_PREFIX + segments.join('.'));
             this.variablePicker.close();

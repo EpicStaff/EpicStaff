@@ -1,9 +1,12 @@
 from django.db.models import Count, Exists, OuterRef
 from drf_spectacular.utils import extend_schema_field
 from loguru import logger
+from rbac.access.entity_permissions.registry import kind_for
 from rbac.authorship import AuthorSummarySerializerMixin, LastEditFieldsSerializerMixin
+from rbac.serializers.entity_permission_fields import EntityActionsAllowedSerializerMixin
 from rest_framework import serializers
 from tables.serializers.utils.bulk_ids import BulkIdListField
+from tables.serializers.utils.reference_names import _shown_id
 
 from knowledge.constants import DocumentContentScope
 from knowledge.models import (
@@ -272,7 +275,8 @@ class ImportFromStorageResponseSerializer(serializers.Serializer):
 
 
 class SharedCollectionSerializer(serializers.Serializer):
-    collection_id = serializers.IntegerField()
+    # Null for a collection the reader cannot View; its name stays.
+    collection_id = serializers.IntegerField(allow_null=True)
     collection_name = serializers.CharField()
 
 
@@ -282,7 +286,9 @@ class DocumentDetailSerializer(serializers.ModelSerializer):
 
     `content_hash` is the version an edit sends back, as nodes do;
     `shared_with_collections` lists the other collections whose documents use the same
-    file, so the editor can ask whether an edit reaches them.
+    file, so the editor can ask whether an edit reaches them; a collection the reader
+    cannot View is listed by name with a null id. Rendered for a person only with the
+    request in the context; without it every id is shown.
     """
 
     collection_name = serializers.CharField(
@@ -317,7 +323,7 @@ class DocumentDetailSerializer(serializers.ModelSerializer):
             source_collection=OuterRef("pk"),
             document_content_id=document.document_content_id,
         )
-        collections = (
+        collections = list(
             SourceCollection.objects.filter(
                 Exists(live_copies), org_id=document.source_collection.org_id
             )
@@ -326,7 +332,12 @@ class DocumentDetailSerializer(serializers.ModelSerializer):
         )
         return [
             {
-                "collection_id": collection.collection_id,
+                "collection_id": _shown_id(
+                    self,
+                    kind_for("knowledge_source"),
+                    collection.collection_id,
+                    lambda: (shared.collection_id for shared in collections),
+                ),
                 "collection_name": collection.collection_name,
             }
             for collection in collections
@@ -354,7 +365,9 @@ class DocumentContentUpdateSerializer(serializers.Serializer):
     content_hash = serializers.RegexField(r"^[0-9a-f]{64}$")
 
 
-class SourceCollectionListSerializer(LastEditFieldsSerializerMixin, serializers.ModelSerializer):
+class SourceCollectionListSerializer(
+    EntityActionsAllowedSerializerMixin, LastEditFieldsSerializerMixin, serializers.ModelSerializer
+):
     """
     Serializer for listing collections.
     Shows basic collection info plus a compact view of available RAG
@@ -402,7 +415,9 @@ class SourceCollectionListSerializer(LastEditFieldsSerializerMixin, serializers.
         return RagConfigurationBriefSerializer(rag_configs, many=True).data
 
 
-class SourceCollectionDetailSerializer(LastEditFieldsSerializerMixin, serializers.ModelSerializer):
+class SourceCollectionDetailSerializer(
+    EntityActionsAllowedSerializerMixin, LastEditFieldsSerializerMixin, serializers.ModelSerializer
+):
     """
     Serializer for retrieving a single collection with all details.
     Includes RAG configurations to show what RAG types are available.

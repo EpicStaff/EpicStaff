@@ -37,7 +37,7 @@ import {
     SESSION_LIST_DEFAULT_PAGE_SIZE,
     TABLE_PAGE_SIZE_STEP,
 } from '@shared/constants';
-import { HasPermissionDirective } from '@shared/directives';
+import { HasEntityActionDirective } from '@shared/directives';
 import { ActionCode, DateRangeFilter, GraphSessionStatus, isTerminalSessionStatus, ResourceCode } from '@shared/models';
 import {
     catchError,
@@ -86,7 +86,7 @@ import { SessionRef } from './trigger-display.constants';
         MatTooltip,
         ActionDropdownButtonComponent,
         InputNumberComponent,
-        HasPermissionDirective,
+        HasEntityActionDirective,
         StopButtonComponent,
         StatusBadgeComponent,
         GraphMessagesComponent,

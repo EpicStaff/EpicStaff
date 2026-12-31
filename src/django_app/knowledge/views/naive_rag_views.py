@@ -1,6 +1,7 @@
 from ai_models.models import EmbeddingConfig
 from django.db.models import Count
 from django.http import Http404
+from django_filters import rest_framework as filters
 from django_filters.rest_framework import DjangoFilterBackend
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import (
@@ -8,17 +9,21 @@ from drf_spectacular.utils import (
     OpenApiResponse,
     extend_schema,
 )
-from rbac.access.action_map import DEFAULT_ACTION_MAP
-from rbac.access.asserts import assert_org_permission
+from rbac.access.action_map import (
+    CONTENT_FOLLOWS_ROOT_ACTION_MAP,
+    DEFAULT_ACTION_MAP,
+    _gated_action,
+)
 from rbac.access.gates import HasOrgPermission
 from rbac.models.enums import Permission, ResourceType
+from rbac.scoping.entity_permission_mixins import EntityPermissionQuerysetMixin
 from rbac.scoping.mixins import (
     OrgScopedChildViewSetMixin,
     OrgScopedServiceViewSetMixin,
 )
 from rest_framework import mixins, status, viewsets
 from rest_framework.decorators import action
-from rest_framework.exceptions import ValidationError
+from rest_framework.exceptions import NotFound, ValidationError
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -26,6 +31,7 @@ from rest_framework.viewsets import ReadOnlyModelViewSet
 from src.shared.enums.knowledge_new import RAGStrategy
 from src.shared.models.knowledge_new import ChunkingConfig
 from tables.clients.errors import ClientResourceNotFoundError
+from tables.filters import _item_id_filter
 from user_audit.read_only import reads_only
 
 from knowledge.clients import KnowledgeClient
@@ -116,6 +122,8 @@ class NaiveRagViewSet(OrgScopedServiceViewSetMixin, viewsets.GenericViewSet):
     - GET /collections/{collection_id}/naive-rag/ - Get NaiveRag for collection
     - DELETE /naive-rag/{id}/ - Delete NaiveRag
     - GET /naive-rag/{id}/ - Get NaiveRag details with configs
+
+    A naive RAG follows its collection: reading needs View on it, every change Edit.
     """
 
     # Read only by `utils.request_target.org_row`, which names the RAG in user-action and
@@ -123,11 +131,13 @@ class NaiveRagViewSet(OrgScopedServiceViewSetMixin, viewsets.GenericViewSet):
     org_filter_path = _NAIVE_RAG_ORG_PATH
     permission_classes = [IsAuthenticated, HasOrgPermission]
     rbac_resource_type = ResourceType.KNOWLEDGE_SOURCES
+    # Also the action each request needs on the collection (`_gated_action`).
     rbac_action_map = {
         **DEFAULT_ACTION_MAP,
-        "create_or_update": Permission.CREATE,
+        "create_or_update": Permission.UPDATE,
         "get_by_collection": Permission.READ,
-        "initialize_configs": Permission.CREATE,
+        "initialize_configs": Permission.UPDATE,
+        "destroy": Permission.UPDATE,
     }
 
     queryset = NaiveRag.objects.all()
@@ -157,13 +167,10 @@ class NaiveRagViewSet(OrgScopedServiceViewSetMixin, viewsets.GenericViewSet):
         except (ValueError, TypeError) as e:
             raise InvalidFieldType("collection_id", collection_id) from e
 
-        # The collection must live in the active org (404 otherwise).
-        self.get_in_active_org_or_404(SourceCollection, collection_id)
-
-        if NaiveRagService.get_or_none_naive_rag_by_collection(collection_id) is not None:
-            assert_org_permission(
-                request.user, self.get_active_org_id(), self.rbac_resource_type, Permission.UPDATE
-            )
+        # The collection must live in the active org and be editable by the caller.
+        self.get_in_active_org_or_404(
+            SourceCollection, collection_id, entity_action=_gated_action(self)
+        )
 
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
@@ -201,7 +208,9 @@ class NaiveRagViewSet(OrgScopedServiceViewSetMixin, viewsets.GenericViewSet):
         except (ValueError, TypeError) as e:
             raise InvalidFieldType("collection_id", collection_id) from e
 
-        self.get_in_active_org_or_404(SourceCollection, collection_id)
+        self.get_in_active_org_or_404(
+            SourceCollection, collection_id, entity_action=_gated_action(self)
+        )
 
         naive_rag = NaiveRagService.get_or_none_naive_rag_by_collection(collection_id)
 
@@ -213,7 +222,9 @@ class NaiveRagViewSet(OrgScopedServiceViewSetMixin, viewsets.GenericViewSet):
 
     @extend_schema(**NAIVE_RAG_GET)
     def retrieve(self, request, pk=None):
-        self.get_in_active_org_or_404(NaiveRag, int(pk), _NAIVE_RAG_ORG_PATH)
+        self.get_in_active_org_or_404(
+            NaiveRag, int(pk), _NAIVE_RAG_ORG_PATH, entity_action=_gated_action(self)
+        )
         naive_rag = NaiveRagService.get_naive_rag(int(pk))
 
         serializer = NaiveRagDetailSerializer(naive_rag)
@@ -221,7 +232,9 @@ class NaiveRagViewSet(OrgScopedServiceViewSetMixin, viewsets.GenericViewSet):
 
     @extend_schema(**NAIVE_RAG_DELETE)
     def destroy(self, request, pk=None):
-        self.get_in_active_org_or_404(NaiveRag, int(pk), _NAIVE_RAG_ORG_PATH)
+        self.get_in_active_org_or_404(
+            NaiveRag, int(pk), _NAIVE_RAG_ORG_PATH, entity_action=_gated_action(self)
+        )
         result = NaiveRagService.delete_naive_rag(int(pk), user=request.user)
 
         return Response(
@@ -231,7 +244,9 @@ class NaiveRagViewSet(OrgScopedServiceViewSetMixin, viewsets.GenericViewSet):
 
     @extend_schema(**NAIVE_RAG_DOCUMENT_CONFIGS_INITIALIZE_POST)
     def initialize_configs(self, request, naive_rag_id=None):
-        self.get_in_active_org_or_404(NaiveRag, int(naive_rag_id), _NAIVE_RAG_ORG_PATH)
+        self.get_in_active_org_or_404(
+            NaiveRag, int(naive_rag_id), _NAIVE_RAG_ORG_PATH, entity_action=_gated_action(self)
+        )
         naive_rag = NaiveRagService.get_naive_rag(int(naive_rag_id))
 
         # Initialize configs for documents without configs
@@ -292,6 +307,8 @@ class NaiveRagDocumentConfigViewSet(
     - DELETE /api/naive-rag/{naive_rag_id}/document-configs/{pk}/ - Delete single config
     - PUT /api/naive-rag/{naive_rag_id}/document-configs/bulk-update/ - Bulk update configs
     - POST /api/naive-rag/{naive_rag_id}/document-configs/bulk-delete/ - Bulk delete configs
+
+    A configuration follows its collection: reading needs View on it, every change Edit.
     """
 
     # Read only by `utils.request_target.org_row`, which names the config in user-action and
@@ -299,11 +316,12 @@ class NaiveRagDocumentConfigViewSet(
     org_filter_path = _DOC_CONFIG_ORG_PATH
     permission_classes = [IsAuthenticated, HasOrgPermission]
     rbac_resource_type = ResourceType.KNOWLEDGE_SOURCES
+    # Also the action each request needs on the collection (`_assert_naive_rag_in_active_org`).
     rbac_action_map = {
-        **DEFAULT_ACTION_MAP,
+        **CONTENT_FOLLOWS_ROOT_ACTION_MAP,
         "list_configs": Permission.READ,
         "bulk_update": Permission.UPDATE,
-        "bulk_delete": Permission.DELETE,
+        "bulk_delete": Permission.UPDATE,
     }
 
     queryset = NaiveRagDocumentConfig.objects.select_related("document")
@@ -332,7 +350,12 @@ class NaiveRagDocumentConfigViewSet(
         return queryset
 
     def _assert_naive_rag_in_active_org(self, naive_rag_id):
-        self.get_in_active_org_or_404(NaiveRag, int(naive_rag_id), _NAIVE_RAG_ORG_PATH)
+        self.get_in_active_org_or_404(
+            NaiveRag,
+            int(naive_rag_id),
+            _NAIVE_RAG_ORG_PATH,
+            entity_action=_gated_action(self),
+        )
 
     def initial(self, request, *args, **kwargs):
         """
@@ -439,8 +462,10 @@ class NaiveRagDocumentConfigViewSet(
     @extend_schema(**NAIVE_RAG_DOCUMENT_CONFIG_GET)
     def retrieve(self, request, pk=None, naive_rag_id=None):
         try:
+            # A config of a collection the caller cannot View answers like a missing one.
+            self._assert_naive_rag_in_active_org(naive_rag_id)
             config = self.get_object()
-        except Http404 as error:
+        except (Http404, NotFound) as error:
             raise DocumentConfigNotFoundException(
                 f"Document config [{pk}] for naive_rag_id [{naive_rag_id}] not found"
             ) from error
@@ -486,14 +511,30 @@ class NaiveRagDocumentConfigViewSet(
         )
 
 
-class NaiveRagChunkViewSet(OrgScopedChildViewSetMixin, ReadOnlyModelViewSet):
+class _NaiveRagChunkFilter(filters.FilterSet):
+    naive_rag_document_config = _item_id_filter("naive_rag_document_config_id")
+
+    class Meta:
+        model = NaiveRagChunk
+        fields = ["naive_rag_document_config"]
+
+
+class NaiveRagChunkViewSet(
+    EntityPermissionQuerysetMixin, OrgScopedChildViewSetMixin, ReadOnlyModelViewSet
+):
+    """Indexed chunks; each follows its collection and is served only if the caller may View it."""
+
     permission_classes = [IsAuthenticated, HasOrgPermission]
     rbac_resource_type = ResourceType.KNOWLEDGE_SOURCES
+    entity_permission_kind = "knowledge_source"
+    entity_permission_root_path = (
+        "naive_rag_document_config__naive_rag__base_rag_type__source_collection"
+    )
     org_filter_path = _CHUNK_ORG_PATH
     queryset = NaiveRagChunk.objects.all()
     serializer_class = NaiveRagChunkSerializer
     filter_backends = [DjangoFilterBackend]
-    filterset_fields = ["naive_rag_document_config"]
+    filterset_class = _NaiveRagChunkFilter
 
 
 class ProcessNaiveRagDocumentChunkingView(OrgScopedServiceViewSetMixin, APIView):
@@ -503,13 +544,8 @@ class ProcessNaiveRagDocumentChunkingView(OrgScopedServiceViewSetMixin, APIView)
             NaiveRagDocumentConfig,
             document_config_id,
             _DOC_CONFIG_ORG_PATH,
+            entity_action=Permission.UPDATE,
             naive_rag_id=naive_rag_id,
-        )
-        assert_org_permission(
-            request.user,
-            self.get_active_org_id(),
-            ResourceType.KNOWLEDGE_SOURCES,
-            Permission.UPDATE,
         )
         serializer = ChunkingConfigSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
@@ -545,12 +581,8 @@ class ProcessNaiveRagDocumentChunkingView(OrgScopedServiceViewSetMixin, APIView)
 class CancelNaiveRagDocumentChunkingView(OrgScopedServiceViewSetMixin, APIView):
     @extend_schema(**NAIVE_RAG_DOCUMENT_CONFIGS_CANCEL_CHUNKING_DELETE)
     def delete(self, request, naive_rag_id: int, document_config_id: int):
-        naive_rag = self.get_in_active_org_or_404(NaiveRag, naive_rag_id, _NAIVE_RAG_ORG_PATH)
-        assert_org_permission(
-            request.user,
-            self.get_active_org_id(),
-            ResourceType.KNOWLEDGE_SOURCES,
-            Permission.UPDATE,
+        naive_rag = self.get_in_active_org_or_404(
+            NaiveRag, naive_rag_id, _NAIVE_RAG_ORG_PATH, entity_action=Permission.UPDATE
         )
         cancelled = True
         try:
@@ -582,23 +614,19 @@ class NaiveRagChunkPreviewView(OrgScopedServiceViewSetMixin, APIView):
 
     @extend_schema(**NAIVE_RAG_DOCUMENT_CONFIGS_CHUNK_GET)
     def get(self, request, naive_rag_id: int, document_config_id: int):
+        self.get_in_active_org_or_404(
+            NaiveRagDocumentConfig,
+            document_config_id,
+            _DOC_CONFIG_ORG_PATH,
+            entity_action=Permission.READ,
+            naive_rag_id=naive_rag_id,
+        )
+        # The check above has already answered a missing or hidden config with 404.
         config = (
-            NaiveRagDocumentConfig.objects.filter(
-                pk=document_config_id,
-                naive_rag_id=naive_rag_id,
-                **{_DOC_CONFIG_ORG_PATH: self.get_active_org_id()},
-            )
+            NaiveRagDocumentConfig.objects
             .annotate(total_preview_chunks=Count("preview_chunks"))
-            .first()
-        )
-        if config is None:
-            raise Http404()
-        assert_org_permission(
-            request.user,
-            self.get_active_org_id(),
-            ResourceType.KNOWLEDGE_SOURCES,
-            Permission.READ,
-        )
+            .get(naive_rag_document_id=document_config_id, naive_rag_id=naive_rag_id)
+        )  # fmt: off
         limit = min(_integer_query_param(request, "limit", self.DEFAULT_LIMIT), self.MAX_LIMIT)
         offset = _integer_query_param(request, "offset", 0)
 
@@ -676,13 +704,8 @@ class NaiveRagChunkSearchView(OrgScopedServiceViewSetMixin, APIView):
             NaiveRagDocumentConfig,
             document_config_id,
             _DOC_CONFIG_ORG_PATH,
+            entity_action=Permission.READ,
             naive_rag_id=naive_rag_id,
-        )
-        assert_org_permission(
-            request.user,
-            self.get_active_org_id(),
-            ResourceType.KNOWLEDGE_SOURCES,
-            Permission.READ,
         )
         serializer = ChunkSearchRequestSerializer(
             data=request.query_params,
@@ -747,13 +770,8 @@ class NaiveRagPreviewChunkBulkByIdsView(OrgScopedServiceViewSetMixin, APIView):
             NaiveRagDocumentConfig,
             document_config_id,
             _DOC_CONFIG_ORG_PATH,
+            entity_action=Permission.READ,
             naive_rag_id=naive_rag_id,
-        )
-        assert_org_permission(
-            request.user,
-            self.get_active_org_id(),
-            ResourceType.KNOWLEDGE_SOURCES,
-            Permission.READ,
         )
         serializer = PreviewChunksByIdsRequestSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)

@@ -410,4 +410,5 @@ export const liveGraph: GraphDto = {
     key_value_node_list: [liveKeyValue],
     human_approval_node_list: [liveHumanApproval],
     edge_list: liveEdges,
+    storage_file_permissions: [],
 };

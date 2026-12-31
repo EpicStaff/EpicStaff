@@ -64,7 +64,8 @@
                             [activeColor]="activeColor"
                             [value]="selectedSecretIds()"
                             [readonly]="!canEditSecrets()"
-                            [names]="secretNames()"
+                            [names]="visibleSecretNames()"
+                            [hiddenNames]="hiddenSecretNames()"
                             [tooltipText]="secretsTooltip()"
                             [diffField]="'python_code.secret_names'"
                             (valueChange)="onSecretsChange($event)"
@@ -118,13 +119,10 @@
                         />
                     </app-diff-field-mark>
 
-                    <app-diff-field-mark
-                        [diffField]="'storage_grants'"
-                        [diffGroup]="true"
-                    >
-                        <app-storage-grants-field
-                            formControlName="storage_grants"
-                            [readonly]="isEditingBlocked()"
+                    <app-diff-field-mark [diffField]="'graph_storage_file_permissions'">
+                        <app-node-flow-files-field
+                            formControlName="graph_storage_file_permissions"
+                            [pickNames]="node().storageFilePickNames?.graph_storage_file_permissions"
                         />
                     </app-diff-field-mark>
                 </div>
@@ -148,9 +146,6 @@
                     [attr.data-tour]="createFlowTourAnchors.nodeSettingsCodeEditor"
                 >
                     <div class="code-editor-column">
-                        @if (storageGrantLock(); as lock) {
-                            <app-hint-message tone="warning">{{ lock }}</app-hint-message>
-                        }
                         @if (codeDiff(); as code) {
                             <app-code-diff-view
                                 class="code-editor-section"

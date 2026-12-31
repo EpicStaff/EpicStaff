@@ -12,6 +12,7 @@ import {
     FakeDialogRef,
     pressEscape,
 } from '../../../../shared/components/dialog-shell/testing/fake-dialog-ref';
+import { entityRefusalEnvelope } from '../../../../shared/testing/error-envelope.testing';
 import { AddSecretDialogComponent, AddSecretDialogData } from './add-secret-dialog.component';
 
 const API_URL = 'http://api/';
@@ -178,5 +179,23 @@ describe('AddSecretDialogComponent', () => {
         expect(dialogRef.close).not.toHaveBeenCalled();
         pressEscape(dialogRef);
         expect(dialogRef.close).toHaveBeenCalledOnce();
+    });
+
+    it.each([
+        { case: 'a refusal the app 403 handling already told', status: 403, banner: null },
+        { case: 'any other refusal', status: 400, banner: 'Not allowed.' },
+    ])('shows a banner only for $case', ({ status, banner }) => {
+        const { fixture, http } = render({ secret: { id: 7, name: 'OpenAI key' } });
+        type(fixture, 'textarea', 'sk-new-value');
+        clickButton(fixture, 'Save');
+
+        http.expectOne({ method: 'PUT', url: `${SECRETS_URL}7/value/` }).flush(entityRefusalEnvelope('Not allowed.'), {
+            status,
+            statusText: 'Refused',
+        });
+        fixture.detectChanges();
+
+        const shown = (fixture.nativeElement as HTMLElement).querySelector('.add-secret-dialog__error-message p');
+        expect(shown?.textContent?.trim() ?? null).toBe(banner);
     });
 });

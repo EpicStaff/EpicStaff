@@ -86,14 +86,14 @@ async def test_the_credential_scope_reaches_the_child_environment(tmp_path, step
         storage_credentials=StorageCredentials(
             access_key=ACCESS_KEY,
             secret_key=SECRET_KEY,
-            shared_actions=["read", "write"],
+            shared_actions=["list", "read", "write"],
             own_paths=["sessions/7/"],
         ),
     )
 
     await step(context)
 
-    assert context.env["STORAGE_ALLOWED_ACTIONS"] == json.dumps(["read", "write"])
+    assert context.env["STORAGE_ALLOWED_ACTIONS"] == json.dumps(["list", "read", "write"])
     assert context.env["STORAGE_OWN_PATHS"] == json.dumps(["sessions/7/"])
 
 

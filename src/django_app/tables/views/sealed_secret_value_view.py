@@ -27,9 +27,9 @@ class SealedSecretValueView(APIView):
     """Hands a secret's sealed value to another service (the chat service) for one of its users.
 
     The system key is superadmin, so this view checks the user itself: the token must be
-    one Bearer authentication would accept, and its user must hold secrets:USE in the
-    org. USE is checked before the secret is looked up, so a user without it cannot tell
-    which ids exist.
+    one Bearer authentication would accept, and its user must hold Use on the secret. A
+    user with Use on no secret is refused before the lookup, and a secret the user cannot
+    view is answered like a missing one, so neither tells which ids exist.
     """
 
     permission_classes = [IsSystemApiKeyAuthenticated]
@@ -48,10 +48,10 @@ class SealedSecretValueView(APIView):
                 "revoked, or its user is inactive."
             ),
             403: OpenApiResponse(
-                description="Not a system API key, or the user lacks `secrets:use` in the org."
+                description="Not a system API key, or the user lacks Use on the secret."
             ),
             404: OpenApiResponse(
-                description="The user may not act in the org, or it has no such live secret."
+                description="The user may not act in the org, or it has no such live secret the user can view."
             ),
         },
     )
@@ -67,13 +67,18 @@ class SealedSecretValueView(APIView):
         user, _ = authenticated
         if not OrgContextService().may_act_in(user, org_id):
             raise NotFound()
-        if not secret_use_service.may_use(SecretActor(user=user, org_id=org_id)):
+        actor = SecretActor(user=user, org_id=org_id)
+        if not secret_use_service.may_use_some_secret(actor):
             raise PermissionDenied('The user lacks the "Use" permission on Secrets.')
 
         # Looked up first: the resolver answers a missing row and an undecryptable value alike.
         secret = get_object_or_404(
             Secret.objects.only("pk"), pk=serializer.validated_data["secret_id"], org_id=org_id
         )
+        if not secret_use_service.may_view(actor, secret.pk):
+            raise NotFound()
+        if not secret_use_service.may_use(actor, [secret.pk]):
+            raise PermissionDenied('The user lacks the "Use" permission on this secret.')
         return Response(
             {"value": secret_resolver.resolve_sealed(secret_id=secret.pk, org_id=org_id)}
         )

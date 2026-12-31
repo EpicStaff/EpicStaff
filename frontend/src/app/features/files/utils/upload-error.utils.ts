@@ -13,7 +13,6 @@ export const UploadErrorCode = {
     IdleTimeout: 'upload_idle_timeout',
     DurationExceeded: 'upload_duration_exceeded',
     PathIsFile: 'storage_path_is_file',
-    OverwriteNotPermitted: 'overwrite_not_permitted',
 } as const;
 
 /** A batch file not sent because an earlier file hit a stop condition. */
@@ -75,11 +74,6 @@ const PATH_IS_FILE: UploadErrorDescription = {
         'A file has the name of the target folder or of one of its parent folders. Rename it or choose another folder.',
     canRetry: false,
 };
-const OVERWRITE_NOT_PERMITTED: UploadErrorDescription = {
-    label: 'Cannot replace',
-    message: 'A file with this name already exists; replacing it requires permission to edit files.',
-    canRetry: false,
-};
 const NOT_ALLOWED: UploadErrorDescription = {
     label: 'Not allowed',
     message: 'You do not have permission to upload files here.',
@@ -110,7 +104,6 @@ const DESCRIPTION_BY_CODE: Record<string, UploadErrorDescription> = {
     [UploadErrorCode.IdleTimeout]: TIMED_OUT,
     [UploadErrorCode.DurationExceeded]: TIMED_OUT,
     [UploadErrorCode.PathIsFile]: PATH_IS_FILE,
-    [UploadErrorCode.OverwriteNotPermitted]: OVERWRITE_NOT_PERMITTED,
 };
 
 /** Fallback descriptions for errors without a known `code` (e.g. from a proxy). */

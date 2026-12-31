@@ -52,6 +52,7 @@ import {
     withoutUsedPaths,
 } from '../../core/helpers/variable-path-picker';
 import { FlowService } from '../../services/flow.service';
+import { NodePanelWriteGate } from '../../services/node-panel-write-gate.service';
 import { PythonCodeRunService } from '../../services/python-code-run.service';
 import { SidePanelService } from '../../services/side-panel.service';
 import { MapKeyChange } from '../../utils/diff';
@@ -156,6 +157,7 @@ export class InputMapComponent implements OnInit, OnChanges {
     private readonly graphSessionService = inject(GraphSessionService);
     private readonly runSessionSSEService = inject(RunSessionSSEService);
     private readonly flowService = inject(FlowService);
+    private readonly nodePanelWriteGate = inject(NodePanelWriteGate);
 
     private readonly pickerItems = computed<PickerItem[]>(() => {
         const state = this.flowService.startNodeInitialState();
@@ -191,7 +193,7 @@ export class InputMapComponent implements OnInit, OnChanges {
             return { segments, label: trimmed };
         },
         create: (rowIndex, segments): void => {
-            const result = this.flowService.addVariableAtPath(segments, null);
+            const result = this.nodePanelWriteGate.addVariableAtPath(segments, null);
             if (!result.ok) return;
             const fullPath = 'variables.' + segments.join('.');
             const valueCtrl = this.pairs.at(rowIndex).get('value');

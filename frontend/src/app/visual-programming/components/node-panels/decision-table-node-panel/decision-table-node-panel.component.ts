@@ -23,6 +23,7 @@ import { BaseSidePanel } from '../../../core/models/node-panel.abstract';
 import { NODE_PANEL_DIFF } from '../../../core/providers/node-panel-diff.token';
 import { FlowService } from '../../../services/flow.service';
 import { FlowDiffStateService } from '../../../services/flow-diff-state.service';
+import { NodePanelWriteGate } from '../../../services/node-panel-write-gate.service';
 import { SidePanelService } from '../../../services/side-panel.service';
 import { UndoRedoService } from '../../../services/undo-redo.service';
 import { DiffFieldMarkComponent } from '../../diff-field-mark/diff-field-mark.component';
@@ -55,6 +56,7 @@ export class DecisionTableNodePanelComponent extends BaseSidePanel<DecisionTable
     public readonly graphId = input<number | null>(null);
 
     private flowService = inject(FlowService);
+    private readonly nodePanelWriteGate = inject(NodePanelWriteGate);
     private sidePanelService = inject(SidePanelService);
     private confirmationDialogService = inject(ConfirmationDialogService);
     private undoRedoService = inject(UndoRedoService);
@@ -232,8 +234,9 @@ export class DecisionTableNodePanelComponent extends BaseSidePanel<DecisionTable
     }
 
     private replaceWithCdt(dtNode: DecisionTableNodeModel, orgDefaultConfigId: number | null): void {
-        // Deleted while the defaults loaded: nothing left to convert.
+        // Deleted while the defaults loaded: nothing left to convert. Nor when this panel may not write the node.
         if (!this.flowService.nodes().some((node) => node.id === dtNode.id)) return;
+        if (!this.nodePanelWriteGate.mayWrite(dtNode)) return;
 
         const { node: cdtNode, portIdMap } = convertDecisionTableToCdt(dtNode, orgDefaultConfigId);
 

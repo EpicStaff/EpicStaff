@@ -27,6 +27,7 @@ import {
     ValidationErrorsComponent,
 } from '@shared/components';
 import { ActionCode, GetPythonCodeToolRequest, ResourceCode } from '@shared/models';
+import { canOnEntity } from '@shared/utils';
 import { filter } from 'rxjs/operators';
 
 import { CodeEditorComponent } from '../../../../../../user-settings-page/tools/custom-tool-editor/code-editor/code-editor.component';
@@ -127,8 +128,15 @@ export class CustomToolPaneComponent extends CustomToolEditorBase {
         const tool = this.tools.selectedTool()?.tool.pythonTool;
         return tool ? toolKey('custom', tool.id) : null;
     });
-    /** Labels go on any tool, built-in ones too, for whoever may update tools. */
-    protected readonly canEditLabels = this.permissionsService.can(ResourceCode.Tools, ActionCode.Update);
+    /** Labels go on any tool, built-in ones too, for whoever may edit that tool: they are part of it. */
+    protected readonly canEditLabels = computed(() =>
+        canOnEntity(
+            this.tools.selectedTool()?.tool.pythonTool ?? {},
+            ActionCode.Update,
+            this.permissionsService,
+            ResourceCode.Tools
+        )
+    );
     /** What the save under way sends; stored as the saved state once it succeeds. */
     private sentSnapshot = '';
     /** The name was left while its uniqueness check was still running: save it once the check ends. */
@@ -221,11 +229,9 @@ export class CustomToolPaneComponent extends CustomToolEditorBase {
         return untracked(() => inject(ExplorerToolsStore).selectedTool()?.tool.pythonTool ?? null);
     }
 
+    /** A new tool needs Create on tools, an open one Edit on it. */
     protected override canSave(): boolean {
-        return this.permissionsService.can(
-            ResourceCode.Tools,
-            this.selectedTool() ? ActionCode.Update : ActionCode.Create
-        );
+        return this.canSaveTool();
     }
 
     /** A name that is empty, invalid, taken or still being checked is not sent: the stored one is, like agents do. */

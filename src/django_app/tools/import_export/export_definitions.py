@@ -17,6 +17,7 @@ from import_export.transfer_jobs.export_definitions import (
     in_org,
     register_export_definition,
 )
+from rbac.access.entity_permissions.resolver import EntityPermissionResolver
 from rbac.models.enums import ResourceType
 from tables.models.user import User
 
@@ -53,6 +54,25 @@ class ToolsExportDefinition(ExportJobDefinition):
     def item_count(self, request: dict) -> int:
         return sum(len(set(request.get(key, []))) for key in TOOL_ENTITY_TYPES)
 
+    def _assert_may_export(
+        self,
+        selected: QuerySet,
+        *,
+        request: dict,
+        entity_permissions: EntityPermissionResolver,
+        not_found: Exception,
+    ) -> None:
+        # `selected` holds names only, so each type's own definition checks its own items.
+        for key, entity_type in TOOL_ENTITY_TYPES.items():
+            definition = export_definition(entity_type)
+            ids = request.get(key, [])
+            definition._assert_may_export(
+                definition._model.objects.filter(pk__in=ids),
+                request={"ids": ids},
+                entity_permissions=entity_permissions,
+                not_found=not_found,
+            )
+
     def build_request(self, validated_data: dict) -> dict:
         return {
             key: list(validated_data[key]) for key in TOOL_ENTITY_TYPES if validated_data.get(key)
@@ -62,7 +82,7 @@ class ToolsExportDefinition(ExportJobDefinition):
         return instance["name"]
 
     def write_archive(
-        self, job: TransferJob, selected: QuerySet, *, user: User, org_id: int
+        self, job: TransferJob, selected: QuerySet, *, policy: ExportAccessPolicy, org_id: int
     ) -> ExportArtifact:
         result = ExportService(entity_registry).export_selection(
             {
@@ -72,7 +92,7 @@ class ToolsExportDefinition(ExportJobDefinition):
             },
             main_entity=TOOLS_MAIN_ENTITY,
             org_id=org_id,
-            policy=ExportAccessPolicy.for_user(user, org_id),
+            policy=policy,
         )
         return ExportArtifact(
             path=ArchiveExportFormatStrategy().render_to_file(result),

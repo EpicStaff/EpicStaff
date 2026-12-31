@@ -86,7 +86,7 @@ def test_changes_the_value_and_keeps_the_secret(admin_client, secret):
 
 def test_changing_the_value_of_a_placeholder_secret_clears_its_mark(admin_client, admin_acme, acme):
     # What an import runs for a name the organization lacks.
-    SecretDeclarationBinder(org_id=acme.id, user=admin_acme, may_create=True, may_read=True).resolve(["IMPORTED_KEY"])
+    SecretDeclarationBinder(org_id=acme.id, user=admin_acme, may_create=True).resolve(["IMPORTED_KEY"])
     placeholder = Secret.objects.get(org=acme, name="IMPORTED_KEY")
     detail_url = f"/api/secrets/{placeholder.pk}/"
     assert admin_client.get(detail_url).json().get("is_placeholder") is True

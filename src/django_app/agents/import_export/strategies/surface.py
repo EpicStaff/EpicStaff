@@ -11,6 +11,7 @@ from import_export.strategies.base import EntityImportExportStrategy
 from import_export.utils import compared_values, import_values, resolve_import_organization
 from rbac.authorship import resolve_author
 from rbac.models.enums import ResourceType
+from tables.import_export.strategies.nodes.inline_surface_helpers import surface_reference_ids
 from tables.import_export.utils import attach_labels
 from tables.models.label_models import Label
 from utils.naming import ensure_unique_identifier, filter_by_name_or_renamed_copy
@@ -43,18 +44,21 @@ def exclude_surface_of_excluded_owner(
     """Leave out a surface owned by an agent the caller may not export.
 
     Registered as an export exclusion (`register_export_exclusion`). An owned surface
-    follows its agent, whose own exclusion already accounts for it. Run only for a
-    caller who may not export agents, at one query per surface and export: the owner is
-    remembered for the rest of the export `policy` was built for.
+    follows its agent, whose own exclusion already accounts for it. One query per
+    surface and export: the owner is remembered for the rest of the export `policy` was
+    built for.
     """
-    if entity_type != EntityType.SURFACE or policy.allows(EntityType.AGENT_DEFINITION):
+    if entity_type != EntityType.SURFACE:
         return None
     owner_ids = _surface_owner_ids_by_export.setdefault(policy, {})
     if entity_id not in owner_ids:
         owner_ids[entity_id] = (
             Surface.objects.filter(id=entity_id).values_list("owner_agent_id", flat=True).first()
         )
-    return None if owner_ids[entity_id] is None else "its owner agent is excluded"
+    owner_id = owner_ids[entity_id]
+    if owner_id is None or policy.allows(EntityType.AGENT_DEFINITION, owner_id):
+        return None
+    return "its owner agent is excluded"
 
 
 class SurfaceStrategy(EntityImportExportStrategy):
@@ -122,6 +126,11 @@ class SurfaceStrategy(EntityImportExportStrategy):
                 max_length=Surface._meta.get_field("name").max_length,
             )
 
+        id_mapper._note_references(
+            surface_reference_ids(
+                {"tools": tools, "knowledge": knowledge}, id_mapper, kwargs.get("org_id")
+            ),
+        )
         serializer = self.serializer_class(data=data)
         serializer.is_valid(raise_exception=True)
         surface = serializer.save(
@@ -146,6 +155,19 @@ class SurfaceStrategy(EntityImportExportStrategy):
             attach_labels(surface, id_mapper, labels_data, Label.Scope.SURFACE)
 
         return surface
+
+    def _find_reusable(self, data: dict, id_mapper: IDMapper, org_id: int | None) -> Surface | None:
+        """Reuse a matching surface only if the importer holds all of its file access rows.
+
+        Every surface an import maps onto, for a node's `surface_list` or an agent's
+        default surfaces, comes through here. Its rows are not in the file, so another
+        surface with the same content would hand the importer's flow or agent file
+        actions the importer lacks; the entry then gets a new surface without rows.
+        """
+        existing = super()._find_reusable(data, id_mapper, org_id)
+        if existing is None or not id_mapper._holds_file_access_of([existing]):
+            return None
+        return existing
 
     def find_existing(self, data: dict, id_mapper: IDMapper, org_id: int | None = None) -> Surface:
         # Entries that reach this method are shared: nest_owned_surface_entries

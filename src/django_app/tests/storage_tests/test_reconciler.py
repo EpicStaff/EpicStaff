@@ -1,3 +1,6 @@
+
+from datetime import UTC, datetime
+
 import pytest
 
 from rbac.models import Organization
@@ -62,6 +65,22 @@ class TestReconcileTree:
         row.refresh_from_db()
         assert row.is_system is True
         assert row.created_at == original_created_at
+
+    def test_never_indexes_a_key_that_normalizes_to_another_path(self, org, fake_manager_backend):
+        # Run code holding a credential writes keys as it likes. Indexed as written, a key
+        # "mine/../hr/pay.csv" would be judged as a file under "mine/" while storage
+        # credentials resolve it to "hr/pay.csv".
+        written = datetime.now(UTC)
+        for odd_path in ("mine/../hr/pay.csv", "mine//pay.csv", "./pay.csv", "mine\\pay.csv"):
+            fake_manager_backend._objects[f"org_{org.id}/{odd_path}"] = (b"x", written)
+        _seed_file(fake_manager_backend, org.id, "mine/report.csv")
+
+        StorageReconciler(fake_manager_backend).reconcile_tree(org.id, "")
+
+        assert set(StorageFile.objects.filter(org=org).values_list("path", flat=True)) == {
+            "mine/",
+            "mine/report.csv",
+        }
 
 
 class TestReconcileFile:

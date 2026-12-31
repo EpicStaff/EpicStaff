@@ -1,0 +1,61 @@
+<div class="flow-files-field">
+    <label
+        class="flow-files-field__label text-body"
+        [id]="labelId"
+        >Files</label
+    >
+    @if (hasNoRows()) {
+        <p class="flow-files-field__empty text-body">
+            This flow has no files yet.
+            <button
+                type="button"
+                class="flow-files-field__link"
+                (click)="openFlowFiles()"
+            >
+                Open flow files
+            </button>
+        </p>
+    } @else {
+        <button
+            #trigger
+            type="button"
+            class="flow-files-trigger text-body"
+            aria-haspopup="dialog"
+            [attr.aria-labelledby]="labelId + ' ' + valueId"
+            [attr.aria-expanded]="multiSelect().isOpen()"
+            data-testid="node-flow-files-picker"
+            (click)="openPicker()"
+        >
+            <span
+                class="flow-files-trigger__text"
+                [id]="valueId"
+                [class.flow-files-trigger__text--placeholder]="!pickedNames()"
+                appTooltipOnOverflow
+                [matTooltip]="pickedNames()"
+                >{{ pickedNames() || 'Select from flow files' }}</span
+            >
+            <app-svg-icon
+                class="flow-files-trigger__chevron"
+                [class.flow-files-trigger__chevron--open]="multiSelect().isOpen()"
+                icon="chevron-down"
+                size="1rem"
+            />
+        </button>
+    }
+    <app-multi-select
+        [hideTrigger]="true"
+        [items]="items()"
+        [selectedValues]="tickedValues()"
+        [readonlyView]="isDisabled()"
+        checkboxPosition="left"
+        saveLabel="Save"
+        [panelWidth]="panelWidth()"
+        (selectionChange)="onSelectionChange($event)"
+    />
+    @for (name of hiddenPickNames(); track $index) {
+        <div class="hidden-pick">
+            <app-hidden-item-lock kind="file" />
+            <span class="hidden-pick__name text-body">{{ name }}</span>
+        </div>
+    }
+</div>

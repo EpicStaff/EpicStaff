@@ -35,11 +35,13 @@ RESERVED_DIRECTORY = ".recycle-bin"
 # (a copy: this library can't import shared.models). Edit/append/insert have no entry
 # of their own: they read first and then write, so they hit "read" and "write".
 # A move needs READ on its source as well, because it copies before it deletes.
+# Listing a folder needs "list"; "read" opens files by name only. Deleting a folder
+# lists it first to find its files.
 _REQUIRED_ACTIONS: dict[str, tuple[str, ...]] = {
     "read": ("read",),
     "read_bytes": ("read",),
-    "list": ("read",),
-    "walk": ("read",),
+    "list": ("list",),
+    "walk": ("list",),
     "exists": ("read",),
     "info": ("read",),
     "as_local": ("read",),
@@ -50,6 +52,7 @@ _REQUIRED_ACTIONS: dict[str, tuple[str, ...]] = {
     "copy_dst": ("write",),
     "move_dst": ("write",),
     "delete": ("delete",),
+    "delete_folder": ("delete", "list"),
     "move": ("delete", "read"),
 }
 
@@ -57,18 +60,29 @@ _REQUIRED_ACTIONS: dict[str, tuple[str, ...]] = {
 # agent's tool, a flow node, a test run.
 _NO_STORAGE_ACCESS_MESSAGE = (
     "Access denied: this run has no access to file storage. For an agent's tool, the files "
-    "must be allowed by the agent's surface and, in a flow, also be attached to the flow. "
+    "must be allowed by the agent's surface and, in a flow, also be allowed by the flow's "
+    "Flow files. "
     "If they already are, storage access could not be set up for this run."
 )
 
 # Operations whose path is created or overwritten, so an executable name is refused.
 _WRITE_TARGET_OPERATIONS = frozenset({"write", "write_bytes", "copy_dst", "move_dst"})
 
+# What a run may do to files comes from the ticks of its file access (an agent's surfaces,
+# a flow's Flow files), not from anyone's role permissions.
+_TICKED_WHERE = "ticked on the agent's surfaces or in the flow's Flow files"
+
+# By action of `_REQUIRED_ACTIONS`.
 _MISSING_PERMISSION_HINTS = {
-    "read": "reading files needs the Files: Read permission",
-    "write": "writing files needs the Files: Create and Files: Update permissions",
-    "delete": "deleting files needs the Files: Delete permission",
+    "list": f"listing a folder needs List on it or a folder holding it, {_TICKED_WHERE}",
+    "read": f"reading a file needs View on it or a folder holding it, {_TICKED_WHERE}",
+    "write": f"writing a file needs Edit on it or a folder holding it, {_TICKED_WHERE}",
+    "delete": f"deleting a file needs Delete on it or a folder holding it, {_TICKED_WHERE}",
 }
+
+_EXISTS_NEEDS_LIST_HINT = (
+    f"checking whether a file exists needs List on its folder, {_TICKED_WHERE}"
+)
 
 
 def split_lines(content: str) -> list[str]:
@@ -160,7 +174,7 @@ def is_reserved_path(relative_path: str) -> bool:
 
 
 def __check_allowed_actions(operation: str, path: str, normalized_path: str) -> None:
-    """Refuse an operation whose action the run's FILES permissions don't grant.
+    """Refuse an operation whose action the run's file access does not allow.
 
     Skipped when the issuer did not narrow the actions (env var absent) and for paths
     inside the run's own folders, where every action is allowed. An operation missing
@@ -185,6 +199,16 @@ def __check_allowed_actions(operation: str, path: str, normalized_path: str) -> 
                 f"Access denied: {operation} on '{path}' is not allowed for this run: "
                 f"{_MISSING_PERMISSION_HINTS[action]}."
             )
+
+
+def _may_list(path: str) -> bool:
+    """Whether the run's account may list storage at `path`; without it a missing key answers 403."""
+    allowed_actions = __get_allowed_actions()
+    return (
+        allowed_actions is None
+        or "list" in allowed_actions
+        or __is_path_allowed(_safe_relative_path(path), __get_own_paths())
+    )
 
 
 def check_storage_permission(operation: str, path: str) -> None:
@@ -294,7 +318,7 @@ class EpicStaffStorage:
                     raise StoragePermissionError(
                         f"Access denied: storage refused {storage_operation} on '{path}'. "
                         "The storage account of this run is not allowed to do this; "
-                        "check the Files permissions of the user who started it."
+                        "check the flow's Flow files and the agent's surfaces."
                     ) from error
         except ImportError:
             pass
@@ -450,6 +474,13 @@ class EpicStaffStorage:
                             return bool(response.get("Contents") or response.get("CommonPrefixes"))
                         except Exception:
                             return False
+                    # Storage answers a missing key with 403 to an account that may not
+                    # list it, the same as a closed one, so the answer stays a refusal.
+                    if code in ("AccessDenied", "403") and not _may_list(path):
+                        raise StoragePermissionError(
+                            f"Access denied: exists on '{path}' is not allowed for this run: "
+                            f"{_EXISTS_NEEDS_LIST_HINT}."
+                        ) from error
             except ImportError:
                 pass
             self._handle_client_error(error, path)
@@ -509,7 +540,7 @@ class EpicStaffStorage:
         if normalized == "":
             raise ValueError(f"Refusing to delete root or empty path: '{path}'")
 
-        check_storage_permission("delete", path)
+        check_storage_permission("delete_folder", path)
         client = self._get_client()
         bucket = self._bucket_name()
         prefix = self._normalize_key(path).rstrip("/") + "/"

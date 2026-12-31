@@ -17,9 +17,25 @@ class ToolMode(models.TextChoices):
 
 
 class StorageAccess(models.TextChoices):
-    ALLOW = "allow"  # explicitly allowed (was True)
-    UNSET = "unset"  # default — neither granted nor forbidden (was False)
-    DENY = "deny"  # explicitly forbidden — hard deny, overrides any grant
+    ALLOW = "allow"  # gives the action
+    UNSET = "unset"  # default — gives nothing, closes nothing in another surface
+    DENY = "deny"  # closes the action, also where another surface of the agent allows it
+
+
+# What a surface's detail renders besides its own row: its python and MCP tools, file
+# rows and knowledge with their search configs. For one query per list instead of one
+# per item.
+SURFACE_CONTENT_PREFETCHES: tuple[str, ...] = (
+    "python_tools__python_tool",
+    "mcp_tools__mcp_tool",
+    "storage_items__storage_file",
+    "knowledge__collection",
+    "knowledge__naive_search_config",
+    "knowledge__graph_basic_search_config",
+    "knowledge__graph_local_search_config",
+    "knowledge__graph_global_search_config",
+    "knowledge__graph_drift_search_config",
+)
 
 
 class Surface(OrgScopedModel, LastEditTrackedModel, TimestampMixin, SoftDeleteMixin):

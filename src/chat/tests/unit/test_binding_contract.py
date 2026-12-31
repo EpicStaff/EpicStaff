@@ -8,20 +8,14 @@ GONE = "The flow does not exist in this organization."
 
 def test_recording_contract_errors_pauses_and_stores_them():
     binding = make_binding(is_active=True)
-    binding.record_contract(ERRORS, None)
+    binding.record_contract(ERRORS)
     assert (binding.is_active, binding.contract_errors, binding.broken_reason) == (False, ERRORS, None)
-
-
-def test_recording_a_broken_reason_pauses_and_stores_it():
-    binding = make_binding(is_active=True)
-    binding.record_contract([], GONE)
-    assert (binding.is_active, binding.contract_errors, binding.broken_reason) == (False, [], GONE)
 
 
 @pytest.mark.parametrize("is_active", [True, False])
 def test_recording_a_clean_contract_clears_both_and_keeps_is_active(is_active):
     binding = make_binding(is_active=is_active, contract_errors=ERRORS if not is_active else [], broken_reason=GONE)
-    binding.record_contract([], None)
+    binding.record_contract([])
     assert (binding.is_active, binding.contract_errors, binding.broken_reason) == (is_active, [], None)
 
 

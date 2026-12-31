@@ -104,8 +104,8 @@ every rule.
    }
    ```
 
-3. To show an entry only to some people, give it a `permission`: an action your `user_permissions` declares. Only
-   people who hold that action on your plugin see the entry; here, only those who may change the organization's
+3. To show an entry only to some people, give it a `permission`: a permission your `user_permissions` declares. Only
+   people who hold that permission on your plugin see the entry; here, only those who may change the organization's
    settings (`delete`, given to Org Admins by default):
 
    ```json

@@ -51,7 +51,7 @@ order:
    organization is active;
 4. the plugin is still granted to that organization, the grant is active, and it is not being
    upgraded there;
-5. the person's role there includes the plugin's `read` action.
+5. the person's role there includes the plugin's `read` permission.
 
 Before any of them, the plugin itself must be up: while it is stopped for an upgrade, every path
 is answered `503 plugin_maintenance`, signed in or not. Otherwise the gateway answers instead of
@@ -80,7 +80,7 @@ On a public path any other `Authorization` header is passed through, so a plugin
 tokens it issued itself. The context is the only statement of who is asking; nothing the plugin
 receives lets it act in EpicStaff as that person.
 
-The gateway lets a person in on `read` alone. Any finer action (`update`, `delete`, ...) is the
+The gateway lets a person in on `read` alone. Any finer permission (`update`, `delete`, ...) is the
 plugin's own check: `context.has_permission("update")`.
 
 A browser cannot set `Authorization` on a WebSocket, so a WebSocket from the plugin's page
@@ -142,7 +142,7 @@ and of a public context
 | `plugin` | The plugin's id and the version EpicStaff routed the request to |
 | `org` | `{id, name}` of the organization the request is made in, or `null` |
 | `user` | `{id, email, name}` of the person making the request, or `null`. `name` is the name EpicStaff shows for them |
-| `permissions` | The plugin actions the person holds there (`read`, `update`, ...), in the order of the manifest's `user_permissions`; `[]` when public |
+| `permissions` | The plugin permissions the person holds there (`read`, `update`, ...), in the order of the manifest's `user_permissions`; `[]` when public |
 | `request` | The request the context is for: its method and its canonical path, without the query string |
 | `mode` | `user` for a logged-in person: `org` and `user` are set and `permissions` contains `read`. `public` on a public path: `org` and `user` are `null` and `permissions` is empty |
 
@@ -246,7 +246,7 @@ async def delete_place(place_id: int, request: Request) -> None:
 | On `GatewayContext` | Value |
 |---|---|
 | `is_user` | `True` for a user context: `user` and `org` are set |
-| `has_permission(action)` | Whether the person holds `action` (`"read"`, `"update"`, ...); always `False` in a public context. An action name that does not exist raises `ValueError` |
+| `has_permission(action)` | Whether the person holds `action` (`"read"`, `"update"`, ...); always `False` in a public context. A permission name that does not exist raises `ValueError` |
 
 `context_from_scope` takes any ASGI scope (`request.scope`, `websocket.scope`). Scope everything a
 person reads or changes to `context.org.id`: the same person may use the plugin in several

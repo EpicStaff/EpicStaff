@@ -21,6 +21,8 @@ export interface GetLlmConfigRequest extends AuthorshipFields, CatalogConfigFiel
     custom_name: string;
     model: number;
     api_key_secret_id: number | null;
+    /** The names of the items the fields reference; a secret the reader can't see has a null id and a name here. */
+    reference_names?: { api_key_secret_id?: string | null };
     timeout: number | null;
     is_visible: boolean;
     extra_headers?: Record<string, string>;

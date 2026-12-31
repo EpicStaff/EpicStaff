@@ -57,61 +57,63 @@
             (keydown)="onMenuKeydown($event)"
             (keydown.escape)="onMenuEscape($event)"
         >
-            @if (selectedCount() > 0) {
-                <button
-                    #menuItem
-                    *appHasPermission="[ResourceCode.Flows, ActionCode.Export]"
-                    type="button"
-                    role="menuitem"
-                    class="action-dropdown-panel__item"
-                    matTooltip="Start and End nodes excluded"
-                    (click)="onExportSelectedJson()"
-                >
-                    Export selected as JSON
-                </button>
-                @if (allSelectedAreCdt()) {
+            @if (canExport()) {
+                @if (selectedCount() > 0) {
                     <button
                         #menuItem
-                        *appHasPermission="[ResourceCode.Flows, ActionCode.Export]"
                         type="button"
                         role="menuitem"
                         class="action-dropdown-panel__item"
                         matTooltip="Start and End nodes excluded"
-                        (click)="onExportSelectedCsv()"
+                        (click)="onExportSelectedJson()"
                     >
-                        Export selected as CSV
+                        Export selected as JSON
                     </button>
+                    @if (allSelectedAreCdt()) {
+                        <button
+                            #menuItem
+                            type="button"
+                            role="menuitem"
+                            class="action-dropdown-panel__item"
+                            matTooltip="Start and End nodes excluded"
+                            (click)="onExportSelectedCsv()"
+                        >
+                            Export selected as CSV
+                        </button>
+                    }
+                    <div
+                        class="action-dropdown-panel__separator"
+                        role="separator"
+                    ></div>
                 }
+                <button
+                    #menuItem
+                    type="button"
+                    role="menuitem"
+                    class="action-dropdown-panel__item"
+                    matTooltip="Start and End nodes excluded"
+                    (click)="onExportJson()"
+                >
+                    Export all as JSON
+                </button>
+            }
+            @if (canExport() && canImport()) {
                 <div
                     class="action-dropdown-panel__separator"
                     role="separator"
                 ></div>
             }
-            <button
-                #menuItem
-                *appHasPermission="[ResourceCode.Flows, ActionCode.Export]"
-                type="button"
-                role="menuitem"
-                class="action-dropdown-panel__item"
-                matTooltip="Start and End nodes excluded"
-                (click)="onExportJson()"
-            >
-                Export all as JSON
-            </button>
-            <div
-                class="action-dropdown-panel__separator"
-                role="separator"
-            ></div>
-            <button
-                #menuItem
-                *appHasPermission="[ResourceCode.Flows, ActionCode.Update]"
-                type="button"
-                role="menuitem"
-                class="action-dropdown-panel__item"
-                (click)="onImport()"
-            >
-                Import
-            </button>
+            @if (canImport()) {
+                <button
+                    #menuItem
+                    type="button"
+                    role="menuitem"
+                    class="action-dropdown-panel__item"
+                    (click)="onImport()"
+                >
+                    Import
+                </button>
+            }
         </div>
     </ng-template>
 }

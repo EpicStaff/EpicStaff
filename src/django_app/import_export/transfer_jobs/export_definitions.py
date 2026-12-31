@@ -14,6 +14,10 @@ from its `AppConfig.ready()`. Adding an exportable entity:
    (whose validated data `build_request` reads). Map `export_jobs` to the
    definition's `permission` in its `rbac_action_map`, gated on the resource type
    `resource_type_for` names.
+4. The job also needs `permission` on each item it exports (`_assert_may_export`). An
+   `EnvelopeExportDefinition` of a model with own rules finds its kind by itself; any
+   other definition sets `_entity_permission_kind`, and `_entity_permission_path` when
+   its rows follow another item (a session its flow).
 
 This module is serializer-free: request bodies are validated by the viewset, and
 a definition only reads their validated data.
@@ -26,6 +30,8 @@ from enum import StrEnum
 
 from django.contrib.auth.base_user import AbstractBaseUser
 from django.db.models import Model, Q, QuerySet
+from rbac.access.entity_permissions.registry import kind_for, kind_for_model
+from rbac.access.entity_permissions.resolver import EntityPermissionResolver
 from rbac.models.enums import Permission, ResourceType
 
 from import_export.enums import EntityType
@@ -83,6 +89,12 @@ class ExportJobDefinition(ABC):
     # How the job list names a job of several items: "3 <plural_label>".
     plural_label: str
 
+    # The kind of item (`EntityPermissionKind.code`) whose `permission` the job needs on
+    # each item it exports, and the path from a selected row to that item ("pk" for the
+    # row itself). No kind: the resource type alone decides.
+    _entity_permission_kind: str | None = None
+    _entity_permission_path: str = "pk"
+
     def resource_type_for(self, request: dict) -> ResourceType:
         """The resource type on which starting, running and downloading the job need `permission`.
 
@@ -101,6 +113,45 @@ class ExportJobDefinition(ABC):
         The job is started, and run, only when this finds `item_count` items.
         """
         return self.scoped_queryset(user=user, org_id=org_id).filter(pk__in=request["ids"])
+
+    def _assert_may_export(
+        self,
+        selected: QuerySet,
+        *,
+        request: dict,
+        entity_permissions: EntityPermissionResolver,
+        not_found: Exception,
+    ) -> None:
+        """Require `permission` on every item the selected rows export, by the caller's own rules.
+
+        A query for the items' ids and one for the check: none per item. An item the
+        caller cannot view answers like a missing one, before anything else. A shared
+        built-in item takes no rule: the resource-type gate the job passed decides for it.
+
+        Args:
+            request: The job's request `selected` was read for.
+            entity_permissions: The caller's, in the job's organization.
+
+        Raises:
+            not_found: An item is one the caller cannot view.
+            EntityPermissionDeniedError: Every item is viewable and some lack `permission`.
+        """
+        if self._entity_permission_kind is None:
+            return
+        path = self._entity_permission_path
+        owner = "org" if path == "pk" else f"{path}__org"
+        item_ids = (
+            selected.filter(**{f"{owner}__isnull": False})
+            .order_by()
+            .values_list(path, flat=True)
+            .distinct()
+        )
+        entity_permissions.assert_can(
+            kind_for(self._entity_permission_kind),
+            list(item_ids),
+            self.permission,
+            not_found=not_found,
+        )
 
     def item_count(self, request: dict) -> int:
         """How many distinct items the job's `request` names."""
@@ -127,12 +178,13 @@ class ExportJobDefinition(ABC):
 
     @abstractmethod
     def write_archive(
-        self, job: TransferJob, selected: QuerySet, *, user: AbstractBaseUser, org_id: int
+        self, job: TransferJob, selected: QuerySet, *, policy: ExportAccessPolicy, org_id: int
     ) -> ExportArtifact:
         """Write the job's archive into a temporary zip.
 
         Args:
             selected: The requested items, already checked to all be found.
+            policy: What the job's creator may bundle, read once for the job's checks.
 
         Raises:
             TransferJobError: Something requested can no longer be exported.
@@ -173,6 +225,13 @@ class EnvelopeExportDefinition(ExportJobDefinition):
         self.permission = permission
         self._carries_knowledge_flag = carries_knowledge_flag
 
+    @property
+    def _entity_permission_kind(self) -> str | None:
+        # Looked up on use: the definitions are built at import, before the app registry
+        # may answer for a model.
+        kind = kind_for_model(self._model)
+        return kind.code if kind is not None else None
+
     def resource_type_for(self, request: dict) -> ResourceType:
         return entity_registry.get_strategy(self.entity_type).resource_type
 
@@ -193,13 +252,13 @@ class EnvelopeExportDefinition(ExportJobDefinition):
         return "" if name is None else str(name)
 
     def write_archive(
-        self, job: TransferJob, selected: QuerySet, *, user: AbstractBaseUser, org_id: int
+        self, job: TransferJob, selected: QuerySet, *, policy: ExportAccessPolicy, org_id: int
     ) -> ExportArtifact:
         result = ExportService(entity_registry).export_entities(
             self.entity_type,
             list(job.request["ids"]),
             org_id=org_id,
-            policy=ExportAccessPolicy.for_user(user, org_id),
+            policy=policy,
             include_knowledge=job.request.get("include_knowledge", False),
         )
         return ExportArtifact(

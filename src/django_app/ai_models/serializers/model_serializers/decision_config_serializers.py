@@ -13,7 +13,9 @@ from rest_framework import serializers
 from src.shared.decision_models.base import LLM_PROVIDER
 from tables.exceptions import ConfigValidationError
 from tables.models.secret_models import Secret
+from tables.serializers.utils.reference_names import ReferenceNamesSerializerMixin
 from tables.serializers.utils.soft_delete_fields import KeptLinkPrimaryKeyRelatedField
+from tables.services.secrets.request_actor import actor_from_request
 
 from ai_models.domain.specs import ModelKind
 from ai_models.models import DecisionConfig, LLMConfig
@@ -54,6 +56,7 @@ def decision_config_value_errors(config: DecisionConfig) -> dict[str, list[str]]
 
 
 class DecisionConfigSerializer(
+    ReferenceNamesSerializerMixin,
     AuthorStampingSerializerMixin,
     LastEditFieldsSerializerMixin,
     serializers.ModelSerializer,
@@ -68,6 +71,8 @@ class DecisionConfigSerializer(
 
     Must be built with the request in its context.
     """
+
+    reference_name_fields = {"api_key_secret_id": "secret"}
 
     # Both without a maximum length: a name the catalog does not have is refused as such.
     provider = serializers.CharField(allow_blank=True)
@@ -210,6 +215,7 @@ class DecisionConfigSerializer(
                 config.connection,
                 config.org_id,
                 stored_connection=self.instance.connection if keeps_provider else None,
+                actor=actor_from_request(self.context.get("request")),
             )
         except ConfigValidationError as error:
             connection_errors = error.detail["connection"]

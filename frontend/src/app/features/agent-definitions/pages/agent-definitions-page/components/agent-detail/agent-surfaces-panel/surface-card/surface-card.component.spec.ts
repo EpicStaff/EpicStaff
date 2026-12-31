@@ -4,7 +4,7 @@ import { Component, signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { By } from '@angular/platform-browser';
 import { ConfirmationDialogService } from '@shared/components';
-import { ResourceCode } from '@shared/models';
+import { ActionCode, ResourceCode } from '@shared/models';
 import { EMPTY, of } from 'rxjs';
 
 import { PermissionsService } from '../../../../../../../../services/auth/permissions.service';
@@ -13,7 +13,12 @@ import { ToastService } from '../../../../../../../../services/notifications';
 import { StorageApiService } from '../../../../../../../files/services/storage-api.service';
 import { CollectionsStorageService } from '../../../../../../../knowledge-sources/services/collections-storage.service';
 import { AgentSurfacePlace } from '../../../../../../models/agent-definition.model';
-import { PartialUpdateSurfaceRequest, Surface, SurfacePythonTool } from '../../../../../../models/surface.model';
+import {
+    PartialUpdateSurfaceRequest,
+    Surface,
+    SurfacePythonTool,
+    SurfaceStorageItem,
+} from '../../../../../../models/surface.model';
 import { SurfaceToolOption } from '../../../../../../models/surface-card.model';
 import { SurfaceCategoryId } from '../../../../../../models/surface-category.model';
 import { SurfaceCatalogsStore } from '../../../../../../services/surface-catalogs-store.service';
@@ -58,6 +63,9 @@ const DATABASE_TOOL: SurfaceToolOption = {
 const CATALOGS: Partial<SurfaceCatalogsStore> = {
     pythonTools: signal([DATABASE_TOOL]).asReadonly(),
     mcpTools: signal<SurfaceToolOption[]>([]).asReadonly(),
+    pythonToolsLoaded: signal(false).asReadonly(),
+    mcpToolsLoaded: signal(false).asReadonly(),
+    collectionsLoaded: signal(false).asReadonly(),
     loadPythonTools: () => EMPTY,
     loadMcpTools: () => EMPTY,
     loadCollections: () => EMPTY,
@@ -225,6 +233,9 @@ function renderMenu(options: RenderMenuOptions): {
                 useValue: {
                     pythonTools: signal([]),
                     mcpTools: signal([]),
+                    pythonToolsLoaded: signal(false),
+                    mcpToolsLoaded: signal(false),
+                    collectionsLoaded: signal(false),
                     collections: signal([]),
                     storageTree: signal([]),
                     storageFileMeta: signal(new Map()),
@@ -278,6 +289,24 @@ describe('SurfaceCardComponent "View usage" action', () => {
     });
 });
 
+describe('SurfaceCardComponent "Delete surface"', () => {
+    const deleteButton = (host: HTMLElement) => host.querySelector('[aria-label="Delete surface"]');
+
+    it('is not offered on a shared surface shown under an agent the user cannot edit', () => {
+        const { fixture, host } = renderMenu({ canWrite: true, isShared: true, readOnly: true });
+        fixture.componentRef.setInput('agentReadOnly', true);
+        fixture.detectChanges();
+
+        expect(deleteButton(host)).toBeNull();
+    });
+
+    it('is offered on an agent-specific surface', () => {
+        const { host } = renderMenu({ canWrite: true });
+
+        expect(deleteButton(host)).not.toBeNull();
+    });
+});
+
 describe('SurfaceCardComponent more menu by permission', () => {
     it.each([
         {
@@ -311,6 +340,246 @@ describe('SurfaceCardComponent more menu by permission', () => {
 
         expect(menuItemLabels(overlay)).toEqual(items);
         expect(overlay.querySelector('.surface-card__places') !== null).toBe(places);
+    });
+});
+
+describe('SurfaceCardComponent "Remove all files"', () => {
+    it('keeps the rows of files the user cannot see', () => {
+        TestBed.configureTestingModule({
+            providers: [
+                { provide: PermissionsService, useValue: { can: () => true, canAny: () => true } },
+                {
+                    provide: SurfaceCatalogsStore,
+                    useValue: {
+                        pythonTools: signal([]),
+                        mcpTools: signal([]),
+                        pythonToolsLoaded: signal(false),
+                        mcpToolsLoaded: signal(false),
+                        collectionsLoaded: signal(false),
+                        collections: signal([]),
+                        storageTree: signal([
+                            { id: 7, name: 'report.pdf', path: 'report.pdf', type: 'file', children: null },
+                        ]),
+                        storageFileMeta: signal(new Map()),
+                    },
+                },
+                { provide: CollectionsStorageService, useValue: {} },
+                { provide: ToastService, useValue: {} },
+                { provide: ConfirmationDialogService, useValue: { confirm: () => of(true) } },
+                { provide: ConfigService, useValue: { isRealtimeEnabled: false } },
+            ],
+        });
+        const hidden: SurfaceStorageItem = {
+            storage_file: null,
+            can_list: 'unset',
+            can_view: 'allow',
+            can_edit: 'unset',
+            can_delete: 'unset',
+            reference_names: { storage_file: 'salaries.xlsx' },
+        };
+        const fixture = TestBed.createComponent(SurfaceCardComponent);
+        fixture.componentRef.setInput('surface', {
+            ...DETAILS_SURFACE,
+            storage_items: [
+                { storage_file: 7, can_list: 'allow', can_view: 'allow', can_edit: 'unset', can_delete: 'unset' },
+                hidden,
+            ],
+        });
+        fixture.componentRef.setInput('hideHeader', true);
+        fixture.componentRef.setInput('activeTab', ResourceCode.Files);
+        fixture.detectChanges();
+        const sent: PartialUpdateSurfaceRequest[] = [];
+        fixture.componentInstance.surfaceChange.subscribe((patch) => sent.push(patch));
+
+        (fixture.nativeElement as HTMLElement)
+            .querySelector<HTMLButtonElement>('[aria-label^="Remove all files"]')
+            ?.click();
+
+        expect(sent).toEqual([{ storage_items: [hidden] }]);
+    });
+});
+
+/** A cold compile of the confirmation dialog's import graph can pass Vitest's 5 s default on a busy machine. */
+const DIALOG_TEST_TIMEOUT_MS = 20_000;
+
+describe('SurfaceCardComponent file access rows', { timeout: DIALOG_TEST_TIMEOUT_MS }, () => {
+    const { Read, Create, Update, Delete } = ActionCode;
+
+    /** `general_folder/theory.txt`: the reader holds every action on the folder, View only on the file. */
+    const STORAGE_TREE = [
+        {
+            id: 30,
+            name: 'general_folder',
+            path: 'general_folder/',
+            type: 'folder',
+            entity_actions_allowed: [Read, Create, Update, Delete],
+            children: [
+                {
+                    id: 31,
+                    name: 'theory.txt',
+                    path: 'general_folder/theory.txt',
+                    type: 'file',
+                    entity_actions_allowed: [Read],
+                    children: null,
+                },
+            ],
+        },
+    ];
+
+    function storageItem(storageFile: number, access: Partial<SurfaceStorageItem> = {}): SurfaceStorageItem {
+        return {
+            storage_file: storageFile,
+            can_list: 'unset',
+            can_view: 'unset',
+            can_edit: 'unset',
+            can_delete: 'unset',
+            ...access,
+        };
+    }
+
+    const FOLDER_ROW = storageItem(30, { can_list: 'allow', can_view: 'allow' });
+
+    /** The card on its Files tab over `storageItems`, with the app's confirmation dialog. */
+    function renderFiles(storageItems: SurfaceStorageItem[]): {
+        fixture: ComponentFixture<SurfaceCardComponent>;
+        host: HTMLElement;
+        sent: PartialUpdateSurfaceRequest[];
+    } {
+        TestBed.configureTestingModule({
+            providers: [
+                {
+                    provide: PermissionsService,
+                    useValue: { can: () => true, canAny: () => true, loadCatalog: () => EMPTY },
+                },
+                {
+                    provide: SurfaceCatalogsStore,
+                    useValue: {
+                        pythonTools: signal([]),
+                        mcpTools: signal([]),
+                        pythonToolsLoaded: signal(false),
+                        mcpToolsLoaded: signal(false),
+                        collectionsLoaded: signal(false),
+                        collections: signal([]),
+                        storageTree: signal(STORAGE_TREE),
+                        storageFileMeta: signal(new Map()),
+                        loadStorageTree: () => EMPTY,
+                    },
+                },
+                { provide: CollectionsStorageService, useValue: {} },
+                { provide: ToastService, useValue: {} },
+                { provide: ConfigService, useValue: { isRealtimeEnabled: false } },
+            ],
+        });
+        const fixture = TestBed.createComponent(SurfaceCardComponent);
+        fixture.componentRef.setInput('surface', { ...DETAILS_SURFACE, storage_items: storageItems });
+        fixture.componentRef.setInput('hideHeader', true);
+        fixture.componentRef.setInput('activeTab', ResourceCode.Files);
+        fixture.detectChanges();
+        const sent: PartialUpdateSurfaceRequest[] = [];
+        fixture.componentInstance.surfaceChange.subscribe((patch) => sent.push(patch));
+        return { fixture, host: fixture.nativeElement as HTMLElement, sent };
+    }
+
+    const text = (element: Element | null): string => (element?.textContent ?? '').replace(/\s+/g, ' ').trim();
+
+    function confirmationDialog(): HTMLElement | null {
+        return TestBed.inject(OverlayContainer).getContainerElement().querySelector<HTMLElement>('[role="dialog"]');
+    }
+
+    async function settle(fixture: ComponentFixture<SurfaceCardComponent>): Promise<void> {
+        fixture.detectChanges();
+        await fixture.whenStable();
+    }
+
+    /** The ✕ of the row `name`, whether it is told as removing or as resetting the row. */
+    function removeButton(host: HTMLElement, name: string): HTMLButtonElement {
+        const button = host.querySelector<HTMLButtonElement>(
+            `button[aria-label^="Remove ${name}"], button[aria-label^="Reset ${name}"]`
+        );
+        if (!button) throw new Error(`no ✕ on ${name}`);
+        return button;
+    }
+
+    it('tells that the surface gives the agent no files when it has no file rows', () => {
+        const { host } = renderFiles([]);
+
+        expect(text(host)).toContain('No files yet. This surface gives the agent no files.');
+    });
+
+    it('resets a row inside a folder only after the user confirms what the surface itself takes from the folder', async () => {
+        // theory.txt is closed by its own row; without it, general_folder/ decides it again.
+        const { fixture, host, sent } = renderFiles([FOLDER_ROW, storageItem(31)]);
+
+        removeButton(host, 'theory.txt').click();
+        await settle(fixture);
+
+        const dialog = confirmationDialog();
+        expect(text(dialog)).toContain('Reset theory.txt to general_folder/?');
+        expect(text(dialog)).toContain('theory.txt will take View from general_folder/ in this surface.');
+        // The card autosaves: nothing is sent while the question is open, nor after Cancel.
+        expect(sent).toEqual([]);
+
+        dialog?.querySelector<HTMLElement>('[data-test="confirm-dialog-cancel-button"]')?.click();
+        await settle(fixture);
+        expect(sent).toEqual([]);
+
+        removeButton(host, 'theory.txt').click();
+        await settle(fixture);
+        confirmationDialog()?.querySelector<HTMLElement>('[data-test="confirm-dialog-confirm-button"]')?.click();
+        await settle(fixture);
+
+        expect(sent).toEqual([{ storage_items: [FOLDER_ROW] }]);
+    });
+
+    it('removes a row inside a folder at once when the folder gives the same (List does nothing on a file)', async () => {
+        const { fixture, host, sent } = renderFiles([FOLDER_ROW, storageItem(31, { can_view: 'allow' })]);
+
+        removeButton(host, 'theory.txt').click();
+        await settle(fixture);
+
+        expect(confirmationDialog()).toBeNull();
+        expect(sent).toEqual([{ storage_items: [FOLDER_ROW] }]);
+    });
+
+    it('resets a row that only clears its own deny after the user confirms what the surface no longer denies', async () => {
+        // The folder row gives no View; theory.txt's own row denies View, which the reader holds there.
+        const listOnlyFolder = storageItem(30, { can_list: 'allow' });
+        const { fixture, host, sent } = renderFiles([listOnlyFolder, storageItem(31, { can_view: 'deny' })]);
+
+        removeButton(host, 'theory.txt').click();
+        await settle(fixture);
+
+        expect(text(confirmationDialog())).toContain('theory.txt will no longer deny View in this surface.');
+        expect(sent).toEqual([]);
+
+        confirmationDialog()?.querySelector<HTMLElement>('[data-test="confirm-dialog-confirm-button"]')?.click();
+        await settle(fixture);
+
+        expect(sent).toEqual([{ storage_items: [listOnlyFolder] }]);
+    });
+
+    it('greys a deny the reader could not clear, and clicking it sends nothing', () => {
+        // Clearing the deny would give Edit on theory.txt; the reader holds View only there.
+        const { host, sent } = renderFiles([FOLDER_ROW, storageItem(31, { can_view: 'allow', can_edit: 'deny' })]);
+        const edit = host.querySelector<HTMLButtonElement>('.perm-cell[aria-label^="theory.txt, Edit: deny"]');
+
+        expect(edit?.classList).toContain('perm-cell--greyed');
+        edit?.click();
+
+        expect(sent).toEqual([]);
+    });
+
+    it('"Remove all files" keeps a row holding a deny the reader could not clear, and drops the others', async () => {
+        // Dropping theory.txt's row would clear its Edit deny, which gives Edit; the reader holds View only there.
+        const deniedRow = storageItem(31, { can_view: 'allow', can_edit: 'deny' });
+        const { fixture, host, sent } = renderFiles([FOLDER_ROW, deniedRow]);
+
+        host.querySelector<HTMLButtonElement>('[aria-label^="Remove all files"]')?.click();
+        await settle(fixture);
+        confirmationDialog()?.querySelector<HTMLElement>('[data-test="confirm-dialog-confirm-button"]')?.click();
+        await settle(fixture);
+
+        expect(sent).toEqual([{ storage_items: [deniedRow] }]);
     });
 });
 
@@ -504,6 +773,141 @@ describe('SurfaceCardComponent tool connections', () => {
         expect(card.buildCreateRequest('copy').python_tools).toEqual([
             { id: 7, python_tool: 4, mode: 'deny', name: '', description: '', settings: {} },
         ]);
+    });
+});
+
+describe('SurfaceCardComponent references the user cannot see', () => {
+    /** A python tool and a collection the reader can't see: missing from the lists, named by the surface. */
+    const WITH_HIDDEN: Surface = {
+        ...DETAILS_SURFACE,
+        python_tools: [
+            {
+                id: 11,
+                python_tool: 40,
+                mode: 'allow',
+                name: 'payroll',
+                description: '',
+                settings: {},
+                reference_names: { python_tool: 'Payroll export' },
+            },
+        ],
+        mcp_tools: [{ mcp_tool: 3, mode: 'allow', reference_names: { mcp_tool: 'Web search' } }],
+        knowledge: [
+            {
+                collection: 9,
+                naive_search_config: { search_limit: 3, similarity_threshold: 0.2 },
+                reference_names: { collection: 'HR handbook' },
+            },
+        ],
+    };
+
+    /** `listsLoaded: false` is a catalog reload: the lists still on screen, their loaded flags reset. */
+    function renderWithHidden(listsLoaded = true): {
+        fixture: ComponentFixture<SurfaceCardComponent>;
+        sent: PartialUpdateSurfaceRequest[];
+    } {
+        TestBed.configureTestingModule({
+            providers: [
+                { provide: PermissionsService, useValue: { can: () => true, canAny: () => true } },
+                {
+                    provide: SurfaceCatalogsStore,
+                    useValue: {
+                        pythonTools: signal([]),
+                        mcpTools: signal([{ id: 3, name: 'Web search', description: '', kind: 'mcp' }]),
+                        collections: signal([{ id: 1, name: 'Product docs' }]),
+                        pythonToolsLoaded: signal(listsLoaded),
+                        mcpToolsLoaded: signal(listsLoaded),
+                        collectionsLoaded: signal(listsLoaded),
+                        storageTree: signal([]),
+                        storageFileMeta: signal(new Map()),
+                        loadPythonTools: () => EMPTY,
+                        loadMcpTools: () => EMPTY,
+                        loadCollections: () => EMPTY,
+                        loadStorageTree: () => EMPTY,
+                    },
+                },
+                { provide: StorageApiService, useValue: {} },
+                { provide: CollectionsStorageService, useValue: {} },
+                { provide: ToastService, useValue: {} },
+                { provide: ConfirmationDialogService, useValue: { confirm: () => of(true) } },
+            ],
+        });
+        const fixture = TestBed.createComponent(SurfaceCardComponent);
+        fixture.componentRef.setInput('surface', WITH_HIDDEN);
+        fixture.componentRef.setInput('hideHeader', true);
+        fixture.componentRef.setInput('activeTab', ResourceCode.Tools);
+        fixture.detectChanges();
+        const sent: PartialUpdateSurfaceRequest[] = [];
+        fixture.componentInstance.surfaceChange.subscribe((patch) => sent.push(patch));
+        return { fixture, sent };
+    }
+
+    function rowOf(host: HTMLElement, name: string): HTMLElement | undefined {
+        return Array.from(host.querySelectorAll<HTMLElement>('.res-row')).find((row) =>
+            row.textContent?.includes(name)
+        );
+    }
+
+    it('shows a hidden tool by name with a lock and no way to remove it', () => {
+        const host = renderWithHidden().fixture.nativeElement as HTMLElement;
+
+        const row = rowOf(host, 'Payroll export')!;
+        expect(row.querySelector(`[aria-label="You don't have access to this tool"]`)).not.toBeNull();
+        expect(row.querySelector('[aria-label^="Remove"]')).toBeNull();
+    });
+
+    const SENT_PAYROLL = {
+        id: 11,
+        python_tool: 40,
+        mode: 'allow',
+        name: 'payroll',
+        description: '',
+        settings: {},
+    };
+
+    it('keeps a hidden tool in what a draft or inline surface saves', () => {
+        const card = renderWithHidden().fixture.componentInstance;
+
+        expect(card.buildCreateRequest('Research').python_tools).toEqual([SENT_PAYROLL]);
+    });
+
+    it.each([
+        ['the lists are loaded', true],
+        ['the lists are being reloaded', false],
+    ])('keeps a hidden tool on "Remove all tools" while %s', (_case, listsLoaded) => {
+        const { fixture, sent } = renderWithHidden(listsLoaded);
+
+        (fixture.nativeElement as HTMLElement)
+            .querySelector<HTMLButtonElement>('[aria-label="Remove all tools"]')!
+            .click();
+
+        expect(sent).toEqual([{ python_tools: [SENT_PAYROLL], mcp_tools: [] }]);
+    });
+
+    it('keeps a hidden collection on a picker change while the lists are being reloaded', () => {
+        const { fixture, sent } = renderWithHidden(false);
+
+        fixture.componentInstance.onCollectionsChange([]);
+
+        expect(sent.at(-1)?.knowledge?.map((item) => item.collection)).toEqual([9]);
+    });
+
+    it('keeps a hidden collection when the picked collections change, and never offers it', () => {
+        const { fixture, sent } = renderWithHidden();
+        const card = fixture.componentInstance;
+        card.selectTab(ResourceCode.KnowledgeSources);
+        fixture.detectChanges();
+
+        expect(card.collectionItems().map((item) => item.name)).toEqual(['Product docs']);
+        expect(
+            rowOf(fixture.nativeElement, 'HR handbook')?.querySelector(
+                `[aria-label="You don't have access to this knowledge collection"]`
+            )
+        ).not.toBeNull();
+
+        card.onCollectionsChange([]);
+
+        expect(sent.at(-1)?.knowledge?.map((item) => item.collection)).toEqual([9]);
     });
 });
 

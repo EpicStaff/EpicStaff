@@ -20,6 +20,7 @@ from import_export.preparation import (
     prepare_import_data,
 )
 from import_export.registry import EntityRegistry
+from import_export.services.import_service import _entity_permissions_of
 from loguru import logger
 from rbac.authorship import record_last_edits
 from rbac.models import LastEditTrackedModel
@@ -30,7 +31,12 @@ from rest_framework.exceptions import PermissionDenied, ValidationError
 from tables.import_export.secret_names import names_given_to_created
 from tables.import_export.strategies.graph import GraphStrategy
 from tables.models import Graph
+from tables.models.base_models import BaseGlobalNode
+from tables.models.graph_models import Edge
 from tables.serializers.model_serializers.graph_serializers import GraphSerializer
+from tables.services.approvals.approver_change_access import approver_change_access
+from tables.services.checked_save_locks import lock_org_checked_saves
+from tables.services.trigger_nodes import TriggerNodeInspector, trigger_node_access
 
 # Node entity types that belong to a graph — handled via recreate_graph_children.
 # Start/end nodes are intentionally excluded: they are structural and every
@@ -146,7 +152,7 @@ class PartialImportService:
                 and numbered from its counter, but not added to it.
             effective_permissions: `None` means a trusted internal caller: the
                 permission checks (CREATE on new dependencies, and the import guards'
-                USE for trigger nodes, for approvers and on secrets for a file naming
+                Run for trigger nodes and for approvers, USE on secrets for a file naming
                 them) are skipped, and no placeholder secret is created.
             serializer_context: Context for the read serializers rendering
                 `content`, normally the view's serializer context.
@@ -176,11 +182,16 @@ class PartialImportService:
         if not nodes_data:
             raise ValidationError({"detail": "No nodes found in the import file."})
 
-        id_mapper = IDMapper()
+        # The file is mapped only onto items the importer may view; the pasted nodes are
+        # checked again when the flow is saved, the persisted dependencies here.
+        id_mapper = IDMapper._for_importer(_entity_permissions_of(effective_permissions, org_id))
         id_mapper.skipped = skipped
-        # Refused here, before the transaction opens, so nothing is written: a pasted
-        # trigger node needs flows:USE, pasted approvers need the approver change access,
-        # a named secret needs secrets:USE.
+        # Refused here, before the transaction opens, so nothing is written. A pasted
+        # trigger node is live once saved into `graph`, and pasted approvers decide how it
+        # runs, so each needs Run on that flow; only the collected node entries are
+        # imported, so only they count. The pasted nodes are saved later by the flow save,
+        # but a paste that the flow save would refuse is refused now, so the editor never
+        # shows nodes that cannot be saved.
         run_import_guards(
             ImportGuardContext(
                 export_data=export_data,
@@ -191,6 +202,12 @@ class PartialImportService:
                 stage="after_prepare",
             )
         )
+        if effective_permissions is not None:
+            if TriggerNodeInspector.has_any_in_node_entries(nodes_data):
+                trigger_node_access._assert_may_recreate_into(id_mapper._entity_permissions, graph)
+            approver_change_access.assert_may_paste(
+                id_mapper._entity_permissions, graph, nodes_data
+            )
         run_import_setups(
             id_mapper,
             ImportSetupContext(
@@ -203,7 +220,8 @@ class PartialImportService:
         import_context = ImportContext()
 
         try:
-            with transaction.atomic():
+            with id_mapper._writing():
+                lock_org_checked_saves(org_id)
                 run_import_opening_steps(id_mapper, pasted_data(export_data))
                 # Step 1: import non-node dependencies (LLM configs, tools, etc.)
                 # into the active org, enforcing per-resource CREATE permission.
@@ -270,7 +288,12 @@ class PartialImportService:
         for list_key, field in graph_fields.items():
             if not isinstance(field, serializers.ListSerializer):
                 continue
-            related_rows = getattr(graph, field.source).all()
+            related_rows = getattr(graph, field.source)
+            # The flow's other lists (its Flow files) are not content: their ids are not
+            # node ids. Told by the related rows' model, not by the list's serializer,
+            # which need not be a model serializer (a schedule trigger node's is not).
+            if not issubclass(related_rows.model, (BaseGlobalNode, Edge)):
+                continue
             if list_key == "edge_list":
                 rows = related_rows.filter(
                     start_node_id__in=new_node_ids, end_node_id__in=new_node_ids
@@ -302,7 +325,6 @@ class PartialImportService:
 
         denied_resources = set()
         created_resources: list[LastEditTrackedModel] = []
-
         for entity_type in dep_types:
             if not self.registry.has_strategy(entity_type):
                 logger.warning(
@@ -342,6 +364,7 @@ class PartialImportService:
                     entity_data,
                     id_mapper,
                     is_main=False,
+                    reusable=existing,
                     org_id=org_id,
                     user=user,
                     effective_permissions=effective_permissions,

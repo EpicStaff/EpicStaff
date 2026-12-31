@@ -9,6 +9,7 @@ from rest_framework.exceptions import ValidationError
 
 from agents.models import Surface
 from agents.services.surface_service import SurfaceService
+from tables.services.machine_file_access.copying import _FileAccessCopy
 from rbac.models.enums import Permission, ResourceType
 from import_export.enums import EntityType
 from import_export.id_mapper import IDMapper
@@ -62,7 +63,11 @@ class TestCopy:
         source = _surface(acme, python_tool, MARKER_SETTINGS)
 
         clone = SurfaceService.clone_surface(
-            source, name="transfer-clone", owner_agent=None, user=admin_acme
+            source,
+                name="transfer-clone",
+                owner_agent=None,
+                user=admin_acme,
+                file_access=_FileAccessCopy.for_user(admin_acme, acme.pk),
         )
 
         assert _connection_fields(clone) == [
@@ -74,7 +79,11 @@ class TestCopy:
 
         with pytest.raises(SecretUseDeniedError):
             SurfaceService.clone_surface(
-                source, name="transfer-clone", owner_agent=None, user=no_use_user
+                source,
+                name="transfer-clone",
+                owner_agent=None,
+                user=no_use_user,
+                file_access=_FileAccessCopy.for_user(no_use_user, acme.pk),
             )
 
     def test_cloning_plain_settings_without_use_is_allowed(
@@ -83,7 +92,11 @@ class TestCopy:
         source = _surface(acme, python_tool, {"db_uri": "postgres://plain"})
 
         clone = SurfaceService.clone_surface(
-            source, name="transfer-clone", owner_agent=None, user=no_use_user
+            source,
+                name="transfer-clone",
+                owner_agent=None,
+                user=no_use_user,
+                file_access=_FileAccessCopy.for_user(no_use_user, acme.pk),
         )
 
         assert _connection_fields(clone)[0][2] == {"db_uri": "postgres://plain"}

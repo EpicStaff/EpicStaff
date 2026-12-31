@@ -30,5 +30,6 @@ export function mapTaskNodeToModel(tn: TaskNode): TaskNodeModel {
         input_map: tn.input_map ?? {},
         output_variable_path: tn.output_variable_path,
         size: ui.size,
+        referenceNames: tn.reference_names,
     };
 }

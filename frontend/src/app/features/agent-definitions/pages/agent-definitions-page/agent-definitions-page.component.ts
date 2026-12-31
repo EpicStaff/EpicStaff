@@ -29,7 +29,7 @@ import {
 } from '@shared/components';
 import { HideInlineSubtitleOnOverflowDirective } from '@shared/directives';
 import { ActionCode, ResourceCode } from '@shared/models';
-import { escapeHtml, recycleBinNotice, takeQueryParams } from '@shared/utils';
+import { canOnEntity, escapeHtml, recycleBinNotice, takeQueryParams } from '@shared/utils';
 import { defer, Observable, of, Subject } from 'rxjs';
 import { defaultIfEmpty, finalize, map, switchMap, take, takeUntil, tap } from 'rxjs/operators';
 
@@ -151,9 +151,11 @@ export class AgentDefinitionsPageComponent implements OnInit, CanComponentDeacti
 
     protected readonly tourAnchors = CREATE_AGENT_TOUR_ANCHORS;
 
-    /** Read-only mode when the active org can't mutate agents/surfaces. */
+    /** Read-only mode when the user may not edit the selected agent (or, with none selected, mutate agents at all). */
     protected readonly agentsReadOnly = computed<boolean>(() => {
         this.permissions.active();
+        const agent = this.store.selectedAgent();
+        if (agent) return !canOnEntity(agent, ActionCode.Update, this.permissions, ResourceCode.Agents);
         return !this.permissions.canAny(ResourceCode.Agents, [ActionCode.Create, ActionCode.Update, ActionCode.Delete]);
     });
 
@@ -170,8 +172,9 @@ export class AgentDefinitionsPageComponent implements OnInit, CanComponentDeacti
         if (!node) return [];
         if (node.kind === 'tool') return this.toolActions.menuItems(node.toolKind, node.toolId);
         const surfaces = this.store.surfaces();
+        const agents = this.store.agents();
         return treeNodeMenuItems(node).filter((item) =>
-            isTreeNodeMenuItemAllowed(node, item, surfaces, this.permissions)
+            isTreeNodeMenuItemAllowed(node, item, surfaces, this.permissions, agents)
         );
     });
 
@@ -210,8 +213,22 @@ export class AgentDefinitionsPageComponent implements OnInit, CanComponentDeacti
         return SURFACE_CATEGORIES.find((c) => c.id === place) ?? null;
     });
 
+    /**
+     * A surface an agent owns is that agent's content: changing it needs Edit on the agent. A shared surface keeps
+     * the type-level check of the surface detail.
+     */
+    protected readonly selectedSurfaceOwnerReadOnly = computed<boolean>(() => {
+        const ownerAgentId = this.store.selectedSurfaceView()?.surface.owner_agent;
+        if (ownerAgentId == null) return false;
+        const ownerAgent = this.store.agents().find((agent) => agent.id === ownerAgentId);
+        return !!ownerAgent && !canOnEntity(ownerAgent, ActionCode.Update, this.permissions, ResourceCode.Agents);
+    });
+
+    /** Labels are part of the agent: changing the open agent's labels needs Edit on that agent. */
     protected readonly canUpdateAgents = computed<boolean>(() => {
         this.permissions.active();
+        const agent = this.store.selectedAgent();
+        if (agent) return canOnEntity(agent, ActionCode.Update, this.permissions, ResourceCode.Agents);
         return this.permissions.can(ResourceCode.Agents, ActionCode.Update);
     });
 

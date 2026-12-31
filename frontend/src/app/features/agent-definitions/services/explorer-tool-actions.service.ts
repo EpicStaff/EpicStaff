@@ -8,8 +8,8 @@ import {
     ConfirmationDialogService,
     largeDialogShellConfig,
 } from '@shared/components';
-import { ActionCode, GetMcpToolRequest, GetPythonCodeToolRequest, ResourceCode } from '@shared/models';
-import { extractServerMessage, movedToRecycleBinMessage, SECRET_CODE_COPY_NEEDS_USE_MESSAGE } from '@shared/utils';
+import { ActionCode, GetMcpToolRequest, GetPythonCodeToolRequest } from '@shared/models';
+import { canOnEntity, extractServerMessage, movedToRecycleBinMessage, showCopyWarnings } from '@shared/utils';
 import { forkJoin, Observable, of } from 'rxjs';
 import { catchError, finalize, map, switchMap, tap } from 'rxjs/operators';
 
@@ -86,19 +86,18 @@ export class ExplorerToolActionsService {
     /** The server has not answered the last export start yet: a second click would only repeat the job. */
     private exportStarting = false;
 
-    /** The tool's ⋮ menu, on its row and on its open page: the items this user may pick. */
+    /**
+     * The tool's ⋮ menu, on its row and on its open page: the items this user may pick. An action on the tool is judged
+     * on its own actions; a copy creates a tool, a type-level question.
+     */
     menuItems(kind: ToolKind, id: number): ExplorerMenuItem[] {
         const tool = this.tools.findTool(kind, id);
         if (!tool) return [];
-        return toolMenuItems(tool.builtIn, this.copyBlockedReason(tool)).filter((item) =>
-            this.permissions.can(item.resource, item.action)
+        return toolMenuItems(tool.builtIn, tool.copyBlockedReason).filter((item) =>
+            item.action === ActionCode.Create
+                ? this.permissions.can(item.resource, item.action)
+                : canOnEntity(tool, item.action, this.permissions, item.resource)
         );
-    }
-
-    /** Why this user cannot copy the tool (a custom tool reading secrets they may not use); null when they can. */
-    private copyBlockedReason(tool: ExplorerTool): string | null {
-        const locked = tool.usesSecrets && !this.permissions.can(ResourceCode.Secrets, ActionCode.Use);
-        return tool.kind === 'custom' && locked ? SECRET_CODE_COPY_NEEDS_USE_MESSAGE : null;
     }
 
     run(kind: ToolKind, tool: ExplorerTool, action: ToolCardMenuAction, trigger?: HTMLElement): void {
@@ -308,13 +307,14 @@ export class ExplorerToolActionsService {
     }
 
     private copy(kind: ToolKind, tool: ExplorerTool): void {
-        if (this.copyBlockedReason(tool)) return;
+        if (tool.copyBlockedReason) return;
         this.port(kind)
             .copy(tool.id)
             .pipe(takeUntilDestroyed(this.destroyRef))
             .subscribe({
                 next: (created) => {
                     this.toast.success(`Tool copied as "${created.name}"`);
+                    showCopyWarnings(this.toast, created.warnings);
                     this.tools.showNewTool(kind, created);
                 },
                 error: (err: HttpErrorResponse) =>

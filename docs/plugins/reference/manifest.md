@@ -151,11 +151,11 @@ backend needs, in the same terms as the Roles page:
 
 - `resource_type`: a resource type of EpicStaff's permission catalog, such as `flows`, `files`
   or `secrets`. One entry per type.
-- `actions`: at least one, distinct, from `read create update delete export use`; each must be an
-  action that resource type has and that a role can be given. The catalog differs between
+- `actions`: at least one, distinct, from `read create update delete export use`; each must be a
+  permission that resource type has and that a role can be given. The catalog differs between
   EpicStaff versions, so EpicStaff checks this at upload (`epicstaff-store validate` checks only
   the form). `GET /api/permissions/catalog/` on an EpicStaff lists its resource types and their
-  actions.
+  permissions.
 - `reason`: 1–200 characters, shown to the SuperAdmin who approves the plugin, and to the Org
   Admins of every organization the plugin is granted to.
 
@@ -165,32 +165,32 @@ and `dashboard`. An upload that declares one is refused with `invalid_plugin` at
 ("'audit' cannot be declared by a plugin").
 
 `access` is everything the plugin's backend may do in an organization it is granted to, and
-nothing more: its service account there holds exactly these actions, whoever the call is made
+nothing more: its service account there holds exactly these permissions, whoever the call is made
 for. Running flows and writing schedule, webhook or Telegram trigger nodes needs `flows: use`;
 the review warns when `flows` has `create` or `update` without `use`. `secrets: update`
-changes the value of a secret the plugin created. See
+changes the value of a secret the plugin created, in place. See
 [Declare what your backend may do](../how-to/declare-access.md).
 
 ### user_permissions
 
-Each entry is `{action, description, defaults}`: one action people can be given on the plugin.
+Each entry is `{action, description, defaults}`: one permission people can be given on the plugin.
 
 - `action`: one of `read`, `create`, `update`, `delete`, `export`, `use` (shown as View, Create,
   Edit, Delete, Export, Use), each at most once. `read` (View) is required: without it nobody sees
   the plugin.
-- `description`: 1–200 characters saying what the action means inside your plugin.
+- `description`: 1–200 characters saying what the permission means inside your plugin.
 - `defaults`: `{org_admin, member, viewer}`, all three booleans: whether each built-in role gets
-  the action. Organizations cannot change what built-in roles get; a custom role gets only the
-  actions an Org Admin gives it on the Roles page. The built-in Superadmin role, which the
+  the permission. Organizations cannot change what built-in roles get; a custom role gets only the
+  permissions an Org Admin gives it on the Roles page. The built-in Superadmin role, which the
   first SuperAdmin's membership holds, gets the `org_admin` defaults while its holder is a
   SuperAdmin; someone no longer a SuperAdmin gets nothing through it. Being a SuperAdmin gives no
-  action by itself: a SuperAdmin who is no member of an organization cannot use a plugin there.
-- *Cross-field:* a built-in role that gets any action must also get `read`.
-- *Cross-field:* the built-in roles build on each other. For every action, `viewer: true` needs
+  permission by itself: a SuperAdmin who is no member of an organization cannot use a plugin there.
+- *Cross-field:* a built-in role that gets any permission must also get `read`.
+- *Cross-field:* the built-in roles build on each other. For every permission, `viewer: true` needs
   `member: true`, and `member: true` needs `org_admin: true` (refused at
   `manifest.user_permissions[<i>].defaults`). People assign roles only up to their own plugin
-  actions, so without this an Org Admin could not assign Member.
-- *Cross-field:* an [app menu](#app-menu) entry's `permission` names one of these actions.
+  permissions, so without this an Org Admin could not assign Member.
+- *Cross-field:* an [app menu](#app-menu) entry's `permission` names one of these permissions.
 
 ### settings
 
@@ -227,11 +227,11 @@ why it lives inside `spa`. Each entry is `{label, path, icon, permission}`:
   page can be sent.
 - `icon`: `icons/<name>.svg` or `icons/<name>.png`, where `<name>` is 1 to 63 lower-case letters, digits, `-` and
   `_`, starting with a letter or a digit. Several entries may name the same file.
-- `permission` (optional, default `null`): an action `user_permissions` declares, such as `"delete"`. Only people who
-  hold that action on the plugin, in the organization they are working in, see the entry. An entry without one shows
+- `permission` (optional, default `null`): a permission `user_permissions` declares, such as `"delete"`. Only people who
+  hold that permission on the plugin, in the organization they are working in, see the entry. An entry without one shows
   to everyone who may open the app, and so does an entry that names `read`, which they all hold.
   **Hiding an entry is not access control.** The page it opens stays reachable by its path, typed, bookmarked or
-  linked, by everyone who may open the app. Check the action wherever it protects something: on your backend, in the
+  linked, by everyone who may open the app. Check the permission wherever it protects something: on your backend, in the
   [gateway context](gateway-context.md)'s `permissions`, for every request that reads or changes it, and on the page,
   in the [JS SDK](js-sdk.md)'s `session.permissions`, so that a person without it is told so.
 - At most 12 entries. Paths are distinct, and so are labels, compared after Unicode NFKC normalization and case
@@ -264,8 +264,8 @@ What people see:
   `/projects/2` the `/projects` entry. The `/` entry is highlighted on the root page only. The highlight follows
   EpicStaff's address, which follows the page's `nav.changed`. So it follows links inside the app only when the page
   speaks the frame protocol, as the JS SDK's `startPlugin` does.
-- An entry with a `permission` is left out of the menu of everyone who does not hold that action. EpicStaff filters
-  the menu on the server, with the person's actions in the organization they are working in: the same `permissions`
+- An entry with a `permission` is left out of the menu of everyone who does not hold that permission. EpicStaff filters
+  the menu on the server, with the person's permissions in the organization they are working in: the same `permissions`
   the Apps list reports. After an Org Admin changes what a role holds, the menu follows once the list of apps
   refreshes.
 - An app with no menu gets the same sidebar, without the entries.

@@ -10,7 +10,8 @@ export interface ComputationConfig {
     global_kwargs?: Record<string, unknown>;
     input_map?: Record<string, string>;
     output_variable_path?: string | null;
-    secret_ids?: number[];
+    /** `null` for a secret the user can't see: it still locks the code. */
+    secret_ids?: (number | null)[];
     secret_names?: string[];
     /** Seconds one run of the code may take; absent until set, then the backend applies its default. */
     execution_timeout?: number;

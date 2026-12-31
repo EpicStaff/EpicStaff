@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from rest_framework import serializers
+from tables.serializers.utils.reference_names import ReferenceNamesSerializerMixin
 
 from agents.exceptions import SurfaceValidationError
 from agents.models.surface_models import (
@@ -30,26 +31,42 @@ from agents.serializers.surface_serializers import (
     SurfaceMcpToolWriteSerializer,
     SurfacePythonToolWriteSerializer,
     SurfaceStorageItemWriteSerializer,
+    _HiddenStorageFileReadsAsNullMixin,
 )
 from agents.validators.surface_validator import SurfaceValidator
 
 
-class InlineSurfacePythonToolReadSerializer(serializers.ModelSerializer):
+class InlineSurfacePythonToolReadSerializer(
+    ReferenceNamesSerializerMixin, serializers.ModelSerializer
+):
+    reference_name_fields = {"python_tool": "python_tool"}
+
     class Meta:
         model = InlineSurfacePythonTool
         fields = ["id", "python_tool", "mode", "name", "description", "settings"]
+        read_only_fields = fields
 
 
-class InlineSurfaceMcpToolReadSerializer(serializers.ModelSerializer):
+class InlineSurfaceMcpToolReadSerializer(
+    ReferenceNamesSerializerMixin, serializers.ModelSerializer
+):
+    reference_name_fields = {"mcp_tool": "mcp_tool"}
+
     class Meta:
         model = InlineSurfaceMcpTool
         fields = ["mcp_tool", "mode"]
+        read_only_fields = fields
 
 
-class InlineSurfaceStorageItemReadSerializer(serializers.ModelSerializer):
+class InlineSurfaceStorageItemReadSerializer(
+    _HiddenStorageFileReadsAsNullMixin, ReferenceNamesSerializerMixin, serializers.ModelSerializer
+):
+    reference_name_fields = {"storage_file": "file"}
+
     class Meta:
         model = InlineSurfaceStorageItem
         fields = ["storage_file", "can_list", "can_view", "can_edit", "can_delete"]
+        read_only_fields = fields
 
 
 class InlineSurfaceNaiveSearchConfigReadSerializer(serializers.ModelSerializer):
@@ -130,7 +147,11 @@ class InlineSurfaceGraphDriftSearchConfigReadSerializer(serializers.ModelSeriali
         ]
 
 
-class InlineSurfaceKnowledgeReadSerializer(serializers.ModelSerializer):
+class InlineSurfaceKnowledgeReadSerializer(
+    ReferenceNamesSerializerMixin, serializers.ModelSerializer
+):
+    reference_name_fields = {"collection": "knowledge_source"}
+
     naive_search_config = InlineSurfaceNaiveSearchConfigReadSerializer(read_only=True)
     graph_basic_search_config = InlineSurfaceGraphBasicSearchConfigReadSerializer(read_only=True)
     graph_local_search_config = InlineSurfaceGraphLocalSearchConfigReadSerializer(read_only=True)
@@ -147,6 +168,7 @@ class InlineSurfaceKnowledgeReadSerializer(serializers.ModelSerializer):
             "graph_global_search_config",
             "graph_drift_search_config",
         ]
+        read_only_fields = fields
 
 
 class InlineSurfaceReadSerializer(serializers.ModelSerializer):
@@ -189,22 +211,37 @@ class InlineSurfaceWriteSerializer(serializers.Serializer):
         return attrs
 
 
-class AgentInlineSurfacePythonToolReadSerializer(serializers.ModelSerializer):
+class AgentInlineSurfacePythonToolReadSerializer(
+    ReferenceNamesSerializerMixin, serializers.ModelSerializer
+):
+    reference_name_fields = {"python_tool": "python_tool"}
+
     class Meta:
         model = AgentInlineSurfacePythonTool
         fields = ["id", "python_tool", "mode", "name", "description", "settings"]
+        read_only_fields = fields
 
 
-class AgentInlineSurfaceMcpToolReadSerializer(serializers.ModelSerializer):
+class AgentInlineSurfaceMcpToolReadSerializer(
+    ReferenceNamesSerializerMixin, serializers.ModelSerializer
+):
+    reference_name_fields = {"mcp_tool": "mcp_tool"}
+
     class Meta:
         model = AgentInlineSurfaceMcpTool
         fields = ["mcp_tool", "mode"]
+        read_only_fields = fields
 
 
-class AgentInlineSurfaceStorageItemReadSerializer(serializers.ModelSerializer):
+class AgentInlineSurfaceStorageItemReadSerializer(
+    _HiddenStorageFileReadsAsNullMixin, ReferenceNamesSerializerMixin, serializers.ModelSerializer
+):
+    reference_name_fields = {"storage_file": "file"}
+
     class Meta:
         model = AgentInlineSurfaceStorageItem
         fields = ["storage_file", "can_list", "can_view", "can_edit", "can_delete"]
+        read_only_fields = fields
 
 
 class AgentInlineSurfaceNaiveSearchConfigReadSerializer(serializers.ModelSerializer):
@@ -285,7 +322,11 @@ class AgentInlineSurfaceGraphDriftSearchConfigReadSerializer(serializers.ModelSe
         ]
 
 
-class AgentInlineSurfaceKnowledgeReadSerializer(serializers.ModelSerializer):
+class AgentInlineSurfaceKnowledgeReadSerializer(
+    ReferenceNamesSerializerMixin, serializers.ModelSerializer
+):
+    reference_name_fields = {"collection": "knowledge_source"}
+
     naive_search_config = AgentInlineSurfaceNaiveSearchConfigReadSerializer(read_only=True)
     graph_basic_search_config = AgentInlineSurfaceGraphBasicSearchConfigReadSerializer(
         read_only=True
@@ -310,6 +351,7 @@ class AgentInlineSurfaceKnowledgeReadSerializer(serializers.ModelSerializer):
             "graph_global_search_config",
             "graph_drift_search_config",
         ]
+        read_only_fields = fields
 
 
 class AgentInlineSurfaceReadSerializer(serializers.ModelSerializer):

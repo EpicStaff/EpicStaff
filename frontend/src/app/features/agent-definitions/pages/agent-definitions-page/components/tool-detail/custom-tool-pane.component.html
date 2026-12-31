@@ -42,6 +42,10 @@
 
         @if (settingsExpanded()) {
             <div class="section__body">
+                @if (lockedReason(); as reason) {
+                    <app-hint-message>{{ reason }}</app-hint-message>
+                }
+
                 <div class="field">
                     <label
                         class="label label--with-help"
@@ -50,7 +54,7 @@
                         <span>Name<span class="required">*</span></span>
                         <app-help-tooltip text="A unique, descriptive name for your custom tool." />
                     </label>
-                    @if (isReadOnly()) {
+                    @if (isReadOnly() || areModelFacingFieldsReadOnly()) {
                         <p class="field__value">{{ form.controls.name.value }}</p>
                     } @else {
                         <input
@@ -75,7 +79,7 @@
                         [scope]="labelScope"
                         [itemKey]="labelKey()"
                         [pendingLabelIds]="draftLabelIds"
-                        [editable]="canEditLabels"
+                        [editable]="canEditLabels()"
                     />
                 </div>
 
@@ -103,7 +107,7 @@
                         <app-help-tooltip text="Describe what this tool does so agents know when to use it." />
                     </div>
                     @if (descriptionExpanded()) {
-                        @if (isReadOnly()) {
+                        @if (isReadOnly() || areModelFacingFieldsReadOnly()) {
                             <p
                                 id="custom-tool-description"
                                 class="field__value"
@@ -132,7 +136,7 @@
                         <div class="form-section">
                             <app-node-secrets-field
                                 [value]="selectedSecretIds()"
-                                [readonly]="isReadOnly() || !canEditSecrets()"
+                                [readonly]="isReadOnly()"
                                 [names]="secretNames()"
                                 [tooltipText]="secretsTooltip()"
                                 (valueChange)="onSecretsChange($event)"
@@ -163,7 +167,7 @@
                             [showSearch]="true"
                             searchPlaceholder="Search by virtual environment name..."
                             [loading]="loadingVenvs()"
-                            [readonly]="isCodeReadOnly()"
+                            [readonly]="isCodeAndVenvReadOnly()"
                             (opened)="onVenvDropdownOpened()"
                             (changed)="onVenvChanged($event)"
                         />
@@ -231,7 +235,7 @@
             @if (parametersTableMode()) {
                 <app-parameters-table-view
                     [variables]="tableVariables()"
-                    [readOnly]="isCodeReadOnly()"
+                    [readOnly]="areVariablesReadOnly()"
                     [initialDrillStack]="tableDrillStack()"
                     (variablesChange)="onVariablesChange($event)"
                     (drillStackChange)="onDrillStackChange($event)"
@@ -249,7 +253,7 @@
                                 [text]="variablesSchemaTooltip"
                                 position="top"
                             />
-                            @if (!isCodeReadOnly() && jsonIssues().length && lastValidJson()) {
+                            @if (!areVariablesReadOnly() && jsonIssues().length && lastValidJson()) {
                                 <button
                                     type="button"
                                     class="revert-action"
@@ -359,7 +363,7 @@
                         [pythonCode]="form.controls.pythonCode.value"
                         [showHeader]="false"
                         [secretNames]="secretNames()"
-                        [readOnly]="isCodeReadOnly()"
+                        [readOnly]="isCodeAndVenvReadOnly()"
                         (pythonCodeChange)="onPythonCodeChange($event)"
                         (errorChange)="onPythonErrorChange($event)"
                     />

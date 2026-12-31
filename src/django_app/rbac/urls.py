@@ -41,6 +41,10 @@ from rbac.views.profile import (
     ProfileView,
 )
 from rbac.views.profile_preferences import ProfilePreferenceSectionView
+from rbac.views.role_entity_permissions import (
+    NewRoleEntityPermissionsViewSet,
+    RoleEntityPermissionsViewSet,
+)
 from rbac.views.roles import RoleAdminViewSet
 from rbac.views.users import UserAdminViewSet
 
@@ -159,6 +163,26 @@ urlpatterns = [
         "api/admin/organizations/<int:pk>/retention/",
         OrganizationRetentionAdminViewSet.as_view({"get": "retrieve", "patch": "partial_update"}),
         name="admin-organization-retention",
+    ),
+    path(
+        "api/admin/roles/<int:pk>/entity-permissions/",
+        RoleEntityPermissionsViewSet.as_view({"get": "list"}),
+        name="admin-role-entity-permissions",
+    ),
+    path(
+        "api/admin/roles/<int:pk>/entity-permissions/files/",
+        RoleEntityPermissionsViewSet.as_view({"get": "files"}),
+        name="admin-role-file-entity-permissions",
+    ),
+    path(
+        "api/admin/roles/entity-permissions/",
+        NewRoleEntityPermissionsViewSet.as_view({"get": "list"}),
+        name="admin-new-role-entity-permissions",
+    ),
+    path(
+        "api/admin/roles/entity-permissions/files/",
+        NewRoleEntityPermissionsViewSet.as_view({"get": "files"}),
+        name="admin-new-role-file-entity-permissions",
     ),
     path(
         "api/admin/organizations/<int:pk>/model-policy/",

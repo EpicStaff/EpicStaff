@@ -9,16 +9,19 @@ before anything is changed upstream. Binned owners and code no tool or node owns
 block. The sandbox service is the external boundary and the only thing replaced here.
 """
 
+import re
 from unittest.mock import patch
 
 import pytest
 from foundation.transport.http.errors import ClientConnectionError
 from proxies.sandbox.models import SandboxVenvBinding
-from rbac.models import Organization
+from rbac.models import Organization, OrganizationUser
+from rbac.models.enums import Permission
 from rest_framework import status
 
 from tables.models import PythonCode
 from tables.models.graph_models import Graph, PythonNode
+from tests.entity_permission_fixtures import client_of, give_rule, make_role
 from tests.error_envelope import error_codes, error_text
 from tools.models import PythonCodeTool
 
@@ -121,6 +124,34 @@ def test_a_venv_a_live_owner_runs_in_is_refused_before_anything_changes(
     assert named_owner in error_text(response.data)
     sandbox_client.update.assert_not_called()
     sandbox_client.stop_build.assert_not_called()
+    assert SandboxVenvBinding.objects.filter(pk=binding.pk).exists()
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("one_in_view", [True, False], ids=["one-in-view", "all-hidden"])
+def test_the_refusal_names_only_owners_in_view_and_never_counts_the_others(
+    django_user_model, default_org, binding, sandbox_client, one_in_view
+):
+    everything = int(Permission.READ | Permission.UPDATE | Permission.DELETE)
+    role = make_role(default_org, "Cleaner", venvs=everything, tools=everything, flows=everything)
+    user = django_user_model.objects.create_user(
+        email="cleaner@example.com", password="StrongPass123!"
+    )
+    OrganizationUser.objects.create(user=user, org=default_org, role=role)
+    _held_by_tool(default_org, binding)
+    _held_by_node(default_org, binding)
+    give_rule(role, Graph.objects.get(name="Flow"), 0)
+    if not one_in_view:
+        give_rule(role, PythonCodeTool.objects.get(name="Extract PDF"), 0)
+
+    response = delete_venv(client_of(user, default_org), binding)
+
+    assert response.status_code == status.HTTP_409_CONFLICT, response.content
+    told = response.data["errors"][0]["detail"]
+    assert ("Extract PDF" in told) is one_in_view
+    assert "Transform" not in told
+    assert "you don't have access to" in told
+    assert not re.search(r"\d", told)
     assert SandboxVenvBinding.objects.filter(pk=binding.pk).exists()
 
 

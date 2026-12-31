@@ -64,25 +64,20 @@ describe('FlowGraphCoreMenuComponent', () => {
         expect(emitted).toEqual([{ type: NodeType.AGENT }]);
     });
 
-    it('hides trigger and Human approval nodes from a user who may not run flows and file nodes from one without Files:Read', () => {
-        const gated = [
-            'Schedule Trigger',
-            'Webhook Trigger',
-            'Telegram Trigger',
-            'Human approval',
-            'File Extractor',
-            'Audio to text',
-        ];
-        expect(itemLabels()).toEqual(expect.arrayContaining(gated));
+    it('hides the trigger and Human approval nodes from a user who may not run flows, and offers the file nodes without any Files permission', () => {
+        const triggers = ['Schedule Trigger', 'Webhook Trigger', 'Telegram Trigger', 'Human approval'];
+        expect(itemLabels()).toEqual(expect.arrayContaining(triggers));
 
+        // Members:Read too, so only the missing Run hides the Human approval node.
         grantPermissions({
             [ResourceCode.Flows]: FLOW_ACTIONS_WITHOUT_USE,
-            [ResourceCode.Files]: [ActionCode.Create],
             [ResourceCode.Memberships]: [ActionCode.Read],
         });
         fixture.detectChanges();
 
-        expect(itemLabels().filter((label) => gated.includes(label ?? ''))).toEqual([]);
-        expect(itemLabels()).toEqual(expect.arrayContaining(['Python Node', 'Agent Node', 'End']));
+        expect(itemLabels().filter((label) => triggers.includes(label ?? ''))).toEqual([]);
+        expect(itemLabels()).toEqual(
+            expect.arrayContaining(['Python Node', 'Agent Node', 'End', 'File Extractor', 'Audio to text'])
+        );
     });
 });

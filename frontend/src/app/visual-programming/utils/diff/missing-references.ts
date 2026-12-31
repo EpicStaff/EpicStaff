@@ -12,7 +12,7 @@ import { MissingReference, VersionKeyValueTableNames, VersionWarningReferences }
  * the plain preview for its markers, without building a diff.
  */
 export function buildVersionMissingReferences(
-    versionFlow: FlowModel,
+    versionFlow: Pick<FlowModel, 'nodes'>,
     versionWarningReferences: VersionWarningReferences,
     frontendFoundReferences: ReadonlyMap<string, readonly MissingReference[]>
 ): ReadonlyMap<string, readonly MissingReference[]> {
@@ -34,7 +34,7 @@ export function buildVersionMissingReferences(
  * unbound Key-Value table, remove this source (the warning becomes the only one) instead of deduplicating.
  */
 export function buildFrontendFoundReferences(
-    versionFlow: FlowModel,
+    versionFlow: Pick<FlowModel, 'nodes'>,
     versionKeyValueTableNames: VersionKeyValueTableNames
 ): ReadonlyMap<string, readonly MissingReference[]> {
     const references = new Map<string, MissingReference[]>();

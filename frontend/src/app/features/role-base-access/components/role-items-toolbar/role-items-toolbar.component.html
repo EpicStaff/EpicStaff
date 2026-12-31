@@ -1,0 +1,12 @@
+<div class="toolbar">
+    <app-search
+        mod="small"
+        width="280px"
+        [placeholder]="searchPlaceholder()"
+        [ariaLabel]="searchAriaLabel()"
+        [(searchTerm)]="searchTerm"
+    />
+</div>
+@for (note of notes(); track note) {
+    <p class="status">{{ note }}</p>
+}

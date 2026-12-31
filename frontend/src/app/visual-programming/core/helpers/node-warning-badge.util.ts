@@ -2,10 +2,10 @@ import { MatTooltip } from '@angular/material/tooltip';
 
 /**
  * One warning a node raises on the canvas. `blocked` is the red "missing reference" style, `warning` the red
- * alert-triangle one.
+ * alert-triangle one, `notice` a problem that does not stop the run, drawn yellow.
  */
 export interface NodeWarningBadge {
-    kind: 'warning' | 'blocked';
+    kind: 'warning' | 'blocked' | 'notice';
     label: string;
     tooltip: string;
 }

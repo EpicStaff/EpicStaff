@@ -38,10 +38,11 @@ describe('knowledge-retriever node save', () => {
             ...saved,
             data: { ...saved.data, continue_on_search_error: true },
         };
-        const current = { nodes: [toggled], connections: [] } as unknown as FlowModel;
+        const previous: FlowModel = { nodes: [saved], connections: [], storageFilePermissions: [] };
+        const current: FlowModel = { nodes: [toggled], connections: [], storageFilePermissions: [] };
 
-        const diff = getNodeDiff({ nodes: [saved], connections: [] } as unknown as FlowModel, current);
-        const payload = buildBulkSavePayload(1, diff, emptyConnectionDiff, current, new Map(), 1);
+        const diff = getNodeDiff(previous, current);
+        const payload = buildBulkSavePayload(1, diff, emptyConnectionDiff, current, new Map(), 1, previous);
 
         expect(payload['knowledge_node_list']).toEqual([
             expect.objectContaining({ id: 40, continue_on_search_error: true }),

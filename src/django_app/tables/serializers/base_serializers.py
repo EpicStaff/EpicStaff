@@ -1,6 +1,8 @@
 from django.conf import settings
 from django.core.exceptions import ValidationError as DjangoValidationError
+from rbac.access.entity_permissions.registry import kind_for
 from rbac.authorship import AuthorStampingSerializerMixin, LastEditFieldsSerializerMixin
+from rbac.scoping.entity_permission_fields import _persisted_ids
 from rbac.scoping.fields import (
     resolve_active_org_id,
 )
@@ -13,6 +15,12 @@ from tables.models.webhook_models import (
     webhook_path_validator,
 )
 from tables.serializers.utils.list_fields import BoundedListField
+from tables.serializers.utils.reference_names import (
+    _rendered_objects,
+    _renders_for_a_person,
+    _RequestReferences,
+    _shown_id,
+)
 from tables.serializers.utils.soft_delete_fields import KeptLinkPrimaryKeyRelatedField
 from tables.services.webhook_allowed_senders import (
     MAX_RAW_ALLOWED_SENDER_ENTRIES,
@@ -31,6 +39,9 @@ from tables.services.webhook_trigger_service import (
     build_webhook_url,
     validate_path_uniqueness,
 )
+
+# The secrets a trigger's render names, by their path from the trigger.
+_WEBHOOK_TRIGGER_SECRET_PATHS = (("auth", "secret"),)
 
 
 class WebhookTriggerNestedSerializer(
@@ -172,21 +183,66 @@ class WebhookTriggerNestedSerializer(
         auth = getattr(instance, "auth", None)
         # The id only, never the name or value: an edit form pre-selects it and
         # resolves the label from the secrets list.
+        # A secret the reader cannot view is shown as no secret at all.
+        auth_secret_id = self._shown_secret_id(auth.secret_id) if auth is not None else None
         rep["auth"] = (
             {
                 "kind": auth.kind,
-                "secret_id": auth.secret_id,
-                "secret_tail": auth.secret.tail if auth.secret_id else None,
+                "secret_id": auth_secret_id,
+                "secret_tail": auth.secret.tail if auth_secret_id else None,
             }
             if auth is not None
             else None
         )
+
+        if _renders_for_a_person(self.context):
+            # Spec 6.4: the name of a related secret is shown even when it is hidden.
+            rep["reference_names"] = {
+                "auth_secret_id": self._secret_name(auth.secret_id if auth is not None else None)
+            }
 
         telegram_registration_warning = getattr(instance, "_telegram_registration_warning", None)
         if telegram_registration_warning:
             rep["telegram_registration_warning"] = telegram_registration_warning
 
         return rep
+
+    def _shown_secret_id(self, secret_id: int | None) -> int | None:
+        """The id of a secret the trigger names, or None when the reader cannot View it.
+
+        The secrets of every trigger rendered next to this one are judged together.
+        """
+        return _shown_id(
+            self,
+            kind_for("secret"),
+            secret_id,
+            lambda: {
+                entity_id
+                for trigger in _rendered_objects(self) or []
+                for path in _WEBHOOK_TRIGGER_SECRET_PATHS
+                for entity_id in _persisted_ids(trigger, path)
+            },
+        )
+
+    def _secret_name(self, secret_id: int | None) -> str | None:
+        """The name of a secret the trigger names, whether or not the reader may View it.
+
+        The secrets of every trigger rendered next to this one are read together.
+        """
+        if secret_id is None:
+            return None
+        references = _RequestReferences.of(self.context["request"])
+        references.load(
+            "secret",
+            {
+                entity_id
+                for trigger in _rendered_objects(self) or []
+                for path in _WEBHOOK_TRIGGER_SECRET_PATHS
+                for entity_id in _persisted_ids(trigger, path)
+            },
+        )
+        reference = references.get("secret", secret_id)
+        return reference.name if reference else None
 
     def get_current_secret_reference(self, source):
         """The persisted secret on this trigger's auth row, for the `auth_secret_id` kept-link field.

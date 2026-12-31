@@ -16,7 +16,7 @@ from ai_models.services.connection_arguments import (
 )
 from ai_models.services.decision_config_review import DecisionConfigReviewService
 from ai_models.services.org_default_model_resolver import OrgDefaultModelResolver
-from django.db.models import Prefetch
+from django.db.models import Model, Prefetch
 from knowledge.services.rag_registry import resolve_rag_in_collection
 from loguru import logger
 from src.shared.models import (
@@ -57,7 +57,7 @@ from src.shared.models import (
     variables_to_args_schema,
 )
 from src.shared.models.decision_models import DECISION_PROMPT_KIND, DecisionConfigData
-from src.shared.models.storage_scope import StorageGrant
+from src.shared.models.storage_scope import StorageAccessEntry
 from storage_credentials.resource_names import org_storage_prefix
 from tables.exceptions import (
     ConfigNeedsReviewError,
@@ -75,7 +75,6 @@ from tables.models.graph_models import (
     EndNode,
     FileExtractorNode,
     Graph,
-    GraphStorageFile,
     HumanApprovalNode,
     KeyValueNode,
     KnowledgeNode,
@@ -89,6 +88,17 @@ from tables.models.webhook_models import (
     WebhookTrigger,
     WebhookTriggerAuth,
 )
+from tables.services.machine_file_access.file_access_entries import (
+    CompiledFileAccess,
+    register_storage_access,
+)
+from tables.services.machine_file_access.file_access_resolution import to_entries
+from tables.services.machine_file_access.flow_files import (
+    NODE_FILE_ACCESS_SLOTS,
+    FlowFilesOfRun,
+    NodeFileAccessSlot,
+    slot_running,
+)
 from tables.services.rag_assignment_service import SearchConfigService
 from tables.services.secrets import (
     SecretResolutionError,
@@ -97,9 +107,9 @@ from tables.services.secrets import (
 )
 from tables.services.secrets.declaration_validator import binned_secret_names
 from tables.services.secrets.secret_resolver import extract_secret_marker_names
-from tables.services.storage_grants.flags import storage_grant_of
 from tables.services.webhook_allowed_senders import published_allowed_senders
 from tools.models import McpTool, PythonCodeTool
+from tools.models.python_code_tool_models import tool_user_input_defaults
 from utils.graph_utils import (
     SINGLE_LOOKUP_RESOLVER,
     NodeNameResolver,
@@ -246,45 +256,6 @@ class ConverterService(metaclass=SingletonMeta):
             llm_main_secret_argument=llm_config_main_secret_argument(llm) if llm else "api_key",
         )
 
-    def _resolve_allowed_paths_for_graph(self, graph_id: int) -> list[str]:
-        return list(
-            GraphStorageFile.objects.filter(graph_id=graph_id)
-            .select_related("storage_file")
-            .values_list("storage_file__path", flat=True)
-        )
-
-    def attached_storage_paths(self, graph_id: int) -> list[str]:
-        """Return the paths of the files and folders attached to a graph.
-
-        A caller converting several nodes of one graph reads this once and hands it to
-        each conversion as `attached_storage_paths`, so the number of queries does not
-        grow with the number of nodes.
-        """
-        return self._resolve_allowed_paths_for_graph(graph_id)
-
-    def _resolve_storage_scope(
-        self,
-        graph_id: int | None,
-        org_id: int | None,
-        extra_paths: list[str],
-        attached_storage_paths: list[str] | None = None,
-    ) -> tuple[list[str] | None, str | None]:
-        """Return `(storage_allowed_paths, storage_org_prefix)` for one code slot.
-
-        Allowed paths are the graph's attached files followed by `extra_paths`, the
-        folders the run itself may write to (`sessions/<id>/` in a real run). Both
-        are None when there is no graph to scope the slot by. Flow-node code always uses
-        storage, so its callers must pass the graph. `attached_storage_paths` are the graph's
-        attached paths when the caller has them already; they are read from the graph
-        when omitted.
-        """
-        if graph_id is None:
-            return None, None
-        if attached_storage_paths is None:
-            attached_storage_paths = self._resolve_allowed_paths_for_graph(graph_id)
-        allowed_paths = attached_storage_paths + extra_paths
-        return allowed_paths, self.storage_prefix_for_org(org_id)
-
     @staticmethod
     def storage_prefix_for_org(org_id: int | None) -> str | None:
         """Return the storage key prefix of an organization, or None without one."""
@@ -315,17 +286,19 @@ class ConverterService(metaclass=SingletonMeta):
         tool: PythonCodeTool | McpTool,
         graph_id: int | None = None,
         session_id: int | None = None,
-        storage_allowed_paths_override: list[str] | None = None,
+        storage_access: CompiledFileAccess | None = None,
         storage_org_prefix_override: str | None = None,
         org_id_override: int | None = None,
         connection: CombinedSurfacePythonToolData | None = None,
     ) -> BaseToolData:
         """Convert a tool into its run payload.
 
-        `connection` applies to a PythonCodeTool only: its name, description and
-        settings replace the tool's own (see `convert_python_code_tool_to_pydantic`).
-        A named connection gets its own `unique_name`, so the agent keeps two
-        connections of one tool apart.
+        `storage_access` is the file access of the machine the tool runs in: a python
+        tool that uses storage gets exactly it, nothing else (see
+        `convert_python_code_tool_to_pydantic`). `connection` applies to a PythonCodeTool
+        only: its name, description and settings replace the tool's own. A named
+        connection gets its own `unique_name`, so the agent keeps two connections of one
+        tool apart.
         """
         if isinstance(tool, PythonCodeTool):
             unique_name = f"python-code-tool:{tool.pk}"
@@ -335,7 +308,7 @@ class ConverterService(metaclass=SingletonMeta):
                 tool,
                 graph_id=graph_id,
                 session_id=session_id,
-                storage_allowed_paths_override=storage_allowed_paths_override,
+                storage_access=storage_access,
                 storage_org_prefix_override=storage_org_prefix_override,
                 org_id_override=org_id_override,
                 connection=connection,
@@ -356,11 +329,11 @@ class ConverterService(metaclass=SingletonMeta):
         storage_org_prefix: str | None = None,
         session_id: int | None = None,
         org_id: int | None = None,
-        storage_grant: StorageGrant | None = None,
+        storage_access_key: str | None = None,
         system_venv: str | None = None,
     ):
         return PythonCodeData(
-            storage_grant=storage_grant,
+            storage_access_key=storage_access_key,
             venv_id=int(python_code.venv.resource_id) if python_code.venv_id else None,
             system_venv=system_venv,
             code=python_code.code,
@@ -382,50 +355,21 @@ class ConverterService(metaclass=SingletonMeta):
             org_id=org_id,
         )
 
-    @staticmethod
-    def _get_user_input_defaults(variables: list[dict]) -> dict:
-        return {
-            var["name"]: var["default_value"]
-            for var in variables
-            if var.get("input_type") in ("user_input", "mixed")
-            and var.get("default_value") is not None
-        }
-
-    def _tool_storage_allowed_paths(
-        self,
-        graph_id: int | None,
-        session_id: int | None,
-        granted_paths_override: list[str] | None,
-    ) -> list[str] | None:
-        """Return the storage paths a python tool's run may reach, or None for no storage.
-
-        A tool has storage exactly when what hands it to the agent grants at least one
-        file or folder: the surface's granted paths (`granted_paths_override`), else the
-        flow's attached files. The session folder `sessions/<id>/` is added only to a run
-        that already has a grant, so on its own it never gives a tool storage.
-        """
-        granted_paths = granted_paths_override
-        if granted_paths is None and graph_id is not None:
-            granted_paths = self._resolve_allowed_paths_for_graph(graph_id)
-        if not granted_paths:
-            return None
-        if session_id is None:
-            return granted_paths
-        # Rebuild rather than `.append()`: the override may be one list shared across
-        # several tool conversions (see `base_node_payload_service._build_tool_pool`).
-        return [*granted_paths, f"sessions/{session_id}/"]
-
     def convert_python_code_tool_to_pydantic(
         self,
         python_code_tool: PythonCodeTool,
         graph_id: int | None = None,
         session_id: int | None = None,
-        storage_allowed_paths_override: list[str] | None = None,
+        storage_access: CompiledFileAccess | None = None,
         storage_org_prefix_override: str | None = None,
         org_id_override: int | None = None,
         connection: CombinedSurfacePythonToolData | None = None,
     ) -> PythonCodeToolData:
         """Convert a python tool into its run payload, as `connection` configures it.
+
+        A tool runs with `storage_access`, the file access of the machine it runs in, and
+        with the session's own folder, when that access allows an action on some path;
+        otherwise, or without `storage_access`, it gets no files.
 
         The connection's settings override the tool's user-set defaults. Their secret
         markers stay in the code's globals as written, and each marker's secret name
@@ -433,9 +377,7 @@ class ConverterService(metaclass=SingletonMeta):
         secrets travel and the tool reads it through `resolve_setting`. An empty name
         or description falls back to the tool's own.
         """
-        storage_allowed_paths = self._tool_storage_allowed_paths(
-            graph_id, session_id, storage_allowed_paths_override
-        )
+        storage_access_key, storage_allowed_paths = _tool_storage_scope(storage_access, session_id)
         storage_org_prefix = None
         if storage_allowed_paths:
             if storage_org_prefix_override is not None:
@@ -448,7 +390,7 @@ class ConverterService(metaclass=SingletonMeta):
             org_id = self._resolve_authoritative_org_id_for_graph(graph_id)
 
         variables = python_code_tool.declared_variables
-        user_defaults = self._get_user_input_defaults(variables)
+        user_defaults = tool_user_input_defaults(variables)
         python_code_data = self.convert_python_code_to_pydantic(
             python_code_tool.python_code,
             use_storage=bool(storage_allowed_paths),
@@ -456,6 +398,7 @@ class ConverterService(metaclass=SingletonMeta):
             storage_org_prefix=storage_org_prefix,
             session_id=session_id,
             org_id=org_id,
+            storage_access_key=storage_access_key,
             system_venv=python_code_tool.system_venv,
         )
         # A PythonCodeTool is org-owned, not graph-owned, so the session-start graph
@@ -679,33 +622,28 @@ class ConverterService(metaclass=SingletonMeta):
 
     def _convert_code_slot(
         self,
-        python_code: PythonCode,
+        node: PythonNode | WebhookTriggerNode | ClassificationDecisionTableNode,
+        code_field: str,
         graph_id: int | None,
         session_id: int | None,
         extra_storage_paths: list[str] | None,
         org_id: int | None,
-        storage_grant: StorageGrant | None = None,
-        attached_storage_paths: list[str] | None = None,
+        flow_files: FlowFilesOfRun | None,
+        storage_access_by_key: dict[str, list[StorageAccessEntry]] | None,
     ) -> PythonCodeData:
+        """Convert the code of `node`'s `code_field`; it runs with what its slot gets (`_picked_access`)."""
         org_id = self._org_id_for_graph(graph_id, org_id)
-        writable_paths = list(extra_storage_paths or [])
-        if session_id is not None:
-            writable_paths.append(f"sessions/{session_id}/")
-        storage_allowed_paths, storage_org_prefix = self._resolve_storage_scope(
-            graph_id=graph_id,
-            org_id=org_id,
-            extra_paths=writable_paths,
-            attached_storage_paths=attached_storage_paths,
-        )
-
+        access = _picked_access(node, slot_running(type(node), code_field), flow_files)
         return self.convert_python_code_to_pydantic(
-            python_code=python_code,
+            python_code=getattr(node, code_field),
             use_storage=True,
-            storage_allowed_paths=storage_allowed_paths,
-            storage_org_prefix=storage_org_prefix,
+            storage_allowed_paths=_allowed_paths(
+                access, _own_paths(session_id, extra_storage_paths)
+            ),
+            storage_org_prefix=self.storage_prefix_for_org(org_id),
             session_id=session_id,
             org_id=org_id,
-            storage_grant=storage_grant,
+            storage_access_key=register_storage_access(access, storage_access_by_key),
         )
 
     def convert_python_node_to_pydantic(
@@ -716,7 +654,8 @@ class ConverterService(metaclass=SingletonMeta):
         session_id: int | None = None,
         extra_storage_paths: list[str] | None = None,
         org_id: int | None = None,
-        attached_storage_paths: list[str] | None = None,
+        storage_access_by_key: dict[str, list[StorageAccessEntry]] | None = None,
+        flow_files: FlowFilesOfRun | None = None,
     ) -> PythonNodeData:
         """Convert a python node into the data a run sends to the sandbox.
 
@@ -727,17 +666,21 @@ class ConverterService(metaclass=SingletonMeta):
                 session, such as a test-mode run's own folder.
             org_id: `Graph.org_id` of `graph_id` when the caller already loaded
                 the graph row; read from the graph when omitted.
-            attached_storage_paths: `attached_storage_paths(graph_id)` when the caller
-                already read it; read from the graph when omitted.
+            storage_access_by_key: Collects the node's resolved file access under its
+                `storage_access_key`, for the session payload; omitted when the caller
+                does not need the entries.
+            flow_files: The run's read of the flow's Flow files, shared by its nodes;
+                read for this node alone when omitted.
         """
         python_code_data = self._convert_code_slot(
-            python_code=python_node.python_code,
+            node=python_node,
+            code_field="python_code",
             graph_id=graph_id,
             session_id=session_id,
             extra_storage_paths=extra_storage_paths,
             org_id=org_id,
-            storage_grant=storage_grant_of(python_node),
-            attached_storage_paths=attached_storage_paths,
+            flow_files=flow_files,
+            storage_access_by_key=storage_access_by_key,
         )
         return PythonNodeData(
             node_name=resolver(python_node.id),
@@ -775,7 +718,8 @@ class ConverterService(metaclass=SingletonMeta):
         graph_id: int | None = None,
         session_id: int | None = None,
         org_id: int | None = None,
-        attached_storage_paths: list[str] | None = None,
+        storage_access_by_key: dict[str, list[StorageAccessEntry]] | None = None,
+        flow_files: FlowFilesOfRun | None = None,
         default_model_resolver: OrgDefaultModelResolver,
         decision_config_review: DecisionConfigReviewService | None = None,
     ):
@@ -785,6 +729,9 @@ class ConverterService(metaclass=SingletonMeta):
         node's own config, or, while the node uses the organization default, the current
         Classification Decision Table default of the flow's organization (`org_id`), from
         `default_model_resolver`. A prompt left without an LLM fails in crew as before.
+        The pre and post code each run with what their own slot gets from the flow's Flow
+        files (`_picked_access`); `flow_files` is the run's read of them, read for this
+        node alone when omitted.
 
         A decision model entry whose config cannot run refuses the conversion. Pass one
         `decision_config_review` for all nodes of a run, so the organization's limit is read once.
@@ -847,25 +794,27 @@ class ConverterService(metaclass=SingletonMeta):
         pre_python_code_data = None
         if node.pre_python_code is not None:
             pre_python_code_data = self._convert_code_slot(
-                python_code=node.pre_python_code,
+                node=node,
+                code_field="pre_python_code",
                 graph_id=graph_id,
                 session_id=session_id,
                 extra_storage_paths=None,
                 org_id=org_id,
-                storage_grant=storage_grant_of(node, prefix="pre_"),
-                attached_storage_paths=attached_storage_paths,
+                flow_files=flow_files,
+                storage_access_by_key=storage_access_by_key,
             )
 
         post_python_code_data = None
         if node.post_python_code is not None:
             post_python_code_data = self._convert_code_slot(
-                python_code=node.post_python_code,
+                node=node,
+                code_field="post_python_code",
                 graph_id=graph_id,
                 session_id=session_id,
                 extra_storage_paths=None,
                 org_id=org_id,
-                storage_grant=storage_grant_of(node, prefix="post_"),
-                attached_storage_paths=attached_storage_paths,
+                flow_files=flow_files,
+                storage_access_by_key=storage_access_by_key,
             )
 
         fallback_llm, fallback_llm_warning = self.convert_fallback_llm_config(
@@ -983,7 +932,8 @@ class ConverterService(metaclass=SingletonMeta):
         session_id: int | None = None,
         extra_storage_paths: list[str] | None = None,
         org_id: int | None = None,
-        attached_storage_paths: list[str] | None = None,
+        storage_access_by_key: dict[str, list[StorageAccessEntry]] | None = None,
+        flow_files: FlowFilesOfRun | None = None,
     ) -> WebhookTriggerNodeData:
         """Convert a webhook trigger node into the data a run sends to the sandbox.
 
@@ -994,17 +944,21 @@ class ConverterService(metaclass=SingletonMeta):
                 session, such as a test-mode run's own folder.
             org_id: `Graph.org_id` of `graph_id` when the caller already loaded
                 the graph row; read from the graph when omitted.
-            attached_storage_paths: `attached_storage_paths(graph_id)` when the caller
-                already read it; read from the graph when omitted.
+            storage_access_by_key: Collects the node's resolved file access under its
+                `storage_access_key`, for the session payload; omitted when the caller
+                does not need the entries.
+            flow_files: The run's read of the flow's Flow files, shared by its nodes;
+                read for this node alone when omitted.
         """
         python_code_data = self._convert_code_slot(
-            python_code=webhook_trigger_node.python_code,
+            node=webhook_trigger_node,
+            code_field="python_code",
             graph_id=graph_id,
             session_id=session_id,
             extra_storage_paths=extra_storage_paths,
             org_id=org_id,
-            storage_grant=storage_grant_of(webhook_trigger_node),
-            attached_storage_paths=attached_storage_paths,
+            flow_files=flow_files,
+            storage_access_by_key=storage_access_by_key,
         )
         return WebhookTriggerNodeData(
             node_name=resolver(webhook_trigger_node.id),
@@ -1067,24 +1021,23 @@ class ConverterService(metaclass=SingletonMeta):
         graph_id: int | None = None,
         session_id: int | None = None,
         org_id: int | None = None,
+        storage_access_by_key: dict[str, list[StorageAccessEntry]] | None = None,
+        flow_files: FlowFilesOfRun | None = None,
     ) -> FileExtractorNodeData:
+        """Convert the node into its run payload; it gets View alone of what its picks give (`_picked_access`)."""
         org_id = self._org_id_for_graph(graph_id, org_id)
-        storage_allowed_paths = None
-        storage_org_prefix = None
-        if graph_id is not None:
-            storage_allowed_paths = self._resolve_allowed_paths_for_graph(graph_id)
-            if session_id is not None:
-                storage_allowed_paths.append(f"sessions/{session_id}/")
-            storage_org_prefix = self.storage_prefix_for_org(org_id)
+        (slot,) = NODE_FILE_ACCESS_SLOTS[FileExtractorNode]
+        access = _picked_access(file_extractor_node, slot, flow_files)
 
         return FileExtractorNodeData(
             node_name=resolver(file_extractor_node.id),
             input_map=file_extractor_node.input_map,
             output_variable_path=file_extractor_node.output_variable_path,
-            storage_allowed_paths=storage_allowed_paths,
-            storage_org_prefix=storage_org_prefix,
+            storage_allowed_paths=_allowed_paths(access, _own_paths(session_id, None)),
+            storage_org_prefix=self.storage_prefix_for_org(org_id),
             session_id=session_id,
             org_id=org_id,
+            storage_access_key=register_storage_access(access, storage_access_by_key),
         )
 
     def convert_key_value_node_to_pydantic(
@@ -1108,24 +1061,23 @@ class ConverterService(metaclass=SingletonMeta):
         graph_id: int | None = None,
         session_id: int | None = None,
         org_id: int | None = None,
+        storage_access_by_key: dict[str, list[StorageAccessEntry]] | None = None,
+        flow_files: FlowFilesOfRun | None = None,
     ) -> AudioTranscriptionNodeData:
+        """Convert the node into its run payload; it gets View alone of what its picks give (`_picked_access`)."""
         org_id = self._org_id_for_graph(graph_id, org_id)
-        storage_allowed_paths = None
-        storage_org_prefix = None
-        if graph_id is not None:
-            storage_allowed_paths = self._resolve_allowed_paths_for_graph(graph_id)
-            if session_id is not None:
-                storage_allowed_paths.append(f"sessions/{session_id}/")
-            storage_org_prefix = self.storage_prefix_for_org(org_id)
+        (slot,) = NODE_FILE_ACCESS_SLOTS[AudioTranscriptionNode]
+        access = _picked_access(audio_transcription_node, slot, flow_files)
 
         return AudioTranscriptionNodeData(
             node_name=resolver(audio_transcription_node.id),
             input_map=audio_transcription_node.input_map,
             output_variable_path=audio_transcription_node.output_variable_path,
-            storage_allowed_paths=storage_allowed_paths,
-            storage_org_prefix=storage_org_prefix,
+            storage_allowed_paths=_allowed_paths(access, _own_paths(session_id, None)),
+            storage_org_prefix=self.storage_prefix_for_org(org_id),
             session_id=session_id,
             org_id=org_id,
+            storage_access_key=register_storage_access(access, storage_access_by_key),
         )
 
     def convert_subgraph_node_to_pydantic(
@@ -1164,3 +1116,47 @@ class ConverterService(metaclass=SingletonMeta):
             allowed_source_cidrs=allowed_source_cidrs,
             auth=auth,
         )
+
+
+def _picked_access(
+    node: Model, slot: NodeFileAccessSlot, flow_files: FlowFilesOfRun | None
+) -> CompiledFileAccess:
+    """The file access `node` gets through `slot`: its flow's resolved Flow files at and under the rows it picks.
+
+    The whole flow is resolved, then narrowed to the picks (`FlowFilesOfRun.picked_access`),
+    so a picked folder also gives what the rows inside it allow, a pick never opens what
+    the flow closes, and a view-only slot keeps View alone.
+
+    Args:
+        flow_files: The run's read of the flow's rows and picks; read for this node alone
+            when omitted (a test run of one node).
+    """
+    if flow_files is None:
+        flow_files = FlowFilesOfRun(node.graph_id)
+    return to_entries(flow_files.picked_access(node, slot))
+
+
+def _own_paths(session_id: int | None, extra_paths: list[str] | None) -> list[str]:
+    """The run's own folders: `extra_paths` and, in a session, `sessions/<id>/`."""
+    own_paths = list(extra_paths or [])
+    if session_id is not None:
+        own_paths.append(f"sessions/{session_id}/")
+    return own_paths
+
+
+def _allowed_paths(access: CompiledFileAccess, own_paths: list[str]) -> list[str]:
+    """The paths the in-sandbox library may touch: entries that allow an action, then own folders."""
+    return [entry.path for entry in access.entries if entry.allowed_actions] + own_paths
+
+
+def _tool_storage_scope(
+    storage_access: CompiledFileAccess | None, session_id: int | None
+) -> tuple[str | None, list[str] | None]:
+    """The `(storage_access_key, storage_allowed_paths)` of a tool in its machine.
+
+    A tool has storage exactly when its machine's file access allows an action on some
+    path; the session's own folder alone never gives it storage.
+    """
+    if storage_access is None or not any(entry.allowed_actions for entry in storage_access.entries):
+        return None, None
+    return storage_access.key, _allowed_paths(storage_access, _own_paths(session_id, None))

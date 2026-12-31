@@ -188,7 +188,7 @@
                         tabindex="0"
                         [truncate]="true"
                         variant="text"
-                        tone="error"
+                        [tone]="warning.kind === 'notice' ? 'warning' : 'error'"
                         [label]="warning.label"
                         [icon]="warning.kind === 'blocked' ? null : 'alert-triangle'"
                         [matTooltip]="warning.tooltip"

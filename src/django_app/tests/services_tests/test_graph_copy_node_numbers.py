@@ -36,7 +36,7 @@ def source_flow(acme):
 
 @pytest.mark.django_db
 def test_copy_numbers_nodes_one_to_k_in_source_order(source_flow):
-    copied = GraphCopyService().copy(source_flow)
+    copied = GraphCopyService().copy(source_flow).instance
 
     copied.refresh_from_db()
     assert _numbers_by_name(copied) == {"second": 1, "seventh": 2}
@@ -45,7 +45,7 @@ def test_copy_numbers_nodes_one_to_k_in_source_order(source_flow):
 
 @pytest.mark.django_db
 def test_copy_leaves_the_source_numbers_and_counter_unchanged(source_flow):
-    GraphCopyService().copy(source_flow)
+    GraphCopyService().copy(source_flow).instance
 
     source_flow.refresh_from_db()
     assert _numbers_by_name(source_flow) == {"second": 2, "seventh": 7}
@@ -54,6 +54,6 @@ def test_copy_leaves_the_source_numbers_and_counter_unchanged(source_flow):
 
 @pytest.mark.django_db
 def test_node_added_to_a_copy_continues_from_k(source_flow):
-    copied = GraphCopyService().copy(source_flow)
+    copied = GraphCopyService().copy(source_flow).instance
 
     assert AgentNode.objects.create(graph=copied, node_name="added").node_number == 3

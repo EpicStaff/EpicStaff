@@ -50,11 +50,13 @@ export type {
     FlowDiff,
     FlowDiffInput,
     FlowDiffSummary,
+    FlowFileDiffEntry,
     MissingReference,
     MissingReferenceSource,
     NodeDiffEntry,
     NodeDiffStatus,
     NodeMatchKind,
+    VersionDiffFlowModel,
     VersionKeyValueTableNames,
     VersionWarningReferences,
 } from './types';

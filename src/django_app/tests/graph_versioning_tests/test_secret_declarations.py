@@ -16,7 +16,6 @@ from rest_framework.test import APIClient
 
 from rbac.models import Organization, OrganizationUser, Role, RolePermission
 from rbac.models.enums import BuiltInRole, Permission, ResourceType
-from tables.exceptions import CodeWithSecretsRequiresSecretsUsePermissionError
 from tables.graph_versioning.services import GraphVersioningService
 from tables.models import (
     ClassificationDecisionTableNode,
@@ -30,6 +29,7 @@ from tables.models import (
 from tables.services.secrets import secret_service
 from tables.services.secrets.declaration_validator import SecretDeclarationValidator
 from tests.fixtures import *  # noqa: F401,F403
+from tests.error_envelope import error_context
 
 
 def _purge(secret):
@@ -457,55 +457,125 @@ def use_client(default_org):
     )
 
 
+def _change_code(node):
+    """Edit the node's code after the version was saved, keeping what it declares."""
+    node.python_code.code += "# edited since the version\n"
+    node.python_code.save(update_fields=["code"])
+
+
+def _use_denied(secret):
+    return [{"entity_type": "secret", "id": secret.pk, "name": secret.name, "action": "use"}]
+
+
 @pytest.mark.django_db
 class TestRestoreRequiresSecretsUse:
     """Restoring a version, or creating a flow from one, re-links its declared secrets to
-    code the caller can then edit and run, so a person without secrets:USE is refused
-    and nothing is written."""
+    code the caller can then edit and run. Each secret is asked on its own, as an edit of
+    that code would ask it: a secret the code newly declares needs Use, and so does one the
+    flow declares now when the restore changes the code declaring it. A refusal names the
+    secrets and writes nothing."""
 
-    @pytest.mark.parametrize(
-        "action, fate",
-        [
-            ("restore", "live"),
-            ("create-graph", "live"),
-            ("restore", "binned"),
-            ("restore", "purged"),
-            ("create-graph", "purged"),
-        ],
-    )
-    def test_without_use_a_version_declaring_a_secret_is_refused_and_writes_nothing(
-        self, no_use_client, graph, default_org, action, fate
+    def test_restore_changing_code_that_declares_a_held_secret_needs_use_on_it(
+        self, no_use_client, graph, default_org
     ):
-        """Not hung on today's secrets: one purged now can be recreated later under
-        its name, and the restored code reads it again."""
         secret = _secret(org=default_org, name="STRIPE_KEY")
         node = _python_node(graph=graph, name="STRIPE_KEY", declared=[secret])
         version = _save(graph=graph)
-        if fate == "binned":
-            secret.delete()
-        elif fate == "purged":
-            _purge(secret)
+        _change_code(node)
         graph.refresh_from_db()
         save_version_before = graph.save_version
-        graph_ids_before = set(Graph.objects.values_list("pk", flat=True))
 
         response = no_use_client.post(
-            f"/api/graph-versions/{version.id}/{action}/?backup=true",
+            f"/api/graph-versions/{version.id}/restore/?backup=true",
             {"save_version": save_version_before},
             format="json",
         )
 
         assert response.status_code == 403, response.json()
-        assert response.json()["errors"][0]["code"] == CodeWithSecretsRequiresSecretsUsePermissionError.default_code
+        assert error_context(response.json())["denied_entities"] == _use_denied(secret)
         graph.refresh_from_db()
         assert graph.save_version == save_version_before
-        assert set(Graph.objects.values_list("pk", flat=True)) == graph_ids_before
         assert list(PythonNode.objects.filter(graph=graph).values_list("pk", flat=True)) == [
             node.pk
         ]
         assert graph.versions.count() == 1, "no backup is written"
 
-    def test_without_use_a_version_declaring_a_name_no_secret_has_is_refused(
+    def test_create_graph_without_use_is_refused_and_creates_nothing(
+        self, no_use_client, graph, default_org
+    ):
+        secret = _secret(org=default_org, name="STRIPE_KEY")
+        _python_node(graph=graph, name="STRIPE_KEY", declared=[secret])
+        version = _save(graph=graph)
+        graph_ids_before = set(Graph.objects.values_list("pk", flat=True))
+
+        response = no_use_client.post(f"/api/graph-versions/{version.id}/create-graph/")
+
+        assert response.status_code == 403, response.json()
+        assert error_context(response.json())["denied_entities"] == _use_denied(secret)
+        assert set(Graph.objects.values_list("pk", flat=True)) == graph_ids_before
+
+    def test_restore_keeping_the_code_of_a_held_secret_needs_no_use(
+        self, no_use_client, graph, default_org
+    ):
+        secret = _secret(org=default_org, name="STRIPE_KEY")
+        _python_node(graph=graph, name="STRIPE_KEY", declared=[secret])
+        version = _save(graph=graph)
+
+        response = no_use_client.post(
+            f"/api/graph-versions/{version.id}/restore/",
+            {"save_version": Graph.objects.get(pk=graph.pk).save_version},
+            format="json",
+        )
+
+        assert response.status_code == 200, response.json()
+        assert _declared_names(graph=graph) == ["STRIPE_KEY"]
+
+    def test_a_binned_declared_secret_still_needs_use(self, no_use_client, graph, default_org):
+        """A binned secret stays linked, so restoring changed code re-links it."""
+        secret = _secret(org=default_org, name="STRIPE_KEY")
+        node = _python_node(graph=graph, name="STRIPE_KEY", declared=[secret])
+        version = _save(graph=graph)
+        _change_code(node)
+        secret.delete()
+
+        response = no_use_client.post(
+            f"/api/graph-versions/{version.id}/restore/",
+            {"save_version": Graph.objects.get(pk=graph.pk).save_version},
+            format="json",
+        )
+
+        assert response.status_code == 403, response.json()
+        assert error_context(response.json())["denied_entities"] == _use_denied(secret)
+        assert list(PythonNode.objects.filter(graph=graph).values_list("pk", flat=True)) == [
+            node.pk
+        ]
+
+    @pytest.mark.parametrize("action", ["restore", "create-graph"])
+    def test_without_use_a_version_whose_secret_was_purged_restores_without_it(
+        self, no_use_client, graph, default_org, action
+    ):
+        """A purged secret is no secret to use: the declaration is dropped and warned
+        about, and the restored code reads nothing. A secret recreated later under the
+        name is linked only by an edit that asks Use on it."""
+        secret = _secret(org=default_org, name="STRIPE_KEY")
+        _python_node(graph=graph, name="STRIPE_KEY", declared=[secret])
+        version = _save(graph=graph)
+        _purge(secret)
+        flows_before = Graph.objects.count()
+
+        response = no_use_client.post(
+            f"/api/graph-versions/{version.id}/{action}/",
+            {"save_version": Graph.objects.get(pk=graph.pk).save_version},
+            format="json",
+        )
+
+        assert response.status_code in (200, 201), response.json()
+        assert [w["missing_name"] for w in response.json()["warnings"]] == ["STRIPE_KEY"]
+        restored = Graph.objects.get(pk=response.json()["graph_id"])
+        assert _declared_names(graph=restored) == []
+        assert Graph.objects.count() == flows_before + (action == "create-graph")
+
+    def test_without_use_a_version_declaring_a_name_no_secret_has_restores_without_it(
         self, no_use_client, graph
     ):
         _python_node(graph=graph, name="NEVER_CREATED")
@@ -522,8 +592,9 @@ class TestRestoreRequiresSecretsUse:
             format="json",
         )
 
-        assert response.status_code == 403, response.json()
-        assert response.json()["errors"][0]["code"] == CodeWithSecretsRequiresSecretsUsePermissionError.default_code
+        assert response.status_code == 200, response.json()
+        assert [w["missing_name"] for w in response.json()["warnings"]] == ["NEVER_CREATED"]
+        assert _declared_names(graph=graph) == []
 
     def test_without_use_a_version_without_declarations_restores(self, no_use_client, graph):
         _python_node(graph=graph, name="STRIPE_KEY")

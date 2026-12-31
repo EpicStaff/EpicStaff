@@ -8,7 +8,7 @@ from asgiref.sync import sync_to_async
 from rest_framework import serializers, status
 
 from rbac.models import OrganizationUser
-from tables.models import Graph, StorageFile
+from tables.models import StorageFile
 from tables.services import redis_pubsub
 from tables.services.storage_service.manager import StorageManager
 from tables.services.storage_service.path_utils import storage_key
@@ -328,23 +328,6 @@ class TestCrossOrgMoveAuthorship:
             "inbox/docs (1)/": member_of_both.id,
             "inbox/docs (1)/a.txt": None,
         }
-
-
-class TestAddToGraph:
-    def test_add_to_graph_leaves_tracked_row_author(
-        self, backend, client_in_org, manager, admin_acme, member_only, acme
-    ):
-        graph = Graph.objects.create(name="storage-flow", org=acme)
-        store_object(backend, acme.id, "tracked.txt", b"t", user=member_only)
-
-        response = client_in_org(admin_acme, acme).post(
-            "/api/storage/add-to-graph/",
-            {"paths": ["tracked.txt"], "graph_ids": [graph.id]},
-            format="json",
-        )
-
-        assert response.status_code == status.HTTP_201_CREATED, response.data
-        assert _author_id(acme, "tracked.txt") == member_only.id
 
 
 class TestSystemWritesLeaveAuthorEmpty:

@@ -1,3 +1,4 @@
+from django.db import transaction
 from django.forms.models import model_to_dict
 from django.shortcuts import get_object_or_404
 from drf_spectacular.utils import extend_schema
@@ -9,6 +10,9 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 from src.shared.models import UserAction
+from tables.services.checked_save_locks import lock_org_checked_saves
+from tables.services.machine_file_access.ceiling import _ceiling_for_request
+from tables.services.machine_file_access.node_run_input_lock import NodeRunInputLock
 from tables.swagger_schemas.default_config_schemas import (
     DEFAULT_MODELS_GET,
     DEFAULT_MODELS_PUT,
@@ -16,6 +20,7 @@ from tables.swagger_schemas.default_config_schemas import (
 from user_audit.context import mark_request_handled
 from user_audit.recorder import record_user_action
 
+from ai_models.default_model_config import DefaultModelRole
 from ai_models.models import DefaultModels
 from ai_models.serializers.default_config_serializers import DefaultModelsSerializer
 
@@ -44,12 +49,15 @@ class BaseDefaultConfigAPIView(APIView):
         serializer = self.serializer(obj, data=request.data, context={"request": request})
 
         serializer.is_valid(raise_exception=True)
-        serializer.save()
+        self.perform_update(serializer)
         if model_to_dict(obj) != values_before:
             record_user_action(action=UserAction.UPDATED, org_id=obj.org_id, target=obj)
         else:
             mark_request_handled()
         return Response(serializer.data)
+
+    def perform_update(self, serializer):
+        serializer.save()
 
 
 class DefaultModelsAPIView(BaseDefaultConfigAPIView):
@@ -91,3 +99,30 @@ class DefaultModelsAPIView(BaseDefaultConfigAPIView):
             action=self.rbac_required_action,
         )
         return super().put(request, *args, **kwargs)
+
+    @transaction.atomic
+    def perform_update(self, serializer):
+        """Save the defaults, unless the save changes a default nodes run on and the caller may not.
+
+        Raises:
+            MachineFileAccessDeniedError: The default agent or decision table config
+                changes and the caller lacks a file action of a node that uses it.
+        """
+        default_models = serializer.instance
+        # The lock judges the defaults as this save finds them.
+        lock_org_checked_saves(default_models.org_id)
+        default_models.refresh_from_db(
+            from_queryset=DefaultModels.objects.select_for_update(no_key=True, of=("self",))
+        )
+        data = serializer.validated_data
+        # Compared by id: the stored config is not read.
+        changed_roles = [
+            role
+            for role in DefaultModelRole
+            if role in data
+            and getattr(data[role], "pk", None) != getattr(default_models, f"{role.value}_id")
+        ]
+        NodeRunInputLock(_ceiling_for_request(self.request)).assert_may_change_org_defaults(
+            default_models.org_id, changed_roles
+        )
+        serializer.save()

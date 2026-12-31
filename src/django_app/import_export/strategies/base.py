@@ -10,6 +10,9 @@ from import_export.enums import EntityType
 from import_export.id_mapper import IDMapper
 from import_export.schemas import ImportSettings
 
+# `import_entity` was not told which existing row the entry maps onto.
+_NOT_LOOKED_UP = object()
+
 
 class EntityImportExportStrategy(ABC):
     entity_type: EntityType
@@ -71,6 +74,10 @@ class EntityImportExportStrategy(ABC):
         A graph node that shows a "#N" badge takes `kwargs["node_number"]` when it is
         given, else the next number from the graph's counter: pass
         `node_number=kwargs.get("node_number")` to the write that creates it.
+
+        A graph node's child row whose primary key the client gives keeps the one in
+        `data` when `kwargs["keep_client_given_ids"]` is true and no row holds it yet
+        (a version restore writes the version's node again); else it gets a new one.
         """
 
     def created_resource_type(self, entry: dict) -> ResourceType | None:
@@ -137,10 +144,16 @@ class EntityImportExportStrategy(ABC):
         id_mapper: IDMapper,
         is_main: bool = False,
         settings: ImportSettings = None,
+        *,
+        reusable: Any = _NOT_LOOKED_UP,
         **kwargs,
     ) -> Any:
-        """
-        Standard import - checks for existing first.
+        """Import one entry of the file: map it onto an existing row, or create it.
+
+        Args:
+            reusable: The existing row `find_reused` returned for this entry, or None
+                to create it. A caller that has asked already passes the answer, so the
+                entry is judged once; without it, it is asked here.
         """
         old_id = data.get("id")
 
@@ -157,7 +170,11 @@ class EntityImportExportStrategy(ABC):
 
         settings_kwargs = vars(settings) if settings is not None else {}
         create_kwargs = {**settings_kwargs, **kwargs}
-        existing = self.find_reused(data, id_mapper, is_main=is_main, org_id=kwargs.get("org_id"))
+        existing = (
+            self.find_reused(data, id_mapper, is_main=is_main, org_id=kwargs.get("org_id"))
+            if reusable is _NOT_LOOKED_UP
+            else reusable
+        )
         if existing:
             return existing
         return self.create_entity(data, id_mapper, **create_kwargs)
@@ -168,7 +185,7 @@ class EntityImportExportStrategy(ABC):
         """Return the existing row an import reuses for this entry, or None when it creates one.
 
         The one reuse rule: the file's main entity is always created unless
-        `reuse_when_main`, any other entry is reused when `find_existing` matches it.
+        `reuse_when_main`, any other entry is reused when `_find_reusable` matches it.
         Writes nothing, so a section of the import review (`register_review_section`)
         can ask it too rather than keep a second copy of the rule.
 
@@ -178,7 +195,16 @@ class EntityImportExportStrategy(ABC):
         """
         if is_main and not self.reuse_when_main:
             return None
-        return self.find_existing(data, id_mapper, org_id=org_id)
+        return self._find_reusable(data, id_mapper, org_id=org_id)
+
+    def _find_reusable(self, data: dict, id_mapper: IDMapper, org_id: int | None) -> Any | None:
+        """Return the existing row the entry is mapped onto, or None to create it.
+
+        `find_existing`, minus an item the importer cannot view: the entry then lands
+        exactly as it would if that item did not exist.
+        """
+        existing = self.find_existing(data, id_mapper, org_id=org_id)
+        return existing if existing is not None and id_mapper._may_reuse(existing) else None
 
     def find_existing(
         self, data: dict, id_mapper: IDMapper, org_id: int | None = None

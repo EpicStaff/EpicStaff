@@ -9,7 +9,7 @@ function flowNumbered(...nodeNumbers: (number | undefined)[]): FlowModel {
     const nodes = nodeNumbers.map(
         (nodeNumber, index) => ({ id: `node-${index}`, type: NodeType.PYTHON, nodeNumber }) as NodeModel
     );
-    return { nodes, connections: [] };
+    return { nodes, connections: [], storageFilePermissions: [] };
 }
 
 describe('FlowService node numbers', () => {

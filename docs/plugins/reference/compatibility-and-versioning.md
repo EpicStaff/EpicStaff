@@ -98,7 +98,7 @@ change, without this review ([Update policy](../operator/add-a-market-source.md#
 - **Settings the new version drops** keep their stored values, but the new version does not
   receive them.
 - **Built-in roles** get the new version's defaults.
-- **Custom roles** keep what they were given. An action the new version no longer declares is
+- **Custom roles** keep what they were given. A permission the new version no longer declares is
   ignored, and comes back if a later version declares it again.
 
 ## Contract versions

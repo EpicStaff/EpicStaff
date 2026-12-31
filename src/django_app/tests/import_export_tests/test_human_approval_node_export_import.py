@@ -1,9 +1,10 @@
 """A Human approval node travels in a flow export: member approvers by email, mapped back
 to the members of the importing organization, and its routes to the imported nodes.
 
-Approvers decide how the flow runs, so bringing a node with approvers in by a flow import
-or a paste (partial import) needs FLOWS:USE and MEMBERSHIPS:READ as well as the import's own
-permission.
+Approvers decide how the flow runs, so bringing a node with approvers in needs Run and
+MEMBERSHIPS:READ as well as the import's own permission: Run in the role's permissions for
+new flows for a flow import that creates the flow, Run on the flow itself for an import that
+replaces it or a paste (partial import) into it.
 An import that would replace a flow whose sessions wait for approval is refused.
 """
 
@@ -30,6 +31,7 @@ from import_export.models import TransferJob
 from import_export.transfer_jobs.archive_store import TransferArchiveStore
 from import_export.transfer_jobs.runner import IMPORT_ARCHIVE_NAME, TransferJobRunner
 from tests.custom_role_fixtures import *  # noqa: F401,F403
+from tests.entity_permission_fixtures import give_rule, make_role
 from tests.error_envelope import error_text
 from tests.helpers import UNRESTRICTED_EXPORT_POLICY, data_to_json_file
 from tests.human_approval_helpers import (
@@ -416,6 +418,36 @@ def test_a_paste_with_flows_use_returns_the_node_with_its_approvers_unsaved(
     (pasted,) = response.data["content"]["human_approval_node_list"]
     assert pasted["approver_user_ids"] == [member_only.id]
     assert not HumanApprovalNode.objects.filter(graph=paste_target).exists()
+
+
+@pytest.mark.django_db
+def test_pasting_approvers_needs_run_on_the_target_flow(
+    acme, source_with_approvers, paste_target, django_user_model
+):
+    # Edit on every flow; Run only on "Payouts" through the role's own rule on it.
+    source, node = source_with_approvers
+    payouts, _start = flow_with_start(acme, "Payouts")
+    role = make_role(
+        acme,
+        "Payouts runner",
+        **{
+            ResourceType.FLOWS.value: int(Permission.READ | Permission.UPDATE),
+            ResourceType.MEMBERSHIPS.value: int(Permission.READ),
+        },
+    )
+    give_rule(role, payouts, Permission.READ | Permission.UPDATE | Permission.USE)
+    client = org_client(
+        add_member(django_user_model, acme, role, "payouts.runner@acme.example", "Pat Runner"),
+        acme,
+    )
+    export_data = _partial_export(source, node)
+
+    pasted = _partial_import(client, payouts, export_data)
+    refused = _partial_import(client, paste_target, export_data)
+
+    assert pasted.status_code == status.HTTP_200_OK, pasted.content
+    assert refused.status_code == status.HTTP_403_FORBIDDEN, refused.content
+    assert refused.data["errors"][0]["code"] == APPROVERS_DENIED_CODE
 
 
 # --- Import with replace_existing over a flow whose approvers differ ------------------------

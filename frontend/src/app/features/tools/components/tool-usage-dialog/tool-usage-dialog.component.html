@@ -82,7 +82,7 @@
                 <span class="section-count">{{ agentSurfaceCount }}</span>
             </h4>
             <div class="usage-list">
-                @for (item of agentSurface; track item.id) {
+                @for (item of agentSurface; track $index) {
                     <div class="usage-row">
                         <span
                             class="usage-name"
@@ -90,18 +90,22 @@
                             [matTooltip]="item.name"
                             >{{ item.name }}</span
                         >
-                        <button
-                            type="button"
-                            class="nav-btn"
-                            aria-label="Open agents"
-                            matTooltip="Open agents"
-                            (click)="openAgentsForSurface(item.id)"
-                        >
-                            <app-svg-icon
-                                icon="arrow-up-right"
-                                size="1rem"
-                            />
-                        </button>
+                        @if (item.id === null) {
+                            <app-hidden-item-lock kind="agent" />
+                        } @else {
+                            <button
+                                type="button"
+                                class="nav-btn"
+                                aria-label="Open agents"
+                                matTooltip="Open agents"
+                                (click)="openAgentsForSurface(item.id)"
+                            >
+                                <app-svg-icon
+                                    icon="arrow-up-right"
+                                    size="1rem"
+                                />
+                            </button>
+                        }
                     </div>
                 }
             </div>
@@ -123,7 +127,7 @@
                 <span class="section-count">{{ sharedSurfaceCount }}</span>
             </h4>
             <div class="usage-list">
-                @for (item of sharedSurface; track item.id) {
+                @for (item of sharedSurface; track $index) {
                     <div class="usage-row">
                         <span
                             class="usage-name"
@@ -131,18 +135,22 @@
                             [matTooltip]="item.name"
                             >{{ item.name }}</span
                         >
-                        <button
-                            type="button"
-                            class="nav-btn"
-                            aria-label="Go to surface"
-                            matTooltip="Go to surface"
-                            (click)="openAgentsForSurface(item.id)"
-                        >
-                            <app-svg-icon
-                                icon="arrow-up-right"
-                                size="1rem"
-                            />
-                        </button>
+                        @if (item.id === null) {
+                            <app-hidden-item-lock kind="surface" />
+                        } @else {
+                            <button
+                                type="button"
+                                class="nav-btn"
+                                aria-label="Go to surface"
+                                matTooltip="Go to surface"
+                                (click)="openAgentsForSurface(item.id)"
+                            >
+                                <app-svg-icon
+                                    icon="arrow-up-right"
+                                    size="1rem"
+                                />
+                            </button>
+                        }
                     </div>
                 }
             </div>
@@ -164,7 +172,7 @@
                 <span class="section-count">{{ inlineSurfaceCount }}</span>
             </h4>
             <div class="usage-list">
-                @for (item of inlineSurface; track item.id) {
+                @for (item of inlineSurface; track $index) {
                     <div class="usage-row">
                         <span
                             class="usage-name"
@@ -172,18 +180,22 @@
                             [matTooltip]="item.name"
                             >{{ item.name }}</span
                         >
-                        <button
-                            type="button"
-                            class="nav-btn"
-                            aria-label="Go to flow"
-                            matTooltip="Go to flow"
-                            (click)="openFlows(item)"
-                        >
-                            <app-svg-icon
-                                icon="arrow-up-right"
-                                size="1rem"
-                            />
-                        </button>
+                        @if (item.id === null) {
+                            <app-hidden-item-lock kind="flow" />
+                        } @else {
+                            <button
+                                type="button"
+                                class="nav-btn"
+                                aria-label="Go to flow"
+                                matTooltip="Go to flow"
+                                (click)="openFlows(item)"
+                            >
+                                <app-svg-icon
+                                    icon="arrow-up-right"
+                                    size="1rem"
+                                />
+                            </button>
+                        }
                     </div>
                 }
             </div>

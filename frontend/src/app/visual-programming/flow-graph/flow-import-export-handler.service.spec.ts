@@ -107,6 +107,7 @@ describe('FlowImportExportService', () => {
                 node('human-1', NodeType.HUMAN_APPROVAL, 14),
             ],
             connections: [],
+            storageFilePermissions: [],
         });
         service = TestBed.inject(FlowImportExportService);
         httpMock = TestBed.inject(HttpTestingController);

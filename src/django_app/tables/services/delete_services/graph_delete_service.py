@@ -42,10 +42,12 @@ class GraphDeleteService(BaseDeleteService):
         self.stop_waiting_sessions = stop_waiting_sessions
 
     def collect_usage(self, ids: list[int]) -> dict[int, UsageReport]:
-        """Which flows embed each graph, limited to flows the caller may see, and how many
-        of each graph's sessions wait for approval (they are not a reference: they never
-        block the delete)."""
-        flows = BucketCollector.for_resource(ResourceType.FLOWS, self.effective)
+        """Which flows embed each graph, and how many of its sessions wait for approval.
+
+        A flow the caller cannot view is named only, and blocks. Waiting sessions are not a
+        reference: they never block the delete.
+        """
+        flows = BucketCollector.for_resource(ResourceType.FLOWS, self._entity_permissions)
         flows.add_rows(self._embedding_flow_rows(ids, self.org_id))
         reports = build_reports(ids, [flows])
         return {

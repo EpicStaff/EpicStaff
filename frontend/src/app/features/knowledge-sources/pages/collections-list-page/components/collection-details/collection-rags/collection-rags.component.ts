@@ -23,7 +23,7 @@ import {
     largeDialogShellConfig,
     StatusBadgeComponent,
 } from '@shared/components';
-import { HasPermissionDirective } from '@shared/directives';
+import { HasEntityActionDirective } from '@shared/directives';
 import { ActionCode, ResourceCode } from '@shared/models';
 import { isFocusLost } from '@shared/utils';
 import { filter, switchMap } from 'rxjs/operators';
@@ -45,7 +45,7 @@ import { RagDeleteRegistryService } from '../../../../../services/rag-delete-reg
     selector: 'app-collection-details-rags',
     templateUrl: 'collection-rags.component.html',
     styleUrls: ['./collection-rags.component.scss'],
-    imports: [AppSvgIconComponent, MatTooltip, HasPermissionDirective, StatusBadgeComponent],
+    imports: [AppSvgIconComponent, MatTooltip, HasEntityActionDirective, StatusBadgeComponent],
     changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class CollectionRagsComponent {

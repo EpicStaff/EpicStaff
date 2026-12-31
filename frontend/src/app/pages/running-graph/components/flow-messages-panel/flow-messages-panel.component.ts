@@ -6,6 +6,7 @@ import {
     EventEmitter,
     inject,
     Input,
+    input,
     OnChanges,
     OnDestroy,
     OnInit,
@@ -17,10 +18,11 @@ import { MatButtonModule } from '@angular/material/button';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { Router } from '@angular/router';
 import { StopButtonComponent } from '@shared/components';
-import { HasPermissionDirective } from '@shared/directives';
+import { HasEntityActionDirective } from '@shared/directives';
 import { ActionCode, GraphSessionStatus, isTerminalSessionStatus, ResourceCode } from '@shared/models';
 import { Subject, takeUntil } from 'rxjs';
 
+import { GraphDto } from '../../../../features/flows/models/graph.model';
 import { GraphSessionLight, GraphSessionService } from '../../../../features/flows/services/flows-sessions.service';
 import { ToastService } from '../../../../services/notifications';
 import { AppSvgIconComponent } from '../../../../shared/components/app-svg-icon/app-svg-icon.component';
@@ -37,7 +39,7 @@ import { SessionIdSwitcherComponent } from '../session-id-switcher/session-id-sw
         AppSvgIconComponent,
         StopButtonComponent,
         SessionIdSwitcherComponent,
-        HasPermissionDirective,
+        HasEntityActionDirective,
     ],
     templateUrl: './flow-messages-panel.component.html',
     styleUrls: ['./flow-messages-panel.component.scss'],
@@ -46,6 +48,8 @@ import { SessionIdSwitcherComponent } from '../session-id-switcher/session-id-sw
 export class FlowMessagesPanelComponent implements OnInit, OnChanges, OnDestroy {
     @Input() graphId: number | null = null;
     @Input() sessionId: string | null = null;
+    /** The flow whose sessions are shown; its own actions decide whether Stop is offered. */
+    readonly graph = input<GraphDto | null>(null);
     @Output() close = new EventEmitter<void>();
     @Output() sessionSelected = new EventEmitter<string>();
 

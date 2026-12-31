@@ -1,4 +1,5 @@
 import { inject, Injectable } from '@angular/core';
+import { FileAccessDroppedWarning } from '@shared/models';
 import { ExportOptionsDialogService } from '@shared/services';
 import { Observable } from 'rxjs';
 import { switchMap, tap } from 'rxjs/operators';
@@ -27,7 +28,7 @@ export class FlowCopyImportFacadeService {
     private readonly exportOptionsDialog = inject(ExportOptionsDialogService);
     private readonly usePermissionRefusal = inject(UsePermissionRefusalService);
 
-    copyFlow(sourceId: number, newName: string): Observable<GraphDto> {
+    copyFlow(sourceId: number, newName: string): Observable<GraphDto & { warnings?: FileAccessDroppedWarning[] }> {
         return this.flowsStorage.copyFlow(sourceId, newName).pipe(this.usePermissionRefusal.catchRefusal('copy'));
     }
 

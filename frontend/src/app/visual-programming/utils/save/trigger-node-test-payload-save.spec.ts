@@ -44,7 +44,7 @@ const telegramDto: GetTelegramTriggerNodeRequest = {
 };
 
 function flowOf(...nodes: unknown[]): FlowModel {
-    return { nodes, connections: [] } as unknown as FlowModel;
+    return { nodes, connections: [], storageFilePermissions: [] } as unknown as FlowModel;
 }
 
 function buildPayload(previous: FlowModel, current: FlowModel): Record<string, unknown> {
@@ -54,7 +54,8 @@ function buildPayload(previous: FlowModel, current: FlowModel): Record<string, u
         { toCreate: [], toDelete: [], toUpdate: [] },
         current,
         new Map(),
-        1
+        1,
+        previous
     );
 }
 

@@ -1,4 +1,5 @@
 import { AuthorshipFields } from '../authorship.model';
+import { ActionCode } from '../role-based-access/permissions.model';
 import { CreatePythonCodeRequest, GetPythonCodeRequest, UpdatePythonCodeRequest } from './python-code.model';
 
 export interface ArgsSchema {
@@ -17,6 +18,8 @@ export interface ArgsSchema {
 
 export interface GetPythonCodeToolRequest extends AuthorshipFields {
     id: number;
+    /** The caller's actions on this item; absent on an item built or created locally before the next load. */
+    entity_actions_allowed?: ActionCode[];
     python_code: GetPythonCodeRequest;
     name: string;
     description: string;
@@ -24,6 +27,16 @@ export interface GetPythonCodeToolRequest extends AuthorshipFields {
     args_schema: ArgsSchema;
     built_in: boolean;
     variables?: unknown[];
+    /**
+     * Why the caller may not change what the tool runs (its code, entrypoint, venv and global kwargs), or null when
+     * they may. Sent only by the tool's detail and update responses, never in a list.
+     */
+    code_edit_locked_reason?: string | null;
+    /**
+     * Why the caller may not change what the model is told about the tool (its name, description and variables), or
+     * null when they may. Sent only by the tool's detail and update responses, never in a list.
+     */
+    model_facing_fields_locked_reason?: string | null;
     labels: number[];
     /** The built-in labels on a built-in tool (empty on a custom tool); read-only, never sent back in `labels`. */
     built_in_labels: number[];

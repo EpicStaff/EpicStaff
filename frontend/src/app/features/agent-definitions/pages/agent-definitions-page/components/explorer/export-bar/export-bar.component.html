@@ -15,7 +15,8 @@
 <app-button
     type="primary"
     mod="small"
-    [disabled]="count() === 0"
+    [disabled]="count() === 0 || denialReason() !== null"
+    [tooltip]="denialReason() ?? undefined"
     (click)="confirmed.emit()"
 >
     Export {{ count() }}

@@ -9,21 +9,15 @@ export const PURGED_NAME_MAX_LENGTH = 40;
 
 /**
  * Toast text telling the user the quota made the server permanently delete bin entries, or null
- * when nothing was purged. An entry may be a folder, and its name is null when the user can't read
- * files, so the entry is named only when it is the only one and its name is known.
+ * when nothing was purged. An entry may be a folder; it is named only when it is the only one.
  *
  *  [{ name: 'docs/a.txt', size: 7 }] → 'Storage was full, so "docs/a.txt" was permanently deleted from the recycle bin.'
- *  [{ name: null, size: 7 }]         → 'Storage was full, so the oldest item in the recycle bin was permanently deleted.'
  *  three entries                     → 'Storage was full, so the 3 oldest items in the recycle bin were permanently deleted.'
  */
 export function recycleBinPurgeMessage(entries: readonly RecycleBinPurgedEntry[]): string | null {
     if (entries.length === 0) return null;
     if (entries.length === 1) {
-        const { name } = entries[0];
-        if (name !== null) {
-            return `Storage was full, so "${shortenPath(name)}" was permanently deleted from the recycle bin.`;
-        }
-        return 'Storage was full, so the oldest item in the recycle bin was permanently deleted.';
+        return `Storage was full, so "${shortenPath(entries[0].name)}" was permanently deleted from the recycle bin.`;
     }
     return `Storage was full, so the ${entries.length} oldest items in the recycle bin were permanently deleted.`;
 }

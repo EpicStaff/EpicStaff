@@ -36,8 +36,9 @@ class RealtimeChatConverter:
     ) -> RealtimeAgentChatData:
         """Build the session data the `realtime` service runs the chat on.
 
-        Mints temporary storage credentials when a tool of the agent uses storage and the
-        agent has files attached. When they can't be minted, the chat starts with its tools
+        Mints temporary storage credentials when a tool of the agent uses storage, from the
+        file rows of the agent's surfaces only: a voice chat runs outside any flow, so no
+        Flow files cap them. When they can't be minted, the chat starts with its tools
         running without storage.
 
         Raises:
@@ -155,8 +156,8 @@ class RealtimeChatConverter:
             rt_provider=rt_provider,
         )
 
-        # A tool has storage only when the surface grants it files (see
-        # `_tool_storage_allowed_paths`), so the union of its paths decides the account.
+        # A tool has storage only when the agent's surfaces give it files (see
+        # `_tool_storage_scope` in the converter); one account serves them all.
         storage_code = [
             tool.data.python_code
             for tool in rt_agent_chat_data.tools
@@ -166,10 +167,8 @@ class RealtimeChatConverter:
             try:
                 rt_agent_chat_data.storage_credentials = (
                     session_credential_service.issue_for_realtime_chat(
-                        realtime_agent_chat=rt_agent_chat,
-                        storage_allowed_paths=sorted(
-                            {path for code in storage_code for path in code.storage_allowed_paths}
-                        ),
+                        rt_agent_chat,
+                        access=surface_resolution.storage_access,
                         org_id=ad.org_id,
                     )
                 )

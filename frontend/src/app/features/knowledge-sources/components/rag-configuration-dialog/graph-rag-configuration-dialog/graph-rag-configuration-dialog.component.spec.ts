@@ -156,7 +156,12 @@ describe('GraphRagConfigurationDialog closing', () => {
                 { provide: KnowledgeSourcesPollingService, useValue: {} },
                 {
                     provide: CollectionsStorageService,
-                    useValue: { processingConfigIds: signal(new Set<number>()), getRagStatus: () => 'new' },
+                    // No loaded collection: its role's permissions decide.
+                    useValue: {
+                        processingConfigIds: signal(new Set<number>()),
+                        getRagStatus: () => 'new',
+                        findCollection: () => undefined,
+                    },
                 },
                 { provide: GraphRagService, useValue: { getRagById: () => of({ graph_rag_id: 3 }) } },
                 { provide: GraphRagDocumentsStorageService, useValue: { documents: signal([]) } },

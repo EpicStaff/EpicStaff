@@ -55,10 +55,14 @@ class LLMConfigDeleteService(BaseDeleteService):
 
     def collect_usage(self, ids: list[int]) -> dict[int, UsageReport]:
         """What uses each config: agents, flows and collections, also through a default, and decision model configs."""
-        agents = BucketCollector.for_resource(ResourceType.AGENTS, self.effective)
-        flows = BucketCollector.for_resource(ResourceType.FLOWS, self.effective)
-        collections = BucketCollector.for_resource(ResourceType.KNOWLEDGE_SOURCES, self.effective)
-        decision_configs = BucketCollector.for_resource(ResourceType.LLM_CONFIGS, self.effective)
+        agents = BucketCollector.for_resource(ResourceType.AGENTS, self._entity_permissions)
+        flows = BucketCollector.for_resource(ResourceType.FLOWS, self._entity_permissions)
+        collections = BucketCollector.for_resource(
+            ResourceType.KNOWLEDGE_SOURCES, self._entity_permissions
+        )
+        decision_configs = BucketCollector.for_resource(
+            ResourceType.LLM_CONFIGS, self._entity_permissions
+        )
 
         if ids:
             self._collect_agents(agents, ids, self.org_id)

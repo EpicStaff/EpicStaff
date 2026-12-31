@@ -21,6 +21,8 @@ from django.db.models import Q, QuerySet
 from foundation.transport.http.errors import ClientNotFoundError
 from loguru import logger
 from packaging.utils import canonicalize_name
+from rbac.access.entity_permissions.registry import kind_for
+from rbac.access.entity_permissions.resolver import EntityPermissionResolver
 from rbac.models import Organization
 from src.shared.models import sandbox_scope
 from tables.models.graph_models import (
@@ -28,6 +30,7 @@ from tables.models.graph_models import (
     PythonNode,
     WebhookTriggerNode,
 )
+from tables.services.machine_file_access.tool_lock import PythonToolCodeLock
 from tables.services.recycle_bin.deleting import move_to_recycle_bin
 from tools.models import PythonCodeTool
 
@@ -45,6 +48,9 @@ __all__ = ["CustomLibraryService", "VenvService"]
 
 #: How many owners a refusal names before the rest become a count.
 MAX_NAMED_OWNERS = 5
+#: What a refusal says of the tools and nodes the caller cannot view.
+_ALSO_USED_BY_HIDDEN_ITEMS = " Some items you don't have access to use it too."
+_USED_BY_HIDDEN_ITEMS = "This environment is still used by some items you don't have access to."
 #: The longest venv name the sandbox stores.
 VENV_NAME_MAX_LENGTH = 255
 #: The status of a venv the sandbox has finished building.
@@ -227,7 +233,12 @@ class VenvService:
             with self.client_class() as client:
                 return client.update(binding.resource_id, payload)
 
-    def delete(self, binding: SandboxVenvBinding, user) -> None:
+    def delete(
+        self,
+        binding: SandboxVenvBinding,
+        user,
+        entity_permissions: EntityPermissionResolver,
+    ) -> None:
         """Move an environment no live code runs in to the recycle bin.
 
         Only live tools and nodes count: the code of binned ones, and code no tool or
@@ -235,20 +246,27 @@ class VenvService:
         scope of its own (`recycle_bin_scope`), so no lookup of the organization finds it,
         and its build is called off.
 
+        Args:
+            entity_permissions: What `user` may do on single items: a refusal names only the
+                tools and nodes it may view.
+
         Raises:
             VenvInUseError: A live tool or node runs in it. Rendered as 409.
         """
         with transaction.atomic(), self.client_class() as client:
             # Locked first, so a tool saved against this venv meanwhile is seen below.
             SandboxVenvBinding.all_objects.select_for_update().get(pk=binding.pk)
-            live_owners = self._live_owner_names(
-                list(binding.python_codes.values_list("pk", flat=True))
+            live_owners, has_hidden_owners = self._live_owner_names(
+                list(binding.python_codes.values_list("pk", flat=True)), entity_permissions
             )
             if live_owners:
                 raise VenvInUseError(
                     f"This environment is still used by {self._name_list(live_owners)}. "
                     "Move them to another environment before deleting it."
+                    + (_ALSO_USED_BY_HIDDEN_ITEMS if has_hidden_owners else "")
                 )
+            if has_hidden_owners:
+                raise VenvInUseError(_USED_BY_HIDDEN_ITEMS)
             # Not a field: the binding has no name of its own, and the user action the bin
             # records reads one from here (`user_audit.targets.describe`).
             binding.name = _name_or_none(client, binding.resource_id)
@@ -305,20 +323,31 @@ class VenvService:
             payload: dict = {"scope": sandbox_scope(binding.org_id)}
             if free_name != name:
                 payload["name"] = free_name
-            libs = venv.get("libs") or []
-            missing = self._declared_custom_library_names({"libs": libs}) - (
-                self._owned_custom_library_names(binding.org_id)
-            )
-            if missing or venv.get("status") != VENV_BUILT_STATUS:
-                payload["libs"] = [
-                    {key: library.get(key) for key in _LIBRARY_WRITE_FIELDS if key in library}
-                    for library in libs
-                    if not (
-                        library.get("is_custom") and canonicalize_name(library["name"]) in missing
-                    )
-                ]
+            libs = self._libs_a_restore_sends(binding, venv)
+            if libs is not None:
+                payload["libs"] = libs
             client.update(binding.resource_id, payload)
         return free_name, (name if free_name != name else None)
+
+    def libs_installed_by_restore(self, binding: SandboxVenvBinding) -> list[dict]:
+        """The libraries restoring the binned venv installs anew; empty when it keeps its build."""
+        with self.client_class() as client:
+            venv = client.retrieve(binding.resource_id)
+        return self._libs_a_restore_sends(binding, venv) or []
+
+    def _libs_a_restore_sends(self, binding: SandboxVenvBinding, venv: dict) -> list[dict] | None:
+        """The libraries `restore_upstream` sends again, which builds the venv anew; None to keep its build."""
+        libs = venv.get("libs") or []
+        missing = self._declared_custom_library_names({"libs": libs}) - (
+            self._owned_custom_library_names(binding.org_id)
+        )
+        if not missing and venv.get("status") == VENV_BUILT_STATUS:
+            return None
+        return [
+            {key: library.get(key) for key in _LIBRARY_WRITE_FIELDS if key in library}
+            for library in libs
+            if not (library.get("is_custom") and canonicalize_name(library["name"]) in missing)
+        ]
 
     def remove_binned(self, binding: SandboxVenvBinding) -> None:
         """Remove a binned venv from the sandbox, before its binding is purged.
@@ -412,15 +441,50 @@ class VenvService:
 
     @staticmethod
     def _declared_custom_library_names(data: dict) -> set[str]:
-        """The stored libraries a payload names, under the spelling the sandbox stores.
-
-        An entry without the marking is a package index lookup and names no stored
-        library, whatever it is called.
-        """
+        """The stored libraries a payload names, under the spelling the sandbox stores."""
         return {
-            canonicalize_name(library["name"])
-            for library in data.get("libs") or []
-            if isinstance(library, dict) and library.get("is_custom") and library.get("name")
+            canonicalize_name(entry["name"])
+            for entry in VenvService._custom_library_entries(data)
+            if entry.get("name")
+        }
+
+    @staticmethod
+    def _custom_library_entries(venv: dict) -> list[dict]:
+        """The entries of a venv's `libs` (stored or in a payload) that name a stored library.
+
+        An entry without the `is_custom` mark is a package index lookup and names no stored
+        library, whatever it is called. The sandbox matches the rest by canonical name.
+        """
+        return [
+            entry
+            for entry in venv.get("libs") or []
+            if isinstance(entry, dict) and entry.get("is_custom")
+        ]
+
+    def _venvs_taking_any_version(
+        self, library_name: str | None, venvs: QuerySet[SandboxVenvBinding]
+    ) -> set[int]:
+        """The binding ids of `venvs` that may still install whichever version of the custom library is stored.
+
+        A live venv does while its entry carries no version yet. A venv in the recycle bin
+        does at any version: a restore can build it anew, and the sandbox does not keep
+        the versions it was built with. Fails
+        closed: a library whose name the sandbox could not tell counts as taken by every
+        venv with an unversioned custom entry, and an entry that is not an object, which
+        cannot be read, counts as taking this library at any version.
+        """
+        library = canonicalize_name(library_name) if library_name else None
+        _page, pairs = self.list_page(venvs)
+        return {
+            binding.pk
+            for venv, binding in pairs
+            for entry in venv.get("libs") or []
+            if not isinstance(entry, dict)
+            or (
+                entry.get("is_custom")
+                and (entry.get("version") is None or not binding.active)
+                and library in (None, canonicalize_name(entry.get("name") or ""))
+            )
         }
 
     @staticmethod
@@ -433,29 +497,46 @@ class VenvService:
         return {canonicalize_name(library["name"]) for library, _ in pairs if library.get("name")}
 
     @staticmethod
-    def _live_owner_names(code_ids: list[int]) -> list[str]:
-        """The live tools and nodes whose code runs in the venv, sorted.
+    def _live_owner_names(
+        code_ids: list[int], entity_permissions: EntityPermissionResolver
+    ) -> tuple[list[str], bool]:
+        """The live tools and nodes in view whose code runs in the venv, sorted, and whether there are others.
 
         `objects` leaves out binned tools and the nodes of binned flows: they never keep
         a venv. Code no tool or node owns is in none of these lists.
         """
         if not code_ids:
-            return []
-        names = {
-            *PythonCodeTool.objects.filter(python_code_id__in=code_ids).values_list(
-                "name", flat=True
+            return [], False
+        owners = [
+            ("python_tool", tool_id, name)
+            for tool_id, name in PythonCodeTool.objects.filter(
+                python_code_id__in=code_ids
+            ).values_list("pk", "name")
+        ]
+        runs_the_code = Q(python_code_id__in=code_ids)
+        for node_model, condition in (
+            (PythonNode, runs_the_code),
+            (WebhookTriggerNode, runs_the_code),
+            (
+                ClassificationDecisionTableNode,
+                Q(pre_python_code_id__in=code_ids) | Q(post_python_code_id__in=code_ids),
             ),
-            *PythonNode.objects.filter(python_code_id__in=code_ids).values_list(
-                "node_name", flat=True
-            ),
-            *WebhookTriggerNode.objects.filter(python_code_id__in=code_ids).values_list(
-                "node_name", flat=True
-            ),
-            *ClassificationDecisionTableNode.objects.filter(
-                Q(pre_python_code_id__in=code_ids) | Q(post_python_code_id__in=code_ids)
-            ).values_list("node_name", flat=True),
+        ):
+            owners += [
+                ("flow", graph_id, name)
+                for graph_id, name in node_model.objects.filter(condition).values_list(
+                    "graph_id", "node_name"
+                )
+            ]
+        viewable = {
+            (kind_code, item_id)
+            for kind_code in {kind_code for kind_code, _, _ in owners}
+            for item_id in entity_permissions._viewable_ids(
+                kind_for(kind_code), {item_id for code, item_id, _ in owners if code == kind_code}
+            )
         }
-        return sorted(names)
+        names = {name for code, item_id, name in owners if (code, item_id) in viewable}
+        return sorted(names), any((code, item_id) not in viewable for code, item_id, _ in owners)
 
     @staticmethod
     def _name_list(names: list[str]) -> str:
@@ -565,6 +646,28 @@ class CustomLibraryService:
             client.remove(binding.resource_id)
         binding.delete()
         return name
+
+    def _assert_may_change_versions(
+        self, library: SandboxCustomLibraryBinding, lock: PythonToolCodeLock
+    ) -> None:
+        """Refuse changing or deleting the stored versions of `library` that code with file access may install.
+
+        A venv still to be built installs whichever version the library holds then, so
+        the change decides what code waiting in it runs (`lock`). So does a venv in the
+        recycle bin, which a restore can build anew. The sandbox is asked which venvs take any version only when code with rows runs in one.
+
+        Raises:
+            MachineFileAccessDeniedError: The caller of `lock` lacks a file action of
+                such code (403).
+        """
+        venvs = SandboxVenvBinding.all_objects.filter(org_id=library.org_id)
+        lock._assert_may_change_custom_library_versions(
+            venvs.values_list("pk", flat=True),
+            library.org_id,
+            read_venvs_taking_any_version=lambda venv_ids: VenvService()._venvs_taking_any_version(
+                self.name(library), venvs.filter(pk__in=venv_ids)
+            ),
+        )
 
     @staticmethod
     def _live_venv_names_installing(org_id: int, library_name: str) -> list[str]:

@@ -298,7 +298,8 @@ def test_replacing_a_flow_puts_a_placeholder_for_the_named_bot_key_only_where_th
         acme, "OLD_BOT", "111:old-bot", is_placeholder=old_key_state == "placeholder"
     )
     trigger = trigger_with_auth(acme, "telegram", linkable_secret(acme, "TG_AUTH"), path="tg-path")
-    flow = telegram_node(acme, old_key, trigger=trigger).graph
+    with django_capture_on_commit_callbacks(execute=True):
+        flow = telegram_node(acme, old_key, trigger=trigger).graph
     export_data = export_flow(flow)
     TELEGRAM_NODE_SITE.entry(export_data)["telegram_bot_api_key_secret_name"] = "NEW_BOT"
     if old_key_state == "binned":

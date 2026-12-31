@@ -35,7 +35,8 @@ interface Rendered {
 function render(
     allowedActions: ActionCode[],
     respond: (body: Partial<CreateCollectionDtoResponse>) => Observable<CreateCollectionDtoResponse> = (body) =>
-        of({ ...COLLECTION, ...body })
+        of({ ...COLLECTION, ...body }),
+    collectionOverrides: Partial<CreateCollectionDtoResponse> = {}
 ): Rendered {
     // Stands in for the storage cache: a response updates the cached collection, as the real storage does.
     const cache = signal<CreateCollectionDtoResponse[]>([COLLECTION, { ...COLLECTION, collection_id: 8 }]);
@@ -62,7 +63,7 @@ function render(
         ],
     });
     const fixture = TestBed.createComponent(CollectionBasicsComponent);
-    fixture.componentRef.setInput('collection', COLLECTION);
+    fixture.componentRef.setInput('collection', { ...COLLECTION, ...collectionOverrides });
     fixture.detectChanges();
     return { fixture, host: fixture.nativeElement as HTMLElement, update, toast };
 }
@@ -156,6 +157,26 @@ describe('CollectionBasicsComponent export menu item', () => {
         const exportItem = menuItems(rendered)[1];
         expect(exportItem.textContent?.trim()).toBe('Export');
         expect(exportItem.getAttribute('aria-disabled')).not.toBe('true');
+    });
+
+    it.each([
+        {
+            case: 'without Edit or Delete: read-only name, no Delete',
+            actions: [ActionCode.Read],
+            edit: false,
+            menu: ['View details'],
+        },
+        {
+            case: 'with Edit and Delete: editable name, Delete offered',
+            actions: [ActionCode.Read, ActionCode.Update, ActionCode.Delete],
+            edit: true,
+            menu: ['View details', 'Delete'],
+        },
+    ])('judges a collection $case, whatever the role grants', ({ actions, edit, menu }) => {
+        const rendered = render(Object.values(ActionCode), undefined, { entity_actions_allowed: actions });
+
+        expect(rendered.host.querySelector('input#col-name') !== null).toBe(edit);
+        expect(menuLabels(rendered)).toEqual(menu);
     });
 });
 

@@ -22,6 +22,7 @@ import { describeSaveError } from '../utils/save/bulk-save-errors';
 import { invalidExecutionTimeoutMessages } from '../utils/validation/execution-timeout.validator';
 import { missingNodeFields, presentMessages } from '../utils/validation/missing-node-fields';
 import { FlowService } from './flow.service';
+import { FlowFileAccessStore } from './flow-file-access.store';
 import { FlowReadOnlyService } from './flow-readonly.service';
 import { NodeSaveErrorsStore } from './node-save-errors.store';
 
@@ -64,6 +65,7 @@ export class FlowIssuesService {
     private readonly defaultModelsStorage = inject(DefaultModelsStorageService);
     private readonly executionTimeoutLimits = inject(ExecutionTimeoutLimitsStorageService);
     private readonly nodeSaveErrors = inject(NodeSaveErrorsStore);
+    private readonly flowFileAccess = inject(FlowFileAccessStore);
 
     public readonly runRefusal = signal<string | null>(null);
     public readonly isPanelOpen = signal(false);
@@ -163,6 +165,12 @@ export class FlowIssuesService {
                 label: 'No table',
                 tooltip: this.isReadOnly() ? 'No table selected' : 'Select a table in the node panel',
             },
+            this.hasMissingFileAccess(node) && {
+                kind: 'notice',
+                label: 'Missing file access',
+                tooltip:
+                    'The agent gets less file access in this flow than its surfaces ask. Open the node to see which files and folders.',
+            },
             this.hasNoApprovers(node) && NO_APPROVERS_BADGE,
             node.type === NodeType.HUMAN_APPROVAL &&
                 !node.data.message?.trim() && {
@@ -172,6 +180,17 @@ export class FlowIssuesService {
                 },
         ];
         return badges.filter((badge): badge is NodeWarningBadge => !!badge);
+    }
+
+    /**
+     * The saved agent or task node's surfaces ask for file access the flow gives nothing or only part of, as of the
+     * last save (the summary of the flow). A node not saved yet, or a flow whose summary is not loaded, has none.
+     */
+    private hasMissingFileAccess(node: NodeModel): boolean {
+        if (node.backendId === null) return false;
+        return this.flowFileAccess
+            .surfaceFileRequests(node.type, node.backendId)
+            .some((request) => request.given_actions.length < request.requested_actions.length);
     }
 
     /**

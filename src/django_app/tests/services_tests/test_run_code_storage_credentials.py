@@ -17,12 +17,13 @@ from pydantic import BaseModel, ValidationError
 from agents.models import Surface
 from agents.models.surface_models import SurfacePythonTool, SurfaceStorageItem, ToolMode
 from rbac.models import Organization
+from rbac.models.enums import Permission
 from src.shared.models import CodeResultData
 from storage_credentials.exceptions import OrgStorageCredentialMissingError
 from storage_credentials.models import TemporaryStorageAccount
 from tables.models import (
     Graph,
-    GraphStorageFile,
+    GraphStorageFilePermission,
     PythonCode,
     PythonCodeResult,
     PythonNode,
@@ -242,8 +243,11 @@ def test_a_refused_storage_scope_tells_the_user_why_in_stderr(
 ):
     graph = Graph.objects.create(name="wildcard-folder-flow", org=org)
     folder = StorageFile.objects.create(org=org, name="*", path="*/", item_type="folder")
-    GraphStorageFile.objects.create(graph=graph, storage_file=folder)
-    node = PythonNode.objects.create(graph=graph, python_code=python_code, storage_grant_read=True)
+    row = GraphStorageFilePermission.objects.create(
+        graph=graph, storage_file=folder, permissions=int(Permission.READ)
+    )
+    node = PythonNode.objects.create(graph=graph, python_code=python_code)
+    node.graph_storage_file_permissions.add(row)
 
     execution_id = RunPythonCodeService().run_target(
         target_type="python_node", target_id=node.pk, variables={}, organization_id=org.id, user=user

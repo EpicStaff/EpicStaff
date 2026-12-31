@@ -423,7 +423,7 @@ class TestWebhookTriggerAuthAPI:
         auth = WebhookTriggerAuth.objects.get(trigger_id=response.json()["id"])
         assert (auth.kind, auth.secret_id) == (stored_kind, secret.id)
 
-    def test_detail_returns_the_auth_secret_id_without_the_secret_name_or_value(
+    def test_detail_returns_the_auth_secret_id_and_its_name_without_the_value(
         self, auth_client, default_org
     ):
         secret_value = "detail-secret-id-value-long-enough-123"
@@ -437,9 +437,8 @@ class TestWebhookTriggerAuthAPI:
 
         assert detail.status_code == 200, detail.json()
         assert detail.json()["auth"]["secret_id"] == secret.id
-        body = detail.content.decode()
-        assert secret.name not in body
-        assert secret_value not in body
+        assert detail.json()["reference_names"] == {"auth_secret_id": secret.name}
+        assert secret_value not in detail.content.decode()
 
     def test_node_read_nests_the_trigger_auth(
         self, auth_client, graph: Graph, default_org, mock_telegram_service

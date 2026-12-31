@@ -71,7 +71,7 @@ Otherwise EpicStaff decides in this order, and answers with a redirect (all but 
    continues the same request after the person logs in.
 3. **The organization.** The person may use the plugin in an organization when they are an
    active member of it, the organization is active, the plugin is granted to it, and their role
-   there has the plugin's `read` action ([user permissions](../how-to/user-permissions.md)).
+   there has the plugin's `read` permission ([user permissions](../how-to/user-permissions.md)).
    Being a SuperAdmin gives nothing here: only memberships count.
    - With `org`, that organization must be one of them, else `access_denied`.
    - Without `org`: none gives `access_denied`; exactly one is used; several send the person to

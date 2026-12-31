@@ -12,9 +12,7 @@ def validate_filter_body_shape(value, allowed_key_types):
         allowed_key_types: Mapping of key name to expected Python type(s).
     """
     if not isinstance(value, dict):
-        raise serializers.ValidationError(
-            "filter_body must be a JSON object, not a bare value."
-        )
+        raise serializers.ValidationError("filter_body must be a JSON object, not a bare value.")
 
     unknown_keys = set(value) - set(allowed_key_types)
     if unknown_keys:
@@ -32,8 +30,7 @@ def validate_filter_body_shape(value, allowed_key_types):
             else:
                 type_names = expected_type.__name__
             raise serializers.ValidationError(
-                f"filter_body.{key} must be {type_names}, "
-                f"got {type(value[key]).__name__}."
+                f"filter_body.{key} must be {type_names}, got {type(value[key]).__name__}."
             )
 
     return value

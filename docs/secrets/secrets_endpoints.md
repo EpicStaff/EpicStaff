@@ -14,6 +14,7 @@ dedicated action that changes a value in place:
 
 ```python
 class SecretViewSet(
+    EntityPermissionQuerysetMixin,
     OrgScopedViewSetMixin,
     RecycleBinActionsMixin,
     mixins.ListModelMixin,
@@ -40,12 +41,11 @@ Things to note:
 - **`DenyPersonalAndSystemApiKeys`.** A personal or system API key cannot enumerate, create
   or change secrets even if its owner's role would allow it — the same treatment
   key-management endpoints get. A plugin's service account passes when its declared access
-  grants the action.
+  grants the permission.
 - **`usage` and `value` are mapped explicitly.** `HasOrgPermission` default-denies any custom
   `@action` that is not in `rbac_action_map`, so the mapping is required, not decorative.
 
-Because `OrgScopedViewSetMixin` comes first in the bases, the queryset is filtered to the
-active org and `org` / `created_by` are stamped on create. The active org comes from the
+The bases filter the queryset to the secrets of the active org the caller can view, and `org` / `created_by` are stamped on create. The active org comes from the
 `X-Organization-Id` header.
 
 ### Permissions
@@ -69,9 +69,10 @@ prevent it ([sandbox_secrets.md](sandbox_secrets.md)).
 
 ## `GET /api/secrets/`
 
-Every secret in the active org, except the ones in the recycle bin and the system secrets
-EpicStaff keeps for itself. Paged with `?limit=` (50 by default, 1000 at most) and `?offset=`.
-Includes `usage_count` per row.
+Every secret of the active org the caller can view, except the ones in the recycle bin and the
+system secrets EpicStaff keeps for itself. Paged with `?limit=` (50 by default, 1000 at most) and
+`?offset=`. Includes `usage_count` and `entity_actions_allowed` (the caller's permissions on that
+secret) per row.
 
 ```json
 {
@@ -89,7 +90,8 @@ Includes `usage_count` per row.
       "created_by": { "id": 3, "display_name": "Jane Doe", "avatar_url": null },
       "created_at": "2026-08-01T10:00:00Z",
       "updated_at": "2026-08-01T10:00:00Z",
-      "usage_count": { "readable": 2, "hidden": 1 }
+      "usage_count": { "readable": 2, "hidden": 1 },
+      "entity_actions_allowed": ["read", "use"]
     }
   ]
 }
@@ -104,8 +106,8 @@ permissions:
 
 | Key | Meaning |
 |---|---|
-| `readable` | distinct resources referencing this secret that the caller holds READ on |
-| `hidden` | distinct resources referencing it that the caller may **not** see |
+| `readable` | distinct resources referencing this secret that the caller is shown: every flow and tool (a hidden flow by its name only), and any other resource whose type the caller holds READ on |
+| `hidden` | the other distinct resources referencing it |
 
 `readable + hidden` is the total number of distinct resources referencing the secret, and is
 the same for every caller in the org — only the split between the two moves. The field is a
@@ -133,7 +135,7 @@ this is not simply a row count.
 
 ## `GET /api/secrets/{id}/`
 
-One secret, same shape as a list row. Another org's secret is a **404**, not a 403 — a 403
+One secret, same shape as a list row. Another org's secret, or one the caller cannot view, is a **404**, not a 403 — a 403
 would confirm the row exists.
 
 Unlike the list, this computes the count for that one secret only, in a few queries,
@@ -199,8 +201,9 @@ the value it resolved at its start.
 
 The response is the secret, same shape as retrieve; the value is not echoed back.
 
-**Permission: `secrets:UPDATE` (shown as "Edit") only.** `secrets:USE` is not required, but
-the role editor recommends it alongside: an Edit holder changes the value for every
+**Permission: Edit on the secret (`secrets:UPDATE`), and Run on every flow whose live trigger
+nodes authenticate with it** (webhook key, Telegram `secret_token`, bot key; a binned webhook
+trigger included). `secrets:USE` is not required, but the role editor recommends it alongside: an Edit holder changes the value for every
 integration bound to the secret. A plugin's service account may change only a secret it
 created.
 
@@ -224,14 +227,16 @@ carries the value or its tail.
 | `value` over 8192 bytes | 400 | `secret_too_large` |
 | A webhook trigger authenticated by this secret cannot accept the value (e.g. under 32 characters, or not a Telegram-safe token) | 400 | field error under `value` |
 | A plugin's service account changing a secret it did not create | 400 | field error under `value` |
-| Role lacks UPDATE on `secrets` | 403 | |
-| Another org's, a binned or a system secret | 404 | |
+| Caller lacks Edit on the secret | 403 | |
+| Caller lacks Run on such a flow | 403 | `trigger_nodes_require_use_permission` |
+| Another org's, a hidden, a binned or a system secret | 404 | |
 
 ## `GET /api/secrets/{id}/usage/`
 
-Every resource in the active org that references this secret **and that the caller holds READ
-on**, for the deletion-safety dialog. `Permission.READ` on `secrets` gets you the endpoint;
-what it *lists* is then filtered per resource type.
+The resources in the active org that reference this secret, for the deletion-safety dialog. It
+needs View on the secret. A flow or a tool that uses the secret is always named; a flow the caller
+cannot view has `id: null` and no nodes. Any other resource is listed only with READ on its type,
+and counted in `hidden_total` otherwise.
 
 ```json
 {
@@ -281,7 +286,7 @@ how visibility is resolved per source are documented in
 [secret_usage.md](secret_usage.md). The response schema and all three examples are also in
 Swagger (`tables/swagger_schemas/secret_schemas.py`).
 
-404 for another org's secret, same as retrieve.
+404 for another org's or a hidden secret, same as retrieve.
 
 ## `POST /api/internal/secrets/sealed-value/`
 
@@ -299,8 +304,9 @@ is never in an answer, an error or a log line. Checked in this order:
 | Malformed body | 400 |
 | Token invalid, expired or revoked, or its user inactive | 401 |
 | The user may not act in the org, or the org is inactive or unknown | 404 |
-| The user lacks `secrets:USE` in the org | 403 |
-| Secret missing, in another org, in the recycle bin, or a system secret | 404 |
+| The user holds `secrets:USE` on no secret in the org | 403 |
+| Secret missing, in another org, in the recycle bin, a system secret, or one the user cannot view | 404 |
+| The user can view the secret but lacks Use on it | 403 |
 | The stored value cannot be decrypted | 500 |
 
 ---
@@ -355,8 +361,8 @@ start. See [DEV_secrets_backend_guide.md](DEV_secrets_backend_guide.md) §6.
 
 Every field in this section is additionally gated: **changing** which secret a resource
 references requires `Permission.USE` on `secrets`, on top of whatever permission the endpoint
-itself demands. Creating a resource that references a secret counts as a change; so does
-clearing one.
+itself demands. It is asked on each secret by itself. Creating a resource that references a
+secret counts as a change; clearing a reference needs nothing.
 
 The reference is treated as *state*, not an operation, so the gate only fires on an actual
 delta:
@@ -365,19 +371,25 @@ delta:
 |---|---|
 | field omitted | no |
 | field present, same value as persisted | no |
-| field present, different value (including `null`) | **yes** |
+| field present, a new secret | **yes**, Use on that secret |
+| field present, `null` or fewer secrets | no |
 
 That distinction is what makes `POST /api/graphs/{id}/save/` workable — it resubmits the
 whole graph on every save, so a caller editing an unrelated node resends every secret field
-unchanged and needs nothing. Refusals come back as a `400` in the usual error envelope, with
-the field as the item's `attr`:
+unchanged and needs nothing.
+
+A secret the caller can view but not use is refused with `403 entity_permission_denied`, naming
+every such secret of the write once. One they cannot view answers `400`, `Invalid pk "N" - object
+does not exist`, like an unknown id. A caller who may act on no secret of the organization, and a
+marker that names a hidden or missing secret, get a `400` in the usual error envelope, with the
+field as the item's `attr`:
 
 ```json
 {"type": "client_error", "errors": [{"code": "invalid", "detail": "Changing the secrets referenced here requires the \"Use\" permission on Secrets. The existing selection was left unchanged. Ask an organization admin to grant it.", "attr": "auth_secret_id", "context": null}]}
 ```
 
 Nested fields are named along their dotted path (`python_code.secret_ids`).
-`POST /api/graphs/{id}/save/` reports the same denial per node, the path starting with the
+`POST /api/graphs/{id}/save/` reports the `400` per node (the `403` refuses the whole save), the path starting with the
 node's list key and position (`python_node_list.0.python_code.secret_ids`).
 
 An `extra_headers` or `connection` marker is a secret reference too: **adding** an
@@ -397,20 +409,15 @@ URL. Those refusals name the field too, with this message: *"Changing where this
 its secrets requires the "Use" permission on Secrets. The existing value was left unchanged.
 Ask an organization admin to grant it."*
 
-Changing Python code that declares secrets needs `secrets:USE` too, because the new code reads
-them: its `code`, `entrypoint`, `venv_id` or `global_kwargs`, a Python tool's `variables`, a tool
-config's `configuration`, a surface connection's `settings`, and the libraries of a venv such code
-runs in. The refusal is a `400` on the changed field: *"Changing code that reads secrets, or what
-it runs with, requires the "Use" permission on Secrets..."*
+Changing Python code that declares secrets needs Use on each declared secret, because the new code
+reads them: its `code`, `entrypoint`, `venv_id` or `global_kwargs`, a Python tool's `variables`, a
+surface connection's `settings`, and the libraries of a venv such code runs in. Copying such code or an
+MCP tool with an auth secret, restoring a graph version that newly links a secret, creating a flow
+from a version and restoring such code from the recycle bin need it too. An import links only secrets
+the importer may use ([secret_usage.md](secret_usage.md), "Import and export").
 
-Copying a flow or a Python tool, restoring a flow version, creating a flow from one, restoring
-from the recycle bin and importing also need it when the code involved declares secrets. Those
-answer `403` with the code `code_with_secrets_requires_secrets_use_permission`.
-
-Deliberately **not** gated: copying an MCP tool or a Telegram trigger, and re-linking a Telegram bot
-key on a version restore or a graph import, which reproduce an existing reference. The Telegram bot
-key, ElevenLabs and Gemini realtime keys and Twilio auth token have no destination check, because
-they have no user-chosen destination.
+A destination change is **not** gated for the Telegram bot key, ElevenLabs and Gemini realtime
+keys and Twilio auth token, which have no user-chosen destination.
 
 Enforcement lives in `SecretUseService`, called at each write point after validation —
 mechanism, write points and coverage guarantees are in

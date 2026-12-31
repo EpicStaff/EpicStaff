@@ -18,8 +18,8 @@ Adding a resource to the recycle bin, and the test that fails if a step is misse
    test_recycle_bin_api.py::test_every_bin_resource_has_a_presentation. Each
    ContentSource gives its rows' ResourceType, a DetailField naming an item of
    another type sets `names`, and an extra-details builder asks
-   `DetailContext.can_read` before naming one: the bin names an item only to a
-   user with READ on its type. A text DetailField whose path crosses a relation
+   `DetailContext.can_read` before naming one (`presentation.may_read` says when
+   the bin may). A text DetailField whose path crosses a relation
    without `names` fails
    test_recycle_bin_contents_access.py::test_every_related_detail_line_says_what_it_names
    unless it's the item's own data in OWN_RELATED_PATHS there.
@@ -70,7 +70,9 @@ class BinResource:
     Attributes:
         name_field: The column a restore renames when the name is taken.
         org_field: The FK to the owning organization.
-        resource_type: The RBAC resource the bin actions are checked against.
+        resource_type: The RBAC resource the bin actions are checked against. When
+            `model` takes per-item rules, the bin also lists and restores a row only
+            for a caller who could View it were it restored (RecycleBinActionsMixin).
         also_taken: Rows outside the org whose names count as taken on restore
             (built-in tools are visible to every org).
         case_insensitive_names: Names are unique regardless of case ("Report"
@@ -100,6 +102,14 @@ class BinResource:
         before_purge: Deletes, in bounded batches, rows the purge's one cascade
             would load all at once (a flow's sessions). Called with the root inside
             the purge's transaction, before the root is purged.
+        _assert_may_restore_trigger_nodes: What a restore that brings trigger nodes
+            back or live asks of the caller, called with the user, the org id and the
+            root; None asks what copying a flow with trigger nodes asks
+            (`TriggerNodeAccess.assert_user_may_recreate`).
+        _assert_may_restore_file_access: What the file access a restore gives back
+            asks of the caller (ADR-0008), called with the user, the org id and the
+            binned root before restoring; None when the restore gives no machine file
+            access back.
         names_from: For a model whose names live outside this database (a venv's are
             in the sandbox): the names of the given rows by pk, read in one call.
             Replaces `name_field` wherever the bin shows, searches or reports a name;
@@ -126,6 +136,12 @@ class BinResource:
         default=None
     )
     before_purge: Callable[[Model], None] | None = field(default=None)
+    _assert_may_restore_trigger_nodes: Callable[[object, int, Model], None] | None = field(
+        default=None
+    )
+    _assert_may_restore_file_access: Callable[[object, int, Model], None] | None = field(
+        default=None
+    )
     names_from: Callable[[QuerySet], dict[int, str]] | None = field(default=None)
     free_names: Callable[[Model, uuid.UUID], tuple[str, str | None]] | None = field(default=None)
 
@@ -219,16 +235,25 @@ def bin_resources() -> dict[str, BinResource]:
         Secret,
         WebhookTrigger,
     )
+    from tables.services.machine_file_access.default_surfaces import (
+        _assert_restore_may_give_back_file_access,
+    )
     from tables.services.recycle_bin.purge_hooks import delete_flow_sessions
     from tables.services.recycle_bin.restore_hooks import (
         end_old_url_unless_still_its_own,
         register_telegram_bots,
     )
+    from tables.services.trigger_nodes import trigger_node_access
     from tools.models import McpTool, PythonCodeTool
 
     return {
         RecycleBinSource.FLOW: BinResource(
-            Graph, "name", "org", ResourceType.FLOWS, before_purge=delete_flow_sessions
+            Graph,
+            "name",
+            "org",
+            ResourceType.FLOWS,
+            before_purge=delete_flow_sessions,
+            _assert_may_restore_trigger_nodes=trigger_node_access._assert_may_restore_flow,
         ),
         # Version names repeat within a flow ("Before release"), so a restore never renames.
         RecycleBinSource.FLOW_VERSION: BinResource(
@@ -245,9 +270,20 @@ def bin_resources() -> dict[str, BinResource]:
             PythonCodeTool, "name", "org", ResourceType.TOOLS, also_taken=Q(built_in=True)
         ),
         RecycleBinSource.MCP_TOOL: BinResource(McpTool, "name", "org", ResourceType.TOOLS),
-        RecycleBinSource.AGENT: BinResource(AgentDefinition, "name", "org", ResourceType.AGENTS),
+        RecycleBinSource.AGENT: BinResource(
+            AgentDefinition,
+            "name",
+            "org",
+            ResourceType.AGENTS,
+            _assert_may_restore_file_access=_assert_restore_may_give_back_file_access,
+        ),
         RecycleBinSource.SURFACE: BinResource(
-            Surface, "name", "org", ResourceType.SURFACES, owner_field="owner_agent"
+            Surface,
+            "name",
+            "org",
+            ResourceType.SURFACES,
+            owner_field="owner_agent",
+            _assert_may_restore_file_access=_assert_restore_may_give_back_file_access,
         ),
         RecycleBinSource.KEY_VALUE_TABLE: BinResource(
             KeyValueTable, "name", "org", ResourceType.KEY_VALUE_TABLES, case_insensitive_names=True
@@ -267,6 +303,9 @@ def bin_resources() -> dict[str, BinResource]:
             slug_names=True,
             before_restore=end_old_url_unless_still_its_own,
             after_restore=register_telegram_bots,
+            _assert_may_restore_trigger_nodes=(
+                trigger_node_access._assert_may_restore_webhook_trigger
+            ),
         ),
         **{key: registered.resource for key, registered in _registered_bins.items()},
     }

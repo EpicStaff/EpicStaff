@@ -1,5 +1,5 @@
 import { provideHttpClient } from '@angular/common/http';
-import { provideHttpClientTesting } from '@angular/common/http/testing';
+import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
 import { NodeType } from '@shared/models';
 
@@ -14,9 +14,11 @@ import {
     NodeModel,
     StartNodeModel,
 } from '../core/models/node.model';
+import { mapAgentNodeToModel } from '../utils/load/nodes/agent-node.mapper';
 import { mapHumanApprovalNodeToModel } from '../utils/load/nodes/human-approval-node.mapper';
-import { liveHumanApproval } from '../utils/testing/live-graph.fixture';
+import { LIVE_NODE_ID, liveAgent, liveHumanApproval } from '../utils/testing/live-graph.fixture';
 import { FlowService } from './flow.service';
+import { FlowFileAccessStore } from './flow-file-access.store';
 import { FlowIssuesService } from './flow-issues.service';
 
 const BASE = {
@@ -54,7 +56,11 @@ describe('FlowIssuesService', () => {
             providers: [provideHttpClient(), provideHttpClientTesting(), provideLoadedExecutionTimeoutLimits()],
         });
         service = TestBed.inject(FlowIssuesService);
-        TestBed.inject(FlowService).setFlow({ nodes: [extractor, knowledge], connections: [] });
+        TestBed.inject(FlowService).setFlow({
+            nodes: [extractor, knowledge],
+            connections: [],
+            storageFilePermissions: [],
+        });
     });
 
     it('lists what a run needs from a file node and a knowledge node, before any save', () => {
@@ -96,7 +102,7 @@ describe('FlowIssuesService', () => {
 
         beforeEach(() => {
             flowService = TestBed.inject(FlowService);
-            flowService.setFlow({ nodes: [start, end], connections: [] });
+            flowService.setFlow({ nodes: [start, end], connections: [], storageFilePermissions: [] });
         });
 
         it('lists a Start with nothing connected and End outputs that are not flow variables', () => {
@@ -107,14 +113,18 @@ describe('FlowIssuesService', () => {
         });
 
         it('clears the Start issue once a node is connected to it', () => {
-            flowService.setFlow({ nodes: [start], connections: [startWire] });
+            flowService.setFlow({ nodes: [start], connections: [startWire], storageFilePermissions: [] });
 
             expect(service.issues()).toEqual([]);
         });
 
         it('does not ask to connect Start when a trigger node can start the flow', () => {
             const trigger = { ...BASE, id: 'trigger', type: NodeType.TELEGRAM_TRIGGER, node_name: 'Bot', data: {} };
-            flowService.setFlow({ nodes: [start, trigger as unknown as NodeModel], connections: [] });
+            flowService.setFlow({
+                nodes: [start, trigger as unknown as NodeModel],
+                connections: [],
+                storageFilePermissions: [],
+            });
 
             expect(service.issues().map((issue) => issue.title)).not.toContain('Connect a node to Start');
         });
@@ -125,6 +135,91 @@ describe('FlowIssuesService', () => {
 
             service.runRefusal.set('No node connected to start node in flow "Child" (used by Subflow node "Sub").');
             expect(service.issues().map((issue) => issue.id)).toContain('run-refusal');
+        });
+    });
+
+    // A file request the flow gives less of than asked runs anyway: a notice on the node, a warning in the issues panel.
+    describe('Missing file access', () => {
+        const FLOW_ID = 42;
+        const savedAgent = () => mapAgentNodeToModel({ ...liveAgent, agent_definition: 3 });
+
+        /** The summary of the saved flow: the agent node's surfaces ask View and Edit on `finance/`. */
+        function loadSummary(givenActions: string[]): void {
+            TestBed.inject(FlowFileAccessStore).load(FLOW_ID);
+            TestBed.inject(HttpTestingController)
+                .expectOne((request) => request.url.endsWith(`graphs/${FLOW_ID}/storage-access-summary/`))
+                .flush({
+                    storage_file_permissions: [],
+                    nodes: [
+                        {
+                            node_type: 'agent_node',
+                            id: LIVE_NODE_ID.agent,
+                            node_name: 'Agent',
+                            is_file_access_locked: false,
+                            surface_file_requests: [
+                                {
+                                    storage_file: 14,
+                                    reference_names: { storage_file: 'finance/' },
+                                    requested_actions: ['read', 'update'],
+                                    given_actions: givenActions,
+                                },
+                            ],
+                        },
+                    ],
+                });
+        }
+
+        function fileAccessReport(node: NodeModel) {
+            TestBed.inject(FlowService).setFlow({ nodes: [node], connections: [], storageFilePermissions: [] });
+            return {
+                badges: service
+                    .nodeWarnings(node)
+                    .filter((badge) => badge.label === 'Missing file access')
+                    .map((badge) => badge.kind),
+                issues: service
+                    .issues()
+                    .filter((issue) => issue.title === 'Missing file access' && issue.path === node.id)
+                    .map((issue) => issue.type),
+            };
+        }
+
+        it.each([
+            { case: 'nothing given', givenActions: [], expected: { badges: ['notice'], issues: ['warning'] } },
+            {
+                case: 'less given than asked',
+                givenActions: ['read'],
+                expected: { badges: ['notice'], issues: ['warning'] },
+            },
+            { case: 'all given', givenActions: ['read', 'update'], expected: { badges: [], issues: [] } },
+        ])('flags a saved agent node when its surfaces get $case', ({ givenActions, expected }) => {
+            loadSummary(givenActions);
+
+            expect(fileAccessReport(savedAgent())).toEqual(expected);
+        });
+
+        it('tells on the badge where to see which files and folders the agent misses', () => {
+            loadSummary([]);
+            const node = savedAgent();
+            TestBed.inject(FlowService).setFlow({ nodes: [node], connections: [], storageFilePermissions: [] });
+
+            expect(
+                service
+                    .nodeWarnings(node)
+                    .filter((badge) => badge.label === 'Missing file access')
+                    .map((badge) => badge.tooltip)
+            ).toEqual([
+                'The agent gets less file access in this flow than its surfaces ask. Open the node to see which files and folders.',
+            ]);
+        });
+
+        it('flags nothing while the summary of the flow is not loaded', () => {
+            expect(fileAccessReport(savedAgent())).toEqual({ badges: [], issues: [] });
+        });
+
+        it('flags nothing on a node not saved yet', () => {
+            loadSummary([]);
+
+            expect(fileAccessReport({ ...savedAgent(), backendId: null })).toEqual({ badges: [], issues: [] });
         });
     });
 
@@ -140,7 +235,7 @@ describe('FlowIssuesService', () => {
             id: 'approval',
         });
         const showNode = (node: HumanApprovalNodeModel) =>
-            TestBed.inject(FlowService).setFlow({ nodes: [node], connections: [] });
+            TestBed.inject(FlowService).setFlow({ nodes: [node], connections: [], storageFilePermissions: [] });
         const badgeLabels = (node: HumanApprovalNodeModel) => service.nodeWarnings(node).map((badge) => badge.label);
         const listedIssues = () => service.issues().map((issue) => [issue.type, issue.title]);
 

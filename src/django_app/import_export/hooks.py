@@ -40,6 +40,8 @@ class ImportGuardContext:
         stage: Whether the file has been prepared yet (`prepare_import_data`). The
             check an import job runs before its row is created never prepares the file,
             so it runs once, `before_prepare`, on the archive's envelope.
+        replace_existing: Whether the import writes over existing items it matches
+            (`ImportSettings.replace_existing`); always False for a partial import.
     """
 
     export_data: dict
@@ -48,6 +50,7 @@ class ImportGuardContext:
     organization_id: int | None
     site: ImportGuardSite
     stage: ImportGuardStage
+    replace_existing: bool = False
 
 
 @dataclass(frozen=True)

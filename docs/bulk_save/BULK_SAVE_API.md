@@ -38,7 +38,7 @@ Every entity in the payload follows a simple rule to distinguish creates from up
 
 `save_version` is required: the flow's current `save_version` (an integer), as `GET /api/graphs/{pk}/` returns it. When the flow changed since then, the request fails with HTTP 409 `graph_version_conflict` and nothing is written (see [Save version](#save-version)).
 
-All other keys are optional. Omitting one or passing an empty list for it means "no changes for this type."
+All other keys are optional. Omitting one or passing an empty list for it means "no changes for this type." The one exception is `storage_file_permissions` (see [Flow files](#flow-files-storage_file_permissions)): left out, the flow's rows stay as they are; sent, it is the whole list, so an empty list removes every row.
 
 ```json
 {
@@ -63,6 +63,8 @@ All other keys are optional. Omitting one or passing an empty list for it means 
   "schedule_trigger_node_list":    [],
 
   "edge_list":              [],
+
+  "storage_file_permissions": [{ "storage_file": 31, "actions": ["list", "read"] }],
 
   "deleted": {
     "task_node_ids":                [],
@@ -133,19 +135,21 @@ The service performs a strict two-pass cycle:
 
 **Pass 1 — Validation (no DB writes):**
 1. Validate all deletion ids (must belong to this graph).
-2. Validate every item in every node list against its serializer.
+2. Validate every item in every node list against its serializer. A node's picks are validated against the rows the save leaves, so a node can pick a row the same save adds.
 3. Validate every edge item, including node reference resolution.
-4. Collect all errors across all entity types.
+4. Validate the entries of `storage_file_permissions`, when sent.
+5. Collect all errors across all entity types.
 
 If any error is found anywhere, the entire request is rejected with HTTP 400 and the full error map. No database write occurs.
 
 **Pass 2 — Atomic write (only if Pass 1 is clean):**
 1. Delete all requested edges (before nodes).
 2. Delete all requested nodes.
-3. Save nodes in the order of `NODE_TYPE_REGISTRY`, which populates the `temp_id → real id` map.
-4. Save edges and the nodes' deferred routing fields (temp references resolved from the map built in step 3).
+3. Write the flow's Flow files (`storage_file_permissions`), when sent, under the delegation ceiling.
+4. Save nodes in the order of `NODE_TYPE_REGISTRY`, which populates the `temp_id → real id` map, with their picks.
+5. Save edges and the nodes' deferred routing fields (temp references resolved from the map built in step 4).
 
-The entire Pass 2 runs inside a single database transaction.
+The entire Pass 2 runs inside a single database transaction, under the organization-wide save lock. A refusal of the delegation ceiling or of the node lock (403, see [Flow files and picks: refusals](#flow-files-and-picks-refusals)) rolls the whole save back.
 
 ### Save version
 
@@ -174,8 +178,70 @@ A referenced id that belongs to **another** organization is rejected **exactly l
 non-existent id**: the request fails validation with HTTP 400 and nothing is written.
 Existence in another org is never revealed.
 
+A **new** reference also needs a permission on the item: View on an agent, tool, knowledge
+source or file, Use on a secret, View and Run on a subflow. An item the caller cannot view is
+answered like a non-existent id (400); a viewable one without the permission is
+`403 entity_permission_denied`, naming it. A reference the node already holds needs nothing.
+
 Existing-record ids (the `id` field on updates) and all `deleted` ids are likewise scoped to
 the target graph — an id from another graph/org is reported as `not found in graph {pk}`.
+
+---
+
+## Flow files (`storage_file_permissions`)
+
+A flow's **Flow files** are the one list of storage files and folders its nodes may use, each with the permissions the flow may use there. Each entry is one row:
+
+| Field | Type | Description |
+|---|---|---|
+| `storage_file` | integer | The id of a file or folder of the flow's organization. A file is in the list once. |
+| `actions` | string[] | Any of `list`, `read`, `update`, `delete` (shown as List, View, Edit, Delete). Only a listed permission is given; an empty list closes the item. A folder row covers everything inside it; an item's own row decides it, else the nearest folder row above it. |
+
+- **Absent = unchanged; present = the whole list.** The rows the list does not name are removed, and the nodes' picks of them with them.
+- A row whose file the caller cannot view is never changed by the save, whatever the list says. The flow's `GET` shows such a row as `{"storage_file": null, "actions": [...], "reference_names": {"storage_file": "<name>"}}`; sending it back with `storage_file: null` is ignored. Its id, sent as a number, is answered like an id that does not exist.
+- For a file the caller can view, `reference_names.storage_file` in the `GET` is its path (a folder's ending with `/`).
+- A change of the rows counts as an edit of the flow (its last edit).
+
+Validation errors (400), with `attr` `storage_file_permissions.<index>.<field>`:
+
+| Mistake | `detail` |
+|---|---|
+| An entry without `storage_file` | `This field is required.` |
+| A file that does not exist, is in the recycle bin, belongs to another organization or that the caller cannot view | `Invalid pk "77" - object does not exist.` |
+| The same file twice | `This file is already in the list.` |
+| `actions` not a list of the four codes (for example `create`) | `Expected a list of these permissions: list, read, update, delete.` |
+
+## Picks of Flow files on nodes
+
+Five node types pick rows of their flow's Flow files. A pick is the storage file id of the row:
+
+| List key | Pick field(s) | What the node gets from a picked row |
+|---|---|---|
+| `python_node_list` | `graph_storage_file_permissions` | what the flow's rows give at and under the row |
+| `webhook_trigger_node_list` | `graph_storage_file_permissions` | what the flow's rows give at and under the row |
+| `classification_decision_table_node_list` | `pre_graph_storage_file_permissions`, `post_graph_storage_file_permissions` (the code before and after, each on its own) | what the flow's rows give at and under the row |
+| `file_extractor_node_list` | `graph_storage_file_permissions` | View only |
+| `audio_transcription_node_list` | `graph_storage_file_permissions` | View only |
+
+```json
+{ "id": 9, "graph": 12, "graph_storage_file_permissions": [31, 34] }
+```
+
+- A pick field left out is unchanged; sent, it is the slot's whole list.
+- A pick of a file the caller cannot view is never changed by a save. The `GET` shows it as `null` (its name is in the node's `reference_names`); a `null` sent back is ignored.
+- A pick of a file that is not a row of the flow (after this save's `storage_file_permissions`), or that the caller cannot view, is a 400 on the pick field, for example `attr` `python_node_list.0.graph_storage_file_permissions`, `detail` `Invalid pk "34" - object does not exist.`
+- The picks of one slot must fit one storage credential: about 40 single files. More is `400 temporary_policy_too_large`, "Too many single files — grant their folder instead".
+
+## Flow files and picks: refusals
+
+These checks run on the caller in Pass 2 (the delegation ceiling, `rbac/adr/0008-flow-files-surfaces-and-the-delegation-ceiling.md`). Each answers `403 entity_permission_denied` with `denied_entities` (the files the caller can view) and `has_hidden_denied_entities` in the error's `context`, and rolls the whole save back.
+
+| What the save does | The caller needs | Example `detail` |
+|---|---|---|
+| Gives a permission the rows did not give: ticks it, or removes a row that kept an item closed under a folder row giving more (unticking needs nothing) | List, View: View; Edit: Edit, and Create on a folder; Delete: Delete — on the file, or on the folder and everything inside it. The error's `attr` is `storage_file_permissions`. | `You can't give this flow Edit on the folder "reports/": your role lacks Edit on something inside it.` |
+| A node adds a pick | every permission the node newly gets through it, as for ticking it | `You can't use "reports/" in this node: your role lacks Edit on it or on something inside it.` |
+| An agent or task node attaches or removes a surface, or changes its inline surface's file rows or python tools | every permission the node newly gets in this flow (where its surfaces and the Flow files both allow it), and the permissions held back by every deny a surface of the node gives up; newly allowing a python tool needs every permission the node gets | `You can't give this node Edit on the folder "reports/" through its surfaces: your role lacks Edit on something inside it.` |
+| A node the caller does not fully hold (what it gets through its picks, or what an agent or task node gets in the flow) changes in anything but its `metadata`, its connections (edges, and the routing fields of a Classification Decision Table) or deletion | all of that node's file access | `You can't change this node: it uses files your role doesn't have full access to.`, then one sentence per permission the caller lacks on a file they can view |
 
 ---
 
@@ -314,7 +380,7 @@ Simple canvas annotation. Fields: `graph`, `content` (text), `metadata`.
 
 ### HTTP 200 — Success
 
-Returns the full serialized graph object (same shape as `GET /api/graphs/{pk}/`) reflecting the state after all writes. Its `save_version` is the one to send with the next save.
+Returns the full serialized graph object (same shape as `GET /api/graphs/{pk}/`) reflecting the state after all writes, `storage_file_permissions` and the nodes' picks included. Its `save_version` is the one to send with the next save.
 
 ```json
 {
@@ -380,6 +446,15 @@ one item per problem, across every part of the payload that failed.
 own code where it has one, and `invalid` for the rest. Read `code` and `attr`; `detail` is text
 for people and may change.
 
+### HTTP 403 — Refused
+
+No database writes have occurred. The caller lacks:
+
+- Edit on the flow;
+- a file permission the save needs: see [Flow files and picks: refusals](#flow-files-and-picks-refusals);
+- the permission a new reference needs (`entity_permission_denied`, see [Organization scoping](#organization-scoping));
+- Run on the flow, when the save creates or changes a trigger node (`trigger_nodes_require_use_permission`) or adds or changes the approvers of a Human approval node (`approvers_need_run_permission`; without View on Memberships, `approvers_need_member_view_permission`).
+
 ### HTTP 409 — Version Conflict
 
 Returned when `save_version` is not the flow's current one. No database writes have occurred. The error's `code` is `graph_version_conflict` and its `context.current_version` is the current `save_version`. Reload the flow, apply the changes again and save with the new value.
@@ -388,9 +463,13 @@ Returned when `save_version` is not the flow's current one. No database writes h
 
 Returned with the code `waiting_sessions_exist` when sessions of the flow wait for a human approval and the request does not carry `stop_waiting_sessions: true`; `context.count` is their number. No database writes have occurred.
 
+### HTTP 409 — Another Save in Progress
+
+Returned with the code `org_save_in_progress` when another permission-checked save of the organization held the save lock for 10 s. No database writes have occurred. Try again.
+
 ### HTTP 404 — Graph Not Found
 
-Returned when `{pk}` does not match any graph in the active organization.
+Returned when `{pk}` does not match any graph of the active organization, or the caller cannot view it.
 
 ---
 
@@ -587,6 +666,9 @@ All database writes for a single request execute inside one database transaction
 | `tables/views/model_view_sets.py` | `GraphViewSet.save_flow` action — HTTP boundary, input validation, success response |
 | `tables/serializers/graph_bulk_save_serializers.py` | `GraphBulkSaveInputSerializer`, per-node bulk serializers, `EdgeBulkSerializer`, `DeletedEntitiesSerializer` |
 | `tables/services/graph_bulk_save_service/service.py` | `GraphBulkSaveService` — two-pass validation and atomic write orchestration |
+| `tables/services/machine_file_access/flow_file_save.py` | `FlowFileSave` — validates and writes `storage_file_permissions` |
+| `tables/services/machine_file_access/flow_file_pick_save.py` | `FlowFilePickSave` — validates and writes the nodes' picks |
+| `tables/services/machine_file_access/node_lock.py` | `NodeFileAccessLock` — the node lock |
 | `tables/services/graph_bulk_save_service/registry.py` | `NODE_TYPE_REGISTRY` — single source of truth mapping list keys, delete keys, models, and serializers |
 | `tables/services/graph_bulk_save_service/factories/` | `NodeSaveableFactory` ABC, `DefaultNodeSaveableFactory`, and one factory per node type with nested data or routing (`DecisionTableNodeSaveableFactory`, …) |
 | `tables/services/graph_bulk_save_service/saveables.py` | Saveable wrapper classes for deferred node and edge writes; temp_id resolution |

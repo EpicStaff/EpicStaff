@@ -13,7 +13,7 @@ import {
     SelectComponent,
     ValidationErrorsComponent,
 } from '@shared/components';
-import { EnterSubmitDirective, HasPermissionDirective } from '@shared/directives';
+import { EnterSubmitDirective, HasEntityActionDirective, HasPermissionDirective } from '@shared/directives';
 import { GetMcpToolRequest } from '@shared/models';
 
 import { McpToolEditorBase } from './mcp-tool-editor.base';
@@ -33,6 +33,7 @@ interface DialogData {
         CustomInputComponent,
         DialogShellComponent,
         EnterSubmitDirective,
+        HasEntityActionDirective,
         HasPermissionDirective,
         HintMessageComponent,
         InputNumberComponent,

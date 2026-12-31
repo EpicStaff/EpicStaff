@@ -23,6 +23,7 @@ import {
     ValidationErrorsComponent,
 } from '@shared/components';
 import { ActionCode, GetMcpToolRequest, ResourceCode } from '@shared/models';
+import { canOnEntity } from '@shared/utils';
 import { merge } from 'rxjs';
 import { filter } from 'rxjs/operators';
 
@@ -90,10 +91,18 @@ export class McpToolPaneComponent extends McpToolEditorBase implements OnInit {
         return tool ? toolKey('mcp', tool.id) : null;
     });
     private readonly permissions = inject(PermissionsService);
-    protected readonly canEditLabels = this.permissions.can(ResourceCode.Tools, ActionCode.Update);
-    /** The user may not save this tool, so no field can be edited. */
-    protected readonly isReadOnly = computed(
-        () => !this.permissions.can(ResourceCode.Tools, this.tools.draftTool() ? ActionCode.Create : ActionCode.Update)
+    /** Labels are part of the tool: changing them needs Edit on it. */
+    protected readonly canEditLabels = computed(() =>
+        canOnEntity(
+            this.tools.selectedTool()?.tool.mcpTool ?? {},
+            ActionCode.Update,
+            this.permissions,
+            ResourceCode.Tools
+        )
+    );
+    /** The user may not save this tool (a new one needs Create on tools, an open one Edit on it), so no field can be edited. */
+    protected readonly isReadOnly = computed(() =>
+        this.tools.draftTool() ? !this.permissions.can(ResourceCode.Tools, ActionCode.Create) : !this.canEditLabels()
     );
     /** The labels a new tool gets once created (the label filters ticked when it was started). */
     protected readonly draftLabelIds = untracked(() => this.tools.draftTool()?.labelIds ?? []);

@@ -26,8 +26,8 @@ const NO_ERRORS: readonly SaveFieldError[] = [];
 const NO_MESSAGES: readonly string[] = [];
 
 /**
- * What the backend refused in the nodes of the last bulk save, per canvas node id, until a save goes through.
- * Kept off the node models, so it never reaches the diff or the dirty check.
+ * What the backend refused in the nodes of the last bulk save, per canvas node id, and in the flow's Flow files, until a
+ * save goes through. Kept off the node models, so it never reaches the diff or the dirty check.
  */
 @Injectable({
     providedIn: 'root',
@@ -35,6 +35,9 @@ const NO_MESSAGES: readonly string[] = [];
 export class NodeSaveErrorsStore {
     private readonly errorsSignal = signal<SaveErrorsByNodeId>(new Map());
     public readonly errors: Signal<SaveErrorsByNodeId> = this.errorsSignal.asReadonly();
+    private readonly flowRefusalSignal = signal<string | null>(null);
+    /** Why the last save was refused because of the flow's Flow files; null when it was not. */
+    public readonly flowRefusal: Signal<string | null> = this.flowRefusalSignal.asReadonly();
 
     /** A full save was refused: its errors replace those of every node. */
     public setAll(errors: SaveErrorsByNodeId): void {
@@ -56,9 +59,15 @@ export class NodeSaveErrorsStore {
         });
     }
 
+    /** A save was refused because of the flow's Flow files (`message`), or one went through (`null`). */
+    public setFlowRefusal(message: string | null): void {
+        this.flowRefusalSignal.set(message);
+    }
+
     /** A save went through, or another graph loaded (canvas ids are minted per load). */
     public clear(): void {
         this.setAll(new Map());
+        this.setFlowRefusal(null);
     }
 
     /**

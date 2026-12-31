@@ -1,7 +1,9 @@
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting, TestRequest } from '@angular/common/http/testing';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { ActionCode } from '@shared/models';
 
+import { PermissionsService } from '../../../../../../../services/auth/permissions.service';
 import { ConfigService } from '../../../../../../../services/config';
 import { ToastService } from '../../../../../../../services/notifications';
 import { ToolListRow } from '../../../../../../tools/models/tool-list.model';
@@ -72,6 +74,13 @@ describe('ToolsSectionComponent export and import', () => {
                 McpToolsPort,
                 ExplorerToolActionsService,
             ],
+        });
+        // A role holding every permission; a tool whose row carries its own actions is judged on those.
+        TestBed.inject(PermissionsService).setActivePermissions({
+            org_id: 1,
+            is_superadmin: false,
+            role: null,
+            permissions: '*',
         });
         backend = TestBed.inject(HttpTestingController);
         tools = TestBed.inject(ExplorerToolsStore);
@@ -306,6 +315,25 @@ describe('ToolsSectionComponent export and import', () => {
             expect(barButton(/^Export/).disabled).toBe(true);
 
             clickTool('Slack');
+            expect(barButton(/^Export/).disabled).toBe(false);
+        });
+
+        it('cannot export while a ticked tool does not allow Export, judged on each tool', async () => {
+            await answerTools([
+                toolRow('custom', 1, 'Parser', { entity_actions_allowed: [ActionCode.Read, ActionCode.Export] }),
+                toolRow('custom', 3, 'Report', { entity_actions_allowed: [ActionCode.Read] }),
+            ]);
+            tools.startExport();
+            fixture.detectChanges();
+            clickTool('Parser');
+            clickTool('Report');
+
+            clickBar(/^Export/);
+
+            expect(barButton(/^Export/).disabled).toBe(true);
+            expect(startedExports()).toEqual([]);
+
+            clickTool('Report');
             expect(barButton(/^Export/).disabled).toBe(false);
         });
 

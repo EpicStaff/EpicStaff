@@ -9,6 +9,13 @@ and the `X-Organization-Id` header contract. Built-in roles are
 immutable; custom roles are organization-scoped and fully manageable
 by anyone holding the relevant ROLES permission in that org.
 
+A custom role's permissions per resource type are its **future permissions**: what it
+gets on a future item (the role editor's row "Future flow permissions"). On flows, agents,
+tools, knowledge sources, secrets, and files and folders, a custom role can also hold a
+rule for one item that replaces them; see
+[per_entity_permissions.md](per_entity_permissions.md) for admins and
+[adr/README.md](adr/README.md) for the design decisions.
+
 Base URL in examples: `http://localhost:8000`.
 
 ---
@@ -24,8 +31,11 @@ Base URL in examples: `http://localhost:8000`.
 | GET | `/api/admin/roles/{id}/` | READ in the role's org |
 | POST | `/api/admin/roles/` | CREATE in body `org_id` + ceiling |
 | PATCH | `/api/admin/roles/{id}/` | UPDATE in role's org + ceiling |
+| POST | `/api/admin/roles/{id}/duplicate/` | READ on the source + CREATE in the target org + ceiling |
 | DELETE | `/api/admin/roles/{id}/` | DELETE in role's org |
-| GET | `/api/admin/roles/?assignable_org_ids=1,2` | same as list — filters to roles the caller may assign |
+| GET | `/api/admin/roles/?assignable_org_ids=1,2` | same as list — filters by the caller's future permissions |
+| GET | `/api/admin/roles/{id}/entity-permissions/` (and `files/`) | READ in the role's org |
+| GET | `/api/admin/roles/entity-permissions/` (and `files/`) | CREATE in `org_id` |
 
 ---
 
@@ -117,21 +127,30 @@ of caller and org. Cache-friendly.
 }
 ```
 
-`actions[]` is the full verb set, **in matrix column order** — render the
+The example is shortened: the response also lists `audit`, `user_audit`, `venvs`,
+`custom_libraries`, `chats` and `dashboard`. `chats`, `dashboard` and `voice` are left
+out while the feature is turned off.
+
+`actions[]` lists every permission, **in matrix column order** — render the
 columns in the order given rather than sorting client-side. Each
-`resource_types[].applicable_actions` is the subset of actions that
+`resource_types[].applicable_actions` is the subset of permissions that
 make sense for that resource **and are grantable into a custom role** —
-the matrix is resource rows × action columns, and cells outside
+the matrix is resource rows × permission columns, and cells outside
 `applicable_actions` render as `—` (cannot be checked). `group`
 (`admin` / `workspace` / `config`) sections the matrix in the UI.
 
 Every resource also carries **`platform_actions`** — global,
-superadmin-only actions that are **never grantable** into a custom role.
+superadmin-only permissions that are **never grantable** into a custom role.
 It is `[]` for every resource except `organizations`, whose `create`
 (create a new org) and `delete` (deactivate/reactivate) are platform-level.
 Render `platform_actions` cells as disabled / "superadmin-only". Submitting
-a platform action in a role's `permissions[]` is a `400 invalid`
+a platform permission in a role's `permissions[]` is a `400 invalid`
 ("platform-level … cannot be granted").
+
+Each entry also carries **`entity_actions`**: the permissions a rule on one item of the
+type may hold, for example `["read", "update", "delete", "export", "use"]` on `flows`;
+`[]` for a type without item rules. `create` is never in it, though a rule on a folder
+may hold it.
 
 Each entry additionally carries **`recommended_with`**, elided from the
 listing above for brevity — see the next section.
@@ -143,7 +162,9 @@ The `chats`, `dashboard` and `voice` rows are left out while `CHAT_ENABLED`,
 
 Permissions worth granting alongside another. **Advisory only** — nothing
 here is enforced, and a role that ignores every recommendation saves
-normally. It exists so the matrix UI can nudge the author toward a
+normally. One rule is enforced apart from these hints: every permission needs
+`read` on the same resource type next to it (`400` otherwise), except
+`create` alone in a rule on a folder. It exists so the matrix UI can nudge the author toward a
 coherent role instead of one that grants edit rights without the read
 access needed to use them.
 
@@ -174,9 +195,9 @@ access needed to use them.
 }
 ```
 
-Keys are action codes; values are the cells to suggest when that action is
-checked. **Every action in `applicable_actions` is a key** — an empty list
-where nothing is recommended — so you can index without nil-checks. Actions
+Keys are permission codes; values are the cells to suggest when that permission is
+checked. **Every permission in `applicable_actions` is a key** — an empty list
+where nothing is recommended — so you can index without nil-checks. Permissions
 in `platform_actions` never appear: they cannot be granted, so a suggestion
 on them is unreachable.
 
@@ -196,7 +217,7 @@ Suggestions are direct, not transitive: `projects:create` recommends
 each cell as the user accepts it and the chain unfolds one step at a time,
 which keeps the initial suggestion short and lets the user stop early.
 
-Agents are the clearest case of that chain. An agent no longer points at
+Agents are the clearest case of that chain. An agent does not point at
 tools or knowledge itself — a **surface** is the join between an agent and
 what it may touch, holding the python and MCP tools, the storage files and
 the knowledge collections. So `agents:read` suggests `surfaces:read`, and
@@ -210,7 +231,7 @@ about without seeing its voice configuration, so the suggestion is worth the
 indirection. Nothing here is enforced either way.
 
 The shape holds however small the resource is. `api_keys` has only two
-applicable actions and one recommendation:
+applicable permissions and one recommendation:
 
 ```json
 {
@@ -258,6 +279,9 @@ The example is shortened to eight resource types. Every `resource_types[].code` 
 catalog is always present in `permissions`, with `[]` for resources the role has no permission on
 — the FE can index by key without nil-checks.
 
+A permission is listed when the role holds it in its future permissions **or on at least
+one item**. What the caller may do on one item is in that item's `entity_actions_allowed`.
+
 **Response 200 — superadmin caller:**
 
 ```json
@@ -266,7 +290,7 @@ catalog is always present in `permissions`, with `[]` for resources the role has
 
 `permissions: "*"` is the wildcard — superadmin can do anything on any
 resource in any org. Treat as "every cell checked" for matrix renders
-and skip per-action gating.
+and skip per-permission gating.
 
 **Errors:** `400 org_context_required`, `403 org_membership_required`,
 `403 organization_deactivated`, `404 organization_not_found`.
@@ -316,7 +340,7 @@ Superadmin short-circuits to the wildcard without enumerating orgs —
 ```
 
 One entry per organization the caller has a membership row in. Each
-entry's `permissions` uses the same per-resource action-list shape as
+entry's `permissions` uses the same per-resource permission-list shape as
 `/api/permissions/me/`, just nested under its own org.
 
 **User API key caller:** a key acts only in its own organization, so `orgs`
@@ -503,28 +527,155 @@ name, compared case-insensitively (`Superadmin` / `Org Admin` / `Member`
 existing custom role in the same org, also case-insensitively, is
 `400 role_name_conflict`. `description`
 is optional, 1000 characters or fewer. `permissions` is a list of
-`{resource_type, actions}`; an action outside that resource's
-`applicable_actions` (from the catalog) fails validation; an entry
-that reduces to a zero bitmask is dropped rather than stored.
+`{resource_type, actions}`, where the `actions` key lists the
+permissions; a permission outside that resource's `applicable_actions`
+(from the catalog) fails validation; an entry with no permissions
+stores nothing. Every permission needs `read` next to it: `["update"]`
+alone is refused with an error whose `attr` is `permissions.<resource type>`.
+
+The body may also carry `entity_permission_changes`,
+`give_actions_everywhere` and `remove_actions_everywhere`; all are
+described under `PATCH` below. Before the role exists, the items to
+name in `entity_permission_changes` come from
+`GET /api/admin/roles/entity-permissions/` (below).
+`permissions` are the new role's future permissions: by themselves they
+give the role nothing on the items that already exist. Send
+`give_actions_everywhere` with them to cover the existing items. A new
+item gets no rule and follows every role's future permissions.
 
 **Response 201:** the created role, same shape as a list element.
 
 **Errors:** `400` (field validation), `400 role_name_conflict`,
-`403 permission_denied`, `403 permission_escalation_denied`,
+`403 permission_denied`, `403 org_membership_required`,
+`403 organization_deactivated`, `403 permission_escalation_denied`,
+`404 organization_not_found`.
+
+Role writes need a user session: a USER API key may only read, and the
+system key and plugin service accounts are refused.
+
+---
+
+## `POST /api/admin/roles/{id}/duplicate/`
+
+Create a custom role with the access of another role.
+
+**Auth:** READ on ROLES for the source role, CREATE on ROLES in the target
+organization, and the ceiling rule for the whole copy. **Header:** none.
+
+**Body:** `name` (required), `description`, `org_id` (left out: the source
+role's organization; required for a built-in source).
+
+In the source's organization the copy gets the future permissions and every
+item rule, also rules on items the caller cannot view. In another
+organization it gets the future permissions only. In the source's
+organization the plugin permissions are copied too; a built-in source
+gives the plugins' manifest defaults.
+
+**Response 201:** the new role, same shape as a list element, plus
+`entity_permissions_copied`: `false` only for a custom role copied into
+another organization.
+
+**Errors:** `400` (field validation, or a built-in source without `org_id`),
+`400 role_name_conflict`, `403 permission_denied`,
 `403 org_membership_required`, `403 organization_deactivated`,
-`404 organization_not_found` (superadmin only).
+`403 permission_escalation_denied`, `404 role_not_found`,
+`404 organization_not_found`.
 
 ---
 
 ## `PATCH /api/admin/roles/{id}/`
 
-Edit a custom role's `name`, `description`, and/or `permissions` — any
-subset; omitted fields are left untouched. Sending `permissions` is a
-**full replacement** of the role's permission set, not a merge.
+Edit a custom role's `name`, `description`, `permissions`,
+`entity_permission_changes`, `give_actions_everywhere` and/or
+`remove_actions_everywhere` — any subset; omitted fields are left
+untouched. Sending `permissions` is a **full replacement** of the
+role's future permissions, not a merge: a resource type left out keeps
+no permissions.
+
+**`permissions` changes no existing item.** The future permissions are
+what a new item gets. An item that had no rule of its own keeps the
+permissions it had, through a rule the save writes; a rule is stored only
+where an item's permissions differ from the future permissions. A caller
+that wants every existing item changed sends
+`give_actions_everywhere` or `remove_actions_everywhere` as well.
+
+**Removing a future permission needs `keep_existing_item_actions`.** When
+`permissions` removes a permission from `flows`, `agents`, `tools`,
+`knowledge_sources`, `secrets` or `files`, the body must say what
+happens to the existing items: `"keep_existing_item_actions": true`
+keeps the permission on them (each gets a rule of its own), `false` removes
+it from them too. Without the key the save answers `400` on
+`permissions.flows` (the type concerned): "Removing a future flow permission needs
+keep_existing_item_actions: true keeps the permission on existing items,
+false removes it from them too." The key is not needed when the same
+body removes those permissions with `remove_actions_everywhere` for every
+kind of the type, when `permissions` only adds permissions,
+when no item can hold the removed permission (`create` on flows), or on `POST`.
+A script written for a release where a `permissions` change reached every
+item adds the key (`false` for that result). See
+[adr/0015-future-permissions-changes-keep-existing-items.md](adr/0015-future-permissions-changes-keep-existing-items.md).
+
+```json
+{
+  "permissions": [
+    { "resource_type": "flows", "actions": ["read"] }
+  ],
+  "keep_existing_item_actions": true,
+  "entity_permission_changes": [
+    { "entity_kind": "flow", "entity_id": 12, "actions": ["read", "update"] },
+    { "entity_kind": "flow", "entity_id": 15, "actions": [] },
+    { "entity_kind": "flow", "entity_id": 18, "actions": null }
+  ],
+  "give_actions_everywhere": [{ "entity_kind": "agent", "actions": ["read", "export"] }],
+  "remove_actions_everywhere": [{ "entity_kind": "flow", "actions": ["export"] }]
+}
+```
+
+- `entity_permission_changes` — sets or removes the role's own rule on
+  single items. It decides only the items it lists and what sits inside
+  a listed folder (a rule inside that now equals the folder is removed).
+  `actions` lists the permissions of the
+  whole rule: `[]` is a rule with no permissions (the item is hidden from
+  the role), `null` resets the item to the future permissions as they are
+  after the save (a file or folder: to what it inherits). Every permission
+  needs `read` next to it, except `create` alone on a folder. `create`
+  can be held by a rule on a folder only. An item is listed at most
+  once, and one save lists at most 5000 changes. A rule whose permissions equal the future permissions is not stored.
+  On a folder, `include_inside: true` also removes the rules inside it
+  on items the caller can view, with `actions: null` or with a permission
+  list (the folder then gets those permissions and those items follow it).
+  An item in the recycle bin that would be restored into the folder is
+  judged as if restored. The reset does not remove rules on items hidden
+  from the caller; like any rule, one is dropped once it holds exactly
+  what its item then inherits, which changes no permission.
+- `give_actions_everywhere` — per `entity_kind`, the permissions to give to
+  every stored item of the kind, items hidden from the caller and items
+  in the recycle bin included. A permission an item cannot hold is skipped
+  for that item (`create` reaches folders only). The list itself must
+  hold `read` whenever it holds another permission (for files, `create`
+  alone is allowed); this is checked on the request, never against the
+  items. Refused for a built-in role. The ceiling applies per item.
+- `remove_actions_everywhere` — per `entity_kind`, the permissions to take
+  from every stored item of the kind, hidden ones and items in the
+  recycle bin included. Removing `read` removes every permission; a folder
+  keeps `create`. An item that
+  `entity_permission_changes` lists keeps its own change, for both
+  keys. So does every item the caller can view inside a folder listed with
+  `include_inside`: it follows the folder. Each kind is listed at most once
+  in either key, with at least one permission.
+
+A refused change answers `400` with one error per resource type or item,
+and nothing is saved, the name and description included. `attr` names the
+place: `permissions.flows`, `entity_permission_changes.3` (the position in
+the request), `give_actions_everywhere.0.actions`; `detail` is the reason. An
+item that does not exist, is in the recycle bin, belongs to another
+organization or is hidden from the caller is refused alike, as
+`"Not found."`.
 
 **Auth:** UPDATE on ROLES in the role's own org, plus the ceiling rule
-when `permissions` is included. Built-in roles always reject with
-`403 built_in_role_immutable` before any other check runs.
+for everything the save gives: `permissions`, rule changes and
+`give_actions_everywhere`. Built-in roles always reject with
+`403 built_in_role_immutable`, before any check of an organization.
 **Header:** none.
 
 A custom role the caller cannot see answers `404 role_not_found`, not
@@ -533,6 +684,170 @@ A custom role the caller cannot see answers `404 role_not_found`, not
 **Errors:** `403 built_in_role_immutable`, `400` (field validation),
 `400 role_name_conflict`, `403 permission_denied`,
 `403 permission_escalation_denied`, `404 role_not_found`.
+
+**`?dry_run=true`** — the whole save runs and is rolled back: nothing is
+stored, the name and description included, and nothing is written to
+the User Actions Audit. A dry run is refused with exactly the errors of the save. It
+answers `200`:
+
+```json
+{
+  "changed": true,
+  "summary": [
+    "Future flow permissions: − Export",
+    "Existing flows keep their permissions."
+  ]
+}
+```
+
+`summary` has one line per change, for example
+`Future flow permissions: + Edit` (a resource type without items is
+named by its label: `LLM configs: + Edit`), `Flow "Refund bot": set to
+no permissions`, `Flow "Old bot": reset to the future flow permissions`,
+`File "hr": reset to what it inherits`, or `File "hr": 3 rules inside it
+removed` for a folder reset with `include_inside` that leaves the folder
+as it is. A change of the future permissions
+alone adds "Existing flows keep their permissions."; the two "everywhere"
+keys add one counted line per kind, for example "Removed Export from
+12 flows and from some you don't have access to."; then come how many
+items gain or lose each permission. Items the caller cannot view are never
+named and never counted: a number covers only the items the caller can
+view, and the rest is told as "some you don't have access to" ("Removed
+Export from some flows you don't have access to." when every such item
+is hidden). `changed` is also `true` for a new name or description alone,
+which add no line.
+
+---
+
+## `GET /api/admin/roles/{id}/entity-permissions/`
+
+The items of one kind with the role's permissions on each, for the role
+editor. Query: `entity_kind` (required: `flow`, `agent`, `python_tool`,
+`mcp_tool`, `knowledge_source` or `secret`), `search` (part of the
+name), `page`, `page_size`, and for a built-in role `org_id`.
+
+```json
+{
+  "count": 2, "next": null, "previous": null,
+  "results": [
+    { "entity_id": 12, "name": "Billing bot", "actions": ["read", "export"],
+      "source": "default_actions", "editable_actions": ["read", "update"] },
+    { "entity_id": 15, "name": "Refund bot", "actions": ["read", "update"],
+      "source": "own", "editable_actions": ["read", "update", "delete"] }
+  ],
+  "own_rule_summary": {
+    "rules": 1,
+    "rules_with_action": { "read": 1, "update": 1 },
+    "rules_without_action": { "delete": 1, "export": 1, "use": 1 },
+    "has_items_without_rule": true
+  }
+}
+```
+
+- Which rows are listed is the caller's: only items the caller can
+  view; never items in the recycle bin or shared built-in items.
+- Rows come newest first: by creation time, then by id, both
+  descending. An agent created before creation times were recorded
+  has none and counts as the oldest.
+- `actions` (the role's permissions on the item) and `source` are the
+  role's. `source` is `own` only when the item's permissions differ from
+  the future permissions, compared by value within the permissions the
+  item can hold (the role editor marks it "Item-specific"); otherwise
+  `default_actions`. A built-in role has no rules.
+- `own_rule_summary` describes the whole kind, whatever the search. It
+  is computed for the first page only and is `null` on later pages: `rules` is how many items the caller can view differ
+  from the future permissions, `rules_with_action` how many of them hold
+  each permission, `rules_without_action` how many can hold it and do not
+  (a zero may be left out), and `has_items_without_rule` whether any
+  viewable item does not differ. The role editor computes the state
+  of its top row from it.
+- `editable_actions` — the permissions the caller may turn on in an own
+  rule of the item: their own permissions on it, within what a rule there
+  may hold. Empty for a built-in role.
+- A custom role is listed in its own organization. A built-in role
+  belongs to none, so `org_id` is required and the caller needs ROLES
+  READ there. A USER API key always reads in its own organization.
+
+## `GET /api/admin/roles/{id}/entity-permissions/files/`
+
+One folder of the file tree: the files and folders directly in
+`parent_path` (as storage holds it: no leading `/`, a folder ends with
+`/`; empty or left out for the root), folders first. Not paginated; a folder that does not exist
+answers `200` with no rows; one the caller cannot view lists only the items directly
+in it that they can view.
+
+With `search` instead of `parent_path` it searches the whole tree of
+the organization: a case-insensitive match on the name, only items
+the caller can view, the first 50 matches by path. `results` then
+holds each match and every folder above it that the caller can view,
+each once, as full rows; `more_matches` is `true` when more than 50
+matched (always `false` without `search`). `search` together with a
+non-empty `parent_path` is a `400` on `search`. The response also
+carries `own_rule_summary` as above; for files
+`has_items_without_rule` is about top-level items.
+Each row has the fields above plus `path`, `item_type` (`file` /
+`folder`), `inherited_from`, `items_inside_differ` and `own_rules_inside`:
+
+- `source` `own` — the item's permissions differ from what it inherits.
+  `inherited` — it takes the permissions of the nearest folder above it
+  that has a rule; `inherited_from` is that folder's path (else
+  `null`). `default_actions` — it has the role's future permissions.
+- `items_inside_differ` — a folder holds at least one item the caller
+  can view whose own rule gives other permissions than the folder has.
+  Rules on items hidden from the caller never set it.
+- `own_rules_inside` — how many own rules the role has on stored items
+  inside a folder that the caller can view: what a reset with
+  `include_inside` removes there besides the folder's own rule. Rules on
+  items the caller cannot view are not counted, and the reset does not
+  remove them. Rules on items in the recycle bin are not counted either, though
+  the reset removes those the caller could view once restored. `0` for a
+  file.
+- `create` appears on folder rows only.
+
+**Auth (both):** READ on ROLES in the role's organization (or in
+`org_id` for a built-in role). **Header:** none.
+
+**Errors (both):** `400` (field validation: unknown `entity_kind`,
+`file` on the first endpoint, `parent_path` starting with `/`, a
+built-in role without `org_id`), `403 permission_denied` (ROLES READ in
+no organization), `404 role_not_found`, `404 organization_not_found`
+(a built-in role read in an organization the caller cannot read).
+
+---
+
+## `GET /api/admin/roles/entity-permissions/`
+
+The items of an organization for a role that is being created, so the
+create dialog can show them and send item changes in
+`entity_permission_changes` of `POST /api/admin/roles/`. Same as the
+role variant above, without a role:
+
+- `GET /api/admin/roles/entity-permissions/?org_id=&entity_kind=&search=&page=&page_size=`
+  — query and response as `GET /api/admin/roles/{id}/entity-permissions/`.
+- `GET /api/admin/roles/entity-permissions/files/?org_id=&parent_path=`
+  (or `&search=`) — query and response as
+  `GET /api/admin/roles/{id}/entity-permissions/files/`.
+
+`org_id` — the organization the role is created in; required with a
+JWT. A USER API key lists its own organization's items, whatever
+`org_id` names.
+
+The role does not exist yet, so it holds nothing: every row has
+`actions: []` and `source: "default_actions"`; a file row also has
+`inherited_from: null`, `items_inside_differ: false` and
+`own_rules_inside: 0`, and `own_rule_summary` counts no rules.
+`editable_actions` is the caller's own permissions on the item, as in
+the role variant. Which rows are listed is the caller's: only items the
+caller can view; items hidden from the caller are never named or
+counted.
+
+**Auth (both):** CREATE on ROLES in `org_id`, as creating the role
+needs. **Header:** none.
+
+**Errors (both):** `400` (field validation, a missing `org_id` with a
+JWT included), `403 permission_denied` (ROLES CREATE in no organization),
+`404 organization_not_found` (an organization where the caller cannot
+create roles, answered like a missing one).
 
 ---
 
@@ -576,9 +891,11 @@ relying on the error.
 { "reassigned_count": 2 }
 ```
 
-**Errors:** `400 invalid` (a `dry_run` that is not a boolean, is blank or
-is repeated), `403 built_in_role_immutable`, `403 permission_denied`,
-`403 cannot_delete_own_role`, `404 role_not_found`.
+**Errors:** `403 built_in_role_immutable`, `403 permission_denied`,
+`403 cannot_delete_own_role`, `403 permission_escalation_denied` (the role
+has holders and Viewer gives more than the caller holds), `404
+role_not_found`; here and on `PATCH`, `400` for a blank, repeated or
+non-boolean `dry_run`.
 
 ---
 
@@ -590,12 +907,12 @@ distinction is what decides the status code:
 
 1. **Can the caller see this role at all?** If not → `404
    role_not_found`.
-2. **May they perform this action on it?** If not → `403
+2. **Do they hold the permission the request needs?** If not → `403
    permission_denied`.
 
 A custom role is **visible** to a caller who is a member of its
 organization and holds, in that organization, either `roles` `read`
-**or** the action they are attempting. Everything else — a missing id,
+**or** the permission the request needs. Everything else — a missing id,
 a role in an organization the caller does not belong
 to, and a role in an organization where the caller holds no relevant
 `roles` permission — is `404 role_not_found`, indistinguishable by
@@ -618,16 +935,12 @@ caller can already see.** A write endpoint therefore never confirms an
 id that `GET` reports as missing, which is what the first two rows
 guarantee.
 
-The fourth row is the one place `GET` and the write endpoints differ,
-and it is deliberate. A role granting `delete` without `read` is a
-valid grant, and it must be able to delete — being told the target
-does not exist would make the permission unusable. So visibility is
-"read **or** the action" rather than "read", and a caller in that
-position can change a role they cannot fetch. Nothing is disclosed:
-they already hold the permission to change it. If you want such a role
-to be able to read back what it wrote, grant `read` alongside — which
-is exactly what the catalog's `recommended_with` suggests for every
-write action.
+The fourth row is the one place `GET` and the write endpoints differ.
+Visibility is "read **or** the permission" rather than "read". Since every
+permission now needs `read` next to it, a role holding `roles` `update` or
+`delete` without `read` cannot be saved, and migration
+`rbac/0022` adds `read` to every stored role that had one; the row
+stays only as a description of the rule.
 
 Built-in roles are visible to every caller who clears the door gate,
 so `PATCH`/`DELETE` on one always answers `403
@@ -645,17 +958,29 @@ The same rule applies on `/api/admin/memberships/`,
 ## The ceiling rule
 
 **You cannot grant authority you do not hold.** The rule applies wherever
-permissions are handed out, and it is the same comparison in both:
+permissions are handed out:
 
 | Where | What is compared |
 |---|---|
 | `POST` / `PATCH` `/api/admin/roles/` | the `permissions[]` being written into the role |
+| `POST` `/api/admin/roles/{id}/duplicate/` | the whole copy |
 | `POST` / `PATCH` `/api/admin/memberships/` | the permissions the assigned role grants |
+| `DELETE` `/api/admin/roles/{id}/` of a role with holders, `?dry_run=true` included | the permissions of Viewer, which the holders get |
 
-A grant is allowed when **every action it carries, on every resource type, is
+A grant is allowed when **every permission it carries, on every resource type, is
 within the caller's own permissions in that organization**. Equality is allowed
 — an Org Admin can assign Org Admin. Exceeding it on any single resource is
 `403 permission_escalation_denied`. **Superadmin bypasses.**
+
+On the six resource types with item rules the comparison is **per item**. A role
+save checks only what it adds: every permission the role gains on an item must be
+held by the caller on that item. Widening the future permissions reaches no existing
+item, so it needs the permission in the caller's own future permissions. For
+files it also needs the permission at every file rule of the caller. `give_actions_everywhere` needs the permission on
+every item it reaches, items hidden from the caller included (they are checked, and never named or counted in the answer). Removing is always
+allowed. An assignment compares the whole
+role per item and on future items. See
+[adr/0007-escalation-ceiling-per-item.md](adr/0007-escalation-ceiling-per-item.md).
 
 The rule **never looks at whether the role is built-in**. Promoting someone to
 the built-in Org Admin and assigning a custom role that exceeds you are refused
@@ -663,16 +988,16 @@ identically. Built-in roles cannot be authored at all (see immutability below),
 so for them only the assignment side applies.
 
 Only bits the catalog can grant **on that resource** (its `applicable_actions`)
-are compared. A bit that is not an action of its resource grants nothing, so it
+are compared. A bit that is not a permission of its resource grants nothing, so it
 is ignored here rather than allowed to refuse a legitimate grant. Built-in roles
 cannot hold such bits: `rbac/access/builtin_roles.json` accepts only grantable
-actions.
+permissions.
 
 **Consequence worth planning for.** A role holding only `memberships` and
 `roles` can assign **nothing**: every built-in grants workspace permissions such
 a role does not hold, so the ceiling refuses all of them. A role that must
 onboard people has to hold the permissions it hands out — typically the `read`
-action on the workspace resources — or be Org Admin.
+permission on the workspace resources — or be Org Admin.
 
 ### Listing only what you can assign
 
@@ -683,8 +1008,10 @@ GET /api/admin/roles/?assignable_org_ids=10,20
 
 Comma-separated org ids, parsed exactly like `?org_ids=`. The response shape is
 **identical** to the unfiltered call (`count` / `next` / `previous` / `results`
-/ `built_in_roles`); only the rows narrow. Use it to populate a role picker so
-it never offers a role the write would refuse.
+/ `built_in_roles`); only the rows narrow. Use it to populate a role picker.
+The filter compares future permissions only: a listed role can still be refused with
+`403 permission_escalation_denied` when it holds a permission on a single item that
+the caller lacks.
 
 - Omitting the parameter filters nothing — that is the roles **management** list,
   where `ROLES.read` means "see roles", not "see roles I may assign".
@@ -692,9 +1019,7 @@ it never offers a role the write would refuse.
   when both are sent.
 - Custom roles are compared against **their own** organization.
 - `built_in_roles` is one global list, so a built-in is included when it is
-  assignable in **at least one** requested org. **One org gives an exact answer;
-  several give a superset** — query per org when you need to know precisely
-  where a role is assignable.
+  listed for **at least one** requested org. Query per org to know for which one.
 - The global **Superadmin** role is never included: it is not an assignable
   membership role at all.
 - Superadmin callers get no filtering.
@@ -707,8 +1032,8 @@ it never offers a role the write would refuse.
 
 Built-in roles (`is_built_in: true`) can never be edited or deleted —
 not even by superadmin. `PATCH` and `DELETE` on
-`/api/admin/roles/{id}/` both check this before any other
-authorization or validation runs:
+`/api/admin/roles/{id}/` both check this before any check of an
+organization:
 
 ```json
 {
@@ -814,11 +1139,11 @@ to another available org.
 }
 ```
 
-Caller does not hold the required (resource_type, action) tuple where
+Caller does not hold the required (resource_type, permission) tuple where
 it is required. On a detail route this means the caller can **see** the
-role — they hold `roles` `read` in its org — but lacks the action; a
+role — they hold `roles` `read` in its org — but lacks the permission; a
 role they cannot see answers `404 role_not_found` instead. The roles
-door gate also raises this for a caller holding the action in no
+door gate also raises this for a caller holding the permission in no
 organization at all, and `?org_ids=` raises it for a forbidden org id.
 
 ### `403 permission_escalation_denied`
@@ -831,21 +1156,18 @@ organization at all, and `?org_ids=` raises it for a forbidden org id.
       "code": "permission_escalation_denied",
       "detail": "You cannot grant permissions you do not have in this organization.",
       "attr": null,
-      "context": null
+      "context": { "denied_entities": [], "has_hidden_denied_entities": false, "more_denied_count": 0 }
     }
   ]
 }
 ```
 
-The **ceiling rule**, raised in the two places authority is handed out:
+The **ceiling rule**. Raised by role create and edit (what the save gives), role
+duplicate (the whole copy), membership create and edit (the whole role), and the delete
+of a role that has holders, `?dry_run=true` included (they move to Viewer). When the
+refusal is about items, `detail` and `context` name at most 20 the caller can view.
 
-- `POST` / `PATCH` on `/api/admin/roles/` — the submitted `permissions[]`
-  includes a bit the caller does not hold in that org (**authoring**);
-- `POST` / `PATCH` on `/api/admin/memberships/` — the role being
-  assigned grants a bit the caller does not hold in that org
-  (**assignment**).
-
-Superadmin bypasses both. See "The ceiling rule" above.
+Superadmin bypasses it. See "The ceiling rule" above.
 
 ### `403 cannot_delete_own_role`
 
@@ -907,8 +1229,8 @@ overwritten.
 
 Returned for a genuinely missing role id and a role
 the caller cannot see — a role in an org they do not belong to, or one
-in an org where they hold neither `roles` `read` nor the action they
-are attempting. These are indistinguishable by design; see
+in an org where they hold neither `roles` `read` nor the permission the
+request needs. These are indistinguishable by design; see
 "Visibility vs. permission".
 
 ### `404 organization_not_found`
@@ -959,7 +1281,7 @@ Special cases handled outside this loop:
 - `role.name === "Superadmin"` → render every applicable cell as
   checked, ignore `permissions[]`.
 - `permissions === "*"` on `/api/permissions/me/` → same wildcard
-  treatment for the action-gating layer.
+  treatment for the permission-gating layer.
 
 When the user checks a cell, read its suggestions off the same catalog row:
 
@@ -1013,23 +1335,25 @@ the next step of the chain.
 
 On `flows`, `use` (bit 64) means running: starting and stopping runs and writing trigger
 nodes. It is separate from `read`: a role can see a flow without being able to start it.
-(`use` is also an action of `secrets` and `chats`, with a different meaning on each — see
+(`use` is also a permission of `secrets` and `chats`, with a different meaning on each — see
 `DEV_rbac_backend_guide.md` §2.1.)
 
 | What | Needs |
 |---|---|
-| `POST /api/run-session/` | `flows:use` in the flow's organization |
-| `POST /api/run-session/test/` (test-run from a trigger node) | `flows:update` **and** `flows:use` in the active organization |
-| `POST /api/sessions/{id}/stop/` | `flows:use` in the organization that owns the session's flow |
-| `POST /api/run-python-code/` running code a trigger node owns — `target.type` of a trigger node (`webhook_trigger_node`), or a `python_code_id` held by a trigger node | `flows:update` **and** `flows:use`; any other code needs `flows:update` only |
-| Create or edit a webhook, Telegram or schedule trigger node — `POST /api/graphs/{id}/save/` with a non-empty `webhook_trigger_node_list`, `telegram_trigger_node_list` or `schedule_trigger_node_list` (a position-only change counts), and `create` / `update` / `partial_update` on `/api/{webhook,telegram,schedule}-trigger-nodes/` plus `register-webhook` on Telegram trigger nodes | `flows:use`, in addition to the endpoint's own `flows` permission |
-| Update a webhook trigger (`PUT` / `PATCH /api/webhook-triggers/{id}/`) that a live webhook or Telegram trigger node is attached to — its auth, path or Online switch decides whether those nodes receive deliveries | `flows:use`, in addition to `webhooks:update`; a trigger with no attached node needs `webhooks:update` only, and creating or deleting a trigger needs no `flows:use` |
-| `GET /api/webhook-triggers/{id}/flows/` — which flows hold a live webhook or Telegram trigger node on the trigger, so the UI can warn before an edit that would need `flows:use`. Returns `{"flow_count": <int>, "flows": [{"id", "name"}]}`: every such flow counted once, at most 50 listed by name | `webhooks:read`. Without `flows:read`, `flows` is empty and `flow_count` is still the total |
-| `POST /api/webhook-triggers/{id}/stop-legacy-url/` on a trigger that a live webhook or Telegram trigger node is attached to | `flows:use`, in addition to `webhooks:update` |
+| `POST /api/run-session/` | `flows:use` on the flow |
+| `POST /api/run-session/test/` (test-run from a trigger node) | `flows:update` **and** `flows:use` on the node's flow |
+| `POST /api/sessions/{id}/stop/` | `flows:use` on the session's flow |
+| `POST /api/run-python-code/` running code a trigger node owns — `target.type` of a trigger node (`webhook_trigger_node`), or a `python_code_id` held by a trigger node | Edit **and** Run on the node's flow. Code of any other node: Edit on its flow. Code of a Python tool: Edit on the tool, besides Edit on flows for the type |
+| Create or edit a webhook, Telegram or schedule trigger node — `POST /api/graphs/{id}/save/` with a non-empty `webhook_trigger_node_list`, `telegram_trigger_node_list` or `schedule_trigger_node_list` (a position-only change counts), and `create` / `update` / `partial_update` on `/api/{webhook,telegram,schedule}-trigger-nodes/` plus `register-webhook` on Telegram trigger nodes | Run (`use`) on the node's flow, in addition to Edit on it; moving a node to another flow needs both on that flow too |
+| Update a webhook trigger (`PUT` / `PATCH /api/webhook-triggers/{id}/`) that a live webhook or Telegram trigger node is attached to — its auth, path or Online switch decides whether those nodes receive deliveries | Run on every flow holding such a node, all or nothing, in addition to `webhooks:update`; a trigger with no attached node needs `webhooks:update` only, and creating or deleting a trigger needs no Run |
+| `POST /api/webhook-triggers/{id}/stop-legacy-url/`, and restoring a webhook trigger from the recycle bin | Run on every flow holding such a node, as for updating the trigger |
+| `PUT /api/secrets/{id}/value/` | Edit on the secret, and Run on every flow whose trigger nodes authenticate with it |
+| `GET /api/webhook-triggers/{id}/flows/` — which flows hold a live webhook or Telegram trigger node on the trigger, so the UI can warn before an edit that would need Run on them. Returns `{"flow_count": <int>, "flows": [{"id", "name"}]}`: every such flow counted once, at most 50 listed by name | `webhooks:read`. Every listed flow shows its name; `id` is `null` for a flow the caller cannot view |
 
-Deleting a trigger node, and saving a flow without touching a trigger node, do not
-need `use`. A trigger node starts runs by itself, which is why writing one is gated
-like running the flow. Trigger-node writes refused for a missing `use` answer:
+Deleting a trigger node, and saving a flow without touching a trigger node, need
+only Edit on the flow. A trigger node starts runs by itself, which is why writing one
+is gated like running the flow. Trigger-node writes refused for a missing Run answer
+with the per-item refusal body, under their own code:
 
 ```json
 {
@@ -1037,28 +1361,45 @@ like running the flow. Trigger-node writes refused for a missing `use` answer:
   "errors": [
     {
       "code": "trigger_nodes_require_use_permission",
-      "detail": "Trigger nodes (webhook, Telegram, schedule) start flow runs, so creating or editing them requires the Use permission on flows.",
+      "detail": "Trigger nodes (webhook, Telegram, schedule) start flow runs, so creating or editing them requires the Run permission on their flows. You can't use the flow \"Support bot\": your role does not have Use on it.",
       "attr": null,
-      "context": null
+      "context": {
+        "denied_entities": [{"entity_type": "flow", "id": 7, "name": "Support bot", "action": "use"}],
+        "has_hidden_denied_entities": false,
+        "more_denied_count": 0
+      }
     }
   ]
 }
 ```
 
-and write nothing. Run-session, test-run, stop and run-python-code refusals use the
-standard `permission_denied` 403.
+and write nothing. Flows the caller cannot view are neither named nor counted:
+`has_hidden_denied_entities` is `true` when the refusal also affects one (a webhook
+trigger used by such a flow). The sentence then adds "It also affects some items you
+don't have access to." after the named flows, or, when no flow can be named, ends with
+"You can't do this: it affects some items you don't have access to."; at most 20 viewable
+flows are named and the rest counted in `more_denied_count`.
 
-Copying, importing or restoring a flow that holds a trigger node also needs
-`flows:use`, because the recreated trigger nodes are live at once:
+On run-session, test-run, stop and run-python-code, a flow the caller cannot view is
+answered like a missing one (`404`; run-python-code: `400` on the id field). When the
+caller can view it but lacks the permission, the answer is `403 entity_permission_denied`,
+naming the flow (or the tool, for a tool's code). Test-run and run-python-code first ask
+the permission on the type, and answer `403 permission_denied` when the role holds it on
+no flow.
 
-| What | Refused without `flows:use` when |
+Copying, importing or restoring a flow that holds a trigger node also needs Run,
+because the recreated trigger nodes are live at once. Trigger nodes that land in a
+flow that exists ask Run on that flow; a flow the operation creates has no permissions of
+its own yet, so it asks Run in the role's future flow permissions:
+
+| What | Refused when the source has a trigger node and the caller lacks |
 |---|---|
-| `POST /api/graphs/{id}/copy/` | the source flow has a trigger node |
-| `POST /api/graphs/import/` (including `replace_existing`) | any flow in the file, subflows included, has a trigger node |
-| `POST /api/graphs/{id}/partial-import/` | the imported nodes include a trigger node (the target flow's own trigger nodes don't count) |
-| `POST /api/graph-versions/{id}/create-graph/` | the version's snapshot has a trigger node |
-| `POST /api/graph-versions/{id}/restore/` | the version's snapshot has a trigger node |
-| Restoring an item from the recycle bin | the restore brings a trigger node back, or restores a webhook trigger that live trigger nodes use. A bulk restore reports the item as failed instead of answering 403 |
+| `POST /api/graphs/{id}/copy/` | Run in the future flow permissions |
+| `POST /api/graphs/import/` | for each flow of the file (subflows included) that holds a trigger node: Run on the flow it replaces (`replace_existing`), else Run in the future flow permissions |
+| `POST /api/graphs/{id}/partial-import/` | Run on the target flow (the target flow's own trigger nodes don't count) |
+| `POST /api/graph-versions/{id}/create-graph/` | Run in the future flow permissions |
+| `POST /api/graph-versions/{id}/restore/` | Run on the version's flow |
+| `POST /api/graphs/{id}/restore/` (recycle bin) | Run on the binned flow. A bulk restore reports the flow as failed instead of answering 403 |
 
 Each of these answers, and writes nothing:
 
@@ -1068,7 +1409,7 @@ Each of these answers, and writes nothing:
   "errors": [
     {
       "code": "flow_with_trigger_nodes_requires_use_permission",
-      "detail": "This flow contains trigger nodes (webhook, Telegram, schedule). Copying, importing or restoring it requires the Use permission on flows.",
+      "detail": "This flow contains trigger nodes (webhook, Telegram, schedule). Copying, importing or restoring it requires the Run permission on flows.",
       "attr": null,
       "context": null
     }
@@ -1087,7 +1428,7 @@ they bring in code that declares secrets: 403
 `code_with_secrets_requires_secrets_use_permission`.
 
 Built-in roles: Org Admin and Member hold `flows:use`; Viewer is read-only and does
-not, so a Viewer can no longer run or stop flows. On upgrade, migration
+not, so a Viewer cannot run or stop flows. On upgrade, migration
 `rbac/0007_flows_use_permission` grants `flows:use` to every custom role that already
 held `flows:read`, so no custom role loses the ability to run flows it had. Built-in
 roles are not touched by the migration; the built-in role seeder applies the change.
@@ -1096,7 +1437,7 @@ roles are not touched by the migration; the built-in role seeder applies the cha
 
 ## Resource scoping coverage
 
-Every workspace/config resource is now scoped to the active org and gated by its `resource_type`.
+Every workspace/config resource is scoped to the active org and gated by its `resource_type`.
 Three cases differ from plain org ownership:
 
 - **Hybrid (built-in + custom).** Custom **models** (`llm-models`, `embedding-models` via
@@ -1137,7 +1478,94 @@ each key's own organization, not the `X-Organization-Id` header. See
 write in org A cannot attach org B's tool (`tool_ids`), knowledge collection, rag, or LLM/embedding
 config.
 
+**The dashboard is organization-wide.** The `/api/dashboard/` endpoints need `dashboard:read`
+and apply no item rule. A role that holds the Dashboard permission sees every flow of the
+organization by name, with its run numbers, and the organization's totals: how many knowledge
+sources, agents, tools and files it has, and what indexing its knowledge sources used. This
+includes items the role cannot view. For example, a role with View on one flow only, and the
+Dashboard permission, still sees every flow's name and run numbers on the dashboard. Give the
+Dashboard permission only to roles that may see all of that.
+
 **Runtime records:** `python-code-result` and `realtime-session-items` are scoped to the active
-org and need `flows:read` and `voice:read`. The internal callbacks of the run and voice services
+org. A result needs `flows:read` and is read only by whoever started the run; a session item needs
+`voice:read` and View on the agent of its conversation. The internal callbacks of the run and voice services
 (for example subflow dispatch, session pause and chat end) are not gated by a role: they accept
 only the SYSTEM API key.
+
+---
+
+## Release notes — access widened on upgrade
+
+This release checks many writes per item and changes the permission some of them need.
+Changing an item that already exists needs **Edit** rather than Create or Delete. A copy
+needs **View** on what it copies and Create where the copy goes; it never needs Export,
+because the copy stays in the organization. An item that belongs to an agent follows that agent.
+Referencing another item needs the permission that referencing that kind of item requires.
+
+| Write or read | Needed before | Needs now |
+|---|---|---|
+| Delete a flow's version | Delete on flows | Edit on flows |
+| Save a version of a flow | Create on flows | Edit on that flow |
+| Create or delete the realtime part of an agent | Create / Delete on agents | Edit on agents |
+| Add documents (upload, import), create or update a RAG, initialize its configurations, delete any of them | Create / Delete on knowledge sources | Edit on knowledge sources |
+| Copy a flow, agent, tool or knowledge source, or create a flow from a version | Create on its type | Create on its type and View on the source |
+| Copy documents into a knowledge source | Create on knowledge sources | Edit on the target and View on the documents |
+| Copy a file or folder | Edit on files | View on what is copied (a folder is copied with only what the caller can view in it) and Create in the destination folder |
+| Move a file or folder, or rename it into another folder | Edit on files | Edit on files and Create in the destination folder |
+| Import files from storage into a knowledge source | View on files | Export on each file |
+| Read a realtime chat or conversation recording | View on voice | View on voice and View on its agent |
+| Delete a realtime chat or conversation recording | Delete on voice | Edit on voice and Edit on its agent |
+| Read a voice channel or surface that answers as an agent | View on voice / surfaces | also View on that agent |
+| Write or restore such a channel or surface | the permission on voice / surfaces | also Edit on that agent |
+| Reference an item from a flow being edited or copied (agent, tool, knowledge source, file; a flow as a subflow) | nothing on the referenced item | View on it; Run on a subflow |
+| Reference an item from a surface being written, or from an agent's surfaces when the agent is copied (tool, knowledge source, file) | nothing on the referenced item | View on it |
+
+Writing a reference to a secret is unchanged: it needed Use on secrets before and still
+does.
+
+**A deliberate narrowing:** copying an MCP tool that holds an auth secret now needs Use
+on that secret. Before, the copy needed only Create on tools. The copy is a new tool that
+references the secret, and creating a new reference to a secret always needs Use on it.
+The migration does not grant Use on secrets for this, because Use lets a role use every
+secret of the organization. A role that copies such tools needs Use on secrets, or an
+own rule giving Use on that secret.
+
+To keep every custom role able to do what it could do before, migration
+`rbac/0023_role_access_compensation` widens every **custom** role on upgrade:
+
+| A custom role that holds | Gains |
+|---|---|
+| Delete or Create on flows | Edit on flows |
+| Create or Delete on agents or knowledge sources | Edit on that type |
+| Edit on files | Create on files |
+| View on files and any of Create, Edit or Delete on knowledge sources | Export on files |
+| Delete on voice | Edit on voice |
+| View on voice, or View on surfaces | View on agents |
+| Create, Edit or Delete on voice, or on surfaces | Edit on agents |
+| Edit or Create on flows | Run on flows; View on agents, tools, knowledge sources and files |
+| Create or Edit on surfaces, or Create on agents | View on tools, knowledge sources and files |
+
+Every added permission comes with View on its type, because every permission requires View. A
+role with no row for a type gets one that holds only the added permissions. Each rule looks
+only at what the role held before the upgrade, so a permission the migration adds does not
+lead to further additions. For example, a role that could only delete flows gains Edit on
+flows for version deletes. It does not gain what editing a flow references needs (Run on
+flows, View on agents and the rest), because it could not edit flows before.
+
+**Scripts that edit roles.** `permissions` changes new items only. A `PATCH` that removes
+a permission from a type with item rules needs `keep_existing_item_actions`, else it
+answers `400`. One that adds permissions reaches existing items only with
+`give_actions_everywhere`. Every permission needs `read` next to it.
+
+**This grants more than strictly needed, on purpose.** The affected roles are custom
+roles that hold any of the permissions in the left column. An added permission is a
+future permission, so it applies to every item of its type that has no own rule, not only to the
+items the old permission was used on. For example, a role that could only delete flows can
+now edit every flow. A role that could edit flows can now run every flow,
+because a flow used as a subflow needs Run. A role that could only delete voice chats
+can now edit every agent. Administrators who want a role narrower can remove the permissions
+afterwards: with the top row of the role editor for existing and new items alike, or with
+the row "Future … permissions" for new ones only. The migration never removes a permission and does not change own rules on
+single items. Every widened role is logged as a warning (`Access kept on upgrade:
+added=…`) with its role and organization, so it can be reviewed. Built-in roles are not
+touched by the migration; the built-in role seeder keeps them current.

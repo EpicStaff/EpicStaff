@@ -67,7 +67,7 @@ describe('DecisionTableNodePanelComponent converting to a classification decisio
         }
         const decisionTable = mapDecisionTableNodeToModel(liveDecisionTable);
         flowService = TestBed.inject(FlowService);
-        flowService.setFlow({ nodes: [decisionTable], connections: [] });
+        flowService.setFlow({ nodes: [decisionTable], connections: [], storageFilePermissions: [] });
         fixture = TestBed.createComponent(DecisionTableNodePanelComponent);
         fixture.componentRef.setInput('node', decisionTable);
         fixture.detectChanges();

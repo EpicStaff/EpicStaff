@@ -34,6 +34,7 @@ from src.shared.models import (
     SubGraphNodeData,
     TaskNodeData,
 )
+from src.shared.models.storage_scope import StorageAccessEntry
 from src.shared.retention import DataType
 from tables.constants.variables_constants import DOMAIN_VARIABLES_KEY
 from tables.enums import SessionWarningType
@@ -81,6 +82,7 @@ from tables.services.approvals.waiting_sessions import (
     PausedSessionStopper,
 )
 from tables.services.converter_service import ConverterService, secret_names_prefetch
+from tables.services.machine_file_access.flow_files import FlowFilesOfRun
 from tables.services.persistent_variables_service import PersistentVariablesService
 from tables.services.redis_service import RedisService
 from tables.services.run_admission import (
@@ -302,11 +304,13 @@ class SessionManagerService(metaclass=SingletonMeta):
         self.subgraph_validator.validate(session.graph)
 
         unique_subgraphs: dict[int, SubGraphData] = {}
+        storage_access_by_key: dict[str, list[StorageAccessEntry]] = {}
         graph_data = self._build_graph_data(
             session.graph,
             unique_subgraphs,
             session,
             start_node=start_node,
+            storage_access_by_key=storage_access_by_key,
             default_model_resolver=self._default_model_resolver(session.graph.org_id),
             is_resume=is_resume,
         )
@@ -317,6 +321,7 @@ class SessionManagerService(metaclass=SingletonMeta):
             org_id=org_id,
             graph=graph_data,
             unique_subgraph_list=list(unique_subgraphs.values()),
+            storage_access_by_key=storage_access_by_key,
             initial_state=dict(session.variables),
             run_type=run_type,
             audit_retention_days=effective_retention_days_for_org(org_id, DataType.AUDIT),
@@ -575,10 +580,10 @@ class SessionManagerService(metaclass=SingletonMeta):
         logger.info("Session data published in Redis for session ID: {}.", session.pk)
 
         run_warnings = list(run_warnings)
-        default_failure = prepared.storage_accounts.default_failure
-        if default_failure:
+        agent_tools_failure = prepared.storage_accounts.agent_tools_failure
+        if agent_tools_failure:
             run_warnings.append(
-                f"{SessionWarningType.AGENT_TOOLS_WITHOUT_STORAGE.value} {default_failure}"
+                f"{SessionWarningType.AGENT_TOOLS_WITHOUT_STORAGE.value} {agent_tools_failure}"
             )
         self._save_warnings(
             session=session,
@@ -702,6 +707,7 @@ class SessionManagerService(metaclass=SingletonMeta):
         start_node: StartNode | None,
         visiting_graph_ids: set[int] | None = None,
         subflow_node: SubGraphNode | None = None,
+        storage_access_by_key: dict[str, list[StorageAccessEntry]] | None = None,
         default_model_resolver: OrgDefaultModelResolver,
         decision_config_review: DecisionConfigReviewService | None = None,
         is_resume: bool = False,
@@ -718,6 +724,8 @@ class SessionManagerService(metaclass=SingletonMeta):
             subflow_node: The Subflow node that uses this graph, named if the re-entry
                 guard below fires; None for the flow that was run. Run errors about this
                 graph name it as a subflow when this is set.
+            storage_access_by_key: Collects the file access entries of every machine of
+                the graph and its sub-flows, by `storage_access_key`.
             default_model_resolver: The session's resolver of the graph organization's
                 defaults. Agents and Classification Decision Tables that use the
                 organization default resolve their LLM from it; it reads the defaults only
@@ -963,14 +971,8 @@ class SessionManagerService(metaclass=SingletonMeta):
         # Read once per graph from the Graph row, never from node or tool config:
         # it becomes the X-Organization-Id header of sandbox callback tools.
         org_id = graph.org_id
-        # Read once per graph: every code node below gets the storage of its graph.
-        attached_storage_paths = (
-            cv.attached_storage_paths(graph.pk)
-            if python_node_list
-            or webhook_trigger_node_list
-            or classification_decision_table_node_list
-            else None
-        )
+        # Each flow of a run, a subflow too, uses its own Flow files.
+        flow_files = FlowFilesOfRun(graph.pk)
 
         python_node_data_list = [
             cv.convert_python_node_to_pydantic(
@@ -979,7 +981,8 @@ class SessionManagerService(metaclass=SingletonMeta):
                 graph_id=graph.pk,
                 session_id=session.pk if session else None,
                 org_id=org_id,
-                attached_storage_paths=attached_storage_paths,
+                storage_access_by_key=storage_access_by_key,
+                flow_files=flow_files,
             )
             for item in python_node_list
         ]
@@ -994,7 +997,8 @@ class SessionManagerService(metaclass=SingletonMeta):
                 graph_id=graph.pk,
                 session_id=session.pk if session else None,
                 org_id=org_id,
-                attached_storage_paths=attached_storage_paths,
+                storage_access_by_key=storage_access_by_key,
+                flow_files=flow_files,
             )
             for item in webhook_trigger_node_list
         ]
@@ -1017,6 +1021,8 @@ class SessionManagerService(metaclass=SingletonMeta):
                 graph_id=graph.pk,
                 session_id=session.pk if session else None,
                 org_id=org_id,
+                storage_access_by_key=storage_access_by_key,
+                flow_files=flow_files,
             )
             for item in file_extractor_node_list
         ]
@@ -1031,6 +1037,8 @@ class SessionManagerService(metaclass=SingletonMeta):
                 graph_id=graph.pk,
                 session_id=session.pk if session else None,
                 org_id=org_id,
+                storage_access_by_key=storage_access_by_key,
+                flow_files=flow_files,
             )
             for item in audio_transcription_node_list
         ]
@@ -1043,6 +1051,8 @@ class SessionManagerService(metaclass=SingletonMeta):
                 graph_id=graph.pk,
                 session_id=session.pk if session else None,
                 org_id=org_id,
+                storage_access_by_key=storage_access_by_key,
+                flow_files=flow_files,
                 default_model_resolver=default_model_resolver,
             )
             for item in task_node_list
@@ -1056,6 +1066,8 @@ class SessionManagerService(metaclass=SingletonMeta):
                 graph_id=graph.pk,
                 session_id=session.pk if session else None,
                 org_id=org_id,
+                storage_access_by_key=storage_access_by_key,
+                flow_files=flow_files,
                 default_model_resolver=default_model_resolver,
             )
             for item in agent_node_list
@@ -1111,6 +1123,7 @@ class SessionManagerService(metaclass=SingletonMeta):
                     start_node=subgraph_start_node,
                     visiting_graph_ids=visiting_graph_ids_for_recursion,
                     subflow_node=item,
+                    storage_access_by_key=storage_access_by_key,
                     # A subflow is in its parent's organization; were it not, it gets a
                     # resolver of its own organization's defaults.
                     default_model_resolver=(
@@ -1144,7 +1157,8 @@ class SessionManagerService(metaclass=SingletonMeta):
                     graph_id=graph.pk,
                     session_id=session.pk if session else None,
                     org_id=org_id,
-                    attached_storage_paths=attached_storage_paths,
+                    storage_access_by_key=storage_access_by_key,
+                    flow_files=flow_files,
                     default_model_resolver=default_model_resolver,
                     decision_config_review=decision_config_review,
                 )

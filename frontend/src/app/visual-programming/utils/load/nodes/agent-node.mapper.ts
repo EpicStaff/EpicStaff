@@ -41,5 +41,6 @@ export function mapAgentNodeToModel(an: AgentNode): AgentNodeModel {
         input_map: an.input_map ?? {},
         output_variable_path: an.output_variable_path,
         size: ui.size,
+        referenceNames: an.reference_names,
     };
 }

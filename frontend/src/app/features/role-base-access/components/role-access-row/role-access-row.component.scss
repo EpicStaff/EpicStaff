@@ -1,0 +1,82 @@
+@use '../../../../../styles/row-highlight';
+@use '../permissions-table/permissions-table-scroller' as scroller;
+
+// Fixed heights and a name cell that never wraps: nothing moves when a box, a tag or the reset icon changes.
+:host {
+    display: grid;
+    grid-template-columns: var(--perm-row-grid);
+    min-width: max-content;
+    align-items: center;
+    padding: 0 8px;
+    height: 36px;
+    border-bottom: 1px solid var(--color-divider-subtle);
+    background: var(--color-background-tertiary);
+}
+
+:host([data-kind='resource']) {
+    height: 40px;
+    background: var(--color-transparent-black);
+}
+
+// A parent may give the row its own opaque background (the sticky row for future items), still under the hover.
+:host([data-kind='default']) {
+    height: scroller.$future-permissions-row-height;
+    background: var(--role-access-row-default-background, var(--color-background-primary));
+}
+
+// After the kinds: the highlight wins over each kind's own background.
+:host {
+    @include row-highlight.on-hover;
+}
+
+.row-select {
+    display: flex;
+    align-items: center;
+}
+
+.row-name {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    height: 100%;
+    overflow: hidden;
+    white-space: nowrap;
+
+    &.clickable {
+        cursor: pointer;
+    }
+}
+
+.action-cell,
+.reset-cell {
+    height: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border-left: 1px solid var(--color-divider-subtle);
+}
+
+.recommended ::ng-deep input[type='checkbox'] {
+    border: 1px solid var(--yellow);
+}
+
+.empty-cell {
+    font-size: 0.875rem;
+    color: var(--text-secondary-60);
+    opacity: 0.5;
+}
+
+.reset-button {
+    display: inline-flex;
+    align-items: center;
+    padding: 0;
+    border: none;
+    background: none;
+    color: var(--color-text-secondary);
+    cursor: pointer;
+
+    &:is(:hover, :focus-visible) {
+        color: var(--accent-color);
+    }
+}

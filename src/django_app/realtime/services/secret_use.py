@@ -6,7 +6,7 @@ The checks follow the contract of `tables.services.secrets.secret_use_checks`.
 
 from tables.services.secrets.secret_use_checks import (
     check_secret_reference,
-    references_secret_after_write,
+    referenced_secret_ids_after_write,
     refuse_destination_change_by_principal,
 )
 from tables.services.secrets.secret_use_service import SecretActor, secret_use_service
@@ -32,6 +32,10 @@ RESOURCE_TYPE_TWILIO_CHANNEL = "twilio_channel"
 
 RBAC_VOICE = "voice"
 
+#: The secret fields of an OpenAIRealtimeConfig. Both keys are sent to the config's one
+#: `base_url`, so a key moved from one field to the other reaches nothing new.
+_OPENAI_REALTIME_SECRET_ATTRIBUTES = ("api_key_secret", "transcription_api_key_secret")
+
 
 def check_openai_realtime_config_write(actor: SecretActor | None, instance, data: dict) -> None:
     """Gate an OpenAIRealtimeConfig write: its two API-key secrets and its `base_url`.
@@ -47,16 +51,24 @@ def check_openai_realtime_config_write(actor: SecretActor | None, instance, data
         actor, {"base_url": (current_base_url, incoming_base_url)}
     )
 
-    check_secret_reference(actor, instance, data, attribute="api_key_secret")
-    check_secret_reference(actor, instance, data, attribute="transcription_api_key_secret")
-    secret_use_service.check_destination(
-        actor,
-        field_path=("base_url",),
-        carries_secret=references_secret_after_write(instance, data, "api_key_secret")
-        or references_secret_after_write(instance, data, "transcription_api_key_secret"),
-        current=current_base_url,
-        incoming=incoming_base_url,
-    )
+    with secret_use_service.one_write(actor):
+        for attribute in _OPENAI_REALTIME_SECRET_ATTRIBUTES:
+            check_secret_reference(
+                actor,
+                instance,
+                data,
+                attribute=attribute,
+                same_destination_attributes=_OPENAI_REALTIME_SECRET_ATTRIBUTES,
+            )
+        secret_use_service.check_destination(
+            actor,
+            field_path=("base_url",),
+            secret_ids=referenced_secret_ids_after_write(
+                instance, data, *_OPENAI_REALTIME_SECRET_ATTRIBUTES
+            ),
+            current=current_base_url,
+            incoming=incoming_base_url,
+        )
 
 
 def check_elevenlabs_realtime_config_write(actor: SecretActor | None, instance, data: dict) -> None:
@@ -64,7 +76,8 @@ def check_elevenlabs_realtime_config_write(actor: SecretActor | None, instance, 
 
     The config has no destination field: the realtime service always calls ElevenLabs.
     """
-    check_secret_reference(actor, instance, data, attribute="api_key_secret")
+    with secret_use_service.one_write(actor):
+        check_secret_reference(actor, instance, data, attribute="api_key_secret")
 
 
 def check_gemini_realtime_config_write(actor: SecretActor | None, instance, data: dict) -> None:
@@ -72,7 +85,8 @@ def check_gemini_realtime_config_write(actor: SecretActor | None, instance, data
 
     The config has no destination field: the realtime service always calls Gemini.
     """
-    check_secret_reference(actor, instance, data, attribute="api_key_secret")
+    with secret_use_service.one_write(actor):
+        check_secret_reference(actor, instance, data, attribute="api_key_secret")
 
 
 def check_twilio_channel_write(actor: SecretActor | None, instance, data: dict) -> None:
@@ -83,7 +97,8 @@ def check_twilio_channel_write(actor: SecretActor | None, instance, data: dict) 
     phone-number ownership check, also run when another channel claims its number or
     when it is restored), whose host is a constant.
     """
-    check_secret_reference(actor, instance, data, attribute="auth_token_secret")
+    with secret_use_service.one_write(actor):
+        check_secret_reference(actor, instance, data, attribute="auth_token_secret")
 
 
 REALTIME_USAGE_SOURCES: tuple[UsageSource, ...] = (

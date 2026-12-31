@@ -1,9 +1,11 @@
 from proxies.sandbox.models import SandboxVenvBinding
+from rbac.access.entity_permissions.registry import kind_for_model
+from rbac.access.entity_permissions.resolver import EntityPermissionResolver
 from rbac.scoping.fields import (
     OrgScopedPrimaryKeyRelatedField,
-    resolve_active_org_id,
 )
 from rest_framework import serializers
+from rest_framework.exceptions import APIException
 from tables.models.python_models import (
     PythonCode,
     PythonCodeResult,
@@ -127,15 +129,17 @@ class PythonCodeSerializer(ContentHashWritableMixin, serializers.ModelSerializer
         )
 
     def _available_secret_names(self) -> list[str]:
-        """The active org's secret names, or empty when they cannot be determined."""
+        """The names of the secrets the caller may view, or empty when they cannot be determined."""
         request = self.context.get("request")
         if request is None:
             return []
         try:
-            org_id = resolve_active_org_id(request=request)
-        except Exception:
+            resolver = EntityPermissionResolver.for_request(request)
+        except APIException:
+            # No active organization or no membership in it: no secret to list.
             return []
-        return sorted(Secret.objects.filter(org_id=org_id).values_list("name", flat=True))
+        viewable = resolver.accessible(kind_for_model(Secret))
+        return sorted(viewable.values_list("name", flat=True))
 
 
 class PythonCodeResultSerializer(serializers.ModelSerializer):

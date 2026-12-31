@@ -23,6 +23,7 @@ from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 from tests.storage_tests.in_memory_backend import InMemoryStorageBackend, async_chunks
 from tests.storage_tests.storage_writes import store_object, stream_upload
 from tests.user_summary_helpers import expected_user_summary
+from tests.entity_permission_fixtures import unrestricted_storage_access
 
 pytestmark = pytest.mark.django_db
 
@@ -156,7 +157,7 @@ class TestUpload:
                 async_chunks(b"new!"),
                 4,
                 backend=backend,
-                user=member_only,
+                user=member_only, access=unrestricted_storage_access(acme.id),
             )
 
         assert (await StorageFile.objects.aget(org=acme, path="report.txt")).size == 3
@@ -176,7 +177,7 @@ class TestUpload:
                 async_chunks(b"new!"),
                 4,
                 backend=backend,
-                user=member_only,
+                user=member_only, access=unrestricted_storage_access(acme.id),
             )
 
         assert (await StorageFile.objects.aget(org=acme, path="report.txt")).size == 3
@@ -303,24 +304,6 @@ class TestCrossOrgTransfers:
         assert {_editor_id(beta, path) for path in paths} == {superadmin.id}
 
 
-class TestAddToGraph:
-    def test_add_to_graph_leaves_tracked_row(
-        self, backend, client_in_org, manager, admin_acme, member_only, acme
-    ):
-        graph = Graph.objects.create(name="storage-flow", org=acme)
-        store_object(backend, acme.id, "tracked.txt", b"t", user=member_only)
-        _seed(acme, "tracked.txt", member_only)
-
-        response = client_in_org(admin_acme, acme).post(
-            "/api/storage/add-to-graph/",
-            {"paths": ["tracked.txt"], "graph_ids": [graph.id]},
-            format="json",
-        )
-
-        assert response.status_code == status.HTTP_201_CREATED, response.data
-        _assert_untouched(acme, "tracked.txt", member_only)
-
-
 class TestSystemWritesRecordNothing:
     def test_redis_storage_mutation_records_nothing(self, monkeypatch, acme):
         monkeypatch.setattr(
@@ -377,7 +360,7 @@ class TestSystemWritesRecordNothing:
     def test_manager_calls_without_user_record_nothing(self, backend, manager, acme):
         manager.mkdir(acme.id, "docs")
         store_object(backend, acme.id, "docs/a.txt", b"a")
-        manager.copy(acme.id, "docs", "copy")
+        manager.copy(acme.id, "docs", "copy", access=unrestricted_storage_access(acme.id))
         manager.rename(acme.id, "docs/a.txt", "docs/b.txt")
 
         assert StorageFile.objects.filter(org=acme).exists()

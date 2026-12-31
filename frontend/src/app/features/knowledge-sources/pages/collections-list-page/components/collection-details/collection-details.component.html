@@ -30,7 +30,7 @@
         <app-drag-drop-area
             (filesDropped)="onFilesDropped($event)"
             [allowedTypes]="FILE_TYPES"
-            [permissionResource]="ResourceCode.KnowledgeSources"
+            [enabled]="canEditCollection()"
             class="details__main-wrapper"
         >
             <div
@@ -46,10 +46,8 @@
                         <span class="details__section-title">RAG Types</span>
 
                         <div class="details__section-actions">
-                            <!--Creating RAG requires both Create and Update permissions-->
-                            <ng-container *appHasPermission="[ResourceCode.KnowledgeSources, ActionCode.Create]">
+                            @if (canEditCollection()) {
                                 <button
-                                    *appHasPermission="[ResourceCode.KnowledgeSources, ActionCode.Update]"
                                     type="button"
                                     class="details__action details__action--medium"
                                     #createRagButton
@@ -62,7 +60,7 @@
                                         size="1rem"
                                     />
                                 </button>
-                            </ng-container>
+                            }
                         </div>
                     </div>
 
@@ -96,7 +94,11 @@
                                     (changed)="onFileTypeChange($event)"
                                 />
                                 <button
-                                    *appHasPermission="[ResourceCode.KnowledgeSources, ActionCode.Export]"
+                                    *appHasEntityAction="[
+                                        fullCollection() ?? {},
+                                        ActionCode.Export,
+                                        ResourceCode.KnowledgeSources,
+                                    ]"
                                     type="button"
                                     class="details__action details__action--medium"
                                     aria-label="Download all files"
@@ -122,20 +124,21 @@
                                     />
                                 </button>
 
-                                <button
-                                    *appHasPermission="[ResourceCode.KnowledgeSources, ActionCode.Create]"
-                                    type="button"
-                                    class="details__action details__action--medium"
-                                    [attr.data-tour]="CREATE_KNOWLEDGE_TOUR_ANCHORS.addFileButton"
-                                    aria-label="Add file"
-                                    matTooltip="Add file"
-                                    (click)="fileInput.click()"
-                                >
-                                    <app-svg-icon
-                                        icon="plus"
-                                        size="1rem"
-                                    />
-                                </button>
+                                @if (canEditCollection()) {
+                                    <button
+                                        type="button"
+                                        class="details__action details__action--medium"
+                                        [attr.data-tour]="CREATE_KNOWLEDGE_TOUR_ANCHORS.addFileButton"
+                                        aria-label="Add file"
+                                        matTooltip="Add file"
+                                        (click)="fileInput.click()"
+                                    >
+                                        <app-svg-icon
+                                            icon="plus"
+                                            size="1rem"
+                                        />
+                                    </button>
+                                }
                                 <input
                                     #fileInput
                                     type="file"
@@ -148,6 +151,7 @@
                         <div class="details__files-wrap">
                             <app-collection-details-files
                                 [(documents)]="documents"
+                                [collection]="fullCollection() ?? {}"
                                 [fileTypeFilter]="activeFileType()"
                                 (downloadRequested)="onFileDownload($event)"
                                 (previewRequested)="onFilePreview($event)"

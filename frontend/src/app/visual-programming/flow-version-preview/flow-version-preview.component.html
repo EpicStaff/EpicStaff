@@ -67,6 +67,44 @@
                         This version was saved before nodes could be matched, so every node shows as added or removed.
                     </p>
                 }
+                @if (flowFileChanges().length > 0) {
+                    <section
+                        class="preview-flow-files"
+                        aria-labelledby="preview-flow-files-title"
+                    >
+                        <h3
+                            id="preview-flow-files-title"
+                            class="preview-flow-files__title"
+                        >
+                            Flow files
+                        </h3>
+                        <ul class="preview-flow-files__rows">
+                            @for (change of flowFileChanges(); track $index) {
+                                <li class="preview-flow-files__row preview-flow-files__row--{{ change.status }}">
+                                    <span class="preview-flow-files__name">
+                                        <span class="visually-hidden">{{ change.statusText }}</span>
+                                        {{ change.name }}
+                                    </span>
+                                    <span class="preview-flow-files__actions">
+                                        @switch (change.status) {
+                                            @case ('added') {
+                                                {{ change.versionActions }}
+                                            }
+                                            @case ('deleted') {
+                                                {{ change.currentActions }}
+                                            }
+                                            @case ('changed') {
+                                                <del>{{ change.currentActions }}</del>
+                                                <span aria-hidden="true">→</span>
+                                                <ins>{{ change.versionActions }}</ins>
+                                            }
+                                        }
+                                    </span>
+                                </li>
+                            }
+                        </ul>
+                    </section>
+                }
             </div>
         }
     </div>

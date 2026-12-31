@@ -82,7 +82,7 @@ class DependencyCollector:
         self.registry = registry
         self.org_id = org_id
         self.collected = defaultdict(dict)
-        self._exclusions = ExcludedEntityRecorder(registry, policy, org_id)
+        self._exclusions = ExcludedEntityRecorder(policy, org_id)
         self._path: list[tuple[str, int]] = []
         # The export options a strategy's `export_option` can name, by request key.
         self._export_options = {"include_knowledge": include_knowledge}

@@ -29,11 +29,23 @@ def normalize_tool_variables(raw: object) -> list[dict]:
     ]
 
 
+def tool_user_input_defaults(variables: list[dict]) -> dict:
+    """Return the default value of each user input of a tool's declared variables, by name.
+
+    A run passes them to the tool's code as globals; a variable without a default gives none.
+    """
+    return {
+        variable["name"]: variable["default_value"]
+        for variable in variables
+        if variable.get("input_type") in ("user_input", "mixed")
+        and variable.get("default_value") is not None
+    }
+
+
 class PythonCodeTool(
     OrgScopedModel, LastEditTrackedModel, TimestampMixin, SoftDeleteMixin, models.Model
 ):
     objects = ActiveManager()
-    all_objects = models.Manager()
 
     name = models.TextField()
     description = models.TextField()

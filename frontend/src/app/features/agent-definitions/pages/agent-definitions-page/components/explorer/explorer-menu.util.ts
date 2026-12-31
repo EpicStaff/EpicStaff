@@ -1,11 +1,13 @@
 import { ActionCode, ResourceCode } from '@shared/models';
+import { canOnEntity, selectionDenialReason } from '@shared/utils';
 
 import { PermissionsService } from '../../../../../../services/auth/permissions.service';
 import { CREATE_TOOL_TOUR_ANCHORS } from '../../../../../create-tool-tour/create-tool-tour-anchors';
 import { ToolCardMenuAction } from '../../../../../tools/models/tool-card.model';
+import { AgentDefinition } from '../../../../models/agent-definition.model';
 import { Surface } from '../../../../models/surface.model';
 import { BranchTreeNode } from '../../../../models/tree-node.model';
-import { ExplorerMenuItem } from './explorer-context-menu/explorer-menu.model';
+import { ExplorerMenuItem, ExplorerMenuSubject } from './explorer-context-menu/explorer-menu.model';
 
 /** "Labels…" in a section's ⋮: the label picker. */
 export const LABELS_MENU_ACTION = 'labels';
@@ -155,15 +157,31 @@ export function canDuplicateAgent(
     return !ownsSurface || permissions.can(ResourceCode.Surfaces, ActionCode.Create);
 }
 
-/** Whether the user may pick this item of the node's menu; Duplicate on an agent also needs `canDuplicateAgent`. */
+/**
+ * Whether the user may pick this item of the menu opened on `node`. An action on an agent is judged on that agent's
+ * own actions; detaching a surface edits its owner agent. Creating (Duplicate, which also needs `canDuplicateAgent`)
+ * is a type-level question.
+ */
 export function isTreeNodeMenuItemAllowed(
-    node: BranchTreeNode,
+    node: ExplorerMenuSubject,
     item: ExplorerMenuItem,
     surfaces: readonly Surface[],
-    permissions: Pick<PermissionsService, 'can'>
+    permissions: Pick<PermissionsService, 'can'>,
+    agents: readonly Pick<AgentDefinition, 'id' | 'entity_actions_allowed'>[]
 ): boolean {
     if (node.kind === 'agent' && item.id === 'duplicate') return canDuplicateAgent(node.agentId, surfaces, permissions);
-    return permissions.can(item.resource, item.action);
+    const agentId = agentActedOn(node, item);
+    if (agentId === undefined) return permissions.can(item.resource, item.action);
+    const agent = agents.find((candidate) => candidate.id === agentId) ?? {};
+    return canOnEntity(agent, item.action, permissions, item.resource);
+}
+
+/** The agent a menu item acts on: the agent row's own, or a surface's owner when detaching it; none for a create. */
+function agentActedOn(node: ExplorerMenuSubject, item: ExplorerMenuItem): number | undefined {
+    if (item.action === ActionCode.Create) return undefined;
+    if (node.kind === 'agent') return node.agentId;
+    if (node.kind === 'surface' && item.id === 'detach') return node.ownerAgentId;
+    return undefined;
 }
 
 export function treeNodeMenuItems(node: BranchTreeNode): ExplorerMenuItem[] {
@@ -223,4 +241,31 @@ export function menuPositionFromClick(event: MouseEvent, menuWidth = 170): { x: 
         x: Math.min(rect.left, window.innerWidth - menuWidth - 8),
         y: rect.bottom + 4,
     };
+}
+
+/** What a section's selection item does to each selected item, as its refusal reason words it. */
+const SELECTION_ACTION_VERBS: Partial<Record<string, string>> = {
+    [LABELS_MENU_ACTION]: 'change the labels of',
+    [DELETE_SELECTED_ACTION]: 'delete',
+};
+
+/**
+ * A section's "Labels…" and "Delete selected" act on every selected item (labels are part of the item, so changing
+ * them needs its Edit): each is disabled, with the reason, when some of those items do not allow its action.
+ */
+export function gateSelectionMenuItems(
+    items: ExplorerMenuItem[],
+    selected: readonly { readonly entity_actions_allowed?: readonly ActionCode[] }[],
+    permissions: Pick<PermissionsService, 'can'>
+): ExplorerMenuItem[] {
+    return items.map((item) => {
+        const verb = SELECTION_ACTION_VERBS[item.id];
+        if (verb === undefined || item.disabled) return item;
+        const reason = selectionDenialReason(
+            selected,
+            (entity) => canOnEntity(entity, item.action, permissions, item.resource),
+            verb
+        );
+        return reason === null ? item : { ...item, disabledReason: reason };
+    });
 }

@@ -17,6 +17,7 @@ from rbac.models.enums import Permission, ResourceType
 from tables.models import PythonCode
 from tables.services.secrets import secret_service
 from tests.custom_role_fixtures import *  # noqa: F401,F403
+from tests.entity_permission_fixtures import assert_use_denied
 from tests.error_envelope import details_by_attr
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 from tools.models import PythonCodeTool
@@ -107,7 +108,7 @@ class TestVenvLibraries:
 
         response = _patch_venv(no_use_client, binding, {"libs": NEW_LIBS})
 
-        _assert_denied(response, "libs")
+        assert_use_denied(response, secret)
         sandbox_client.update.assert_not_called()
 
     def test_with_use_the_libraries_change(self, use_client, binding, secret, sandbox_client):
@@ -159,7 +160,7 @@ class TestVenvLibraries:
             refused = _patch_venv(no_use_client, binding, {"libs": flipped})
             allowed = _patch_venv(use_client, binding, {"libs": flipped})
 
-        _assert_denied(refused, "libs")
+        assert_use_denied(refused, secret)
         assert allowed.status_code == status.HTTP_200_OK, allowed.content
         sandbox_client.update.assert_called_once_with("4711", {"libs": flipped})
 
@@ -183,7 +184,7 @@ class TestVenvLibraries:
 
         response = _patch_venv(no_use_client, binding, {"libs": "requests"})
 
-        _assert_denied(response, "libs")
+        assert_use_denied(response, secret)
 
 
 def _patch_tool(client, tool, data):
@@ -200,7 +201,7 @@ class TestToolVariables:
 
         response = _patch_tool(no_use_client, tool, {"variables": CHANGED_VARIABLES})
 
-        _assert_denied(response, "variables")
+        assert_use_denied(response, secret)
         tool.refresh_from_db()
         assert tool.variables == VARIABLES
 

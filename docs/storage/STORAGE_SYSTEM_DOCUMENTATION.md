@@ -12,7 +12,7 @@ This document covers the EpicStaff storage system architecture, data models, sec
 2. [Architecture](#2-architecture)
 3. [Data Models](#3-data-models)
    - [StorageFile](#storagefile)
-   - [GraphStorageFile](#graphstoragefile)
+   - [GraphStorageFilePermission (Flow files) and node picks](#graphstoragefilepermission-flow-files-and-node-picks)
    - [SessionStorageFile](#sessionstoragefile)
 4. [DB Sync Layer (StorageFileSync)](#4-db-sync-layer-storagefilesync)
 5. [File Validation Pipeline (FileValidator)](#5-file-validation-pipeline-filevalidator)
@@ -27,11 +27,11 @@ This document covers the EpicStaff storage system architecture, data models, sec
 
 ## 1. System Overview
 
-EpicStaff Storage is an org-scoped file management system backed by S3-compatible object storage. It provides REST APIs for file CRUD, archive handling, graph-file linking, and an SDK for use within flow execution (Python nodes).
+EpicStaff Storage is an org-scoped file management system backed by S3-compatible object storage. It provides REST APIs for file CRUD and archive handling, each flow's list of files it may use (Flow files), and an SDK for use within flow execution (Python nodes).
 
 Storage also integrates with the agent system (`AgentDefinition`) via Surfaces: a `Surface`/`InlineSurface`/`AgentInlineSurface` can grant an agent per-file access (`can_list` / `can_view` / `can_edit` / `can_delete`) to specific `StorageFile` records, separately from the files attached to a flow. See [agent-definitions.md](../agents/agent-definitions.md).
 
-All file operations are namespaced per organization. The REST API layer (`StorageAPIView`) checks storage permissions: the caller's FILES permission in the active organization. `StorageManager` checks no permissions. Flow code that uses the storage SDK is limited to the paths in `STORAGE_ALLOWED_PATHS` with the actions its node grants, plus the run's own folder, and Surface storage grants decide which files an agent is given (see [Architecture](#2-architecture)).
+All file operations are namespaced per organization. The REST API layer (`StorageAPIView`) checks storage permissions: the caller's FILES permission in the active organization. `StorageManager` asks for no permission by itself; its methods given a `StoragePathAccess` show, pack or copy only what it allows. Flow code that uses the storage SDK is limited to the paths in `STORAGE_ALLOWED_PATHS` with the permissions in `STORAGE_ALLOWED_ACTIONS`, plus the run's own folder, and Surface file access rows, in a flow only where its Flow files allow too, decide which files an agent is given (see [Architecture](#2-architecture)).
 
 ---
 
@@ -57,9 +57,8 @@ Storage SDK (EpicStaffStorage)
   └─ Used by Python nodes during flow execution
   └─ Direct S3 access with path allowlist
 
-Surface storage grants (SurfaceStorageItem / InlineSurfaceStorageItem / AgentInlineSurfaceStorageItem)
-  └─ Per-file grants (can_list/can_view/can_edit/can_delete) attached to an agent's Surface;
-     the separate flags are not enforced on tool code, see below
+Surface file access rows (SurfaceStorageItem / InlineSurfaceStorageItem / AgentInlineSurfaceStorageItem)
+  └─ Per-file and per-folder flags (can_list/can_view/can_edit/can_delete) on an agent's Surface
   └─ Resolved to s3_refs on AgentSpec, dispatched to the agent microservice
 ```
 
@@ -71,7 +70,7 @@ Surface storage grants (SurfaceStorageItem / InlineSurfaceStorageItem / AgentInl
 
 **EpicStaffStorage SDK** is used inside flow execution (Python nodes). It operates with direct S3 access and is constrained by an allowlist of permitted paths (`STORAGE_ALLOWED_PATHS`).
 
-**Surface storage grants** are a separate, file-level access mechanism for the agent system: `SurfaceStorageItem`, `InlineSurfaceStorageItem`, and `AgentInlineSurfaceStorageItem` each attach per-file permissions (`can_list`/`can_view`/`can_edit`/`can_delete`, each `allow`/`unset`/`deny`) to a `Surface`. `django_app` puts the files with at least one `allow` into the session payload, and crew's `AgentTaskService._build_agent_spec` passes them as `s3_refs` on the `AgentSpec` sent to the `agent` microservice. The agent reads and writes them through its python tools, which use the `EpicStaffStorage` SDK with these files as `STORAGE_ALLOWED_PATHS`. The separate `can_*` flags are only told to the model in its file list: tool code can do every action on a listed file.
+**Surface file access rows** are a separate, file-level access mechanism for the agent system: `SurfaceStorageItem`, `InlineSurfaceStorageItem`, and `AgentInlineSurfaceStorageItem` each attach to a `Surface` a file or folder with four flags (`can_list`/`can_view`/`can_edit`/`can_delete`, each `allow`/`unset`/`deny`). Only `allow` gives a permission. In one surface an item's own row decides it, else the nearest folder row above it; across an agent's surfaces a deny closes what another surface allows (see [surfaces.md](../agents/surfaces.md#file-access-rows)). In a flow, the agent gets what its surfaces give only where the flow's Flow files allow it too (see [GraphStorageFilePermission](#graphstoragefilepermission-flow-files-and-node-picks)). At dispatch time, `AgentTaskService._build_agent_spec` resolves these into `s3_refs` on the `AgentSpec` sent to the `agent` microservice — this does not go through the `EpicStaffStorage` SDK/path-allowlist path at all.
 
 ---
 
@@ -102,17 +101,39 @@ Represents a single file or folder record within an organization's storage space
 - Folder paths stored with trailing `/` (e.g., `reports/`)
 - File paths stored without trailing `/` (e.g., `reports/data.csv`)
 
-### GraphStorageFile
+### GraphStorageFilePermission (Flow files) and node picks
 
-M2M link between a Graph (flow definition) and a StorageFile. Tracks which files are associated with a flow at design time.
+**Flow files** are the one list of files and folders a flow may use. Each row is a
+`GraphStorageFilePermission`: one `StorageFile` and the permissions the flow may use on it.
 
 | Field | Type | Notes |
 |-------|------|-------|
-| `graph` | FK → Graph | CASCADE, related_name=`"storage_files"` |
-| `storage_file` | FK → StorageFile | CASCADE, related_name=`"graph_storage_files"` |
+| `graph` | FK → Graph | CASCADE, related_name=`"storage_file_permissions"` |
+| `storage_file` | FK → StorageFile | CASCADE, related_name=`"graph_permissions"` |
+| `permissions` | IntegerField | Bitmask of `rbac.models.enums.Permission` bits `LIST`, `READ`, `UPDATE`, `DELETE` (List, View, Edit, Delete); a check constraint refuses any other bit |
 | `added_at` | DateTimeField | auto_now_add |
 
-- Unique constraint: `(graph, storage_file)`
+- Unique constraint: `(graph, storage_file)` — a file is in a flow once
+- Soft-delete fields: a binned flow keeps its rows
+- Only a ticked permission is given: a row with nothing ticked closes its file or folder
+- A folder row covers everything inside it, also files added later; an item's own row decides it, else the nearest folder row above it
+- On the wire the permissions are the role permission codes: `{"storage_file": 12, "actions": ["list", "read", "update", "delete"]}`
+
+A code node slot (`PythonNode`, `WebhookTriggerNode`, the pre and post code of
+`ClassificationDecisionTableNode`), a `FileExtractorNode` or an `AudioTranscriptionNode`
+**picks** rows of its flow through a many-to-many field: `graph_storage_file_permissions`, or
+`pre_graph_storage_file_permissions` / `post_graph_storage_file_permissions` on the decision
+table. On the wire a pick is the storage file id of the row (`[12, 15]`). A code slot gets
+the flow's resolved Flow files at and under the rows it picks, so a pick never opens what the
+flow closes; a File Extractor or Audio node keeps View of that alone. A pick is deleted with
+its row.
+
+An agent or task node gets what its surfaces give (see [surfaces.md](../agents/surfaces.md)),
+where its flow's Flow files allow it too: per file and permission, only what both give. Storage
+credentials are built at run start, in memory, from the Flow files, the picks and the surfaces
+only (`tables/services/machine_file_access/`). The rules of who may change them are in
+[per_entity_permissions.md](../rbac/per_entity_permissions.md#9-flow-files) and
+[ADR-0008](../rbac/adr/0008-flow-files-surfaces-and-the-delegation-ceiling.md).
 
 ### SessionStorageFile
 
@@ -245,8 +266,8 @@ Authorization (superadmin) is enforced at the API layer; the `StorageManager` pe
 | Archive scanning | ZIP/TAR contents inspected for executable entries without extraction |
 | Password-protected archives | Rejected at upload time before extraction begins |
 | Path traversal protection | `sanitize_storage_path` (`shared/epicstaff_storage/path_safety.py`), used by the Django storage service and the SDK, rejects a null byte and turns `\` into `/`. Request paths and SDK paths may start with `/`, which is removed first (root-relative). It then applies `posixpath.normpath` and rejects any result that is `..` or starts with `../`. File names, archive member names and S3 keys must not start with `/` and are rejected if they do. |
-| Authorization | Enforced at the REST API layer: `IsAuthenticated` + `HasOrgPermission(FILES)` + active-org membership (`StorageAPIView`) |
-| SDK allowlist | Flow execution constrains file access to the paths in `STORAGE_ALLOWED_PATHS` and the actions in `STORAGE_ALLOWED_ACTIONS`; the policy of the run's temporary storage credential enforces the same limits |
+| Authorization | Enforced at the REST API layer: `IsAuthenticated` + `HasOrgPermission(FILES)` + active-org membership (`StorageAPIView`), then per file or folder through `StoragePathAccess` (role rules inherited down the folder tree; see `rbac/per_entity_permissions.md`) |
+| SDK allowlist | Flow execution constrains file access to the paths in `STORAGE_ALLOWED_PATHS` and the permissions in `STORAGE_ALLOWED_ACTIONS`; the policy of the run's temporary storage credential enforces the same limits |
 
 ---
 
@@ -257,7 +278,8 @@ Authorization (superadmin) is enforced at the API layer; the `StorageManager` pe
 | `tables/views/storage_views.py` | REST API endpoints (`StorageAPIView`) |
 | `tables/serializers/storage_serializers.py` | Request validation and response serialization |
 | `tables/swagger_schemas/storage_schema.py` | OpenAPI/Swagger schema definitions |
-| `tables/models/graph_models.py` | `StorageFile`, `GraphStorageFile`, `SessionStorageFile` models |
+| `tables/models/graph_models.py` | `StorageFile`, `GraphStorageFilePermission`, `SessionStorageFile` models; the node pick fields |
+| `tables/services/machine_file_access/` | Flow files, picks, resolving rows (surfaces, Flow files and both together), the delegation ceiling, credential entries |
 | `tables/services/storage_service/manager.py` | `StorageManager` (org-aware wrapper) |
 | `tables/services/storage_service/base.py` | `AbstractStorageBackend` interface |
 | `tables/services/storage_service/s3_backend.py` | S3 backend |
@@ -292,10 +314,10 @@ The sandbox sets these in the user-code process env for storage-enabled executio
 | Variable | Purpose |
 |----------|---------|
 | `STORAGE_ENDPOINT` | S3 endpoint URL |
-| `STORAGE_ACCESS_KEY` | Scoped access key minted by `django_app` (MinIO Admin API service account) — one per Test-run execution, one per realtime chat, and one per storage grant and flow in a session; revoked when its owner reaches a terminal state. See [Storage Backend Guide](STORAGE_BACKEND_GUIDE.md) → Service Account Credential Management. |
+| `STORAGE_ACCESS_KEY` | Scoped access key minted by `django_app` (MinIO Admin API service account) — one per Test-run execution, one per realtime chat, and one per distinct file access in a session; revoked when its owner reaches a terminal state. See [Storage Backend Guide](STORAGE_BACKEND_GUIDE.md) → Service Account Credential Management. |
 | `STORAGE_SECRET_KEY` | Secret for that scoped key |
 | `STORAGE_BUCKET_NAME` | Target bucket name |
 | `STORAGE_ORG_PREFIX` | Org prefix used by SDK (set per execution context) |
 | `STORAGE_ALLOWED_PATHS` | JSON array of allowed paths for SDK access |
-| `STORAGE_OWN_PATHS` | JSON array of the run's own folders, where every action is allowed |
-| `STORAGE_ALLOWED_ACTIONS` | JSON array of the actions allowed outside the own folders |
+| `STORAGE_ALLOWED_ACTIONS` | JSON array of the permissions the SDK may use on those paths |
+| `STORAGE_OWN_PATHS` | JSON array of the run's own folders, where every permission is allowed |

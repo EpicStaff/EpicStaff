@@ -19,6 +19,8 @@ function renderRows(documents: unknown[]): HTMLElement[] {
     });
     const fixture = TestBed.createComponent(CollectionFilesComponent);
     fixture.componentRef.setInput('documents', documents);
+    // A collection loaded without its own actions: the role decides.
+    fixture.componentRef.setInput('collection', {});
     fixture.detectChanges();
     return Array.from(fixture.nativeElement.querySelectorAll('app-list-row'));
 }

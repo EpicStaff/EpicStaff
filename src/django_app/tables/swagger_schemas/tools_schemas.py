@@ -281,8 +281,8 @@ def _import_post_schema(*, model_name: str) -> dict:
                     "`missing_secrets` (`{entity_type, name, field, "
                     "secret_name, reason}` per name left without a secret; reason `not_found`, "
                     "`invalid_name`, `not_referenceable` or `unsuitable_value` (the secret's "
-                    "value cannot authenticate the webhook trigger); without secrets:READ, the "
-                    "last two are reported as `not_found`; an empty list when "
+                    "value cannot authenticate the webhook trigger); a secret the caller cannot "
+                    "view is always `not_found`; an empty list when "
                     "every name has one)."
                 ),
             ),

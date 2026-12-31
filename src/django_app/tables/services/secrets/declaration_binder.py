@@ -21,6 +21,8 @@ from enum import StrEnum
 
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import IntegrityError, transaction
+from rbac.access.entity_permissions.registry import kind_for_model
+from rbac.access.entity_permissions.resolver import EntityPermissionResolver
 from rbac.authorship import resolve_author
 from rbac.authorship.last_edit import record_last_edit
 from rbac.models.enums import Permission, ResourceType
@@ -110,15 +112,14 @@ class SecretDeclarationBinder:
     (a plugin's service account) never creates a secret here and binds only secrets it may
     reference.
 
-    An importer who may not read secrets learns from `missing_secrets` only what it could
-    learn by saving the code through the API: a live secret it may not reference, or whose
-    value cannot be used, is `not_found`, never `not_referenceable` or `unsuitable_value`.
-    Otherwise guessed names in a file would tell a plugin which live secrets it did not
-    create, and anyone what values they hold.
+    Each live secret is decided for the importer: it is used only when the importer holds
+    Use on it, and is `not_referenceable` when the importer may only view it. A secret the
+    importer cannot view is `not_found`, never `not_referenceable` or `unsuitable_value`,
+    like a name no secret has when the importer may not create one.
 
     A placeholder is created inside the import's transaction, so another request creating
     a secret of the same name waits until the import commits or rolls back. When another
-    request created that name first, the import binds that request's secret instead: it
+    request created that name first, the import binds that request's secret instead, if it may use it: it
     already existed when this import bound it, so it is reported as reused, never as
     created, and recorded as no user action.
     """
@@ -129,7 +130,7 @@ class SecretDeclarationBinder:
         org_id: int,
         user,
         may_create: bool,
-        may_read: bool,
+        entity_permissions: EntityPermissionResolver | None = None,
         actor: Actor | None = None,
     ):
         """Build the binder of one import into `org_id`.
@@ -140,9 +141,8 @@ class SecretDeclarationBinder:
             user: The importer: authors the placeholders and is their last editor.
             may_create: Whether the importer may create secrets. Ignored for a pinned-org
                 principal, which never creates one.
-            may_read: Whether the importer may read secrets. Without it, a name held by
-                a secret the importer may not reference or link is reported as `not_found`,
-                so the report does not reveal that the secret exists.
+            entity_permissions: What the importer may do on each secret. None is a
+                trusted internal caller, which may use every secret of the organization.
             actor: Who the placeholders' `created` user-action records name; None names
                 the caller of the request being served (see `record_user_action`).
         """
@@ -150,7 +150,8 @@ class SecretDeclarationBinder:
         self._user = user
         self._principal = pinned_principal_of_user(user)
         self._may_create = may_create and self._principal is None
-        self._may_read = may_read
+        self._entity_permissions = entity_permissions
+        self._kind = kind_for_model(Secret)
         self._actor = actor
         self._resolved: dict[str, Secret | MissingSecretReason] = {}
         # Keyed by pk, so a secret named in many places is listed once.
@@ -166,14 +167,22 @@ class SecretDeclarationBinder:
 
         `effective_permissions=None` is a trusted internal caller: it uses the secrets
         that exist, creates nothing and is told every precise reason.
+
+        A placeholder is due only for an importer whose permissions for new secrets hold
+        Create, View and Use: the import links the placeholder, which needs Use on it.
         """
-        may_create = effective_permissions is not None and effective_permissions.can(
-            ResourceType.SECRETS, Permission.CREATE
+        if effective_permissions is None:
+            return cls(org_id=org_id, user=user, may_create=False, actor=actor)
+        return cls(
+            org_id=org_id,
+            user=user,
+            may_create=all(
+                effective_permissions.can_by_default(ResourceType.SECRETS.value, action)
+                for action in (Permission.CREATE, Permission.READ, Permission.USE)
+            ),
+            entity_permissions=EntityPermissionResolver(effective_permissions, org_id),
+            actor=actor,
         )
-        may_read = effective_permissions is None or effective_permissions.can(
-            ResourceType.SECRETS, Permission.READ
-        )
-        return cls(org_id=org_id, user=user, may_create=may_create, may_read=may_read, actor=actor)
 
     @property
     def creates_missing_secrets(self) -> bool:
@@ -204,7 +213,7 @@ class SecretDeclarationBinder:
         Decided by the same rules as in the import, in the same organization. Each
         name maps to `bound` (a live secret holds it and would be used), `created` (none
         does; a placeholder would be created) or the reason `missing_secrets` would give,
-        masked in the same way for an importer who may not read secrets. A name is `bound`
+        masked in the same way for a secret the importer cannot view. A name is `bound`
         whatever the secret's value: only the import checks the value, per entity linking it.
 
         One query for any number of names; for a pinned-org principal, also one query
@@ -234,11 +243,7 @@ class SecretDeclarationBinder:
             else:
                 decisions[name] = MissingSecretReason.INVALID_NAME
 
-        # `objects`: live secrets only, and never a system secret, even on a name match.
-        live_secrets = {
-            secret.name: secret
-            for secret in Secret.objects.filter(org_id=self._org_id, name__in=valid_names)
-        }
+        live_secrets = self._live_secrets_named(valid_names)
         for name in valid_names:
             if name in live_secrets:
                 decisions[name] = self._referenceable_or_reason(live_secrets[name])
@@ -247,6 +252,14 @@ class SecretDeclarationBinder:
             else:
                 decisions[name] = MissingSecretReason.NOT_FOUND
         return decisions
+
+    def _live_secrets_named(self, names: Iterable[str]) -> dict[str, Secret]:
+        """The organization's live secrets of these names, by name, each with the importer's permissions on it."""
+        # `objects`: live secrets only, and never a system secret, even on a name match.
+        rows = Secret.objects.filter(org_id=self._org_id, name__in=names)
+        if self._entity_permissions is not None:
+            rows = self._entity_permissions.with_actions(self._kind, rows)
+        return {secret.name: secret for secret in rows}
 
     def bind(self, python_code: PythonCode, names: list[str], *, owner: SecretBindingOwner) -> None:
         """Set `python_code`'s secrets to the names that resolve; record the rest as missing.
@@ -282,9 +295,7 @@ class SecretDeclarationBinder:
             and not outcome.is_placeholder
             and not is_suitable(outcome)
         ):
-            self._record_missing(
-                name, self._reason_shown(MissingSecretReason.UNSUITABLE_VALUE), owner=owner
-            )
+            self._record_missing(name, MissingSecretReason.UNSUITABLE_VALUE, owner=owner)
             return None
         return next(iter(self._record_resolved([name], owner=owner)), None)
 
@@ -379,18 +390,20 @@ class SecretDeclarationBinder:
         return True
 
     def _referenceable_or_reason(self, secret: Secret) -> Secret | MissingSecretReason:
-        if self._principal is None or self._principal.may_reference_secrets(frozenset({secret.pk})):
+        if not self._holds(secret, Permission.READ):
+            return MissingSecretReason.NOT_FOUND
+        if self._holds(secret, Permission.USE) and (
+            self._principal is None or self._principal.may_reference_secrets(frozenset({secret.pk}))
+        ):
             return secret
-        return self._reason_shown(MissingSecretReason.NOT_REFERENCEABLE)
+        return MissingSecretReason.NOT_REFERENCEABLE
 
-    def _reason_shown(self, reason: MissingSecretReason) -> MissingSecretReason:
-        """Return `reason`, which tells that a live secret exists, or `not_found` in its place.
+    def _holds(self, secret: Secret, action: Permission) -> bool:
+        return self._entity_permissions is None or self._entity_permissions.can(
+            self._kind, secret, action
+        )
 
-        Only an importer who may read secrets is told (see the class docstring).
-        """
-        return reason if self._may_read else MissingSecretReason.NOT_FOUND
-
-    def _create_placeholder(self, name: str) -> Secret:
+    def _create_placeholder(self, name: str) -> Secret | MissingSecretReason:
         try:
             # A savepoint, so losing a race on unique_secret_name_per_org leaves the
             # import's transaction usable.
@@ -406,10 +419,10 @@ class SecretDeclarationBinder:
             # Another request created a live secret of this name after `resolve` looked.
             # It may itself be another import's placeholder: the import that created it
             # lists it as created; this one, once it uses it, as reused.
-            concurrent_secret = Secret.objects.filter(org_id=self._org_id, name=name).first()
+            concurrent_secret = self._live_secrets_named([name]).get(name)
             if concurrent_secret is None:
                 raise
-            return concurrent_secret
+            return self._referenceable_or_reason(concurrent_secret)
         record_last_edit(secret, self._user)
         record_user_action(
             action=UserAction.CREATED, org_id=self._org_id, target=secret, actor=self._actor

@@ -34,7 +34,7 @@ import { CreateAgentTourActions } from '../../../create-agent-tour/create-agent-
 import { AgentDefinition } from '../../models/agent-definition.model';
 import { Surface } from '../../models/surface.model';
 import { AgentLabelsApiService, SurfaceLabelsApiService } from '../../services/agent-labels-api.service';
-import { AgentsPageStore } from '../../services/agents-page-store.service';
+import { AgentsPageStore, SurfaceView } from '../../services/agents-page-store.service';
 import { ExplorerToolActionsService } from '../../services/explorer-tool-actions.service';
 import { ExplorerToolsStore } from '../../services/explorer-tools-store.service';
 import { SurfaceCatalogsStore } from '../../services/surface-catalogs-store.service';
@@ -158,7 +158,13 @@ function render(
     // Only the editor header is under test: the explorer and editor panes stay unrendered custom elements.
     TestBed.overrideComponent(AgentDefinitionsPageComponent, {
         set: {
-            imports: [DetailHeaderComponent, AppSvgIconComponent, HasPermissionDirective, SidebarSlideComponent],
+            imports: [
+                DetailHeaderComponent,
+                AppSvgIconComponent,
+                HasPermissionDirective,
+                SidebarSlideComponent,
+                MatTooltip,
+            ],
             providers: [
                 { provide: AgentsPageStore, useValue: agentSelectedStore() },
                 { provide: SurfaceCatalogsStore, useValue: {} },
@@ -311,10 +317,13 @@ describe('AgentDefinitionsPageComponent deleting a surface', () => {
                 agents: [
                     { agentId: 1, agentName: 'Researcher', placeLabel: 'Chat' },
                     { agentId: 1, agentName: 'Researcher', placeLabel: 'Flow' },
+                    { agentId: null, agentName: 'Payroll bot', placeLabel: null },
+                    { agentId: null, agentName: 'HR bot', placeLabel: null },
                 ],
-                flows: [{ flowId: 7, flowName: 'My flow', nodes: [] }],
-                hiddenAgentCount: 2,
-                hiddenFlowCount: 1,
+                flows: [
+                    { flowId: 7, flowName: 'My flow', nodes: [] },
+                    { flowId: null, flowName: 'Salaries', nodes: [] },
+                ],
             })
         );
 
@@ -458,7 +467,7 @@ describe('AgentDefinitionsPageComponent leaving unsaved agent edits', () => {
                     provide: SurfacesApiService,
                     useValue: {
                         getSurfaces: () => of([OTHER_AGENT_SURFACE, SHARED_SURFACE]),
-                        getUsage: () => of({ agents: [], flows: [], hiddenAgentCount: 0, hiddenFlowCount: 0 }),
+                        getUsage: () => of({ agents: [], flows: [] }),
                     },
                 },
                 { provide: ProfileService, useValue: { currentUserSignal: signal({ id: 7 }) } },
@@ -1106,6 +1115,48 @@ describe('AgentDefinitionsPageComponent leaving unsaved agent edits', () => {
 
         expect(descriptionInput(fixture).value).toBe('');
         expect(fixture.componentInstance.canDeactivate()).toBe(true);
+    });
+});
+
+describe('AgentDefinitionsPageComponent surface owned by an agent', () => {
+    const OWNED_SURFACE = {
+        id: 40,
+        name: 'CV rules',
+        group: null,
+        owner_agent: AGENT.id,
+        python_tools: [],
+        mcp_tools: [],
+        storage_items: [],
+        knowledge: [],
+    } as Partial<Surface> as Surface;
+
+    /** Opens the owned surface on its own, the role granting everything; true when its detail is read-only. */
+    function detailReadOnly(ownerActions: ActionCode[]): boolean {
+        const { fixture } = render(true);
+        const store = fixture.debugElement.injector.get(AgentsPageStore);
+        Object.assign(store, {
+            selectedSurfaceUsage: { error: () => undefined, hasValue: () => false },
+            isSurfaceShared: () => false,
+        });
+        (store.agents as WritableSignal<AgentDefinition[]>).set([{ ...AGENT, entity_actions_allowed: ownerActions }]);
+        (store.selectedAgent as WritableSignal<AgentDefinition | null>).set(null);
+        (store.selectedSurfaceView as WritableSignal<SurfaceView | null>).set({
+            surface: OWNED_SURFACE,
+            ownerAgent: null,
+            readOnly: false,
+            place: null,
+            places: [],
+        });
+        fixture.detectChanges();
+        const detail = (fixture.nativeElement as HTMLElement).querySelector('app-surface-detail');
+        return (detail as unknown as { readOnly: boolean }).readOnly;
+    }
+
+    it.each<[string, ActionCode[], boolean]>([
+        ['is read-only when the user may not edit its agent, whatever the role allows', [ActionCode.Read], true],
+        ['is editable when the user may edit its agent', [ActionCode.Read, ActionCode.Update], false],
+    ])('%s', (_case, ownerActions, readOnly) => {
+        expect(detailReadOnly(ownerActions)).toBe(readOnly);
     });
 });
 

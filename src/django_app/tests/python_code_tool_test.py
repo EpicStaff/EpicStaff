@@ -41,7 +41,7 @@ def test_a_copy_cleans_a_legacy_description():
         python_code=PythonCode.objects.create(code="def main(): pass"),
     )
 
-    copied = PythonCodeToolCopyService().copy(tool)
+    copied = PythonCodeToolCopyService().copy(tool).instance
 
     copied.refresh_from_db()
     assert copied.description == "controlcharshere"

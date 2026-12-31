@@ -43,7 +43,8 @@ const SURFACE: Surface = {
 
 function render(
     isRealtimeEnabled: boolean,
-    defaultSurfaces: AgentDefaultSurface[] = []
+    defaultSurfaces: AgentDefaultSurface[] = [],
+    readOnly = false
 ): ComponentFixture<AgentSurfacesPanelComponent> {
     TestBed.configureTestingModule({
         providers: [
@@ -62,6 +63,7 @@ function render(
     fixture.componentRef.setInput('agentId', 1);
     fixture.componentRef.setInput('surfaces', [SURFACE]);
     fixture.componentRef.setInput('defaultSurfaces', defaultSurfaces);
+    fixture.componentRef.setInput('readOnly', readOnly);
     fixture.detectChanges();
     return fixture;
 }
@@ -102,5 +104,16 @@ describe('AgentSurfacesPanelComponent', () => {
         } as unknown as CdkDragDrop<SurfaceCategoryId>);
 
         expect(sent.map((places) => [...places].sort())).toEqual([['chat', 'realtime']]);
+    });
+
+    // The role allows everything: only the agent's own answer, `readOnly`, can hide the buttons.
+    it.each([
+        { agent: 'may edit', readOnly: false, offered: true },
+        { agent: 'may not edit', readOnly: true, offered: false },
+    ])('offers Add from shared and Create surface on an agent the user $agent: $offered', ({ readOnly, offered }) => {
+        const host = render(false, [], readOnly).nativeElement as HTMLElement;
+
+        expect(host.querySelector('[aria-label="Add from shared"]') !== null).toBe(offered);
+        expect(host.querySelector('[aria-label="Create surface"]') !== null).toBe(offered);
     });
 });

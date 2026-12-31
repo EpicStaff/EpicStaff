@@ -16,18 +16,29 @@ identifying the **active organization** (see `rbac/roles_and_permissions.md` and
 every operation acts only on the active org's files (internally keyed by
 `org_{id}/…`; the path never contains a user identifier).
 
-Access is gated by the caller's **FILES** permission in the active org:
+Access is gated by the caller's **FILES** permission in the active org, then checked on
+each file or folder the request touches. A role's own rule on a file or folder replaces
+its future file and folder permissions there, and a folder's rule reaches everything inside it
+(see `rbac/per_entity_permissions.md`). An item the caller cannot view is answered like a
+missing one. A folder copy takes only what the caller can view. When an item the caller cannot
+view holds the name an upload, mkdir, move, copy or rename asks for, the new item gets the first
+free `#N` name.
 
 | Permission | Endpoints |
 |---|---|
-| `READ` | list, tree, search, info, preview, files, usage, graph-files, upload-limits, add-to-graph, remove-from-graph, recycle-bin, recycle-bin/{id}/contents |
+| `READ` | list, tree, search, info, preview, files, usage, upload-limits, recycle-bin, recycle-bin/{id}/contents; copy (on what is copied) |
 | `EXPORT` | download, download-zip |
-| `CREATE` | upload (replacing an existing file also needs `UPDATE`), mkdir, recycle-bin/restore |
-| `UPDATE` | rename, move, copy |
+| `CREATE` | upload (replacing an existing file also needs `UPDATE` on it), mkdir — on the destination folder; also on the destination folder of move and copy; recycle-bin/restore |
+| `UPDATE` | rename; move, and a rename into another folder (on the item and everything inside a folder) |
 | `DELETE` | delete |
 
-Linking files to a flow edits the flow, so `add-to-graph` and `remove-from-graph` also need
-**FLOWS** `UPDATE`, and `graph-files` also needs **FLOWS** `READ`.
+A flow uses files through its **Flow files**: the one list of files and folders the flow may
+use, each with List, View, Edit and Delete ticked or not. It is saved with the flow
+(`storage_file_permissions` in `POST /api/graphs/{id}/save/`, Edit on the flow). Code, File
+Extractor and Audio nodes pick its rows; agent and task nodes get what their surfaces give
+where it allows too. Only a ticked permission is given. What the caller may do with each row, and which nodes use it, is given by
+`GET /api/graphs/{id}/storage-access-summary/` (View on the flow). The rules are in
+`rbac/per_entity_permissions.md` (section 9).
 
 `recycle-bin/purge` deletes for good, so only a superadmin may call it, and only from a
 signed-in session: every API key gets `403`.
@@ -39,11 +50,6 @@ Org Admin = C R U D E; Member = C R U E; Viewer = R.
 `source_org_id != destination_org_id` — is **superadmin-only**, and only from a
 signed-in session; any other caller, and every API key, gets `403`. Such a request must still send the `X-Organization-Id` header (any org
 the caller can resolve); the active org is otherwise unused for the transfer.
-
-**Graph references are org-scoped.** `add-to-graph` links files only to graphs in the
-active org, and `graph-files` serves only an active-org graph — a graph id from
-another org (or a non-existent one) is rejected exactly like a missing id, with no
-existence leak.
 
 ---
 
@@ -64,16 +70,13 @@ existence leak.
 13. [Rename](#rename)
 14. [Move](#move)
 15. [Copy](#copy)
-16. [Add to Graph](#add-to-graph)
-17. [Remove from Graph](#remove-from-graph)
-18. [Graph Files](#graph-files)
-19. [Session Output Files](#session-output-files)
-20. [Files by ID](#files-by-id)
-21. [Recycle Bin](#recycle-bin)
-22. [Blocked Extensions Reference](#blocked-extensions-reference)
-23. [Archive Format Reference](#archive-format-reference)
-24. [Path Normalization](#path-normalization)
-25. [HTTP Status Codes](#http-status-codes)
+16. [Session Output Files](#session-output-files)
+17. [Files by ID](#files-by-id)
+18. [Recycle Bin](#recycle-bin)
+19. [Blocked Extensions Reference](#blocked-extensions-reference)
+20. [Archive Format Reference](#archive-format-reference)
+21. [Path Normalization](#path-normalization)
+22. [HTTP Status Codes](#http-status-codes)
 
 The entries returned by list, tree, search and info also carry `id`, `created_by`, `created_at`,
 `last_edited_by` and `last_edited_at`. The examples below leave them out.
@@ -116,7 +119,13 @@ Lists files and folders at the given path.
 | `type` | string | `"file"` or `"folder"` |
 | `size` | integer | Size in bytes; `0` for folders |
 | `modified` | string \| null | ISO 8601 timestamp; `null` when unknown |
-| `is_empty` | boolean | Always present. `true` if the folder has no children; always `false` for files |
+| `is_empty` | boolean | Always present. `true` if a listing of the folder would show the caller nothing; always `false` for files |
+| `entity_actions_allowed` | string[] | What the caller may do with the item (`read`, `update`, `delete`, `export`; `create` on a folder) |
+| `limited` | boolean | `true` for a folder the caller cannot view, shown by name only because it lies on the way to an item they can view |
+| `upload_only` | boolean | `true` for a folder the caller may upload into and sees nothing inside of |
+
+Only items the caller can view are listed. The tree entries carry the same three fields; file info, files by id and
+search results carry `entity_actions_allowed`.
 
 ---
 
@@ -247,8 +256,9 @@ Response is intentionally lean — no `size`/`modified`. Call `/api/storage/info
 
 **GET** `/api/storage/info/`
 
-Returns metadata for a file or folder, including linked graphs. `graphs` is empty when the
-caller lacks **FLOWS** `READ`.
+Returns metadata for a file or folder and `graphs`: the live flows that have it in their Flow
+files, or whose live agent or task nodes name it in an inline surface or a listed surface. Every flow is named; the `id` of
+one the caller cannot view is null.
 
 **Query Parameters:**
 
@@ -496,7 +506,7 @@ An aborted upload leaves no object and no row behind.
 
 **POST** `/api/storage/download-zip/`
 
-Packages one or more files and/or folders into a ZIP archive and streams it. Folders are recursively included.
+Packages one or more files and/or folders into a ZIP archive and streams it. Folders are recursively included, with only the files the caller may export. Files the caller can view but not export are left out and reported in the `X-Download-Manifest` header (`{"skipped": {"count": <int>, "names": [<paths>]}}`, names cut at about 2 KB); files the caller cannot view are left out silently.
 
 **Request:**
 ```json
@@ -548,7 +558,7 @@ Creates a new folder at the specified path, including any intermediate directori
 
 **DELETE** `/api/storage/delete/`
 
-Moves one or more files or folders to the [recycle bin](#recycle-bin). Folders are moved with everything inside.
+Moves one or more files or folders to the [recycle bin](#recycle-bin). Folders are moved with everything inside, all or nothing: a folder holding an item the caller may not delete is refused (`403 entity_permission_denied`; at most 20 viewable items named, the other viewable ones counted; for hidden items it says only that some are affected).
 
 **Request:**
 ```json
@@ -561,8 +571,9 @@ Moves one or more files or folders to the [recycle bin](#recycle-bin). Folders a
 
 **Response:** `204 No Content`
 
-Deleting permanently removes the links pointing at the deleted files (flow attachments,
-session outputs, surface grants); restoring from the recycle bin does not bring them back.
+Deleting permanently removes the links pointing at the deleted files (rows of every flow's
+Flow files with the node picks of them, rows of surfaces, session outputs); restoring from the
+recycle bin does not bring them back.
 Call [Usage](#usage) first to warn about them.
 
 ---
@@ -594,10 +605,11 @@ contributes nothing.
 }
 ```
 
-Flows are those the files are attached to, plus those with a node whose inline surface is
-linked to them; agents are those running such a node. `used` is true whenever a link exists,
-whatever the caller may read. `items` lists the entries (by name, then id) only when the caller
-holds `READ` on that resource type (flows, surfaces, agents); otherwise it is empty.
+Flows are those that have the files in their Flow files, or with a live agent or task node
+whose inline surface or listed surface names them; agents are those running a node whose inline surface names them. `used` is true whenever a link exists,
+whatever the caller may read. For flows and agents, `items` lists every entry by name; the
+`id` of one the caller cannot view is null. For surfaces, `items` lists the entries only when
+the caller holds `READ` on surfaces; otherwise it is empty.
 
 ---
 
@@ -727,98 +739,6 @@ Copies a file or folder into a folder. Supports cross-organization copies. If th
 
 ---
 
-## Add to Graph
-
-**POST** `/api/storage/add-to-graph/`
-
-Links one or more existing storage paths to one or more graphs. Creates `StorageFile` records as needed.
-
-**Request:**
-```json
-{"paths": ["reports/data.csv", "images/logo.png"], "graph_ids": [1, 2]}
-```
-
-| Field | Type | Required | Description |
-|-------|------|----------|-------------|
-| `paths` | string[] | Yes | Paths to the files or folders |
-| `graph_ids` | integer[] | Yes | Graph IDs to link |
-
-**Response:** `201 Created`
-```json
-[
-    {"id": 10, "graph_id": 1, "path": "reports/data.csv", "added_at": "2026-04-15T10:30:00Z"},
-    {"id": 11, "graph_id": 2, "path": "reports/data.csv", "added_at": "2026-04-15T10:30:00Z"},
-    {"id": 12, "graph_id": 1, "path": "images/logo.png", "added_at": "2026-04-15T10:30:00Z"},
-    {"id": 13, "graph_id": 2, "path": "images/logo.png", "added_at": "2026-04-15T10:30:00Z"}
-]
-```
-
-**Error:** `400 Bad Request`
-```json
-{"type": "client_error", "errors": [{"code": "invalid", "detail": "Path does not exist: bad/path.txt", "attr": "paths", "context": null}]}
-```
-
-**Error (graph not in the active org, or non-existent):** `400 Bad Request`
-```json
-{"type": "client_error", "errors": [{"code": "invalid", "detail": "Graphs not found: [999, 1000]", "attr": "graph_ids", "context": null}]}
-```
-
-Only graphs in the caller's **active organization** may be linked. A cross-org id
-and a non-existent id are reported identically (no existence leak), and the whole
-request is rejected atomically — nothing is linked unless every id is valid.
-
----
-
-## Remove from Graph
-
-**DELETE** `/api/storage/remove-from-graph/`
-
-Unlinks one or more storage paths from one or more graphs.
-
-**Request:**
-```json
-{"paths": ["reports/data.csv"], "graph_ids": [1]}
-```
-
-| Field | Type | Required | Description |
-|-------|------|----------|-------------|
-| `paths` | string[] | Yes | Paths to the files or folders |
-| `graph_ids` | integer[] | Yes | Graph IDs to unlink |
-
-**Response:** `204 No Content`
-
----
-
-## Graph Files
-
-**GET** `/api/storage/graph-files/`
-
-Lists all storage paths linked to a specific graph.
-
-**Query Parameters:**
-
-| Parameter | Type | Required | Description |
-|-----------|------|----------|-------------|
-| `graph_id` | integer | Yes | Graph ID to query |
-
-**Response:** `200 OK`
-```json
-[
-    {"id": 10, "graph_id": 1, "path": "reports/data.csv", "added_at": "2026-04-15T10:30:00Z"},
-    {"id": 11, "graph_id": 1, "path": "reports/charts/", "added_at": "2026-04-15T10:31:00Z"}
-]
-```
-
-**Error:** `403 Forbidden` — the caller lacks **FLOWS** `READ` (checked before the graph is
-looked up, for any `graph_id`).
-
-**Error:** `404 Not Found`
-```json
-{"type": "client_error", "errors": [{"code": "not_found", "detail": "Graph not found: 999", "attr": "graph_id", "context": null}]}
-```
-
----
-
 ## Session Output Files
 
 **GET** `/api/sessions/{id}/output-files/`
@@ -914,12 +834,12 @@ All path inputs are normalized before processing:
 | Code | Meaning | Common Use |
 |------|---------|------------|
 | 200 | OK | Successful GET, POST (non-creating), upload, rename, move, copy |
-| 201 | Created | Successful folder creation, add-to-graph |
-| 204 | No Content | Successful delete, remove-from-graph |
+| 201 | Created | Successful folder creation |
+| 204 | No Content | Successful delete |
 | 206 | Partial Content | Download or preview with a `Range` header |
-| 400 | Bad Request | Validation error, blocked extension, invalid graph IDs |
+| 400 | Bad Request | Validation error, blocked extension |
 | 403 | Forbidden | Missing permission |
-| 404 | Not Found | Non-existing path, file, or graph |
+| 404 | Not Found | Non-existing path or file, or one the caller cannot view |
 | 408 | Request Timeout | An upload that stalls or runs too long |
 | 409 | Conflict | Resource already exists (e.g. mkdir on existing path), or a parent folder in the path is a file |
 | 413 | Content Too Large | Upload over the per-file or archive size limit (`upload_too_large`); upload, copy or cross-org move over the organization storage quota (`storage_quota_exceeded`) |

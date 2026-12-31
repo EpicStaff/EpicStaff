@@ -81,7 +81,8 @@ function savePayload(previous: FlowModel, current: FlowModel): Record<string, un
         getConnectionDiff(previous, current, idMap),
         current,
         idMap,
-        1
+        1,
+        previous
     );
 }
 
@@ -91,6 +92,7 @@ function withoutNode(loaded: FlowModel, backendId: number): FlowModel {
     return {
         nodes: loaded.nodes.filter((other) => other.id !== node.id),
         connections: loaded.connections.filter((connection) => connection.sourceNodeId !== node.id),
+        storageFilePermissions: loaded.storageFilePermissions,
     };
 }
 

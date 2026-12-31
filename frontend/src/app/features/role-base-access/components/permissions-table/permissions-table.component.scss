@@ -1,10 +1,9 @@
 @use '../../../../../styles/accordion';
+@use 'permissions-table-scroller' as scroller;
 
 :host {
     display: flex;
     flex-direction: column;
-    flex: 1;
-    min-height: 0;
 }
 
 .perm-toolbar {
@@ -13,6 +12,13 @@
     justify-content: space-between;
     padding-bottom: 4px;
     flex-shrink: 0;
+}
+
+.perm-summary {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    min-width: 0;
 }
 
 .perm-count {
@@ -32,25 +38,21 @@
     gap: 12px;
 }
 
+// No scroll of its own: the dialog body scrolls (`permissions-table-scroller`), so the column headers stick to its
+// top. As wide as its widest group, so a narrow dialog scrolls sideways instead of cutting columns off; `clip` keeps
+// the rows inside the rounded frame and, unlike `hidden`, leaves the headers sticky.
 .perm-table {
-    min-height: 0;
-    overflow: auto;
-    // A control tabbed into view stops below the sticky column headers and the pending-permissions banner.
-    scroll-padding-top: 100px;
-    @include accordion.frame;
-    position: relative;
-}
-
-// Shared width so the headers and every group stretch to the widest group's width.
-.perm-table-content {
     width: max-content;
     min-width: 100%;
+    overflow: clip;
+    @include accordion.frame;
+    position: relative;
 }
 
 .perm-headers {
     position: sticky;
     top: 0;
-    z-index: 1;
+    z-index: scroller.$column-headers-layer;
     display: grid;
     grid-template-columns: var(--perm-row-grid);
     min-width: max-content;
@@ -58,7 +60,7 @@
     padding: 0 8px;
     font-size: 0.875rem;
     color: var(--color-text-primary);
-    height: 60px;
+    height: scroller.$column-headers-height;
     flex-shrink: 0;
     border-bottom: 4px solid var(--color-divider-subtle);
     background: var(--color-background-primary);
@@ -111,138 +113,131 @@
     }
 }
 
+// Collapses on a grid row (1fr <-> 0fr), so an open group is as tall as its content, expanded rows included.
 .group-content {
-    max-height: 2000px;
+    display: grid;
+    grid-template-rows: 1fr;
     opacity: 1;
     transition:
-        max-height 0.28s ease-out,
+        grid-template-rows 0.28s ease-out,
         opacity 0.2s ease;
 
     &.is-collapsed {
-        max-height: 0;
-        overflow: hidden;
+        grid-template-rows: 0fr;
         opacity: 0;
     }
 }
 
-.resource-row {
-    display: grid;
-    grid-template-columns: var(--perm-row-grid);
-    min-width: max-content;
+.group-content-inner {
+    min-height: 0;
+    overflow-y: clip;
+}
+
+// A resource row takes the focus when its banner goes; drawn inside, as the table scrolls and would clip it.
+app-role-access-row:focus-visible {
+    outline-offset: -2px;
+}
+
+// Stays in view under the column headers while the items of its type scroll by. Looks like the item rows under it
+// (their background and top line), drawn opaque over the dialog's colour so the items scrolling beneath stay hidden.
+// The row paints the background itself, under its own hover.
+.default-actions-row {
+    --role-access-row-default-background:
+        linear-gradient(var(--color-background-tertiary), var(--color-background-tertiary)),
+        var(--color-modals-background);
+    position: sticky;
+    top: scroller.$column-headers-height;
+    z-index: scroller.$future-permissions-row-layer;
+    border-top: 1px solid var(--color-divider-subtle);
+}
+
+.resource-info {
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    min-width: 0;
+}
+
+.resource-name {
+    display: inline-flex;
     align-items: center;
-    padding: 0 8px;
-    height: 40px;
-    transition: background-color 0.12s ease;
-    @include accordion.body;
-    @include accordion.divider;
+    gap: 6px;
+    font-size: 0.875rem;
+    color: var(--color-text-primary);
+
+    .resource-icon {
+        width: 14px;
+        height: 14px;
+        flex-shrink: 0;
+        object-fit: contain;
+    }
 
     &.bulk {
-        height: 28px;
-        background: var(--color-background-primary);
+        font-size: 0.625rem;
+        font-weight: 500;
+        color: var(--text-secondary-60);
     }
 
-    // Drawn inside: the table scrolls and would clip it.
-    &:focus-visible {
-        outline-offset: -2px;
-    }
-
-    .resource-info {
-        display: flex;
-        flex-direction: column;
-        justify-content: center;
-
-        .resource-name {
-            display: inline-flex;
-            align-items: center;
-            gap: 6px;
-            font-size: 0.875rem;
-            color: var(--color-text-primary);
-
-            .resource-icon {
-                width: 14px;
-                height: 14px;
-                flex-shrink: 0;
-                object-fit: contain;
-            }
-
-            &.bulk {
-                font-size: 0.625rem;
-                font-weight: 500;
-                color: var(--text-secondary-60);
-            }
-        }
-
-        .resource-desc {
-            font-size: 0.625rem;
-            color: var(--text-secondary-60);
-        }
+    // The label of the row for future items: one step above "BULK SELECT".
+    &.future-permissions-label {
+        font-size: var(--text-body-small-large-size);
+        font-weight: var(--text-body-small-large-weight);
     }
 }
 
-.action-cell {
-    height: 100%;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    border-left: 1px solid var(--color-divider-subtle);
-
-    .recommended ::ng-deep input[type='checkbox'] {
-        border: 1px solid var(--yellow);
-    }
+.resource-desc {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    font-size: 0.625rem;
+    color: var(--text-secondary-60);
 }
 
-.related-banner {
+// The related-permission warnings: in the toolbar line (the count), in place of a row's description (what it needs).
+// The space above a hint message is for a form field; these sit in a line.
+.related-pending,
+.related-warning {
+    margin-top: 0;
+}
+
+// Only as wide as its text, so a short warning does not stretch across the name column.
+.related-warning {
+    align-self: flex-start;
+    max-width: 100%;
+}
+
+.related-pending-content,
+.related-warning-content {
     display: flex;
     align-items: center;
     gap: 8px;
-    font-size: 0.75rem;
-    color: var(--color-warning);
-    background: var(--color-warning-background);
-    border-left: 2px solid var(--color-warning);
-    overflow: hidden;
-    max-height: 0;
-    padding: 0 12px;
-    opacity: 0;
-    transform: translateY(-4px);
-    transition:
-        max-height 180ms ease-out,
-        padding 180ms ease-out,
-        opacity 180ms ease-out,
-        transform 180ms ease-out;
-
-    &.is-open {
-        max-height: 80px;
-        padding: 6px 12px;
-        opacity: 1;
-        transform: translateY(0);
-    }
-
-    &.top {
-        position: sticky;
-        top: 60px;
-        z-index: 1;
-        background: var(--color-background-primary);
-    }
-
-    .icon {
-        flex-shrink: 0;
-    }
-
-    .text {
-        flex: 1;
-        min-width: 0;
-
-        .missing-permission {
-            color: var(--color-text-primary);
-            font-weight: 500;
-        }
-    }
+    white-space: nowrap;
 }
 
-.empty-cell {
-    font-size: 0.875rem;
-    color: var(--text-secondary-60);
-    opacity: 0.5;
+// One line in the row's 40px: the text is cut, never the buttons.
+.related-warning-content {
+    gap: 6px;
+    min-width: 0;
+}
+
+.related-warning-text {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.text-button {
+    flex-shrink: 0;
+    padding: 0;
+    border: none;
+    background: none;
+    color: inherit;
+    cursor: pointer;
+    font: inherit;
+    text-decoration: underline;
+
+    &:is(:hover, :focus-visible) {
+        color: var(--accent-color);
+    }
 }
 
 .action-item {
@@ -269,4 +264,32 @@
     &:is(:hover, :focus-visible) {
         color: var(--accent-color);
     }
+}
+
+.expand-button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+    border: none;
+    background: none;
+    color: var(--color-text-secondary);
+    cursor: pointer;
+
+    &:is(:hover, :focus-visible) {
+        color: var(--accent-color);
+    }
+}
+
+.row-error {
+    margin: 0;
+    padding: 6px 12px;
+    font-size: var(--text-body-small-size);
+    font-weight: var(--text-body-small-weight);
+    color: var(--color-status-error);
+    background: var(--color-status-error-subtle);
+}
+
+.row-expansion {
+    border-bottom: 1px solid var(--color-divider-subtle);
 }

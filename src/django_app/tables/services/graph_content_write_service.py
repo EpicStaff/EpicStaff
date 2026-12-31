@@ -8,6 +8,7 @@ from tables.exceptions import ContentHashConflictError
 from tables.graph_collab.notifications import GraphEditNotifier
 from tables.models.base_models import BaseGraphEntity
 from tables.models.graph_models import AgentNodeTask, Graph
+from tables.services.checked_save_locks import lock_org_checked_saves
 
 
 class GraphContentWriteService:
@@ -39,6 +40,8 @@ class GraphContentWriteService:
 
         Raises:
             NotFound: The row or a flow was deleted meanwhile.
+            OrgSaveInProgressError: Another checked save of the organization held its lock
+                past the wait limit (409).
             ContentHashConflictError: The row was moved to a third flow meanwhile.
         """
         graph_ids = set()
@@ -48,6 +51,11 @@ class GraphContentWriteService:
             graph_ids.add(target_graph.pk)
 
         with transaction.atomic():
+            # The organization's checked-save lock before any row lock: the checks of the
+            # enclosed write may take it, and every checked save takes it first.
+            lock_org_checked_saves(
+                Graph.all_objects.filter(pk__in=graph_ids).values_list("org_id", flat=True).first()
+            )
             # Flow rows first, the written row second: the order in which a bulk save and
             # the schedule trigger take them too, so none of these can deadlock another
             # over them. Deleting something a node points at (soft_delete's `_set_null`)

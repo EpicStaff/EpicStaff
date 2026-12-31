@@ -47,6 +47,20 @@ export class CollectionsStorageService implements StorageService {
         this.selectedCollectionIdSignal.set(id);
     }
 
+    /**
+     * The loaded collection with this id, its details first, else its list row; undefined when neither is loaded.
+     * Its `entity_actions_allowed` say what the user may do with it (`canOnEntity`).
+     */
+    findCollection(
+        collectionId: number | null | undefined
+    ): CreateCollectionDtoResponse | GetCollectionRequest | undefined {
+        if (collectionId == null) return undefined;
+        return (
+            this.fullCollectionsSignal().find((collection) => collection.collection_id === collectionId) ??
+            this.collectionsSignal().find((collection) => collection.collection_id === collectionId)
+        );
+    }
+
     readonly collectionDeleted$ = new Subject<number>();
 
     markConfigsAsProcessing(configIds: number[]): void {

@@ -38,7 +38,11 @@ function tasksOf(flow: FlowModel, nodeId: string): AgentNodeTaskUi[] {
 
 describe('clearStaleIds', () => {
     it('clears the backend ids undo brought back that the baseline no longer has, keeping the node uuid', () => {
-        const previous: FlowModel = { nodes: [node('keep-uuid', 5)], connections: [connection('c-keep', 10)] };
+        const previous: FlowModel = {
+            nodes: [node('keep-uuid', 5)],
+            connections: [connection('c-keep', 10)],
+            storageFilePermissions: [],
+        };
         const current: FlowModel = {
             nodes: [
                 node('keep-uuid', 5),
@@ -46,6 +50,7 @@ describe('clearStaleIds', () => {
                 agentNode('agent', 4, [task('t-a', 20), task('t-b', 21, [{ id: 20 }])]),
             ],
             connections: [connection('c-keep', 10), connection('c-orphan', 7)],
+            storageFilePermissions: [],
         };
 
         const result = clearStaleIds(previous, current);
@@ -67,6 +72,7 @@ describe('clearStaleIds', () => {
             const previous: FlowModel = {
                 nodes: [agentNode('n', 1, [task('t-a', 12)])],
                 connections: [],
+                storageFilePermissions: [],
             };
             const current: FlowModel = {
                 nodes: [
@@ -77,6 +83,7 @@ describe('clearStaleIds', () => {
                     ]),
                 ],
                 connections: [],
+                storageFilePermissions: [],
             };
 
             const tasks = tasksOf(clearStaleIds(previous, current), 'n');
@@ -88,8 +95,16 @@ describe('clearStaleIds', () => {
         });
 
         it('treats an agent node without a backendId as having no saved tasks', () => {
-            const previous: FlowModel = { nodes: [agentNode('other', 1, [task('t-x', 30)])], connections: [] };
-            const current: FlowModel = { nodes: [agentNode('n', null, [task('t-a', 30)])], connections: [] };
+            const previous: FlowModel = {
+                nodes: [agentNode('other', 1, [task('t-x', 30)])],
+                connections: [],
+                storageFilePermissions: [],
+            };
+            const current: FlowModel = {
+                nodes: [agentNode('n', null, [task('t-a', 30)])],
+                connections: [],
+                storageFilePermissions: [],
+            };
 
             expect(tasksOf(clearStaleIds(previous, current), 'n')[0].id).toBeUndefined();
         });
@@ -116,7 +131,7 @@ describe('clearStaleIds', () => {
         // The deletion of task B (id 501) was saved; undo then brought B back with its old id.
         const loaded = mapAgentNodeToModel(savedAgent);
         const taskA = loaded.data.tasks[0];
-        const baseline: FlowModel = { nodes: [loaded], connections: [] };
+        const baseline: FlowModel = { nodes: [loaded], connections: [], storageFilePermissions: [] };
         const restoredTasks: AgentNodeTaskUi[] = [
             taskA,
             { ...task('t-b', 501), name: 'B' },
@@ -125,6 +140,7 @@ describe('clearStaleIds', () => {
         const canvas: FlowModel = {
             nodes: [{ ...loaded, data: { ...loaded.data, tasks: restoredTasks } }],
             connections: [],
+            storageFilePermissions: [],
         };
         const response = {
             agent_node_list: [
@@ -145,7 +161,7 @@ describe('clearStaleIds', () => {
             const idMap = buildUuidToBackendIdMap(cleaned.nodes);
             const connectionDiff = getConnectionDiff(baseline, cleaned, idMap);
 
-            const payload = buildBulkSavePayload(1, nodeDiff, connectionDiff, cleaned, idMap, 1);
+            const payload = buildBulkSavePayload(1, nodeDiff, connectionDiff, cleaned, idMap, 1, baseline);
             const sentTasks = (payload['agent_node_list'] as { tasks: Record<string, unknown>[] }[])[0].tasks;
             expect(sentTasks[1]['id']).toBeUndefined();
             expect(sentTasks[1]['temp_id']).toBe('t-b');

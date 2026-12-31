@@ -631,7 +631,7 @@ The temperatures come from Open-Meteo's forecast API, a host 0.6.0 did not list:
 ]
 ```
 
-A host the installed version does not list is **new access**, like a new `access` action or a
+A host the installed version does not list is **new access**, like a new `access` permission or a
 wider public path. The SuperAdmin has to approve it before the upgrade can start, so ask only for
 what the new version needs.
 

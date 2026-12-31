@@ -13,6 +13,7 @@ from ai_models.models import EmbeddingConfig, LLMConfig
 from tables.models.python_models import PythonCode
 from rbac.models import Organization, OrganizationUser, Role
 from rbac.models.enums import BuiltInRole
+from tests.error_envelope import error_context
 from tools.models import McpTool, PythonCodeTool
 
 pytestmark = pytest.mark.django_db
@@ -133,6 +134,10 @@ def test_a_built_in_tool_cannot_be_deleted(client_a):
 
     resp = client_a.delete(f"/api/python-code-tool/{built_in.id}/")
 
-    assert resp.status_code == 400
+    # No role holds Delete on a shared built-in tool, so the per-item check refuses it.
+    assert resp.status_code == 403, resp.data
+    assert error_context(resp.json())["denied_entities"] == [
+        {"entity_type": "python_tool", "id": built_in.id, "name": "builtin", "action": "delete"}
+    ]
     untouched = PythonCodeTool.all_objects.get(id=built_in.id)
     assert (untouched.active, untouched.soft_deleted_at) == (True, None)

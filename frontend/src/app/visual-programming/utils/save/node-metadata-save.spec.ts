@@ -47,7 +47,7 @@ function cdtNode(): NodeModel {
 }
 
 function flow(nodes: NodeModel[]): FlowModel {
-    return { nodes, connections: [] };
+    return { nodes, connections: [], storageFilePermissions: [] };
 }
 
 function bulkPayloadFor(current: FlowModel, previous: FlowModel = flow([])): Record<string, unknown> {
@@ -57,7 +57,8 @@ function bulkPayloadFor(current: FlowModel, previous: FlowModel = flow([])): Rec
         { toCreate: [], toDelete: [], toUpdate: [] },
         current,
         new Map(),
-        1
+        1,
+        previous
     );
 }
 

@@ -19,7 +19,7 @@ What a service account may do is exactly the manifest's `access`, which the Supe
 ]
 ```
 
-The resource types and actions are those of EpicStaff's permission catalog
+The resource types and permissions are those of EpicStaff's permission catalog
 (`GET /api/permissions/catalog/` lists them; [Declare access](declare-access.md) explains how to
 choose). A call outside the declared access gets 403
 `permission_denied`, and a service account never reaches another organization: a call naming
@@ -113,6 +113,10 @@ if person is None or not person.has_epicstaff_permission("secrets", "create"):
     raise ApiError(403, "forbidden")
 ```
 
+For flows, agents, tools, knowledge sources, secrets and files this says that the person holds the
+permission on at least one item, not on which. Do not show or change one item for a person on this
+answer alone ([on behalf of a person](../reference/service-account-api.md#on-behalf-of-a-person)).
+
 Your plugin's own permissions are in the gateway context (`context.has_permission("delete")`);
 check those first.
 
@@ -125,7 +129,7 @@ check those first.
 | `await org.me()` | A `ServiceAccountInfo`: the plugin, the organization, the grant's state, the declared access, the rate, and the person `X-EpicStaff-On-Behalf-Of` named |
 
 A `PluginPerson` has `user` (`id`, `email`, `name`), `organization`, `plugin_permissions` (the
-plugin actions they hold, always with `read`) and `epicstaff_permissions`: their own EpicStaff
+plugin permissions they hold, always with `read`) and `epicstaff_permissions`: their own EpicStaff
 rights from their role, in the shape of EpicStaff's `GET /api/permissions/me/`, every resource
 type a key. `has_plugin_permission(action)` and `has_epicstaff_permission(resource_type, action)`
 read them.

@@ -102,6 +102,9 @@ class LinkedSecretsStrategy(EntityImportExportStrategy):
                 ),
                 is_suitable=is_suitable,
             )
+        # A placeholder may be created just now, after the importer's secrets were read.
+        if any(secret is not None and secret.is_placeholder for secret in secrets.values()):
+            id_mapper._forget_secret_actors()
         return secrets
 
     def shape_errors(

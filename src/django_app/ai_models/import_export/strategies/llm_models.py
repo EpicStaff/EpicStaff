@@ -66,7 +66,9 @@ class BaseProviderModelStrategy(SecretUseCheckedStrategy):
             }
         )
         serializer.is_valid(raise_exception=True)
-        self._check_secret_use(serializer.validated_data, user=kwargs.get("user"), org_id=org_id)
+        self._check_secret_use(
+            serializer.validated_data, id_mapper._secret_actor_of(kwargs.get("user"), org_id)
+        )
         return serializer.save(created_by=resolve_author(kwargs.get("user")))
 
     def export_entity(self, instance) -> dict:

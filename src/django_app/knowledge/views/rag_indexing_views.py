@@ -2,8 +2,7 @@ from typing import ClassVar
 
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import extend_schema
-from rbac.access.asserts import assert_org_permission
-from rbac.models.enums import Permission, ResourceType
+from rbac.models.enums import Permission
 from rbac.scoping.mixins import OrgScopedServiceViewSetMixin
 from rest_framework import status
 from rest_framework.exceptions import ValidationError
@@ -60,12 +59,8 @@ class ProcessRagIndexingView(RagOrgLookupMixin, OrgScopedServiceViewSetMixin, AP
         model = self._RAG_MODELS.get(rag_type)
         if model is None:
             raise ValidationError({"rag_type": [f"Unknown rag_type '{rag_type}'."]})
-        rag = self.get_in_active_org_or_404(model, rag_id, self._RAG_ORG_PATH)
-        assert_org_permission(
-            request.user,
-            org_id,
-            ResourceType.KNOWLEDGE_SOURCES,
-            Permission.UPDATE,
+        rag = self.get_in_active_org_or_404(
+            model, rag_id, self._RAG_ORG_PATH, entity_action=Permission.UPDATE
         )
 
         indexing_data = IndexingService.validate_and_prepare_indexing(rag_id, rag_type, org_id)
@@ -178,12 +173,8 @@ class ProcessRagIndexingEstimateView(RagOrgLookupMixin, OrgScopedServiceViewSetM
 
         model = self._RAG_MODELS[rag_type]
         # Enforces org scoping before the GraphRAG 400, so another org's RAG returns 404.
-        self.get_in_active_org_or_404(model, rag_id, self._RAG_ORG_PATH)
-        assert_org_permission(
-            request.user,
-            self.get_active_org_id(),
-            ResourceType.KNOWLEDGE_SOURCES,
-            Permission.UPDATE,
+        self.get_in_active_org_or_404(
+            model, rag_id, self._RAG_ORG_PATH, entity_action=Permission.UPDATE
         )
 
         if rag_type == "graph":
@@ -220,12 +211,8 @@ class CancelRagIndexingView(OrgScopedServiceViewSetMixin, APIView):
         model = self._RAG_MODELS.get(rag_type)
         if model is None:
             raise ValidationError({"rag_type": [f"Unknown rag_type '{rag_type}'."]})
-        rag = self.get_in_active_org_or_404(model, rag_id, self._RAG_ORG_PATH)
-        assert_org_permission(
-            request.user,
-            self.get_active_org_id(),
-            ResourceType.KNOWLEDGE_SOURCES,
-            Permission.UPDATE,
+        rag = self.get_in_active_org_or_404(
+            model, rag_id, self._RAG_ORG_PATH, entity_action=Permission.UPDATE
         )
         cancelled = True
         try:

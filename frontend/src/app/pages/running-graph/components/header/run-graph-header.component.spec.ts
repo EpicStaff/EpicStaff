@@ -7,11 +7,12 @@ import { MatTooltip } from '@angular/material/tooltip';
 import { By } from '@angular/platform-browser';
 import { provideRouter, RouterLink } from '@angular/router';
 import { StatusBadgeComponent } from '@shared/components';
-import { HasPermissionDirective, TooltipOnOverflowDirective } from '@shared/directives';
+import { HasEntityActionDirective, TooltipOnOverflowDirective } from '@shared/directives';
 import { ActionCode, GraphSessionStatus, ResourceCode } from '@shared/models';
 import { UserDatePipe } from '@shared/pipes';
 import { EMPTY, of } from 'rxjs';
 
+import { GraphDto } from '../../../../features/flows/models/graph.model';
 import {
     GraphSessionLight,
     GraphSessionService,
@@ -45,7 +46,7 @@ function stubResizeObserver(): void {
 }
 
 describe('RunningGraphHeaderComponent stop button', () => {
-    function render(canRun: boolean): HTMLElement {
+    function render(canRun: boolean, flowActions?: ActionCode[]): HTMLElement {
         TestBed.configureTestingModule({
             providers: [
                 provideRouter([]),
@@ -67,7 +68,7 @@ describe('RunningGraphHeaderComponent stop button', () => {
         });
         TestBed.overrideComponent(RunningGraphHeaderComponent, {
             set: {
-                imports: [UserDatePipe, RouterLink, MatTooltip, HasPermissionDirective],
+                imports: [UserDatePipe, RouterLink, MatTooltip, HasEntityActionDirective],
                 schemas: [CUSTOM_ELEMENTS_SCHEMA],
             },
         });
@@ -75,15 +76,18 @@ describe('RunningGraphHeaderComponent stop button', () => {
         fixture.componentRef.setInput('graphId', 3);
         fixture.componentRef.setInput('sessionId', '3');
         fixture.componentRef.setInput('sessionStatus', GraphSessionStatus.RUNNING);
+        fixture.componentRef.setInput('graphData', { id: 3, entity_actions_allowed: flowActions } as GraphDto);
         fixture.detectChanges();
         return fixture.nativeElement as HTMLElement;
     }
 
     it.each([
-        ['offers Stop on a running session to a user who can run flows', true, 1],
-        ['hides Stop from a user who cannot run flows', false, 0],
-    ])('%s', (_case, canRun, stopButtons) => {
-        expect(render(canRun).querySelectorAll('app-stop-button')).toHaveLength(stopButtons);
+        ['offers Stop on a running session to a user who can run flows', true, undefined, 1],
+        ['hides Stop from a user who cannot run flows', false, undefined, 0],
+        ['offers Stop when the flow allows Run though the role does not', false, [ActionCode.Read, ActionCode.Use], 1],
+        ['hides Stop when the flow refuses Run though the role allows it', true, [ActionCode.Read], 0],
+    ])('%s', (_case, canRun, flowActions, stopButtons) => {
+        expect(render(canRun, flowActions).querySelectorAll('app-stop-button')).toHaveLength(stopButtons);
     });
 });
 

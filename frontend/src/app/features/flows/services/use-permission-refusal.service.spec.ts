@@ -40,26 +40,27 @@ describe('UsePermissionRefusalService', () => {
         });
     }
 
-    // The resource whose Use permission is missing, as the caution names it, and what the message names as the
-    // reason (the content that needs it), so each refusal explains its own cause.
-    it.each<[string, HttpErrorResponse, string, RegExp]>([
-        ['over trigger nodes', refusal('flow_with_trigger_nodes_requires_use_permission'), 'flows', /trigger/i],
+    // The missing permission and its resource, as the caution names them (Run on flows, Use on secrets), and what
+    // the message names as the reason (the content that needs it), so each refusal explains its own cause.
+    it.each<[string, HttpErrorResponse, string, string, RegExp]>([
+        ['over trigger nodes', refusal('flow_with_trigger_nodes_requires_use_permission'), 'Run', 'flows', /trigger/i],
         [
             'over code that reads secrets',
             refusal('code_with_secrets_requires_secrets_use_permission'),
+            'Use',
             'secrets',
             /secret/i,
         ],
-        ['over Human approval node approvers', refusal('approvers_need_run_permission'), 'flows', /approver/i],
+        ['over Human approval node approvers', refusal('approvers_need_run_permission'), 'Run', 'flows', /approver/i],
     ])(
         "explains the backend's refusal %s in an OK-only dialog, naming the missing permission, and completes silently",
-        (_case, failure, resource, reason) => {
+        (_case, failure, permission, resource, reason) => {
             const outcome = run(failure);
 
             expect(confirm).toHaveBeenCalledExactlyOnceWith(
                 expect.objectContaining({
                     message: expect.stringMatching(reason),
-                    caution: expect.stringMatching(new RegExp(`Use\\b.*\\b${resource}\\b`)),
+                    caution: expect.stringMatching(new RegExp(`${permission}\\b.*\\b${resource}\\b`)),
                     hideConfirm: true,
                 })
             );

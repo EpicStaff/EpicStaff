@@ -1,13 +1,14 @@
 import { CommonModule } from '@angular/common';
-import { ChangeDetectionStrategy, Component, inject, input, output, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, inject, input, output, signal } from '@angular/core';
 import { MatTooltipModule } from '@angular/material/tooltip';
-import { AppSvgIconComponent, ButtonComponent, CheckboxComponent } from '@shared/components';
+import { AppSvgIconComponent, ButtonComponent, CheckboxComponent, HiddenItemLockComponent } from '@shared/components';
 import { LabelDropDirective, TooltipOnOverflowDirective } from '@shared/directives';
 import { getLabelColorOption, ResourceCode } from '@shared/models';
 import { knownZone } from '@shared/utils';
 
 import { UserPreferencesService } from '../../../../services/auth/user-preferences.service';
-import { GetGraphLightRequest, SubflowLightDto } from '../../models/graph.model';
+import { GetGraphLightRequest, VisibleSubflowLightDto } from '../../models/graph.model';
+import { FlowsStorageService } from '../../services/flows-storage.service';
 import { LabelsStorageService } from '../../services/labels-storage.service';
 import { FlowMenuAction, FlowMenuComponent, FlowMenuSelection } from './flow-menu/flow-menu.component';
 
@@ -34,6 +35,7 @@ export interface FlowLabelDropEvent {
         FlowMenuComponent,
         CheckboxComponent,
         AppSvgIconComponent,
+        HiddenItemLockComponent,
         MatTooltipModule,
         TooltipOnOverflowDirective,
         LabelDropDirective,
@@ -55,7 +57,19 @@ export class FlowCardComponent {
     readonly action = output<FlowCardAction>();
     readonly labelDrop = output<FlowLabelDropEvent>();
 
+    /** Each subflow as the caller's flow list has it (its own actions); `undefined` for a subflow
+     *  missing there: the caller cannot see it, so it gets no actions (never the role's). */
+    protected readonly visibleSubflowsById = computed(() => {
+        const visibleFlows = new Map(this.flowsStorage.flows().map((visibleFlow) => [visibleFlow.id, visibleFlow]));
+        return new Map(
+            (this.flow().subflows ?? []).flatMap((subflow) =>
+                subflow.id === null ? [] : [[subflow.id, visibleFlows.get(subflow.id)] as const]
+            )
+        );
+    });
+
     private readonly labelsStorage = inject(LabelsStorageService);
+    private readonly flowsStorage = inject(FlowsStorageService);
     private readonly displayZone = inject(UserPreferencesService).displayZone;
 
     public isMenuOpen = false;
@@ -158,7 +172,7 @@ export class FlowCardComponent {
         this.labelDrop.emit({ flow: this.flow(), labelIds: [...currentIds, labelId] });
     }
 
-    onSubflowLabelDropped(labelId: number, subflow: SubflowLightDto): void {
+    onSubflowLabelDropped(labelId: number, subflow: VisibleSubflowLightDto): void {
         const currentIds = subflow.label_ids ?? [];
         if (currentIds.includes(labelId)) return;
         this.labelDrop.emit({ flow: this.toFlowLike(subflow), labelIds: [...currentIds, labelId] });
@@ -180,15 +194,16 @@ export class FlowCardComponent {
         this.subflowMenuStates.set(id, isOpen);
     }
 
-    public onSubflowActionSelected({ action, trigger }: FlowMenuSelection, subflow: SubflowLightDto): void {
+    public onSubflowActionSelected({ action, trigger }: FlowMenuSelection, subflow: VisibleSubflowLightDto): void {
         this.action.emit({ action, flow: this.toFlowLike(subflow), trigger });
     }
 
-    public onSubflowClick(subflow: SubflowLightDto): void {
+    public onSubflowClick(subflow: VisibleSubflowLightDto): void {
         this.cardClick.emit(this.toFlowLike(subflow));
     }
 
-    private toFlowLike(subflow: SubflowLightDto): GetGraphLightRequest {
+    private toFlowLike(subflow: VisibleSubflowLightDto): GetGraphLightRequest {
+        const visibleSubflow = this.visibleSubflowsById().get(subflow.id);
         return {
             id: subflow.id,
             uuid: '',
@@ -199,6 +214,7 @@ export class FlowCardComponent {
             created_at: subflow.created_at,
             updated_at: subflow.updated_at,
             save_version: subflow.save_version,
+            entity_actions_allowed: visibleSubflow ? visibleSubflow.entity_actions_allowed : [],
         };
     }
 }

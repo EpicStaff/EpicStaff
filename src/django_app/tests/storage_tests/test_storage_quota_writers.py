@@ -27,6 +27,7 @@ from tests.storage_tests.in_memory_backend import (
     make_s3_backend,
     seed_file,
 )
+from tests.entity_permission_fixtures import unrestricted_storage_access
 
 
 pytestmark = pytest.mark.django_db
@@ -65,7 +66,7 @@ class TestCopy:
         seed_file(manager._backend, org.id, "docs/sub/b.txt", b"hello")
         manager.mkdir(org.id, "docs/empty")
 
-        manager.copy(org.id, "docs", "")
+        manager.copy(org.id, "docs", "", access=unrestricted_storage_access(org.id))
 
         sizes = _row_sizes(org)
         assert sizes["docs (1)/a.txt"] == 3
@@ -80,13 +81,13 @@ class TestCopy:
         self, manager, backend, org
     ):
         seed_file(manager._backend, org.id, "a.txt", b"0123456789")
-        manager.copy(org.id, "a.txt", "")
-        manager.copy(org.id, "a.txt", "")
+        manager.copy(org.id, "a.txt", "", access=unrestricted_storage_access(org.id))
+        manager.copy(org.id, "a.txt", "", access=unrestricted_storage_access(org.id))
         assert org_used_bytes(org.id) == 30
         keys_before = _object_keys(backend)
 
         with pytest.raises(StorageQuotaExceeded):
-            manager.copy(org.id, "a.txt", "")
+            manager.copy(org.id, "a.txt", "", access=unrestricted_storage_access(org.id))
 
         assert org_used_bytes(org.id) == 30
         assert _object_keys(backend) == keys_before
@@ -99,11 +100,11 @@ class TestCopy:
         backend.put_bytes(f"org_{org.id}/legacy.bin", b"0123456789")
         StorageFileSync.on_upload(org.id, "legacy.bin")
 
-        manager.copy(org.id, "legacy.bin", "")
+        manager.copy(org.id, "legacy.bin", "", access=unrestricted_storage_access(org.id))
         assert _row_sizes(org) == {"legacy.bin": None, "legacy (1).bin": 10}
 
         with pytest.raises(StorageQuotaExceeded):
-            manager.copy(org.id, "legacy.bin", "")
+            manager.copy(org.id, "legacy.bin", "", access=unrestricted_storage_access(org.id))
         assert org_used_bytes(org.id) == 10
 
     @override_settings(ORG_STORAGE_QUOTA=15)
@@ -118,7 +119,7 @@ class TestCopy:
         manager = StorageManager(make_s3_backend(client))
 
         with pytest.raises(StorageQuotaExceeded):
-            manager.copy(org.id, "docs", "")
+            manager.copy(org.id, "docs", "", access=unrestricted_storage_access(org.id))
 
         assert client.objects == objects_before
         assert client.delete_batches == [

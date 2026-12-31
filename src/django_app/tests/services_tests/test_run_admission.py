@@ -14,10 +14,17 @@ from django.utils import timezone
 from src.shared.models import trigger_config_id
 from agents.models import AgentDefinition
 from rbac.models import OrganizationUser
-from tables.models import Graph, PythonCode, PythonCodeResult, PythonNode, Session
+from rbac.models.enums import Permission
+from tables.models import (
+    Graph,
+    GraphStorageFilePermission,
+    PythonCode,
+    PythonCodeResult,
+    PythonNode,
+    Session,
+)
 from tables.models.graph_models import (
     GraphOrganizationUser,
-    GraphStorageFile,
     ScheduleTriggerNode,
     StartNode,
     StorageFile,
@@ -457,18 +464,21 @@ def test_a_refused_code_run_answers_409_and_writes_no_result(
 
 
 @pytest.mark.django_db
-def test_a_code_test_run_that_can_read_a_refused_attached_file_is_refused(
+def test_a_code_test_run_whose_node_picks_a_refused_file_is_refused(
     run_admission_checks,
     flow,
     default_org,
     auth_client,
     redis_client_mock,
 ):
-    attached = StorageFile.objects.create(org=default_org, name="input.csv", path="input.csv")
-    GraphStorageFile.objects.create(graph=flow, storage_file=attached)
+    picked = StorageFile.objects.create(org=default_org, name="input.csv", path="input.csv")
+    row = GraphStorageFilePermission.objects.create(
+        graph=flow, storage_file=picked, permissions=int(Permission.READ)
+    )
     code = PythonCode.objects.create(code="def main(): return 1", entrypoint="main")
     node = PythonNode.objects.create(graph=flow, python_code=code)
-    run_admission_checks.append(RefusesRunsUsing(ResourceRef("tables.StorageFile", attached.pk)))
+    node.graph_storage_file_permissions.add(row)
+    run_admission_checks.append(RefusesRunsUsing(ResourceRef("tables.StorageFile", picked.pk)))
 
     response = auth_client.post(
         "/api/run-python-code/",

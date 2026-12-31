@@ -86,8 +86,8 @@ def resolve_collection_id(
     """Return the collection a link points at after import, or None when there is none.
 
     The collection this import created or reused when the file carried it;
-    otherwise the same id when it names a collection of the importing org (an
-    import back into the same instance) and, when the file gives the collection's
+    otherwise the same id when it names a collection of the importing org the
+    importer may view (an import back into the same instance) and, when the file gives the collection's
     `name`, that collection still has it; otherwise None, and the link is dropped.
     Files written before links carried the name give None and relink by id alone.
     """
@@ -96,7 +96,8 @@ def resolve_collection_id(
     mapped_id = id_mapper.get_or_none(EntityType.SOURCE_COLLECTION, old_id)
     if mapped_id is not None:
         return mapped_id
-    same_id = SourceCollection.objects.filter(pk=old_id, org_id=org_id)
+    # Only a collection the importer may view: a hidden one answers like a missing one.
+    same_id = id_mapper._reusable(SourceCollection.objects.filter(pk=old_id, org_id=org_id))
     if name is not None:
         same_id = same_id.filter(collection_name=name)
     if same_id.exists():

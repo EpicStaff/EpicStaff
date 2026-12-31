@@ -2,7 +2,7 @@ import { Dialog, DialogRef } from '@angular/cdk/dialog';
 import { DestroyRef, inject, Injectable } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { dialogShellConfig } from '@shared/components';
-import { GetMcpToolRequest } from '@shared/models';
+import { FileAccessDroppedWarning, GetMcpToolRequest } from '@shared/models';
 import { Observable } from 'rxjs';
 
 import { InspectResult } from '../../../../core/models/review-item.model';
@@ -38,7 +38,7 @@ export class McpToolsPort implements ToolsListPort<GetMcpToolRequest> {
     public getAll(): Observable<GetMcpToolRequest[]> {
         return this.service.getMcpTools();
     }
-    public copy(id: number): Observable<GetMcpToolRequest> {
+    public copy(id: number): Observable<GetMcpToolRequest & { warnings?: FileAccessDroppedWarning[] }> {
         return this.service.copyMcpTool(id);
     }
     public startExport(ids: number[]): Observable<StartedTransferJob> {

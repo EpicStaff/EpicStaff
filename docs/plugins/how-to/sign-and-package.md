@@ -77,7 +77,7 @@ spa/passwd
   is a symbolic link
 ```
 
-Rules about EpicStaff's own permission catalog (which `access` resource types and actions exist)
+Rules about EpicStaff's own permission catalog (which `access` resource types and permissions exist)
 and the deployment's [platform maximums](../reference/manifest.md#platform-maximums) are checked
 only by EpicStaff, at upload.
 

@@ -15,6 +15,7 @@ from urllib.parse import urlencode
 
 import pytest
 import requests
+from django.test import TestCase
 from django.urls import reverse
 from loguru import logger
 from requests.exceptions import ConnectionError, ReadTimeout
@@ -162,14 +163,16 @@ def _create_telegram_trigger(org, path: str) -> WebhookTrigger:
 
 
 def _create_node(org, trigger: WebhookTrigger) -> TelegramTriggerNode:
-    return TelegramTriggerNode.objects.create(
-        node_name=f"node-{trigger.path}",
-        graph=Graph.objects.create(name=f"g-{trigger.path}", org=org),
-        webhook_trigger=trigger,
-        telegram_bot_api_key_secret=secret_service.create(
-            text=BOT_TOKEN, org=org, name=f"{trigger.path}-bot-secret"
-        ),
-    )
+    """Create a node and commit it, so its bot is registered (after the commit)."""
+    with TestCase.captureOnCommitCallbacks(execute=True):
+        return TelegramTriggerNode.objects.create(
+            node_name=f"node-{trigger.path}",
+            graph=Graph.objects.create(name=f"g-{trigger.path}", org=org),
+            webhook_trigger=trigger,
+            telegram_bot_api_key_secret=secret_service.create(
+                text=BOT_TOKEN, org=org, name=f"{trigger.path}-bot-secret"
+            ),
+        )
 
 
 def _corrupt_secret(secret_id: int) -> None:

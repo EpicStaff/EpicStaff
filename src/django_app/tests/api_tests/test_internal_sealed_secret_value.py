@@ -9,11 +9,13 @@ from types import SimpleNamespace
 
 import pytest
 from loguru import logger
+from rbac.models import OrganizationUser
 from rbac.models.enums import Permission, ResourceType
 from rest_framework import status
 from rest_framework_simplejwt.tokens import AccessToken, RefreshToken
 from tables.services.secrets import secret_service
 
+from tests.entity_permission_fixtures import give_rule
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 from tests.sealed_values import open_sealed
 
@@ -33,12 +35,12 @@ def system_client(api_client, env_api_key):
 
 @pytest.fixture
 def scene(acme, beta, custom_role_user, superadmin):
-    """A member of Acme who may only use secrets, a secret of Acme's, and who and what else a
+    """A member of Acme who may view and use secrets, a secret of Acme's, and who and what else a
     request may name."""
     return SimpleNamespace(
         org=acme,
         other_org=beta,
-        user=custom_role_user(acme, "user@example.com", {ResourceType.SECRETS: Permission.USE}),
+        user=custom_role_user(acme, "user@example.com", {ResourceType.SECRETS: Permission.READ | Permission.USE}),
         user_without_use=custom_role_user(
             acme,
             "without-use@example.com",
@@ -148,6 +150,11 @@ def _secret_of_another_org(scene):
     return _body(scene, secret_id=foreign.pk)
 
 
+def _secret_in_view_without_use(scene):
+    give_rule(OrganizationUser.objects.get(user=scene.user).role, scene.secret, Permission.READ)
+    return _body(scene)
+
+
 @pytest.mark.parametrize(
     ("spoil", "expected_status"),
     [
@@ -170,6 +177,7 @@ def _secret_of_another_org(scene):
             403,
             id="without-use-asking-for-an-unknown-secret",
         ),
+        pytest.param(_secret_in_view_without_use, 403, id="secret-in-view-without-use"),
         pytest.param(lambda scene: _body(scene, secret_id=UNKNOWN_ID), 404, id="unknown-secret"),
         pytest.param(_secret_of_another_org, 404, id="secret-of-another-org"),
         pytest.param(_binned_secret, 404, id="binned-secret"),
@@ -186,3 +194,13 @@ def test_refusals_answer_no_value(system_client, scene, logged, spoil, expected_
     assert "value" not in response.json()
     assert SECRET_VALUE not in response.content.decode()
     assert SECRET_VALUE not in logged()
+
+
+def test_a_secret_hidden_from_the_user_is_answered_like_an_unknown_one(system_client, scene):
+    give_rule(OrganizationUser.objects.get(user=scene.user).role, scene.secret, 0)
+
+    hidden = system_client.post(URL, _body(scene), format="json")
+    unknown = system_client.post(URL, _body(scene, secret_id=UNKNOWN_ID), format="json")
+
+    assert hidden.status_code == status.HTTP_404_NOT_FOUND, hidden.content
+    assert hidden.json() == unknown.json()

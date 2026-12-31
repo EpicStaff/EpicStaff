@@ -1,0 +1,74 @@
+<app-warning-note class="warning">
+    <div class="warning__header">
+        <button
+            type="button"
+            class="warning__toggle text-body-small-large"
+            [attr.aria-expanded]="open()"
+            [attr.aria-controls]="tableId"
+            (click)="toggle()"
+        >
+            <app-svg-icon
+                class="warning__chevron"
+                [class.warning__chevron--open]="open()"
+                icon="chevron-down-filled"
+                size="8px"
+            />
+            <span>{{ title() }}</span>
+        </button>
+        <ng-content select="[missingFileAccessHeaderAction]" />
+    </div>
+    @if (open()) {
+        <table
+            class="warning__table text-body-small"
+            [id]="tableId"
+        >
+            <thead>
+                <tr>
+                    <th scope="col">Resource</th>
+                    <th scope="col">Asked by</th>
+                    <th scope="col">Asks for</th>
+                </tr>
+            </thead>
+            <tbody>
+                @for (row of shownRows(); track row.path) {
+                    <tr>
+                        <td>
+                            <span class="resource">
+                                <span class="resource__path">{{ row.path }}</span>
+                                @if (row.affectedByHidden) {
+                                    <span class="resource__note">{{ affectedByHiddenText }}</span>
+                                }
+                            </span>
+                        </td>
+                        <td>{{ row.askedBy }}</td>
+                        <td>
+                            <span class="permission-slots">
+                                @for (slot of row.slots; track $index) {
+                                    <span
+                                        class="permission-slot"
+                                        [class.permission-slot--given]="slot?.isGiven"
+                                    >
+                                        @if (slot) {
+                                            <span
+                                                class="permission-slot__icon"
+                                                role="img"
+                                                [attr.aria-label]="slot.hint"
+                                                [matTooltip]="slot.hint"
+                                            >
+                                                <app-svg-icon
+                                                    [icon]="slot.icon"
+                                                    size="14px"
+                                                />
+                                            </span>
+                                        }
+                                    </span>
+                                }
+                            </span>
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+        <ng-content />
+    }
+</app-warning-note>

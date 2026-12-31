@@ -6,6 +6,8 @@ import { ExplorerMenuItem } from './explorer-context-menu/explorer-menu.model';
 import {
     agentsSectionMenuItems,
     canDuplicateAgent,
+    gateSelectionMenuItems,
+    isTreeNodeMenuItemAllowed,
     toolMenuItems,
     toolsSectionMenuItems,
     treeNodeMenuItems,
@@ -46,6 +48,45 @@ describe('canDuplicateAgent', () => {
         ],
     ])('%s', (_description, surfaces, granted, expected) => {
         expect(canDuplicateAgent(READER, surfaces, userWith(...granted))).toBe(expected);
+    });
+});
+
+describe('isTreeNodeMenuItemAllowed', () => {
+    const readerNode: BranchTreeNode = { kind: 'agent', agentId: READER, label: 'Invoice Reader', children: [] };
+
+    it.each([
+        { case: 'without Edit or Delete hides Delete', actions: [ActionCode.Read, ActionCode.Export], delete: false },
+        { case: 'with Delete shows Delete', actions: [ActionCode.Read, ActionCode.Delete], delete: true },
+    ])('judges an agent row on that agent: an agent $case, whatever the role grants', ({ actions, delete: shown }) => {
+        const everything = { can: (): boolean => true };
+        const agents = [{ id: READER, entity_actions_allowed: actions }];
+
+        const labels = treeNodeMenuItems(readerNode)
+            .filter((item) => isTreeNodeMenuItemAllowed(readerNode, item, [], everything, agents))
+            .map((item) => item.label);
+
+        expect(labels.includes('Delete')).toBe(shown);
+    });
+
+    it('offers "Detach from agent" only when the owner agent allows Edit', () => {
+        const surfaceNode: BranchTreeNode = {
+            kind: 'surface',
+            surfaceId: 20,
+            ownerAgentId: READER,
+            label: 'Inbox',
+        };
+        const everything = { can: (): boolean => true };
+        const detachOffered = (actions: ActionCode[]): boolean =>
+            treeNodeMenuItems(surfaceNode)
+                .filter((item) =>
+                    isTreeNodeMenuItemAllowed(surfaceNode, item, [], everything, [
+                        { id: READER, entity_actions_allowed: actions },
+                    ])
+                )
+                .some((item) => item.label === 'Detach from agent');
+
+        expect(detachOffered([ActionCode.Read])).toBe(false);
+        expect(detachOffered([ActionCode.Read, ActionCode.Update])).toBe(true);
     });
 });
 
@@ -101,5 +142,55 @@ describe("a row's ⋮", () => {
     ])('marks only Delete as dangerous on %s, and offers no Labels…', (_row, items) => {
         expect(labels(items.filter((item) => item.danger))).toEqual(['Delete']);
         expect(items.map((item) => item.id)).not.toContain('labels');
+    });
+});
+
+// "Labels…" edits each selected item and "Delete selected" deletes each one: both are judged on every selected item.
+describe("a section's ⋮ on a selection", () => {
+    const everything = { can: (): boolean => true };
+    const onlyView = { can: (_resource: ResourceCode, action: ActionCode): boolean => action === ActionCode.Read };
+    const EDIT_AND_DELETE = [ActionCode.Read, ActionCode.Update, ActionCode.Delete];
+
+    /** The reason each item of the Tools ⋮ is refused for, by id; items without one are left out. */
+    function refusals(
+        selected: { entity_actions_allowed?: ActionCode[] }[],
+        role: { can: (resource: ResourceCode, action: ActionCode) => boolean }
+    ): Record<string, string> {
+        const items = gateSelectionMenuItems(toolsSectionMenuItems(selected.length, true), selected, role);
+        return Object.fromEntries(
+            items.filter((item) => item.disabledReason).map((item) => [item.id, item.disabledReason!])
+        );
+    }
+
+    it('refuses each action some selected items do not allow, telling how many, whatever the role grants', () => {
+        const reasons = refusals(
+            [
+                { entity_actions_allowed: EDIT_AND_DELETE },
+                { entity_actions_allowed: [ActionCode.Read, ActionCode.Update] },
+                { entity_actions_allowed: [ActionCode.Read] },
+            ],
+            everything
+        );
+
+        expect(Object.keys(reasons).sort()).toEqual(['delete-selected', 'labels']);
+        expect(reasons['labels']).toContain('1');
+        expect(reasons['delete-selected']).toContain('2');
+    });
+
+    it.each([
+        {
+            case: 'every selected item allows Edit and Delete, to a role with only View',
+            selected: [{ entity_actions_allowed: EDIT_AND_DELETE }, { entity_actions_allowed: EDIT_AND_DELETE }],
+            role: onlyView,
+            refused: [],
+        },
+        {
+            case: 'the items were loaded without their actions: the role decides',
+            selected: [{}, {}],
+            role: onlyView,
+            refused: ['delete-selected', 'labels'],
+        },
+    ])('refuses $refused when $case', ({ selected, role, refused }) => {
+        expect(Object.keys(refusals(selected, role)).sort()).toEqual(refused);
     });
 });

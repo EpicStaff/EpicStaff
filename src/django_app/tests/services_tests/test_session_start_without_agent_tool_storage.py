@@ -1,7 +1,7 @@
 """A session starts without storage for its agents' tools when their account can't be issued.
 
 Whether an agent's tool touches files is unknown at the start, so its account is
-best-effort; a node with a storage grant needs its own. The storage server is the external
+best-effort; a python node with file access needs its own. The storage server is the external
 boundary, replaced by FakeStorageGateway; the failed write is a real database refusal.
 """
 
@@ -13,7 +13,7 @@ import pytest
 
 from src.shared.models import GraphData, SessionData
 from src.shared.models.graph_nodes import AgentNodeData, PythonNodeData
-from src.shared.models.storage_scope import StorageGrant
+from src.shared.models.storage_scope import StorageAccessEntry, StorageAction
 from src.shared.models.tools import BaseToolData, PythonCodeData, PythonCodeToolData
 from storage_credentials.exceptions import TemporaryCredentialIssueError
 from storage_credentials.models import TemporaryStorageAccount
@@ -25,6 +25,7 @@ from tables.services.trigger_spec import TriggerSpec
 from .test_run_code_storage_credentials import GATEWAY_PATH, ORG_CREDENTIALS_PATH, FakeStorageGateway
 
 TAKEN_KEY = "key-taken-by-another-session"
+NODE_ACCESS, AGENT_ACCESS = "node-access", "agent-access"
 
 
 class AgentToolAccountGateway(FakeStorageGateway):
@@ -42,20 +43,28 @@ class AgentToolAccountGateway(FakeStorageGateway):
         return TAKEN_KEY, "agent-secret"
 
 
-def _code(path: str, grant: StorageGrant | None) -> PythonCodeData:
+def _code(path: str, access_key: str) -> PythonCodeData:
     return PythonCodeData(
         code="def main(): return 1",
         entrypoint="main",
         use_storage=True,
         storage_allowed_paths=[path],
         storage_org_prefix="org_1",
-        storage_grant=grant,
+        storage_access_key=access_key,
     )
+
+
+def _reads(path: str) -> list[StorageAccessEntry]:
+    return [
+        StorageAccessEntry(
+            path=path, allowed_actions={StorageAction.READ}, denied_actions=set()
+        )
+    ]
 
 
 def _session_data(session: Session) -> SessionData:
     tool = PythonCodeToolData(
-        id=1, name="tool", description="", python_code=_code("agent-file.txt", grant=None)
+        id=1, name="tool", description="", python_code=_code("agent-file.txt", AGENT_ACCESS)
     )
     graph = GraphData(
         graph_id=session.graph_id,
@@ -66,7 +75,7 @@ def _session_data(session: Session) -> SessionData:
             PythonNodeData(
                 node_name="node",
                 input_map={},
-                python_code=_code("node-file.txt", grant=StorageGrant(read=True)),
+                python_code=_code("node-file.txt", NODE_ACCESS),
             )
         ],
         agent_node_list=[
@@ -74,11 +83,19 @@ def _session_data(session: Session) -> SessionData:
                 node_name="agent",
                 input_map={},
                 tools=[BaseToolData(unique_name="python-code-tool:1", data=tool)],
+                storage_access_key=AGENT_ACCESS,
             )
         ],
     )
     return SessionData(
-        id=session.id, org_id=session.graph.org_id, audit_retention_days=0, graph=graph
+        id=session.id,
+        org_id=session.graph.org_id,
+        audit_retention_days=0,
+        graph=graph,
+        storage_access_by_key={
+            NODE_ACCESS: _reads("node-file.txt"),
+            AGENT_ACCESS: _reads("agent-file.txt"),
+        },
     )
 
 
@@ -125,13 +142,18 @@ def test_a_session_starts_without_storage_for_its_agent_tools(
         tool_code.use_storage,
         tool_code.storage_allowed_paths,
         tool_code.storage_org_prefix,
-    ) == (False, None, None)
-    assert message["storage_credentials"] is None
+        tool_code.storage_access_key,
+    ) == (False, None, None, None)
     node_code = sent_graph.python_node_list[0].python_code
-    assert (node_code.use_storage, node_code.storage_allowed_paths) == (True, ["node-file.txt"])
+    assert (
+        node_code.use_storage,
+        node_code.storage_allowed_paths,
+        node_code.storage_access_key,
+    ) == (True, ["node-file.txt"], NODE_ACCESS)
     assert {
-        key: account.access_key for key, account in message["storage_credentials_by_grant"].items()
-    } == {f"r--@{graph.id}": "node-key"}
+        key: account.access_key
+        for key, account in message["storage_credentials_by_access_key"].items()
+    } == {NODE_ACCESS: "node-key"}
     assert list(
         TemporaryStorageAccount.objects.filter(session_id=session_id).values_list(
             "access_key", flat=True

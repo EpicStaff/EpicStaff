@@ -58,6 +58,8 @@ function catalogMatrixRow(resourceType: CatalogResourceType): PermissionMatrixRo
         actions: resourceType.applicable_actions,
         actionDescriptions: {},
         recommendedWith,
+        entityActions: resourceType.entity_actions,
+        expandable: resourceType.entity_actions.length > 0,
     };
 }
 
@@ -73,5 +75,7 @@ function extensionMatrixRow(row: RolePermissionExtensionRow): PermissionMatrixRo
         actions: row.actions.map((cell) => cell.action),
         actionDescriptions,
         recommendedWith: {},
+        entityActions: [],
+        expandable: false,
     };
 }

@@ -13,6 +13,7 @@ from rbac.models.enums import Permission, ResourceType
 from import_export.models import TransferJob
 from import_export.transfer_jobs.archive_store import TransferArchiveStore
 from import_export.views import transfer_job_views
+from tables.models import Graph
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 from tests.storage_backend_fake import FakeStorageBackend
 
@@ -45,8 +46,11 @@ ARCHIVE = bytes(range(256)) * 9000  # more than one 1 MiB chunk
 
 @pytest.fixture
 def stored_export(exporter, acme, backend):
+    # The download checks Export again on each item the job's request names.
+    flow = Graph.objects.create(name="Support", org=acme)
     job = TransferJob.objects.create(
         org=acme,
+        request={"ids": [flow.pk]},
         created_by=exporter,
         kind=TransferJob.Kind.EXPORT,
         main_entity=TransferJob.MainEntity.FLOW,

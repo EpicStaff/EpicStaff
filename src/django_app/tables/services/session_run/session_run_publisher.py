@@ -157,8 +157,7 @@ class SessionRunPublisher:
             received_count = self._redis_service.publish_session_data(
                 session_data=prepared.session_data,
                 org_id=session.graph.org_id,
-                storage_credentials=storage_accounts.default,
-                storage_credentials_by_grant=storage_accounts.by_grant,
+                storage_credentials_by_access_key=storage_accounts.by_access_key,
             )
         except (SessionLeftPendingError, redis.RedisError):
             session_credential_service.revoke_issued_session_accounts(session.pk, storage_accounts)

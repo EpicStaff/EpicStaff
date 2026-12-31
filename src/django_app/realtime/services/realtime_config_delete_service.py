@@ -43,7 +43,7 @@ class _ProviderRealtimeConfigDeleteService(BaseDeleteService):
 
     def collect_usage(self, ids: list[int]) -> dict[int, UsageReport]:
         """The agents configured to use each config."""
-        agents = BucketCollector.for_resource(ResourceType.AGENTS, self.effective)
+        agents = BucketCollector.for_resource(ResourceType.AGENTS, self._entity_permissions)
 
         if ids:
             column = f"{self.config_field}_id"

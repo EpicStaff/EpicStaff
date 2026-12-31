@@ -18,6 +18,11 @@ def attr_details(body: dict) -> list[dict]:
     return [{"attr": item["attr"], "detail": item["detail"]} for item in body["errors"]]
 
 
+def error_context(body: dict) -> dict:
+    """The `context` of the first error item: what a refusal (`denied_entities`, counts) carries."""
+    return body["errors"][0]["context"]
+
+
 def error_text(body: dict) -> str:
     """Every error item as `attr: detail` (just `detail` without an attr), joined by "; "."""
     return "; ".join(

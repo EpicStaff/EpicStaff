@@ -18,22 +18,16 @@ class ResizeObserverStub {
     disconnect(): void {}
 }
 
-const USAGE: SurfaceUsage = {
-    agents: [{ agentId: 42, agentName: 'Support bot', placeLabel: 'Chat' }],
-    flows: [],
-    hiddenAgentCount: 0,
-    hiddenFlowCount: 0,
-};
-
 describe('SurfaceUsageDialogComponent', () => {
     let dialogRef: FakeDialogRef;
-    let fixture: ComponentFixture<SurfaceUsageDialogComponent>;
 
-    beforeEach(() => {
-        vi.stubGlobal('ResizeObserver', ResizeObserverStub);
+    beforeEach(() => vi.stubGlobal('ResizeObserver', ResizeObserverStub));
+    afterEach(() => vi.unstubAllGlobals());
+
+    function render(usage: SurfaceUsage): ComponentFixture<SurfaceUsageDialogComponent> {
         dialogRef = createFakeDialogRef();
         // The resource the opener loads the usage with, already loaded.
-        const usage = { hasValue: () => true, value: () => USAGE, error: () => undefined, reload: vi.fn() };
+        const usageResource = { hasValue: () => true, value: () => usage, error: () => undefined, reload: vi.fn() };
         TestBed.configureTestingModule({
             imports: [SurfaceUsageDialogComponent],
             providers: [
@@ -42,23 +36,44 @@ describe('SurfaceUsageDialogComponent', () => {
                 provideHttpClientTesting(),
                 provideRouter([]),
                 { provide: DialogRef, useValue: dialogRef },
-                { provide: DIALOG_DATA, useValue: { usage } as unknown as SurfaceUsageDialogData },
+                { provide: DIALOG_DATA, useValue: { usage: usageResource } as unknown as SurfaceUsageDialogData },
             ],
         });
-        fixture = TestBed.createComponent(SurfaceUsageDialogComponent);
+        const fixture = TestBed.createComponent(SurfaceUsageDialogComponent);
         fixture.detectChanges();
-    });
-
-    afterEach(() => vi.unstubAllGlobals());
-
-    function shell(): HTMLElement {
-        return (fixture.nativeElement as HTMLElement).querySelector<HTMLElement>('app-dialog-shell')!;
+        return fixture;
     }
 
     // The opener selects the agent it is closed with.
     it('closes with the agent id when an agent is opened', () => {
-        shell().querySelector<HTMLButtonElement>('button[aria-label="Open Support bot"]')!.click();
+        const fixture = render({
+            agents: [{ agentId: 42, agentName: 'Support bot', placeLabel: 'Chat' }],
+            flows: [],
+        });
+
+        (fixture.nativeElement as HTMLElement)
+            .querySelector<HTMLButtonElement>('app-dialog-shell button[aria-label="Open Support bot"]')!
+            .click();
 
         expect(dialogRef.close.mock.calls).toEqual([[42]]);
+    });
+
+    it.each([
+        { kind: 'agent', name: 'Payroll bot' },
+        { kind: 'flow', name: 'Salaries' },
+    ])('lists a hidden $kind by name with a lock, and offers no way to open it', ({ kind, name }) => {
+        const fixture = render({
+            agents: [
+                { agentId: 1, agentName: 'Researcher', placeLabel: 'Chat' },
+                { agentId: null, agentName: 'Payroll bot', placeLabel: null },
+            ],
+            flows: [{ flowId: null, flowName: 'Salaries', nodes: [] }],
+        });
+
+        const row = Array.from((fixture.nativeElement as HTMLElement).querySelectorAll<HTMLElement>('.usage-row')).find(
+            (candidate) => candidate.textContent?.includes(name)
+        )!;
+        expect(row.querySelector(`[aria-label="You don't have access to this ${kind}"]`)).not.toBeNull();
+        expect(row.querySelector('button')).toBeNull();
     });
 });

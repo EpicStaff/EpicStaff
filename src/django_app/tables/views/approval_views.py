@@ -13,6 +13,8 @@ from drf_spectacular.utils import (
     extend_schema,
 )
 from rbac.access.asserts import assert_org_permission
+from rbac.access.entity_permissions.registry import kind_for
+from rbac.access.entity_permissions.resolver import EntityPermissionResolver
 from rbac.access.gates import DenyPluginCredential, IsPerson
 from rbac.access.resolver import PermissionResolver
 from rbac.models.enums import Permission, ResourceType
@@ -45,7 +47,7 @@ from utils.pagination import DefaultLimitOffsetPagination
 class ApproverCandidatesView(OrgScopedServiceViewSetMixin, APIView):
     """List the members a flow editor may pick as approvers.
 
-    Needs FLOWS:UPDATE, FLOWS:USE and MEMBERSHIPS:READ in the active org.
+    Needs Edit and Run on the flow and MEMBERSHIPS:READ in the active org.
     """
 
     # The member directory is for a person filling the picker: never a plugin or the system key.
@@ -69,7 +71,11 @@ class ApproverCandidatesView(OrgScopedServiceViewSetMixin, APIView):
         assert_org_permission(request.user, org_id, ResourceType.FLOWS, Permission.UPDATE)
         assert_org_permission(request.user, org_id, ResourceType.FLOWS, Permission.USE)
         assert_org_permission(request.user, org_id, ResourceType.MEMBERSHIPS, Permission.READ)
-        self.get_in_active_org_or_404(Graph, graph_id)
+        # Edit and Run on this very flow: a flow the caller cannot view is a 404.
+        graph = self.get_in_active_org_or_404(Graph, graph_id, entity_action=Permission.UPDATE)
+        EntityPermissionResolver.for_request(request).assert_can(
+            kind_for("flow"), [graph.pk], Permission.USE, not_found=NotFound()
+        )
         query = ApproverCandidatesQuerySerializer(data=request.query_params)
         query.is_valid(raise_exception=True)
         candidates = OrgApproverDirectory(org_id).candidates(query.validated_data["search"])

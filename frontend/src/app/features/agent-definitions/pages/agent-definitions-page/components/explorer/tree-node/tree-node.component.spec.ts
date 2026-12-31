@@ -4,6 +4,7 @@ import { TooltipOnOverflowDirective } from '@shared/directives';
 import { ActionCode, ResourceCode } from '@shared/models';
 
 import { PermissionsService } from '../../../../../../../services/auth/permissions.service';
+import { AgentDefinition } from '../../../../../models/agent-definition.model';
 import { Surface } from '../../../../../models/surface.model';
 import { BranchTreeNode } from '../../../../../models/tree-node.model';
 import { AgentsPageStore } from '../../../../../services/agents-page-store.service';
@@ -29,6 +30,7 @@ describe('TreeNodeComponent row menu', () => {
                     provide: AgentsPageStore,
                     useValue: {
                         surfaces: signal<Surface[]>([]),
+                        agents: signal<AgentDefinition[]>([]),
                         agentMultiSelection: new ExplorerMultiSelection(() => []),
                         surfaceMultiSelection: new ExplorerMultiSelection(() => []),
                         agentExportMode: signal(false),
@@ -66,6 +68,7 @@ describe('TreeNodeComponent agent export selection', () => {
                     provide: AgentsPageStore,
                     useValue: {
                         surfaces: signal<Surface[]>([]),
+                        agents: signal<AgentDefinition[]>([]),
                         agentMultiSelection: new ExplorerMultiSelection(() => []),
                         surfaceMultiSelection: new ExplorerMultiSelection(() => []),
                         agentExportMode: signal(true),

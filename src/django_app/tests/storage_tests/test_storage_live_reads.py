@@ -15,6 +15,7 @@ from tables.services.storage_service.manager import StorageManager
 from tables.services.storage_service.quota import org_used_bytes
 from tables.services.storage_service.reconciler import StorageReconciler
 from tests.storage_tests.in_memory_backend import InMemoryStorageBackend, seed_file
+from tests.entity_permission_fixtures import unrestricted_storage_access
 
 pytestmark = pytest.mark.django_db
 
@@ -52,13 +53,13 @@ class TestManagerReads:
         _binned_file(org, "gone.txt")
         seed_file(manager._backend, org.id, "kept.txt", b"abc")
 
-        assert [item.name for item in manager.list_(org.id, "")] == ["kept.txt"]
+        assert [item.name for item in manager.list_(org.id, "", access=unrestricted_storage_access(org.id))] == ["kept.txt"]
 
     def test_a_folder_whose_only_child_is_binned_is_empty(self, manager, org):
         manager.mkdir(org.id, "docs")
         _binned_file(org, "docs/gone.txt")
 
-        folder = next(item for item in manager.list_(org.id, "") if item.name == "docs")
+        folder = next(item for item in manager.list_(org.id, "", access=unrestricted_storage_access(org.id)) if item.name == "docs")
         assert folder.is_empty is True
 
     def test_download_and_info_refuse_a_binned_file(self, manager, org):
@@ -72,9 +73,9 @@ class TestManagerReads:
     def test_tree_and_search_skip_a_binned_file(self, manager, org):
         _binned_file(org, "gone.txt")
 
-        tree, _ = manager.list_tree(org.id)
+        tree, _ = manager.list_tree(org.id, access=unrestricted_storage_access(org.id))
         assert "gone.txt" not in _tree_paths(tree)
-        assert manager.search(org.id, "gone")[1] == 0
+        assert manager.search(org.id, "gone", access=unrestricted_storage_access(org.id))[1] == 0
 
 
 class TestSyncWrites:

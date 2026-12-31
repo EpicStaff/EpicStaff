@@ -1,6 +1,9 @@
-import { ChangeDetectionStrategy, Component, inject, output } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, inject, output } from '@angular/core';
 import { FetchErrorStateComponent } from '@shared/components';
+import { ActionCode, ResourceCode } from '@shared/models';
+import { canOnEntity, selectionDenialReason } from '@shared/utils';
 
+import { PermissionsService } from '../../../../../../../services/auth/permissions.service';
 import { LabelPickerComponent } from '../../../../../components/labels/label-picker.component';
 import { BranchTreeNode, nodeKey } from '../../../../../models/tree-node.model';
 import { AgentsPageStore } from '../../../../../services/agents-page-store.service';
@@ -26,9 +29,19 @@ export class AgentsSectionComponent {
     menuOpen = output<ExplorerTreeMenuOpenEvent>();
     attachSurface = output<ExplorerTreeAttachSurfaceEvent>();
 
+    /** Why "Export" is off: the ticked agents the user may not export; null when none. */
+    protected readonly exportDenialReason = computed(() =>
+        selectionDenialReason(
+            this.store.agents().filter((agent) => this.store.selectedAgentIds().has(agent.id)),
+            (agent) => canOnEntity(agent, ActionCode.Export, this.permissions, ResourceCode.Agents),
+            'export'
+        )
+    );
+
     readonly trackByKey = (_: number, n: BranchTreeNode) => nodeKey(n);
 
     protected readonly store: AgentsPageStore = inject(AgentsPageStore);
+    private readonly permissions = inject(PermissionsService);
 
     onSelect(node: BranchTreeNode): void {
         this.selectNode.emit(node);

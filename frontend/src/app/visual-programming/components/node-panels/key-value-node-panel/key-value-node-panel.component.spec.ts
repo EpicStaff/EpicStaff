@@ -143,6 +143,8 @@ function createPanel(
                 useValue: {
                     isReadOnly: flowReadOnly,
                     isNodeTypeReadOnly: () => flowReadOnly(),
+                    isNodeReadOnly: () => flowReadOnly(),
+                    isNodeFileAccessLocked: () => false,
                     notifyBlocked: vi.fn(),
                     notifyNodeTypeBlocked: vi.fn(),
                 },

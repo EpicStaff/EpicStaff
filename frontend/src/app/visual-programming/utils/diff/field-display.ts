@@ -1,9 +1,7 @@
 import { formatClockDuration } from '@shared/utils';
 
 import { formatWaitSeconds } from '../../core/helpers/human-approval-wait.util';
-import { hasNoStorageAccess, STORAGE_GRANT_KINDS, STORAGE_GRANT_LABELS } from '../../core/helpers/storage-grants.util';
 import { HUMAN_APPROVAL_FORM_LABELS, HumanApprovalResponseType } from '../../core/models/human-approval-node.model';
-import { StorageGrants } from '../../core/models/storage-grants.model';
 import { FieldKind } from './types';
 
 /**
@@ -36,21 +34,12 @@ function scheduleDateTime(value: unknown): string {
     return `${day}.${month}.${year} at ${hour}:${minute}`;
 }
 
-/** A slot's storage grants as the panel field shows them: the ticked actions (`Read, Write`), or `No access` when none is. */
-function storageGrantsText(value: unknown): string {
-    const grants = value as StorageGrants;
-    if (hasNoStorageAccess(grants)) return 'No access';
-    return STORAGE_GRANT_KINDS.filter((kind) => grants[kind])
-        .map((kind) => STORAGE_GRANT_LABELS[kind])
-        .join(', ');
-}
-
-/** A Human approval form as its panel select names it: `choices` → `Choices`. */
+/** A Human approval form as its panel select names it: `choices` â†’ `Choices`. */
 function humanApprovalFormLabel(value: unknown): string {
     return HUMAN_APPROVAL_FORM_LABELS[value as HumanApprovalResponseType] ?? String(value);
 }
 
-/** A Human approval wait as the panel shows it: `5400` → `90 minutes`. */
+/** A Human approval wait as the panel shows it: `5400` â†’ `90 minutes`. */
 function humanApprovalWaitLabel(value: unknown): string {
     return typeof value === 'number' ? formatWaitSeconds(value) : String(value);
 }
@@ -69,7 +58,7 @@ export const FIELD_DISPLAY = {
     'python_code.venv_id': { label: 'Virtual environment', kind: 'entityRef' },
     'python_code.secret_names': { label: 'Secrets' },
     'python_code.execution_timeout': { label: 'Code timeout', format: clockDuration },
-    storage_grants: { label: 'File access', format: storageGrantsText },
+    graph_storage_file_permissions: { label: 'Files' },
     webhook_trigger: { label: 'Webhook trigger', kind: 'entityRef' },
     telegram_bot_api_key_secret_id: { label: 'Bot key secret', kind: 'entityRef' },
     fields: { label: 'Telegram fields' },
@@ -141,20 +130,14 @@ export const FIELD_DISPLAY = {
     'pre_computation.output_variable_path': { label: 'Pre-computation output variable path' },
     'pre_computation.secret_names': { label: 'Pre-computation secrets' },
     'pre_computation.execution_timeout': { label: 'Pre-computation code timeout', format: clockDuration },
-    pre_storage_grants: {
-        label: 'Pre-computation file access',
-        format: storageGrantsText,
-    },
+    pre_graph_storage_file_permissions: { label: 'Pre-computation files' },
     post_computation: { label: 'Post-computation' },
     'post_computation.code': { label: 'Post-computation code', kind: 'text' },
     'post_computation.input_map': { label: 'Post-computation input map' },
     'post_computation.output_variable_path': { label: 'Post-computation output variable path' },
     'post_computation.secret_names': { label: 'Post-computation secrets' },
     'post_computation.execution_timeout': { label: 'Post-computation code timeout', format: clockDuration },
-    post_storage_grants: {
-        label: 'Post-computation file access',
-        format: storageGrantsText,
-    },
+    post_graph_storage_file_permissions: { label: 'Post-computation files' },
     default_llm_config: { label: 'Default LLM', kind: 'entityRef' },
     fallback_llm_config: { label: 'Fallback LLM', kind: 'entityRef' },
     prompts: { label: 'Prompts' },

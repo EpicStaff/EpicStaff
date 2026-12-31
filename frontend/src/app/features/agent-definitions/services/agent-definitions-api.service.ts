@@ -1,7 +1,8 @@
 import { HttpClient, HttpHeaders, HttpParams } from '@angular/common/http';
 import { inject, Injectable, signal } from '@angular/core';
-import { ActionCode, ResourceCode } from '@shared/models';
-import { map, Observable, tap } from 'rxjs';
+import { ActionCode, FileAccessDroppedWarning, ResourceCode } from '@shared/models';
+import { fetchAllPages } from '@shared/utils';
+import { Observable, tap } from 'rxjs';
 
 import { withPermission } from '../../../core/http/permission-context';
 import { ApiGetRequest } from '../../../core/models/api-request.model';
@@ -12,6 +13,9 @@ import {
     CreateAgentDefinitionRequest,
     PartialUpdateAgentDefinitionRequest,
 } from '../models/agent-definition.model';
+
+/** The backend's page cap (`max_limit`): one request for most organizations. */
+const AGENT_DEFINITIONS_PAGE_LIMIT = 1000;
 
 @Injectable({ providedIn: 'root' })
 export class AgentDefinitionsApiService {
@@ -27,19 +31,21 @@ export class AgentDefinitionsApiService {
         return `${this.configService.apiUrl}agent-definitions/`;
     }
 
+    /** Every agent the user can see, all pages: a caller judges an agent missing from it as one they can't see. */
     getAgentDefinitions(): Observable<AgentDefinition[]> {
-        const params = new HttpParams().set('limit', '1000');
-        return this.http
-            .get<ApiGetRequest<AgentDefinition>>(this.baseUrl, {
-                params,
-                context: withPermission<ApiGetRequest<AgentDefinition>>(ResourceCode.Agents, ActionCode.Read, {
-                    count: 0,
-                    next: null,
-                    previous: null,
-                    results: [],
+        return fetchAllPages(
+            (limit, offset) =>
+                this.http.get<ApiGetRequest<AgentDefinition>>(this.baseUrl, {
+                    params: new HttpParams().set('limit', limit).set('offset', offset),
+                    context: withPermission<ApiGetRequest<AgentDefinition>>(ResourceCode.Agents, ActionCode.Read, {
+                        count: 0,
+                        next: null,
+                        previous: null,
+                        results: [],
+                    }),
                 }),
-            })
-            .pipe(map((res) => res.results));
+            AGENT_DEFINITIONS_PAGE_LIMIT
+        );
     }
 
     /** Fetches agent definitions fresh and publishes them into the shared `definitions` signal. */
@@ -76,8 +82,15 @@ export class AgentDefinitionsApiService {
         return this.http.post<Record<string, unknown>>(`${this.baseUrl}import/`, form);
     }
 
-    /** The server clones the agent with its owned surfaces and names the copy ("X #2", "X #3", ...). */
-    copy(id: number): Observable<AgentDefinition> {
-        return this.http.post<AgentDefinition>(`${this.baseUrl}${id}/copy/`, {}, { headers: this.httpHeaders });
+    /**
+     * The server clones the agent with its owned surfaces and names the copy ("X #2", "X #3", ...); `warnings` names
+     * the file access the copy did not keep.
+     */
+    copy(id: number): Observable<AgentDefinition & { warnings?: FileAccessDroppedWarning[] }> {
+        return this.http.post<AgentDefinition & { warnings?: FileAccessDroppedWarning[] }>(
+            `${this.baseUrl}${id}/copy/`,
+            {},
+            { headers: this.httpHeaders }
+        );
     }
 }

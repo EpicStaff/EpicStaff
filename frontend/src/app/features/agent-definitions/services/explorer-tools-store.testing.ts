@@ -15,6 +15,7 @@ import { SurfaceCatalogsStore } from './surface-catalogs-store.service';
 
 export const TOOL_LIST_PATH = '/api/tool-list/';
 
+/** A tool list row as the server sends it; a copy is allowed (`copy_blocked_reason: null`) unless `fields` say otherwise. */
 export function toolRow(
     kind: 'custom' | 'mcp',
     id: number,
@@ -33,6 +34,7 @@ export function toolRow(
         updated_at: '2026-12-01T10:00:00Z',
         usage: { agent_surface: 0, shared_surface: 0, inline_surface: 0 },
         setting_variables: [],
+        copy_blocked_reason: null,
         ...fields,
     };
 }

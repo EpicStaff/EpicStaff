@@ -1,6 +1,5 @@
 import { DestroyRef, effect, inject, Injectable, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { SelectDropdownTreeNode } from '@shared/components';
 import { EMPTY, Observable, of } from 'rxjs';
 import { expand, finalize, map, reduce, shareReplay, tap } from 'rxjs/operators';
 
@@ -17,26 +16,18 @@ export interface StorageFileMeta {
     type: 'file' | 'folder';
 }
 
-function toDropdownNode(
-    node: StorageTreeNode,
+function indexStorageNodes(
+    nodes: readonly StorageTreeNode[],
     meta: Map<number, StorageFileMeta>,
     folderIdByPath: Map<string, number>
-): SelectDropdownTreeNode {
-    const folderPath = node.path.replace(/\/+$/, '');
-    const id: number | string = node.type === 'file' && node.id != null ? node.id : folderPath;
-    if (node.id != null) {
-        meta.set(node.id, { name: node.name, path: node.path, type: node.type });
-        if (node.type === 'folder') folderIdByPath.set(folderPath, node.id);
+): void {
+    for (const node of nodes) {
+        if (node.id != null) {
+            meta.set(node.id, { name: node.name, path: node.path, type: node.type });
+            if (node.type === 'folder') folderIdByPath.set(node.path.replace(/\/+$/, ''), node.id);
+        }
+        if (node.type === 'folder') indexStorageNodes(node.children ?? [], meta, folderIdByPath);
     }
-    return {
-        id,
-        name: node.name,
-        type: node.type,
-        children:
-            node.type === 'folder'
-                ? (node.children ?? []).map((c) => toDropdownNode(c, meta, folderIdByPath))
-                : undefined,
-    };
 }
 
 /** No filter, default sort: every tool for the surface cards' picker. */
@@ -52,7 +43,7 @@ export class SurfaceCatalogsStore {
     private readonly pythonSignal = signal<SurfaceToolOption[]>([]);
     private readonly mcpSignal = signal<SurfaceToolOption[]>([]);
     private readonly collectionsSignal = signal<SurfaceCollectionOption[]>([]);
-    private readonly storageTreeSignal = signal<SelectDropdownTreeNode[]>([]);
+    private readonly storageTreeSignal = signal<StorageTreeNode[]>([]);
     private readonly storageFileMetaSignal = signal<ReadonlyMap<number, StorageFileMeta>>(new Map());
     private readonly folderIdByPathSignal = signal<ReadonlyMap<string, number>>(new Map());
 
@@ -66,15 +57,20 @@ export class SurfaceCatalogsStore {
         return this.folderIdByPathSignal().get(path.replace(/\/+$/, '')) ?? null;
     }
 
-    private toolsLoaded = false;
+    /** Both tool catalogs come from the one tool list, so they are in together. */
+    private readonly toolsLoadedSignal = signal(false);
     /** `toolsRequest$` was started by a reload: a reload meanwhile shares it instead of asking again. */
     private toolsReloading = false;
-    private collectionsLoaded = false;
+    private readonly collectionsLoadedSignal = signal(false);
+    /** Whether each list is in: until then an item missing from it is not known to be hidden from the user. */
+    readonly pythonToolsLoaded = this.toolsLoadedSignal.asReadonly();
+    readonly mcpToolsLoaded = this.toolsLoadedSignal.asReadonly();
+    readonly collectionsLoaded = this.collectionsLoadedSignal.asReadonly();
     private storageTreeLoaded = false;
 
     private toolsRequest$?: Observable<{ python: SurfaceToolOption[]; mcp: SurfaceToolOption[] }>;
     private collectionsRequest$?: Observable<SurfaceCollectionOption[]>;
-    private storageTreeRequest$?: Observable<SelectDropdownTreeNode[]>;
+    private storageTreeRequest$?: Observable<StorageTreeNode[]>;
 
     constructor() {
         let seen = false;
@@ -98,13 +94,13 @@ export class SurfaceCatalogsStore {
     }
 
     loadCollections(): Observable<SurfaceCollectionOption[]> {
-        if (this.collectionsLoaded) return of(this.collectionsSignal());
+        if (this.collectionsLoadedSignal()) return of(this.collectionsSignal());
         if (this.collectionsRequest$) return this.collectionsRequest$;
         this.collectionsRequest$ = this.collectionsService.getCollections().pipe(
             map((cols) => cols.map<SurfaceCollectionOption>((c) => ({ id: c.collection_id, name: c.collection_name }))),
             tap((cols) => {
                 this.collectionsSignal.set(cols);
-                this.collectionsLoaded = true;
+                this.collectionsLoadedSignal.set(true);
             }),
             finalize(() => (this.collectionsRequest$ = undefined)),
             shareReplay(1)
@@ -112,14 +108,15 @@ export class SurfaceCatalogsStore {
         return this.collectionsRequest$;
     }
 
-    loadStorageTree(): Observable<SelectDropdownTreeNode[]> {
+    loadStorageTree(): Observable<StorageTreeNode[]> {
         if (this.storageTreeLoaded) return of(this.storageTreeSignal());
         if (this.storageTreeRequest$) return this.storageTreeRequest$;
         this.storageTreeRequest$ = this.storageApi.tree().pipe(
             map((res) => {
                 const meta = new Map<number, StorageFileMeta>();
                 const folderIdByPath = new Map<string, number>();
-                const nodes = (res.tree.children ?? []).map((n) => toDropdownNode(n, meta, folderIdByPath));
+                const nodes = res.tree.children ?? [];
+                indexStorageNodes(nodes, meta, folderIdByPath);
                 return { nodes, meta, folderIdByPath };
             }),
             tap(({ nodes, meta, folderIdByPath }) => {
@@ -137,7 +134,7 @@ export class SurfaceCatalogsStore {
 
     /** Both tool catalogs from the slim tool list, every page of it. */
     private loadTools(): Observable<{ python: SurfaceToolOption[]; mcp: SurfaceToolOption[] }> {
-        if (this.toolsLoaded) return of({ python: this.pythonSignal(), mcp: this.mcpSignal() });
+        if (this.toolsLoadedSignal()) return of({ python: this.pythonSignal(), mcp: this.mcpSignal() });
         if (this.toolsRequest$) return this.toolsRequest$;
         this.toolsRequest$ = this.fetchAllToolRows().pipe(
             map((rows) => ({
@@ -158,7 +155,7 @@ export class SurfaceCatalogsStore {
             tap(({ python, mcp }) => {
                 this.pythonSignal.set(python);
                 this.mcpSignal.set(mcp);
-                this.toolsLoaded = true;
+                this.toolsLoadedSignal.set(true);
             }),
             finalize(() => {
                 this.toolsRequest$ = undefined;
@@ -184,12 +181,12 @@ export class SurfaceCatalogsStore {
     /** Asks for both tool catalogs again; reloads made before that reply share one request. */
     private reloadTools(): void {
         if (this.toolsReloading) return;
-        this.toolsLoaded = false;
+        this.toolsLoadedSignal.set(false);
         this.toolsRequest$ = undefined;
         this.toolsReloading = true;
     }
 
-    reloadStorageTree(): Observable<SelectDropdownTreeNode[]> {
+    reloadStorageTree(): Observable<StorageTreeNode[]> {
         this.storageTreeLoaded = false;
         this.storageTreeRequest$ = undefined;
         return this.loadStorageTree();
@@ -197,7 +194,7 @@ export class SurfaceCatalogsStore {
 
     /** Force a re-fetch of the collection catalog (e.g. after a new one is created). */
     reloadCollections(): Observable<SurfaceCollectionOption[]> {
-        this.collectionsLoaded = false;
+        this.collectionsLoadedSignal.set(false);
         this.collectionsRequest$ = undefined;
         return this.loadCollections();
     }
@@ -213,8 +210,8 @@ export class SurfaceCatalogsStore {
     }
 
     reloadLoadedCatalogs(): void {
-        if (this.toolsLoaded) this.reloadPythonTools().subscribe({ error: () => {} });
-        if (this.collectionsLoaded) this.reloadCollections().subscribe({ error: () => {} });
+        if (this.toolsLoadedSignal()) this.reloadPythonTools().subscribe({ error: () => {} });
+        if (this.collectionsLoadedSignal()) this.reloadCollections().subscribe({ error: () => {} });
         if (this.storageTreeLoaded) this.reloadStorageTree().subscribe({ error: () => {} });
     }
 }

@@ -2,6 +2,7 @@
     <app-export-bar
         [count]="store.selectedAgentCount()"
         [allSelected]="store.allAgentsSelected()"
+        [denialReason]="exportDenialReason()"
         (cancelled)="store.cancelAgentExport()"
         (toggleAll)="store.toggleSelectAllAgents()"
         (confirmed)="store.confirmAgentExport()"

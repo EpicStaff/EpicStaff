@@ -368,8 +368,8 @@ describe('HumanApprovalNodePanelComponent member picker', () => {
 
         const saved = panel.onSave()!;
         expect(saved.data.message).toContain('{order_id}');
-        const previous = { nodes: [loaded], connections: [] } as unknown as FlowModel;
-        const current = { nodes: [saved], connections: [] } as unknown as FlowModel;
+        const previous = { nodes: [loaded], connections: [], storageFilePermissions: [] } as unknown as FlowModel;
+        const current = { nodes: [saved], connections: [], storageFilePermissions: [] } as unknown as FlowModel;
         expect(savedHumanNode(previous, current)['message']).toContain('{order_id}');
     });
 
@@ -389,15 +389,16 @@ describe('HumanApprovalNodePanelComponent member picker', () => {
         clickFooter('save');
         const saved = panel.onSave()!;
 
-        const previous = { nodes: [loaded], connections: [] } as unknown as FlowModel;
-        const current = { nodes: [saved], connections: [] } as unknown as FlowModel;
+        const previous = { nodes: [loaded], connections: [], storageFilePermissions: [] } as unknown as FlowModel;
+        const current = { nodes: [saved], connections: [], storageFilePermissions: [] } as unknown as FlowModel;
         const payload = buildBulkSavePayload(
             FLOW_ID,
             getNodeDiff(previous, current),
             { toCreate: [], toDelete: [], toUpdate: [] },
             current,
             new Map(),
-            1
+            1,
+            previous
         );
         const [sent] = payload['human_approval_node_list'] as Record<string, unknown>[];
         expect(sent).toEqual(expect.objectContaining({ id: HUMAN_ID }));
@@ -454,7 +455,11 @@ describe('HumanApprovalNodePanelComponent member picker', () => {
     it('knows again that no approver is active once the approvers are set back to the saved ones', () => {
         const loaded = nodeWithoutActiveApprovers();
         const panel = open(loaded);
-        TestBed.inject(SavedFlowStateService).setSavedFlow({ nodes: [loaded], connections: [] });
+        TestBed.inject(SavedFlowStateService).setSavedFlow({
+            nodes: [loaded],
+            connections: [],
+            storageFilePermissions: [],
+        });
 
         openApprovers();
         toggle('Zoe Admin');
@@ -627,8 +632,8 @@ describe('HumanApprovalNodePanelComponent member picker', () => {
         expect((saved.ports ?? []).filter((port) => port.port_type === 'output').map((port) => port.role)).toEqual([
             'human-approval-answered',
         ]);
-        const previous = { nodes: [loaded], connections: [] } as unknown as FlowModel;
-        const current = { nodes: [saved], connections: [] } as unknown as FlowModel;
+        const previous = { nodes: [loaded], connections: [], storageFilePermissions: [] } as unknown as FlowModel;
+        const current = { nodes: [saved], connections: [], storageFilePermissions: [] } as unknown as FlowModel;
         expect(savedHumanNode(previous, current)).toEqual(
             expect.objectContaining({ response_type: 'choices', allow_other_answer: true })
         );
@@ -651,8 +656,8 @@ describe('HumanApprovalNodePanelComponent member picker', () => {
         fixture.detectChanges();
 
         const saved = panel.onSave()!;
-        const previous = { nodes: [loaded], connections: [] } as unknown as FlowModel;
-        const current = { nodes: [saved], connections: [] } as unknown as FlowModel;
+        const previous = { nodes: [loaded], connections: [], storageFilePermissions: [] } as unknown as FlowModel;
+        const current = { nodes: [saved], connections: [], storageFilePermissions: [] } as unknown as FlowModel;
         expect(savedHumanNode(previous, current)).toEqual(
             expect.objectContaining({ response_type: 'choices', allow_other_answer: false })
         );
@@ -724,7 +729,8 @@ describe('HumanApprovalNodePanelComponent member picker', () => {
             { toCreate: [], toDelete: [], toUpdate: [] },
             current,
             new Map(),
-            1
+            1,
+            previous
         );
         const entries = payload['human_approval_node_list'] as Record<string, unknown>[];
         return entries.find((entry) => entry['id'] === HUMAN_ID)!;

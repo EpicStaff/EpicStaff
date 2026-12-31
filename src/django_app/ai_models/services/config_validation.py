@@ -8,6 +8,7 @@ from datetime import UTC, datetime
 from jsonschema import Draft202012Validator
 from tables.exceptions import ConfigValidationError
 from tables.services.secrets.secret_resolver import extract_secret_marker_names
+from tables.services.secrets.secret_use_service import SecretActor
 
 from ai_models.domain.schemas import ConfigSchemaFactory
 from ai_models.domain.specs import ModelKind
@@ -68,14 +69,19 @@ class ConfigValidationService:
         org_id: int,
         *,
         stored_connection: dict | None = None,
+        actor: SecretActor | None,
     ) -> None:
         """Reject unknown keys, values the catalog does not allow and unknown secret markers.
 
         An `epicstaff_secret(<name>)` marker is allowed only in a secret connection field
         and must name a secret of `org_id`; another organization's secret fails exactly
-        like a missing one.
+        like a missing one. So does a secret `actor` may not view, unless
+        `stored_connection` already names it: a marker that is kept is no new reference.
 
         Args:
+            actor: Who writes the config. Required, so no caller leaves it out by
+                mistake: None looks the names up among all the organization's secrets,
+                whoever asks, and is for a write that has no connection to check.
             stored_connection: The connection an update keeping the provider replaces;
                 None for a create or a provider change. A required connection field it
                 lacks and `connection` still lacks is not asked for, and a field the
@@ -97,7 +103,13 @@ class ConfigValidationService:
         connection_errors = self._connection_errors(kind, provider, connection)
         if isinstance(connection_errors, dict):
             secret_values = self.secret_connection_values(kind, provider, connection)
-            for field, messages in MissingSecretLookup().messages(secret_values, org_id).items():
+            missing_secrets = MissingSecretLookup().messages(
+                secret_values,
+                org_id,
+                actor=actor,
+                kept_names=extract_secret_marker_names(stored_connection),
+            )
+            for field, messages in missing_secrets.items():
                 connection_errors.setdefault(field, []).extend(messages)
         if stored_connection is not None and isinstance(connection_errors, dict):
             declared = self._schemas.connection_schema(kind, provider)["properties"]
@@ -131,7 +143,9 @@ class ConfigValidationService:
         these fields cannot hold them, and settings are not checked: an import keeps what
         `drop_unsupported` leaves as it is. A config with a missing secret, or with settings
         its model does not take, shows "needs review". Run it after `drop_unsupported` and
-        `drop_undeclared_connection_fields`, or an undeclared field is refused.
+        `drop_undeclared_connection_fields`, or an undeclared field is refused. A marker
+        naming a secret the importer may not view is refused by the import's Secret Use
+        check (`SecretUseCheckedStrategy`), worded like one naming no secret.
 
         Raises:
             ConfigValidationError: Shaped as in `validate`.

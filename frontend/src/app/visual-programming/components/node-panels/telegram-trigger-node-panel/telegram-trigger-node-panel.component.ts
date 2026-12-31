@@ -30,6 +30,7 @@ import {
 } from '@shared/components';
 import { ActionCode, NodeType, ResourceCode, WebhookTriggerModel, WebhookTriggerWrite } from '@shared/models';
 import { SecretsStorageService } from '@shared/services';
+import { hiddenSecretOf, lockHiddenSecret } from '@shared/utils';
 import { tap } from 'rxjs/operators';
 
 import { AddSecretDialogComponent } from '../../../../features/configure-models/components/add-secret-dialog/add-secret-dialog.component';
@@ -199,6 +200,14 @@ export class TelegramTriggerNodePanelComponent extends BaseSidePanel<TelegramTri
         )
     );
 
+    /** The saved bot key when the user can't see it: shown by name and locked; null sent back keeps it. */
+    protected readonly hiddenBotKey = computed(() =>
+        hiddenSecretOf(
+            this.node().data.telegram_bot_api_key_secret_id,
+            this.node().referenceNames?.['telegram_bot_api_key_secret_id']
+        )
+    );
+
     /** The secrets offered for the bot key name a changed key in the mark's tooltip; one not offered: `secret #id`. */
     protected readonly secretNameFormat = linkedEntityFormat(
         'secret',
@@ -246,7 +255,7 @@ export class TelegramTriggerNodePanelComponent extends BaseSidePanel<TelegramTri
     initializeForm(): FormGroup {
         this.setSelectedFields(this.node().data.fields);
         this.testPayload.reset(this.initialTestPayloadText());
-        return this.fb.group({
+        const form = this.fb.group({
             node_name: [this.node().node_name, this.createNodeNameValidators()],
             telegram_bot_api_key_secret_id: [
                 this.node().data.telegram_bot_api_key_secret_id ?? null,
@@ -255,6 +264,8 @@ export class TelegramTriggerNodePanelComponent extends BaseSidePanel<TelegramTri
             webhook_trigger: [this.node().data.webhook_trigger ?? null],
             fields: [this.node().data.fields || []],
         });
+        lockHiddenSecret(form.get('telegram_bot_api_key_secret_id')!, this.hiddenBotKey());
+        return form;
     }
 
     createUpdatedNode(): TelegramTriggerNodeModel {
@@ -264,7 +275,8 @@ export class TelegramTriggerNodePanelComponent extends BaseSidePanel<TelegramTri
 
             data: {
                 ...this.node().data,
-                telegram_bot_api_key_secret_id: this.form.value.telegram_bot_api_key_secret_id,
+                // The raw value: a locked (disabled) hidden key reads null, which keeps it.
+                telegram_bot_api_key_secret_id: this.form.getRawValue().telegram_bot_api_key_secret_id,
                 webhook_trigger: this.form.value.webhook_trigger ?? null,
                 fields: this.form.value.fields,
                 test_payload: this.testPayload.payloadToSave(this.node().data.test_payload),

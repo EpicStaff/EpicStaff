@@ -387,6 +387,28 @@ class TestPayloadMixin(models.Model):
         abstract = True
 
 
+def _flow_file_pick_fields(model: type[models.Model]) -> list[str]:
+    """The model's fields picking rows of its flow's Flow files (`GraphStorageFilePermission`)."""
+    return [
+        field.name
+        for field in model._meta.many_to_many
+        if field.related_model._meta.label == "tables.GraphStorageFilePermission"
+    ]
+
+
+def _picked_file_ids_for_hash(instance: models.Model) -> dict[str, list[int]]:
+    """The storage files `instance` picks from its flow's Flow files, by pick field, as its content hash reads them.
+
+    Sorted ids: which rows are picked is content, their order is not. A prefetch of the
+    pick fields (`_flow_file_pick_fields`) answers it; otherwise each field costs one
+    query.
+    """
+    return {
+        field_name: sorted(row.storage_file_id for row in getattr(instance, field_name).all())
+        for field_name in _flow_file_pick_fields(type(instance))
+    }
+
+
 class ContentHashMixin(models.Model):
     class Meta:
         abstract = True
@@ -427,6 +449,7 @@ class ContentHashMixin(models.Model):
             for f in self._meta.fields
             if f.name not in excluded_fields
         }
+        data.update(_picked_file_ids_for_hash(self))
 
         data_string = json.dumps(data, sort_keys=True, default=str).encode("utf-8")
         return hashlib.sha256(data_string).hexdigest()
@@ -463,6 +486,14 @@ class BaseGraphEntity(TimestampMixin, MetadataMixin, ContentHashMixin):
 
     class Meta:
         abstract = True
+
+    @classmethod
+    def last_edit_state_prefetch(cls) -> list[str]:
+        """The relations a render of a row reads, which `LastEditTracker.finish` prefetches for all its rows at once.
+
+        The picks of Flow files: the pick fields and the content hash both read them.
+        """
+        return _flow_file_pick_fields(cls)
 
     def save(self, *args, **kwargs):
         super().save(*args, **kwargs)

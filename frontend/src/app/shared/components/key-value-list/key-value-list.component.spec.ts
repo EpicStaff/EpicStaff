@@ -29,7 +29,14 @@ function provideSecrets(secretNames: string[]): void {
     const secrets = secretNames.map((name) => ({ name }));
     TestBed.configureTestingModule({
         providers: [
-            { provide: SecretsStorageService, useValue: { secrets: () => secrets, getSecrets: () => of(secrets) } },
+            {
+                provide: SecretsStorageService,
+                useValue: {
+                    secrets: () => secrets,
+                    usableSecrets: () => secrets,
+                    getSecrets: () => of(secrets),
+                } satisfies Partial<Record<keyof SecretsStorageService, unknown>>,
+            },
         ],
     });
 }

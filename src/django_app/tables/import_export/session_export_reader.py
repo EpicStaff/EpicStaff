@@ -6,7 +6,7 @@ queries grows with the number of chunks, not of sessions.
 """
 
 from collections import defaultdict
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
 from itertools import batched
 
@@ -39,13 +39,22 @@ class ExportedSessions:
         return sorted(self.tree_of)
 
     @classmethod
-    def collect(cls, selected: QuerySet, requested_ids: Sequence[int]) -> "ExportedSessions":
+    def collect(
+        cls,
+        selected: QuerySet,
+        requested_ids: Sequence[int],
+        *,
+        _admits_flow: Callable[[int], bool] | None = None,
+    ) -> "ExportedSessions":
         """Find the sessions an export of `requested_ids` carries.
 
         Args:
             selected: The requested sessions, already scoped to the caller's organization.
                 Their sub-sessions are found through them, so they are in it too.
             requested_ids: The ids in the order the job was asked for.
+            _admits_flow: Whether a sub-session of the flow with this id may be carried;
+                one it refuses is left out with every session below it. Every flow
+                when None; a sub-session without a flow is never asked about.
         """
         parent_of: dict[int, int | None] = dict(selected.values_list("id", "parent_session_id"))
         children_of: dict[int, list[int]] = defaultdict(list)
@@ -56,9 +65,16 @@ class ExportedSessions:
                 sub_sessions = (
                     Session.objects.filter(parent_session_id__in=batch)
                     .order_by("id")
-                    .values_list("id", "parent_session_id")
+                    .values_list("id", "parent_session_id", "graph_id")
                 )
-                for session_id, parent_id in sub_sessions:
+                for session_id, parent_id, flow_id in sub_sessions:
+                    # A sub-session whose flow is gone follows no flow: nothing to ask.
+                    if (
+                        _admits_flow is not None
+                        and flow_id is not None
+                        and not _admits_flow(flow_id)
+                    ):
+                        continue
                     children_of[parent_id].append(session_id)
                     if session_id not in parent_of:
                         parent_of[session_id] = parent_id

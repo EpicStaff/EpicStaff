@@ -97,4 +97,5 @@ export interface GetTelegramTriggerNodeRequest extends AuthorshipFields, NodeIde
     webhook_trigger: number | null;
     /** Payload used by "Run with test payload": `{[parent]: {[field_name]: value}}`, `{}` when unset. */
     test_payload: Record<string, unknown>;
+    reference_names?: { telegram_bot_api_key_secret_id: string | null };
 }

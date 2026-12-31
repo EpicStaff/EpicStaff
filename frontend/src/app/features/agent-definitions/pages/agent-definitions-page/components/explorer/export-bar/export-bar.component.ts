@@ -11,6 +11,8 @@ import { ButtonComponent } from '@shared/components';
 export class ExportBarComponent {
     readonly count = input.required<number>();
     readonly allSelected = input.required<boolean>();
+    /** Why Export is off for the ticked rows (some of them the user may not export); null when it is not. */
+    readonly denialReason = input<string | null>(null);
 
     readonly cancelled = output<void>();
     readonly toggleAll = output<void>();

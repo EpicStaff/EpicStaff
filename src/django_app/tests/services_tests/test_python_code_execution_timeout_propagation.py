@@ -55,7 +55,7 @@ def _python_tool(org) -> PythonCodeTool:
 
 @pytest.mark.django_db
 def test_graph_copy_keeps_the_execution_timeout(slot, graph, node):
-    copied_graph = GraphCopyService().copy(graph, name="copied")
+    copied_graph = GraphCopyService().copy(graph, name="copied").instance
 
     copied_code = slot.python_code_of(slot.only_node_in(copied_graph))
     assert copied_code.pk != slot.python_code_of(node).pk
@@ -66,7 +66,7 @@ def test_graph_copy_keeps_the_execution_timeout(slot, graph, node):
 def test_python_tool_copy_keeps_the_execution_timeout(default_org):
     tool = _python_tool(default_org)
 
-    copied_tool = PythonCodeToolCopyService().copy(tool)
+    copied_tool = PythonCodeToolCopyService().copy(tool).instance
 
     assert copied_tool.python_code_id != tool.python_code_id
     assert copied_tool.python_code.execution_timeout == STORED_SECONDS

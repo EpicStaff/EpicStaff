@@ -1,0 +1,60 @@
+// What the item list and the file tree of the role editor draw alike: their hint and status lines, an item's name and
+// tags, and the Retry button of a failed load. `@use` it in the component's styles.
+
+@use '../../../../styles/item-tag';
+
+.hint,
+.status {
+    margin: 0;
+    padding: 8px 16px;
+    font-size: var(--text-body-small-size);
+    font-weight: var(--text-body-small-weight);
+    color: var(--color-text-secondary);
+}
+
+.error {
+    color: var(--color-status-error);
+}
+
+.name-text {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    font-size: var(--text-body-small-size);
+    font-weight: var(--text-body-small-weight);
+    color: var(--color-text-primary);
+}
+
+.own-mark {
+    flex-shrink: 0;
+    padding: 0 8px;
+    border-radius: 4px;
+    font-size: var(--text-caption-size);
+    font-weight: var(--text-caption-weight);
+    color: var(--accent-color);
+    background: var(--color-ghost-btn-active);
+}
+
+.tag {
+    @include item-tag.tag;
+
+    &.differ {
+        @include item-tag.differ;
+    }
+}
+
+.retry-button {
+    display: inline-flex;
+    align-items: center;
+    padding: 0;
+    border: none;
+    background: none;
+    color: var(--color-text-secondary);
+    cursor: pointer;
+    font: inherit;
+    text-decoration: underline;
+
+    &:is(:hover, :focus-visible) {
+        color: var(--accent-color);
+    }
+}

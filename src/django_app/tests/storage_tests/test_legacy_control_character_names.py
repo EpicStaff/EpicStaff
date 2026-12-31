@@ -12,6 +12,7 @@ from tables.models import StorageFile
 from tables.services.storage_service.manager import StorageManager
 from tables.services.storage_service.path_utils import check_new_name, storage_key, trash_storage_key
 from tables.services.storage_service.recycle_bin import StorageRecycleBinService
+from tests.entity_permission_fixtures import unrestricted_storage_access
 from tests.storage_tests.storage_writes import store_object
 
 LEGACY_NAME = "quarterly\x07report.txt"
@@ -134,8 +135,11 @@ def test_a_write_that_would_create_a_control_character_path_is_refused(
     store_object(fake_backend, org.id, f"{LEGACY_FOLDER}/kept.txt", b"kept")
     store_object(fake_backend, org.id, source, b"source")
 
+    # A copy reads the source on the caller's behalf, so it takes the caller's storage access.
+    extra = {"access": unrestricted_storage_access(org.id)} if operation == "copy" else {}
+
     with pytest.raises(ValueError, match="control character"):
-        getattr(manager, operation)(org.id, source, destination, user=org_user.user)
+        getattr(manager, operation)(org.id, source, destination, user=org_user.user, **extra)
 
     assert StorageFile.objects.filter(org=org, path=source).exists()
     assert not StorageFile.objects.filter(org=org, path=would_create).exists()

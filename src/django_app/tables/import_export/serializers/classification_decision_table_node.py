@@ -81,4 +81,12 @@ class ClassificationDecisionTableNodeImportSerializer(
 
     class Meta:
         model = ClassificationDecisionTableNode
-        exclude = ["created_at", "updated_at", "created_by", "prompts"]
+        # File access is never exported or imported: an imported node reaches no files.
+        exclude = [
+            "created_at",
+            "updated_at",
+            "created_by",
+            "prompts",
+            "pre_graph_storage_file_permissions",
+            "post_graph_storage_file_permissions",
+        ]

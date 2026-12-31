@@ -33,7 +33,7 @@ Source: `src/shared/epicstaff_storage/storage.py`
 
 ## Availability
 
-Python, Webhook trigger and Classification decision table nodes can always use the SDK: import its ready `EpicStaffStorage` instance as `storage`. What it may do to the flow's attached files is set by the node's Read, Write and Delete boxes; with none ticked the code reaches only its own `sessions/<id>/` folder.
+Python, Webhook trigger and Classification decision table nodes can always use the SDK: import its ready `EpicStaffStorage` instance as `storage`. What it may do to the organization's files is set by the rows of the flow's **Flow files** the node picks: a file or folder with List, View, Edit and Delete each given or not (a folder row covers everything inside it). Only a ticked permission is given, and an item's own row decides it, else the nearest folder row above it. The code gets what the flow's Flow files give at and under the rows it picks, so a pick never opens what the flow closes; the code before and after a Classification decision table pick their rows each on its own. View opens files by name; listing a folder needs List on it. With no pick the code reaches only its own `sessions/<id>/` folder.
 
 ```python
 # Inside a Python node
@@ -58,8 +58,8 @@ Injected at runtime by the execution stack. Node code does not need to set these
 | `STORAGE_BUCKET_NAME` | S3 bucket name |
 | `STORAGE_ORG_PREFIX` | Organization prefix (e.g. `org_1`). Auto-prepended to all paths — node code uses relative paths only. |
 | `STORAGE_ALLOWED_PATHS` | JSON array of paths this flow may access. If absent, all paths are accessible. |
-| `STORAGE_OWN_PATHS` | JSON array of the run's own folders (`sessions/<id>/`, or `test-runs/<...>/` in a Test run), where every action is allowed |
-| `STORAGE_ALLOWED_ACTIONS` | JSON array of the actions (`read`, `write`, `delete`) allowed outside the own folders. If absent, all are allowed. |
+| `STORAGE_OWN_PATHS` | JSON array of the run's own folders (`sessions/<id>/`, or `test-runs/<...>/` in a Test run), where every permission is allowed. |
+| `STORAGE_ALLOWED_ACTIONS` | JSON array of the permissions allowed outside the own folders. If absent, all are allowed. |
 
 All paths passed to SDK methods are **relative** (e.g. `reports/output.csv`). The org prefix is added transparently by `_normalize_key`.
 
@@ -175,7 +175,7 @@ Write raw bytes to a file. Creates or overwrites. Records a `write` mutation.
 def list(self, path: str) -> list[dict]
 ```
 
-List the contents of a folder (one level deep, non-recursive). `.keep` marker files are excluded from results. Returns at most 1000 entries; use [`walk`](#other-methods) for bigger folders.
+List the contents of a folder (one level deep, non-recursive). `.keep` marker files are excluded from results. Needs List on the folder; View alone does not list. Returns at most 1000 entries; use [`walk`](#other-methods) for bigger folders.
 
 | Parameter | Type | Description |
 |-----------|------|-------------|
@@ -203,6 +203,8 @@ def exists(self, path: str) -> bool
 Check whether a file or folder exists.
 
 For folders, falls back to a prefix listing if the direct HEAD request returns 404. Returns `True` if any objects exist under the prefix.
+
+Telling that a file does not exist needs List on its folder: storage answers a missing file it may not list as refused. Without List, `exists` raises `StoragePermissionError` ("checking whether a file exists needs List on its folder") rather than returning `False`.
 
 | Parameter | Type | Description |
 |-----------|------|-------------|

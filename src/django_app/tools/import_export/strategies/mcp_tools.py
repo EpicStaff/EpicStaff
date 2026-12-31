@@ -110,6 +110,10 @@ class McpToolStrategy(LinkedSecretsStrategy):
             COMPARED_FIELDS,
         )
         return filter_by_name_or_renamed_copy(
-            McpTool.objects.filter(**filters, **null_filters).filter(self.get_org_scope_q(org_id)),
+            id_mapper._reusable(
+                McpTool.objects.filter(**filters, **null_filters).filter(
+                    self.get_org_scope_q(org_id)
+                )
+            ),
             import_values(self.serializer_class, data, ("name",)).get("name"),
         ).first()

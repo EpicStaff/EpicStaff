@@ -8,6 +8,8 @@ export interface DecisionConfig extends AuthorshipFields {
     /** Null for the `llm` provider, and when an import did not know the model. */
     model_name: string | null;
     api_key_secret_id: number | null;
+    /** The names of the items the fields reference; a secret the reader can't see has a null id and a name here. */
+    reference_names?: { api_key_secret_id?: string | null };
     /** The LLM config answering the questions; set for the `llm` provider only. */
     llm_config: number | null;
     /** The provider's connection fields, e.g. `base_url`. */

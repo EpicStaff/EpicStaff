@@ -31,6 +31,7 @@ class ResizeObserverStub {
 class DocumentConfigStubComponent {
     readonly document = input.required<TableDocument>();
     readonly ragId = input.required<number>();
+    readonly collection = input.required<object>();
     readonly selectedStrategy = signal<NaiveRagChunkStrategy | null>(NaiveRagChunkStrategy.TOKEN);
     readonly form = new FormGroup({
         strategyParams: new FormGroup({

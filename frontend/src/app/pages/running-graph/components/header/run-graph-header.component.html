@@ -78,6 +78,14 @@
                             [overflowTooltip]="false"
                         />
                     </a>
+                } @else if (hiddenStartedByText; as hiddenStartedBy) {
+                    <app-status-badge
+                        [label]="hiddenStartedBy"
+                        [tone]="triggerDisplay.tone"
+                        [icon]="triggerDisplay.icon"
+                        [truncate]="true"
+                    />
+                    <app-hidden-item-lock kind="flow" />
                 } @else {
                     <app-status-badge
                         [label]="triggerDisplay.label"
@@ -91,7 +99,7 @@
         <div class="session-meta-row__right">
             @if (canStop) {
                 <app-stop-button
-                    *appHasPermission="[ResourceCode.Flows, ActionCode.Use]"
+                    *appHasEntityAction="[graphData ?? {}, ActionCode.Use, ResourceCode.Flows]"
                     variant="stop"
                     tooltip="Stop session"
                     (triggered)="stopSession.emit()"

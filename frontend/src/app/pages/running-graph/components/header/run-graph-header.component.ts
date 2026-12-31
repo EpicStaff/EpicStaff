@@ -15,17 +15,19 @@ import { Router, RouterModule } from '@angular/router';
 import {
     AppSvgIconComponent,
     GraphSessionStatusBadgeComponent,
+    HiddenItemLockComponent,
     largeDialogShellConfig,
     StatusBadgeComponent,
 } from '@shared/components';
 import { DATE_TIME_FORMAT_24H } from '@shared/constants';
-import { HasPermissionDirective, TooltipOnOverflowDirective } from '@shared/directives';
+import { HasEntityActionDirective, TooltipOnOverflowDirective } from '@shared/directives';
 import { ActionCode, GraphSessionStatus, isTerminalSessionStatus, ResourceCode } from '@shared/models';
 import { UserDatePipe } from '@shared/pipes';
 import { forkJoin, Subject, Subscription, switchMap, takeUntil, tap } from 'rxjs';
 
 import { FlowSessionsListComponent } from '../../../../features/flows/components/flow-sessions-dialog/flow-sessions-list.component';
 import {
+    getHiddenStartedByFlowText,
     getSessionRunType,
     getStartedByFlowLink,
     getTriggerDisplay,
@@ -48,11 +50,12 @@ import { SessionFilesButtonComponent } from './session-files-button/session-file
         UserDatePipe,
         AppSvgIconComponent,
         GraphSessionStatusBadgeComponent,
+        HiddenItemLockComponent,
         StatusBadgeComponent,
         SessionFilesButtonComponent,
         StopButtonComponent,
         SessionIdSwitcherComponent,
-        HasPermissionDirective,
+        HasEntityActionDirective,
         MatTooltip,
         TooltipOnOverflowDirective,
     ],
@@ -92,6 +95,10 @@ export class RunningGraphHeaderComponent implements OnChanges, OnDestroy {
 
     get startedByLink(): StartedByFlowLink | null {
         return getStartedByFlowLink(this.currentSession?.trigger);
+    }
+
+    get hiddenStartedByText(): string | null {
+        return getHiddenStartedByFlowText(this.currentSession?.trigger);
     }
 
     /** Empty until the current session is loaded, so the row does not flash "Live" for a test run. */

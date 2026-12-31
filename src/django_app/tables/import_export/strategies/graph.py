@@ -15,11 +15,14 @@ from django.db.models import F
 from import_export.constants import NODE_MAPPING_KEY, SOURCE_DEFAULT_LLM_CONFIG_KEY
 from import_export.enums import EntityType
 from import_export.id_mapper import IDMapper
+from import_export.permissions import _ENTITY_PERMISSION_KINDS
 from import_export.registry import entity_registry
 from import_export.strategies.base import EntityImportExportStrategy
 from loguru import logger
+from rbac.access.entity_permissions.registry import kind_for
 from rbac.authorship import record_last_edits, resolve_author
-from rbac.models.enums import ResourceType
+from rbac.models.enums import Permission, ResourceType
+from rest_framework.exceptions import NotFound
 from utils.naming import ensure_unique_identifier
 
 from tables.graph_collab.notifications import GraphEditNotifier
@@ -43,13 +46,12 @@ from tables.models import (
 from tables.models.graph_models import ClassificationDecisionTablePrompt
 from tables.models.label_models import Label
 from tables.node_types import NodeType
+from tables.services.approvals.approver_change_access import approver_change_access
 from tables.services.approvals.waiting_sessions import WaitingSessionsGuard
 from tables.services.node_number_service import NodeNumberService, source_order_key
 from tables.services.secrets.pinned_principal_rules import pinned_principal_of_user
-from tables.services.storage_grants.actor import grant_actor_for
-from tables.services.storage_grants.capping import cap_grant_data
-from tables.services.storage_grants.slots import FILE_NODE_MODELS
-from tables.services.storage_grants.write_checks import assert_can_write_file_node
+from tables.services.secrets.secret_code_inspector import SecretCodeInspector
+from tables.services.trigger_nodes import TriggerNodeInspector, trigger_node_access
 
 # Every reverse relation on Graph that holds its content (nodes, notes, edges).
 GRAPH_CHILD_RELATIONS = (*NODE_RELATIONS.values(), "edge_list")
@@ -234,6 +236,26 @@ class GraphStrategy(EntityImportExportStrategy):
 
         return deps
 
+    def _entity_references(self, instance: Graph) -> dict[str, set[int]]:
+        """Return the items with own rules the flow's nodes reference, by kind code.
+
+        What a copy of the flow references anew: its subflows, agents, tools, knowledge
+        sources, and the secrets its code declares and its Telegram triggers hold. No
+        file: what a copy gives of files is lowered to what the copier holds instead
+        (`FlowFilesCopy`), so a file the copier lacks an action on refuses nothing.
+        """
+        dependencies = self.extract_dependencies_from_instance(instance)
+        references = {
+            kind_code: set(dependencies.get(entity_type, ()))
+            for entity_type, kind_code in _ENTITY_PERMISSION_KINDS.items()
+        }
+        references["secret"] = set(SecretCodeInspector.declared_in_graph(instance)) | set(
+            instance.telegram_trigger_node_list.exclude(
+                telegram_bot_api_key_secret=None
+            ).values_list("telegram_bot_api_key_secret_id", flat=True)
+        )
+        return references
+
     def extract_org_scoped_dependencies(self, instance: Graph, org_id: int) -> dict:
         deps = self.extract_dependencies_from_instance(instance)
         carried_id = flow_cdt_source_default_llm_config_id(instance)
@@ -290,10 +312,14 @@ class GraphStrategy(EntityImportExportStrategy):
                 .first()
             )
             holder_is_active = uuid_holder is not None and uuid_holder.active
-            if uuid_holder is None and Graph.all_objects.filter(uuid=imported_uuid).exists():
+            if (uuid_holder is None and Graph.all_objects.filter(uuid=imported_uuid).exists()) or (
+                holder_is_active and not id_mapper._may_reuse(uuid_holder)
+            ):
+                # A flow the importer cannot view lands as one of another organization:
+                # never replaced, never told apart from one that is not there.
                 logger.warning(
-                    "Graph uuid {} is held by a flow in another organization; "
-                    "importing it with a new uuid instead",
+                    "Graph uuid {} is held by a flow of another organization or one the "
+                    "importer cannot view; importing it with a new uuid instead",
                     imported_uuid,
                 )
             elif holder_is_active and not replace_existing:
@@ -305,6 +331,7 @@ class GraphStrategy(EntityImportExportStrategy):
                     imported_uuid,
                 )
             elif holder_is_active:
+                self._assert_may_replace(id_mapper, uuid_holder, data)
                 # Before anything is written. The replace gives every node a new runtime
                 # name a waiting session's checkpoint cannot match, and an import has no
                 # way to agree to stop those sessions.
@@ -315,6 +342,13 @@ class GraphStrategy(EntityImportExportStrategy):
                     # A soft-deleted flow of this org hands its uuid over to the import.
                     Graph.all_objects.filter(pk=uuid_holder.pk).update(uuid=uuid.uuid4())
                 import_data["uuid"] = imported_uuid
+
+        if replaced_graph is None and id_mapper._entity_permissions is not None:
+            # A new flow has no actions of its own yet: the permissions for new items decide. A
+            # replaced flow was asked Run on itself by `_assert_may_replace`.
+            if TriggerNodeInspector.has_any_in_flow_entry(data):
+                trigger_node_access.assert_user_may_recreate(kwargs.get("user"), org_id)
+            approver_change_access.assert_user_may_import_new_flow(kwargs.get("user"), org_id, data)
 
         if "name" in import_data:
             other_flows = Graph.objects.filter(org_id=org_id)
@@ -392,6 +426,31 @@ class GraphStrategy(EntityImportExportStrategy):
         GraphEditNotifier.notify_graph_saved_after_commit(
             graph_id=graph.pk, new_save_version=graph.save_version, user=user
         )
+
+    @staticmethod
+    def _assert_may_replace(id_mapper: IDMapper, graph: Graph, flow_entry: dict) -> None:
+        """Require Edit on a flow the import writes over, which the importer can view.
+
+        Also Run on it when `flow_entry` holds trigger nodes or lists approvers: they land
+        in this very flow. A trusted internal import checks nothing.
+
+        Raises:
+            EntityPermissionDeniedError: The importer lacks Edit on `graph`, named; the
+                import's transaction rolls back, so nothing of the file is stored.
+            FlowWithTriggerNodesRequiresUsePermissionError: The entry holds trigger
+                nodes and the importer lacks Run on `graph`; rolled back the same way.
+            ApproversNeedRunPermissionError: The entry lists approvers and the importer
+                lacks Run on `graph`; rolled back the same way.
+            ApproversNeedMemberViewPermissionError: The entry lists approvers and the
+                importer lacks memberships:READ; rolled back the same way.
+        """
+        resolver = id_mapper._entity_permissions
+        if resolver is None:
+            return
+        resolver.assert_can(kind_for("flow"), [graph.pk], Permission.UPDATE, not_found=NotFound())
+        if TriggerNodeInspector.has_any_in_flow_entry(flow_entry):
+            trigger_node_access._assert_may_recreate_into(resolver, graph)
+        approver_change_access.assert_may_replace_flow(resolver, graph, flow_entry)
 
     def _prepare_in_place_replace(self, graph: Graph) -> list[tuple[int | None, int | None]]:
         """Back up a flow an import replaces, then empty it for the imported content.
@@ -531,7 +590,9 @@ class GraphStrategy(EntityImportExportStrategy):
             keep_node_uuids: Give each node the uuid it carries in `data` (restore,
                 in-place replace). When false, every node gets a new uuid, so the
                 same data can be added to a graph twice. See `KeptNodeUuids` for
-                the uuids that are not kept.
+                the uuids that are not kept. A node's child rows whose primary key
+                the client gives (a decision table's sections) keep theirs alike
+                (`keep_client_given_ids` of the node strategies).
             preserve_node_numbers: Keep each node's stored number (version restore).
                 When false, the nodes are numbered from the graph's counter in
                 source order. See `_create_nodes` for the numbers that cannot be kept.
@@ -614,9 +675,6 @@ class GraphStrategy(EntityImportExportStrategy):
         )
         kept_uuids = KeptNodeUuids(graph) if keep_node_uuids else None
         created_nodes = []
-        # Imported flags are capped to what the importer may hand out, so a file cannot
-        # grant more than its importer could set by hand.
-        grant_actor = grant_actor_for(user, graph)
 
         for (entity_type, node_data), node_number in nodes_to_create:
             old_id = node_data.get("id")
@@ -625,12 +683,9 @@ class GraphStrategy(EntityImportExportStrategy):
             node_uuid = node_data.pop("uuid", None)
 
             strategy = entity_registry.get_strategy(entity_type)
-            node_model = strategy.serializer_class.Meta.model
-            # A user is checked for creating a node that reads the flow's files; an import
-            # with no acting user is internal and has no one whose permissions could be short.
-            if user is not None and node_model in FILE_NODE_MODELS:
-                assert_can_write_file_node(grant_actor)
-            node_data = cap_grant_data(node_data, grant_actor, model=node_model)
+            # File access is never imported (the node serializers leave the picks out, the
+            # inline surfaces leave their rows out): an imported node reaches no files. A
+            # version restore writes its file access itself (`machine_file_access.versions`).
 
             # Node strategies resolve their parent graph via
             # id_mapper.get_or_none(GRAPH, node_data["graph"]). For a full-graph
@@ -646,7 +701,12 @@ class GraphStrategy(EntityImportExportStrategy):
 
             # The graph's org: a node relinks to collections and other rows of that org.
             node = strategy.create_entity(
-                node_data, id_mapper, user=user, node_number=node_number, org_id=graph.org_id
+                node_data,
+                id_mapper,
+                user=user,
+                node_number=node_number,
+                org_id=graph.org_id,
+                keep_client_given_ids=keep_node_uuids,
             )
             if node:
                 created_nodes.append(node)

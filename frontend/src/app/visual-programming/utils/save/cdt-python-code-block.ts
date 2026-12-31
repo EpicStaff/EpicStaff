@@ -5,7 +5,7 @@
  */
 export function isPythonCodeBlockSaved(
     code: string | null | undefined,
-    secretIds: readonly number[] | null | undefined
+    secretIds: readonly (number | null)[] | null | undefined
 ): boolean {
     return !!code?.trim() || !!secretIds?.length;
 }

@@ -25,5 +25,6 @@ export function mapTelegramTriggerNodeToModel(tn: GetTelegramTriggerNodeRequest)
         input_map: {} as Record<string, unknown>,
         output_variable_path: null,
         size: ui.size,
+        referenceNames: tn.reference_names,
     };
 }

@@ -23,7 +23,16 @@ function tableNode(): NodeModel {
     } as unknown as NodeModel;
 }
 
-function setUp({ isReadOnly, isPreview }: { isReadOnly: boolean; isPreview: boolean }) {
+/** `isNodeLocked`: the node alone is read-only for the reader (it uses files they don't hold in full). */
+function setUp({
+    isReadOnly,
+    isPreview,
+    isNodeLocked = false,
+}: {
+    isReadOnly: boolean;
+    isPreview: boolean;
+    isNodeLocked?: boolean;
+}) {
     const flowService = { nodes: signal<NodeModel[]>([tableNode()]), updateNode: vi.fn() };
     const sidePanelService = { requestCdtExplanationsSave: vi.fn() };
     const cache = {
@@ -37,7 +46,14 @@ function setUp({ isReadOnly, isPreview }: { isReadOnly: boolean; isPreview: bool
             { provide: FlowService, useValue: flowService },
             { provide: SidePanelService, useValue: sidePanelService },
             { provide: CdtExplanationCacheService, useValue: cache },
-            { provide: FlowReadOnlyService, useValue: { isReadOnly: signal(isReadOnly), isPreview } },
+            {
+                provide: FlowReadOnlyService,
+                useValue: {
+                    isReadOnly: signal(isReadOnly),
+                    isPreview,
+                    isNodeReadOnly: () => isReadOnly || isNodeLocked,
+                },
+            },
         ],
     });
 
@@ -105,6 +121,20 @@ describe('CdtExplanationStoreService', () => {
         expect(flowService.updateNode).not.toHaveBeenCalled();
         expect(sidePanelService.requestCdtExplanationsSave).not.toHaveBeenCalled();
         expect(cache.set).not.toHaveBeenCalled();
+    });
+
+    it('writes nothing to a node locked for the reader in an editable flow, and asks for no explanations save', () => {
+        const { scope, flowService, sidePanelService } = setUp({
+            isReadOnly: false,
+            isPreview: false,
+            isNodeLocked: true,
+        });
+
+        scope.set('fresh', GENERATED);
+
+        expect(flowService.updateNode).not.toHaveBeenCalled();
+        expect((flowService.nodes()[0] as { explanations?: unknown }).explanations).toEqual({ stored: STORED });
+        expect(sidePanelService.requestCdtExplanationsSave).not.toHaveBeenCalled();
     });
 
     it('move re-files what is under each old key under the new one, over whatever was there, and leaves the rest', () => {

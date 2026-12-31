@@ -15,6 +15,7 @@ import pytest
 from asgiref.sync import sync_to_async
 from litellm.llms.anthropic.chat.transformation import AnthropicConfig
 
+from rbac.access.entity_permissions.resolver import EntityPermissionResolver
 from rbac.models import Organization
 from tables.models import Graph
 from ai_models.models import DefaultModels, LLMConfig, LLMModel, Provider
@@ -148,13 +149,17 @@ def graph(org):
         (("openai", "gpt-4o"), '"rows": [{"name": "Alice", "score": 95}'),
     ],
 )
-def test_system_prompt_follows_the_llm_the_assistant_runs_on(org, graph, own_llm, expected_format):
+def test_system_prompt_follows_the_llm_the_assistant_runs_on(
+    org, graph, superadmin_user, own_llm, expected_format
+):
     _org_defaults(org, flow_assistant=_llm_config(org, "anthropic", "claude-opus-4-8"))
     assistant = FlowAssistant.objects.create(
         graph=graph, llm_config=_llm_config(org, *own_llm) if own_llm else None
     )
 
-    prompt = FlowAssistantService().build_system_prompt(assistant)
+    prompt = FlowAssistantService().build_system_prompt(
+        assistant, EntityPermissionResolver.for_user(superadmin_user, org.id)
+    )
 
     assert expected_format in prompt
 

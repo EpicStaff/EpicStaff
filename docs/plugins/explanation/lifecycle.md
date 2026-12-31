@@ -44,7 +44,7 @@ Suspending takes effect at once:
   one still inside its 10-minute overlap included. The organization leaves the plugin's
   runtime file within seconds, at the plugin node's next credentials fetch.
 - **People.** The plugin leaves the Apps list and the Roles matrix of the organization. The
-  actions custom roles gave on it are kept, and come back on resume. A person's plugin login is
+  permissions custom roles gave on it are kept, and come back on resume. A person's plugin login is
   refused within about 10 seconds: the gateway keeps its decision about a person for that long.
 - **Runs.** Every run that uses anything the plugin owns in the organization is refused with
   409 `plugin_suspended`, whoever starts it, and whatever the flow: the plugin's own flows, and
@@ -119,7 +119,7 @@ ceiling](../operator/organization-plugins.md#the-access-ceiling) as when adding 
 version installed now: the plugin's backend gets its keys again, with its declared access.
 
 "Resume" makes the grant `active` again, or `install_failed` if its install hook never
-succeeded. People see the plugin again after a reload, custom roles keep their actions, and
+succeeded. People see the plugin again after a reload, custom roles keep their permissions, and
 runs work again. The old keys never work again: the plugin node's next credentials fetch,
 within seconds, mints new ones and the organization is back in the runtime file. Resuming
 calls no hook, except the upgrade hook when the plugin was upgraded meanwhile ([Upgrades](#upgrades)).
@@ -176,7 +176,7 @@ event in the plugin's activity names them in its detail, `handed_over_venvs` and
 organization does not want to keep.
 
 The grant row goes once both are done: nothing the plugin created is left but what is handed over,
-and its organization removed hook succeeded or was skipped. Its service account, keys and custom roles' actions go
+and its organization removed hook succeeded or was skipped. Its service account, keys and custom roles' permissions go
 with it. Until then, runs that use anything the plugin still owns there are refused, as while
 suspended. The plugin can then be granted to the organization again, as a new grant.
 

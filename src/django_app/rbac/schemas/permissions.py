@@ -15,7 +15,7 @@ from rbac.serializers.permissions import (
 )
 
 PERMISSIONS_CATALOG_GET = {
-    "summary": "Permission catalog (resource types x actions)",
+    "summary": "Permission catalog (resource types x permissions)",
     "description": (
         "Static taxonomy that drives the permission-matrix UI. Caller- and "
         "org-independent; safe to cache."
@@ -53,7 +53,7 @@ PERMISSIONS_ME_ORGS_GET = {
     "summary": "My per-org permissions across all my orgs",
     "description": (
         "The caller's permissions in every org they belong to, in one call — "
-        "drives the admin nav, org filters, and per-org action gating. Takes "
+        "drives the admin nav, org filters, and per-org permission gating. Takes "
         'no header. A superadmin gets {is_superadmin: true, permissions: "*"} '
         "with no `orgs` array. A USER API key caller, a superadmin's too, gets "
         "`orgs` with the key's org alone."

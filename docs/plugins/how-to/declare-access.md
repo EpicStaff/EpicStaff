@@ -22,16 +22,16 @@ the list, with your reasons.
 ```
 
 - `resource_type` and `actions` are the terms of EpicStaff's Roles page:
-  `GET /api/permissions/catalog/` lists every resource type and its actions. One entry per type.
+  `GET /api/permissions/catalog/` lists every resource type and its permissions. One entry per type.
 - `reason` says why, in words an administrator can judge.
 - `access` needs a `backend`: only a backend can call EpicStaff.
 - Eight types cannot be declared, because their endpoints never accept a plugin's credentials:
   `organizations`, `memberships`, `roles`, `api_keys`, `audit`, `user_audit`, `chats` and
   `dashboard`. Upload refuses them.
 
-## Pick the actions
+## Pick the permissions
 
-Each call needs the action its endpoint needs from a person:
+Each call needs the permission its endpoint needs from a person:
 
 | To | Declare |
 |---|---|
@@ -52,7 +52,7 @@ code, when someone in the organization runs it.
 or `update`, also let the plugin have code of its choosing run in EpicStaff's sandbox, through the
 flows and tools it writes or runs, and the libraries its venvs install or its packages add. The sandbox has its own network access, and your `outbound_hosts` do not apply to that
 code. `tools` `create` or `update` also lets the plugin point an agent at an MCP server outside
-your `outbound_hosts`. The review warns about it, so ask for these actions only when the plugin
+your `outbound_hosts`. The review warns about it, so ask for these permissions only when the plugin
 needs them. A secret's `update` changes only its value, in place: everything that refers to the
 secret uses the new value from its next run.
 
@@ -70,15 +70,15 @@ secret uses the new value from its next run.
 - **Nothing beyond the declaration on behalf of a person.** Calling on behalf of an Org Admin
   does not add their rights. And calling on behalf of a Viewer does not remove yours: check the
   person's own `epicstaff_permissions` before you do something for them they could not do
-  themselves ([on behalf of a person](../reference/service-account-api.md#on-behalf-of-a-person)).
+  themselves. That answer does not say on which items they hold a permission ([on behalf of a person](../reference/service-account-api.md#on-behalf-of-a-person)).
 
 ## What administrators see
 
 - The SuperAdmin reviews the declaration, with your reasons, before approving the package.
 - An organization's admin who adds your plugin from the Store sees the declaration too, and can
-  add it only when their own role in the organization holds every action it declares
+  add it only when the future permissions of their own role include every permission it declares
   ([The access ceiling](../operator/organization-plugins.md#the-access-ceiling)). The built-in
-  Org Admin holds every action you can declare; a custom role with `organizations.update` that
+  Org Admin holds every permission you can declare; a custom role with `organizations.update` that
   lacks some access you declare cannot add your plugin. The less you declare, the more admins can
   add it.
 - Org Admins see, under **Settings → Plugin activity**, each plugin acting in their organization

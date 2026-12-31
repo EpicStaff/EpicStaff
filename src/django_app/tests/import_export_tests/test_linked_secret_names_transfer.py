@@ -18,6 +18,7 @@ from import_export.archive import ENVELOPE_MEMBER
 from import_export.enums import EntityType
 from import_export.registry import entity_registry
 from import_export.services.import_export_service import check_job_archive
+from rbac.models import OrganizationUser
 from tables.exceptions import CodeWithSecretsRequiresSecretsUsePermissionError
 from tables.import_export.services.partial_export_service import (
     GraphPartialExportService,
@@ -26,6 +27,7 @@ from tables.import_export.services.partial_export_service import (
 from tables.models import AgentNode, Graph, Secret, TelegramTriggerNode, WebhookTrigger
 from tables.models.webhook_models import WebhookTriggerAuth
 from tests.custom_role_fixtures import *  # noqa: F401,F403
+from tests.entity_permission_fixtures import give_rule
 from tests.helpers import UNRESTRICTED_EXPORT_POLICY
 from tests.import_export_tests.linked_secret_sites import (  # noqa: F401  -- fixtures
     EMBEDDING_SITE,
@@ -185,6 +187,32 @@ def test_import_links_a_placeholder_for_a_name_no_live_secret_holds_as_the_revie
         assert site.linked_rows(acme).get().kind == site.auth_kind
     assert inspected.status_code == 200, inspected.content
     assert inspected.data["secret_outcomes"] == {LINKED_NAME: "created"}
+
+
+def test_a_placeholder_is_linked_after_an_earlier_config_of_the_file_linked_a_live_secret(
+    importer, acme, beta
+):
+    """Checking the first config reads which secrets the importer may use; the new one counts too."""
+    export_data = LLM_SITE.file(beta, linkable_secret(beta))
+    export_data[EntityType.LLM_CONFIG].append(
+        {
+            **copy.deepcopy(LLM_SITE.entry(export_data)),
+            "id": 900001,
+            "custom_name": "Second LLM",
+            "api_key_secret_name": "NEW_KEY",
+        }
+    )
+    live = linkable_secret(acme)
+    client = importer(SECRETS_USE_CREATE)
+    role = OrganizationUser.objects.get(user=client.user).role
+    give_rule(role, linkable_secret(acme, "PAYROLL_KEY"), 0)
+
+    response = import_flow(client, export_data)
+
+    assert response.status_code == 200, response.content
+    placeholder = Secret.objects.get(org=acme, name="NEW_KEY", is_placeholder=True)
+    linked = LLM_SITE.linked_rows(acme).values_list("custom_name", "api_key_secret")
+    assert dict(linked) == {"Linked LLM": live.pk, "Second LLM": placeholder.pk}
 
 
 def test_without_create_a_missing_name_links_nothing_and_is_reported(site, importer, acme, beta):

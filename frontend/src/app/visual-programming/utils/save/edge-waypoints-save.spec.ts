@@ -56,7 +56,8 @@ function sentEdges(previous: FlowModel, current: FlowModel): Map<number | undefi
         getConnectionDiff(previous, current, idMap),
         current,
         idMap,
-        1
+        1,
+        previous
     );
     const edges = payload['edge_list'] as { id?: number; metadata?: unknown }[];
     return new Map(edges.map((edge) => [edge.id, edge]));

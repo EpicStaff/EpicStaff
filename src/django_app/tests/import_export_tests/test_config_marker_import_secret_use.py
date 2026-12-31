@@ -2,7 +2,9 @@
 secrets:USE, on every way in: the synchronous import, a paste and an import job's upload.
 
 The file is refused before anything is written, whether or not the secret exists and
-whether the import would create the entity holding the marker or reuse it.
+whether the import would create the entity holding the marker or reuse it. An importer
+who holds Use on other secrets passes that check; a config the import creates is then
+refused for each secret its markers name that this importer may not use.
 
 What an allowed import does with the names is tested in `test_secret_marker_import.py`.
 """
@@ -16,12 +18,18 @@ from import_export.archive import ENVELOPE_MEMBER
 from import_export.enums import EntityType
 from import_export.services.import_export_service import check_job_archive
 from tables.exceptions import CodeWithSecretsRequiresSecretsUsePermissionError
-from tables.models import Graph
+from ai_models.models import LLMConfig
+from rbac.models import OrganizationUser
+from rbac.models.enums import Permission
+from tables.models import Graph, Secret
 from tests.custom_role_fixtures import *  # noqa: F401,F403
+from tests.entity_permission_fixtures import assert_use_denied, give_rule
 from tests.import_export_tests.secret_marker_sites import (  # noqa: F401  -- fixtures
     HEADERS,
+    LLM_CONNECTION_SITE,
     LLM_HEADERS_SITE,
     SECRETS_READ_CREATE,
+    SECRETS_USE,
     TOOL_SETTINGS,
     agent_node,
     copied_nodes_file,
@@ -113,3 +121,33 @@ def test_an_import_job_with_a_marker_is_refused_at_upload_without_use(
         )
 
     assert str(refusal.value.detail) == REFUSAL_DETAIL
+
+
+def test_a_config_marker_naming_a_hidden_secret_is_refused_like_an_absent_one(
+    marker_importer, acme, beta
+):
+    secret = create_secret(acme)
+    client = marker_importer(SECRETS_USE)
+    give_rule(OrganizationUser.objects.get(user=client.user).role, secret, 0)
+    export_data = LLM_CONNECTION_SITE.file(beta)
+
+    hidden = import_flow(client, export_data)
+    Secret.objects.filter(pk=secret.pk).update(name="ANOTHER_NAME")
+    absent = import_flow(client, export_data)
+
+    assert hidden.status_code == 400, hidden.content
+    assert hidden.content == absent.content
+    assert not LLMConfig.objects.filter(org=acme).exists()
+
+
+def test_a_config_marker_naming_a_secret_in_view_without_use_is_refused_naming_it(
+    marker_importer, acme, beta
+):
+    secret = create_secret(acme)
+    client = marker_importer(SECRETS_USE)
+    give_rule(OrganizationUser.objects.get(user=client.user).role, secret, Permission.READ)
+
+    response = import_flow(client, LLM_CONNECTION_SITE.file(beta))
+
+    assert_use_denied(response, secret)
+    assert not LLMConfig.objects.filter(org=acme).exists()

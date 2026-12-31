@@ -6,7 +6,7 @@ from rest_framework import serializers
 
 from rbac.authorship.last_edit import (
     LAST_EDIT_TRACKER_CONTEXT_KEY,
-    OMIT_AUTHORSHIP_CONTEXT_KEY,
+    RENDER_FOR_NO_PERSON_CONTEXT_KEY,
     LastEditTracker,
     affects_last_edits,
 )
@@ -93,13 +93,13 @@ class AuthorSummarySerializerMixin:
     """Render an exposed `created_by` as the author's user summary instead of an id.
 
     Never adds `created_by` to a serializer that does not expose it. A context with
-    `OMIT_AUTHORSHIP_CONTEXT_KEY` keeps the plain id field, which reads `created_by_id`
+    `RENDER_FOR_NO_PERSON_CONTEXT_KEY` keeps the plain id field, which reads `created_by_id`
     without a query. Must precede the DRF serializer base so it post-processes its fields.
     """
 
     def get_fields(self):
         fields = super().get_fields()
-        if AUTHOR_FIELD in fields and not self.context.get(OMIT_AUTHORSHIP_CONTEXT_KEY):
+        if AUTHOR_FIELD in fields and not self.context.get(RENDER_FOR_NO_PERSON_CONTEXT_KEY):
             fields[AUTHOR_FIELD] = UserSummarySerializer(read_only=True, allow_null=True)
         return fields
 
@@ -114,12 +114,12 @@ class LastEditFieldsSerializerMixin(AuthorSummarySerializerMixin):
     Both last-edit fields come from one read of `instance.last_edits.all()` per rendered
     instance, so a queryset that prefetches `last_edits` with its editor (see
     `authorship_prefetches`) adds no query per row. A context with
-    `OMIT_AUTHORSHIP_CONTEXT_KEY` renders without them.
+    `RENDER_FOR_NO_PERSON_CONTEXT_KEY` renders without them.
     """
 
     def get_fields(self):
         fields = super().get_fields()
-        if not self.context.get(OMIT_AUTHORSHIP_CONTEXT_KEY):
+        if not self.context.get(RENDER_FOR_NO_PERSON_CONTEXT_KEY):
             fields["last_edited_by"] = serializers.SerializerMethodField()
             fields["last_edited_at"] = serializers.SerializerMethodField()
         return fields

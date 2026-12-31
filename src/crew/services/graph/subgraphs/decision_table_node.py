@@ -17,7 +17,6 @@ from src.shared.models import (
     DecisionTableNodeData,
     PythonCodeData,
 )
-from src.shared.models.storage_scope import StorageCredentials
 from src.shared.sandbox_answers import sandbox_failure
 from src.shared.sandbox_errors import SANDBOX_SERVER_ERROR_MESSAGE
 
@@ -49,7 +48,6 @@ class DecisionTableNodeSubgraph:
         run_code_execution_service: RunPythonCodeService,
         redis_service=None,
         custom_session_message_writer: CustomSessionMessageWriter | None = None,
-        storage_credentials: StorageCredentials | None = None,
         org_id: int | None = None,
     ):
         self.decision_table_node_data = decision_table_node_data
@@ -64,7 +62,6 @@ class DecisionTableNodeSubgraph:
             custom_session_message_writer or CustomSessionMessageWriter()
         )
         self.run_code_execution_service = run_code_execution_service
-        self.storage_credentials = storage_credentials
         # The session's organization: the sandbox counts each condition run against it.
         self.org_id = org_id
 
@@ -139,7 +136,6 @@ def main(**kwargs) -> bool:
             python_code_data=python_code_data,
             inputs={"variables": state["variables"].model_dump()},
             stop_event=self.stop_event,
-            storage_credentials=self.storage_credentials,
         )
 
         logger.debug(
@@ -177,7 +173,6 @@ def main(variables: dict) -> bool:
             python_code_data=python_code_data,
             inputs={"variables": state["variables"].model_dump()},
             stop_event=self.stop_event,
-            storage_credentials=self.storage_credentials,
         )
         _raise_for_failed_run(python_code_execution_data, group_name)
         result = self._read_result(python_code_execution_data, group_name)

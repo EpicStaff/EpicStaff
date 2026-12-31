@@ -1,10 +1,10 @@
 """Issue, persist, and revoke temporary storage credentials.
 
-Three callers share this module: a graph session (one account per storage grant and
-flow, reused by the nodes that share them), a django "Test run" execution (one
+Three callers share this module: a graph session (one account per distinct file access
+of its machines, reused by the nodes that share it), a django "Test run" execution (one
 per-execution account, no Session involved), and a realtime chat (one
 account reused for the whole voice session). Each mints and persists
-synchronously via `_mint_and_persist`, keyed to its own
+synchronously via `_mint_accounts`, keyed to its own
 `TemporaryStorageAccount` FK (`session`/`python_code_result`/
 `realtime_agent_chat` -- exactly one set per row, see that model's
 `CheckConstraint`). Revocation mirrors that split: one `revoke_for_*` entry
@@ -14,13 +14,16 @@ talks to the storage backend to delete a service account and drop its row.
 Deleting an owner instead cascades its rows away; `storage_credentials.signals` then
 revokes each of those accounts after commit through `revoke_access_key`.
 
+Credentials come from the resolved file access of the machines and nothing else (a code
+slot's flow's Flow files at and under the rows it picks; an agent's surfaces, in a flow only
+where its Flow files allow too): nothing here reads who started the run.
+
 Python code writes to storage without telling django, so each account records the
 folders its policy grants, and a revocation that ends a run first reconciles them into
 the file index (`_reconcile_granted_folders`).
 """
 
 import asyncio
-from collections import defaultdict
 from collections.abc import Collection, Iterable
 from dataclasses import dataclass, field
 from datetime import timedelta
@@ -36,6 +39,8 @@ from realtime.models import RealtimeAgentChat
 from src.shared.models.sessions import SessionData
 from src.shared.models.storage_scope import StorageAction, StorageCredentials
 from tables.models import PythonCodeResult, Session
+from tables.services.machine_file_access.errors import MachineFileAccessTooLargeError
+from tables.services.machine_file_access.file_access_entries import CompiledFileAccess
 from tables.services.storage_service import get_storage_backend
 from tables.services.storage_service.reconciler import StorageReconciler
 
@@ -50,11 +55,7 @@ from storage_credentials.models import TemporaryStorageAccount
 from storage_credentials.policies import build_temporary_policy
 from storage_credentials.resource_names import org_storage_prefix
 from storage_credentials.services.org_credential_store import org_credential_store
-from storage_credentials.services.scope_validator import credential_scope_validator
-from storage_credentials.services.storage_demand_collector import (
-    collect_storage_demand,
-    collect_storage_grant_demand,
-)
+from storage_credentials.services.storage_demand_collector import collect_storage_demand
 
 
 @dataclass(frozen=True)
@@ -62,32 +63,20 @@ class SessionStorageCredentials:
     """The temporary storage accounts minted for one graph session.
 
     Attributes:
-        default: The account for code with no storage grant of its own (an agent's python
-            tool). None when no such code needs storage, or when it could not be issued.
-        by_grant: The account of each `storage_account_key` (grant and flow) used by a
-            storage-using node or code slot. Several keys may share one account when they
-            allow the same actions on the same files.
-        default_failure: Why the default account could not be issued, in words for the
-            user. None when it was issued or not needed.
+        by_access_key: The account of each `storage_access_key` its code runs with.
+            Machines with identical file access share one key and so one account.
+        agent_tools_failure: Why the accounts that only agent and task node tools use
+            could not be issued, in words for the user; that code then runs without
+            storage. None when they were issued or not needed.
     """
 
-    default: StorageCredentials | None = None
-    by_grant: dict[str, StorageCredentials] = field(default_factory=dict)
-    default_failure: str | None = None
+    by_access_key: dict[str, StorageCredentials] = field(default_factory=dict)
+    agent_tools_failure: str | None = None
 
     @property
     def access_keys(self) -> set[str]:
         """The access key of every account, each once."""
-        accounts = [*self.by_grant.values(), *([self.default] if self.default else [])]
-        return {account.access_key for account in accounts}
-
-
-@dataclass(frozen=True)
-class _AccountRequest:
-    """One account to mint: what it may do to the attached paths, and which paths those are."""
-
-    shared_actions: frozenset[StorageAction]
-    allowed_paths: frozenset[str]
+        return {account.access_key for account in self.by_access_key.values()}
 
 
 @dataclass(frozen=True)
@@ -102,209 +91,158 @@ class _PlannedAccount:
 class SessionCredentialService:
     """Service for processing temporary storage credentials."""
 
-    def issue_for_session(
-        self, session_data: SessionData, session_orm: Session, org: Organization
-    ) -> StorageCredentials | None:
-        """Mint and persist the temporary storage account of a session, and return the default one.
-
-        See `issue_session_accounts`, which also returns the accounts of the session's
-        storage grants; this returns only `default`.
-        """
-        return self.issue_session_accounts(session_data, session_orm, org).default
-
     def issue_session_accounts(
         self, session_data: SessionData, session_orm: Session, org: Organization
     ) -> SessionStorageCredentials:
         """Mint and persist the temporary storage accounts a graph session needs.
 
-        Traverses the session graph to determine if storage access is needed. If yes,
-        mints one temporary service account per grant and flow: it allows exactly the
-        grant's actions on the paths attached to that flow, so a sub-flow's grant never
-        reaches its parent's files. Code with no grant (an agent's python tool) gets a
-        default account allowing every action on the paths of that code. The session's
-        own folder (`sessions/<id>/`) allows every action in all of them. Each account is
-        persisted in TemporaryStorageAccount.
+        Mints one account per `storage_access_key` that storage-using code of the
+        session or its sub-flows names: it allows exactly the entries the session
+        carries for that key (`SessionData.storage_access_by_key`), and every action in
+        the session's own folder (`sessions/<id>/`). Machines with identical file
+        access share one key and so one account. Each account is persisted in
+        TemporaryStorageAccount; the accounts of one mint are minted concurrently, and
+        only after every policy of it has been built, so a run is refused before any
+        account exists. Nothing here reads who started the run.
 
-        Entries that end up with the same actions on the same paths share one account.
-        The accounts of the grants are minted concurrently. Nothing here reads who started
-        the run.
-
-        A grant's account must be issued, or the session does not start. The default one is
-        best-effort: whether a tool touches files at all is unknown here, so when it can't
-        be issued the code without a grant runs without storage (its storage fields in
-        `session_data` are cleared) and `default_failure` says why.
+        The accounts of node code must be issued, or the session does not start. Those
+        only python tools of agent and task nodes use are best-effort and minted after
+        the others: whether a tool touches files at all is unknown here, so when they
+        can't be issued that code runs without storage (its storage fields in
+        `session_data` are cleared) and `agent_tools_failure` says why.
 
         Returns:
-            The accounts; empty when no node needs storage.
+            The accounts by access key; empty when no code uses storage.
 
         Raises:
-            CredentialScopeValidationError: If a grant's scope is missing, malformed, or
-            escapes the org's own prefix.
-            OrgStorageCredentialMissingError: If a grant needs an account and the org has no
-            stored storage credential.
-            TemporaryCredentialIssueError: If minting or persisting a grant's account fails.
-            Failure here propagates and stops the session startup.
+            MachineFileAccessTooLargeError: One account of node code has a policy over the
+                storage backend's limit; the message names the nodes that use it.
+            CredentialScopeValidationError: A key has no entries in the session, or a
+                path escapes the org's prefix.
+            OrgStorageCredentialMissingError: Node code needs an account and the org has
+                no stored storage credential.
+            TemporaryCredentialIssueError: If minting or DB persistence of an account of
+                node code fails.
         """
-        needs_storage, union_allowed_paths, node_declared_org_prefix = collect_storage_demand(
-            session_data
-        )
-
-        if not needs_storage:
+        demand = collect_storage_demand(session_data)
+        if not demand.node_names_by_key:
             logger.info("Session {} does not require storage access", session_orm.id)
             return SessionStorageCredentials()
 
-        logger.info(
-            "Session {} requires storage access. Paths: {}, node-declared org_prefix: {}",
-            session_orm.id,
-            union_allowed_paths,
-            node_declared_org_prefix,
-        )
-        demand = collect_storage_grant_demand(session_data)
-        keys_by_request: dict[_AccountRequest, list[str]] = defaultdict(list)
-        for key, (grant, paths) in sorted(demand.accounts.items()):
-            keys_by_request[_AccountRequest(grant.actions, paths)].append(key)
-
-        def mint(requests: list[_AccountRequest]) -> list[StorageCredentials]:
-            return self._mint_accounts(
-                requests=requests,
+        def mint(keys: list[str]) -> dict[str, StorageCredentials]:
+            credentials = self._mint_accounts(
+                accesses=[_access_of(session_data, key) for key in keys],
                 org_id=org.id,
                 fk_field="session",
                 fk_value=session_orm,
                 owner_label=f"session {session_orm.id}",
                 own_paths=[f"sessions/{session_orm.id}/"],
+                node_names=[demand.node_names_by_key[key] for key in keys],
             )
+            return dict(zip(keys, credentials, strict=True))
 
-        credentials_by_request: dict[_AccountRequest, StorageCredentials] = {}
-        if keys_by_request:
-            requests = list(keys_by_request)
-            credentials_by_request = dict(zip(requests, mint(requests), strict=True))
-
-        default = None
-        default_failure = None
-        if demand.has_ungranted:
-            # Every action for ungranted tool code is an accepted risk. See `_visit_tools`
-            # in storage_demand_collector.py.
-            default_request = _AccountRequest(frozenset(StorageAction), demand.ungranted_paths)
-            default = credentials_by_request.get(default_request)
-            if default is None:
-                # A mint of its own, after the others: one failed mint undoes every account
-                # of its call, and the grants' accounts must outlive this one's failure.
-                try:
-                    default = mint([default_request])[0]
-                except StorageCredentialError as error:
-                    logger.warning(
-                        "Session {} starts with its agents' tools without storage: {}",
-                        session_orm.id,
-                        error,
-                    )
-                    default_failure = str(error)
-                    for code in demand.ungranted_code:
+        node_code_keys = sorted(demand.node_names_by_key.keys() - demand.tool_code_by_key.keys())
+        tool_keys = sorted(demand.tool_code_by_key)
+        logger.info(
+            "Session {} requires {} storage account(s)",
+            session_orm.id,
+            len(node_code_keys) + len(tool_keys),
+        )
+        by_access_key = mint(node_code_keys) if node_code_keys else {}
+        agent_tools_failure = None
+        if tool_keys:
+            # A mint of its own, after the others: one failed mint undoes every account of
+            # its call, and the accounts of node code must outlive this one's failure.
+            try:
+                by_access_key.update(mint(tool_keys))
+            except StorageCredentialError as error:
+                logger.warning(
+                    "Session {} starts with its agents' tools without storage: {}",
+                    session_orm.id,
+                    error,
+                )
+                agent_tools_failure = str(error)
+                for key in tool_keys:
+                    for code in demand.tool_code_by_key[key]:
                         code.drop_storage()
-
         return SessionStorageCredentials(
-            default=default,
-            by_grant={
-                key: credentials_by_request[request]
-                for request, keys in keys_by_request.items()
-                for key in keys
-            },
-            default_failure=default_failure,
+            by_access_key=by_access_key, agent_tools_failure=agent_tools_failure
         )
 
     def issue_for_test_run(
         self,
         python_code_result: PythonCodeResult,
-        storage_allowed_paths: list[str],
-        org_id: int,
         *,
+        access: CompiledFileAccess,
+        org_id: int | None,
         own_paths: list[str],
-        shared_actions: frozenset[StorageAction],
     ) -> StorageCredentials:
-        """Mint and persist temporary storage credentials for a django "Test run"
-        execution. Unlike `issue_for_session`, the caller has already determined
-        `use_storage=True`, so this always mints (never returns None).
+        """Mint and persist temporary storage credentials for a django "Test run" execution.
 
-        `shared_actions` is what the code may do to `storage_allowed_paths` outside
-        `own_paths`: the saved grant of a tested node, none for bare tool code.
+        The caller has already determined `use_storage=True`, so this always mints. The
+        account allows exactly the entries of `access`, as a real run of the tested slot
+        gets them (none for bare tool code), and every action in `own_paths`.
 
         Raises:
-            CredentialScopeValidationError: If the given scope is missing,
-            malformed, or escapes the org's own prefix.
+            MachineFileAccessTooLargeError: The policy is over the storage backend's limit.
+            CredentialScopeValidationError: A path escapes the org's prefix.
             OrgStorageCredentialMissingError: If the org has no stored storage credential.
             TemporaryCredentialIssueError: If minting or DB persistence fails.
         """
-        return self._mint_and_persist(
-            allowed_paths=storage_allowed_paths,
+        return self._mint_accounts(
+            accesses=[access],
             org_id=org_id,
             fk_field="python_code_result",
             fk_value=python_code_result,
             owner_label=f"test-run {python_code_result.execution_id}",
             own_paths=own_paths,
-            shared_actions=shared_actions,
-        )
+        )[0]
 
     def issue_for_realtime_chat(
         self,
         realtime_agent_chat: RealtimeAgentChat,
-        storage_allowed_paths: list[str],
-        org_id: int,
+        *,
+        access: CompiledFileAccess,
+        org_id: int | None,
     ) -> StorageCredentials:
-        """Mint and persist temporary storage credentials for a realtime chat
-        session. One account for the whole chat, reused by every storage tool
-        call within it (mirrors `issue_for_session`'s one-per-session reuse).
+        """Mint and persist temporary storage credentials for a realtime chat session.
+
+        One account for the whole chat, reused by every storage tool call within it,
+        allowing exactly the entries of `access`. A chat has no folder of its own.
 
         Raises:
-            CredentialScopeValidationError: If the given scope is missing,
-            malformed, or escapes the org's own prefix.
+            MachineFileAccessTooLargeError: The policy is over the storage backend's limit.
+            CredentialScopeValidationError: Nothing is allowed, or a path escapes the
+                org's prefix.
             OrgStorageCredentialMissingError: If the org has no stored storage credential.
             TemporaryCredentialIssueError: If minting or DB persistence fails.
         """
-        return self._mint_and_persist(
-            allowed_paths=storage_allowed_paths,
+        return self._mint_accounts(
+            accesses=[access],
             org_id=org_id,
             fk_field="realtime_agent_chat",
             fk_value=realtime_agent_chat,
             owner_label=f"realtime chat {realtime_agent_chat.id}",
             own_paths=[],
-            shared_actions=frozenset(StorageAction),
-        )
-
-    def _mint_and_persist(
-        self,
-        *,
-        allowed_paths: list[str],
-        org_id: int,
-        fk_field: str,
-        fk_value,
-        owner_label: str,
-        own_paths: list[str],
-        shared_actions: frozenset[StorageAction],
-    ) -> StorageCredentials:
-        """Mint and persist the one account of a test run or a realtime chat; see `_mint_accounts`."""
-        return self._mint_accounts(
-            requests=[_AccountRequest(shared_actions, frozenset(allowed_paths))],
-            org_id=org_id,
-            fk_field=fk_field,
-            fk_value=fk_value,
-            owner_label=owner_label,
-            own_paths=own_paths,
         )[0]
 
     def _mint_accounts(
         self,
         *,
-        requests: list[_AccountRequest],
+        accesses: list[CompiledFileAccess],
         org_id: int,
         fk_field: str,
         fk_value,
         owner_label: str,
         own_paths: list[str],
+        node_names: list[list[str]] | None = None,
     ) -> list[StorageCredentials]:
         """Shared mint + persist body for all three `issue_for_*` entry points.
 
-        Mints one account per entry of `requests` concurrently, and returns their
+        Mints one account per entry of `accesses` concurrently, and returns their
         credentials in the same order. Every account of a call belongs to the same owner
-        and is persisted with its own actions and folders.
+        and is persisted with its own actions and folders. Every policy is built before
+        anything is minted, so a policy that does not fit refuses the whole call.
 
         Not best-effort: any failure here -- minting or persisting -- raises
         `TemporaryCredentialIssueError` and leaves no account of this call; whether the
@@ -316,60 +254,31 @@ class SessionCredentialService:
         run ends (`revoke_for_*`) or when its owner is deleted (`revoke_access_key`, from the
         `pre_delete` receiver in `storage_credentials.signals`).
 
-        `allowed_paths` are namespaced under the prefix of the org named by
-        `org_id` -- the org whose credentials do the minting -- never under a
-        prefix declared by the graph data being executed. The two are expected to
-        agree; deriving it here is what makes a tampered or stale node-level
-        `storage_org_prefix` unable to reach another org's objects.
+        Paths are placed under the prefix of the org named by `org_id` -- the org whose
+        credentials do the minting -- never under a prefix declared by the graph data
+        being executed. `own_paths` are the run's own folders, computed by the caller and
+        never read from node data; they always allow every action.
 
-        `own_paths` are the run's own folders, computed by the caller and never read
-        from node data; they always allow every action. The rest of a request's
-        `allowed_paths` allow only its `shared_actions`. A request with none of them has
-        the shared folders left out, and the run still gets its own folders.
+        Args:
+            node_names: Per access, the nodes that use it, named when its policy does
+                not fit.
 
         Raises:
-            CredentialScopeValidationError: A request has neither `allowed_paths` nor an
-                own folder, or a path escapes the org prefix, or nothing is left to grant
-                because an account may do nothing to the shared folders and the run has
-                no folder of its own, or a path holds an IAM wildcard or policy variable.
-            TemporaryPolicyTooLargeError: too many files are attached for one policy.
+            MachineFileAccessTooLargeError: A policy is over the backend's size limit.
+            CredentialScopeValidationError: A path escapes the org prefix or holds an IAM
+                wildcard or policy variable, or an account would allow nothing.
             OrgStorageCredentialMissingError: the organization has no stored storage credential.
             TemporaryCredentialIssueError: minting or persisting failed.
         """
-        planned: list[_PlannedAccount] = []
-        for request in requests:
-            shared_actions = request.shared_actions
-            # The run's own folders count as paths of the request: code in a sub-flow
-            # with no attached files has no paths of its own, and still runs with the
-            # session's folder.
-            scoped_folders = credential_scope_validator.validate(
+        planned = [
+            _plan_account(
+                access,
                 org_id=org_id,
-                storage_org_prefix=org_storage_prefix(org_id),
-                storage_allowed_paths=sorted({*request.allowed_paths, *own_paths}),
                 own_paths=own_paths,
+                node_names=node_names[index] if node_names else None,
             )
-            shared_folders = scoped_folders.shared
-            if not shared_actions:
-                logger.info(
-                    "Dropping {} shared storage folder(s) of an account of {}: it may do "
-                    "nothing to them",
-                    len(shared_folders),
-                    owner_label,
-                )
-                shared_folders = frozenset()
-            if not shared_folders and not scoped_folders.own:
-                raise CredentialScopeValidationError(
-                    "You don't have access to the files this agent's tools use."
-                )
-            policy = build_temporary_policy(
-                bucket=settings.STORAGE_BUCKET_NAME,
-                shared_folders=set(shared_folders),
-                shared_actions=shared_actions,
-                own_folders=set(scoped_folders.own),
-            )
-            planned.append(
-                _PlannedAccount(shared_actions, scoped_folders.own | shared_folders, policy)
-            )
+            for index, access in enumerate(accesses)
+        ]
 
         try:
             org_creds = org_credential_store.get(org_id=org_id)
@@ -417,7 +326,7 @@ class SessionCredentialService:
                         access_key=access_key,
                         issued_at=issued_at,
                         shared_actions=[action.value for action in shared_action_list],
-                        granted_folders=self._org_relative_grants(org_id, account.granted_folders),
+                        granted_folders=sorted(account.granted_folders),
                         **{fk_field: fk_value},
                     )
                 )
@@ -466,12 +375,6 @@ class SessionCredentialService:
                 org_id,
                 error,
             )
-
-    @staticmethod
-    def _org_relative_grants(org_id: int, scoped_folders: Iterable[str]) -> list[str]:
-        """The granted paths without the org prefix, sorted, in the form the file index uses."""
-        org_prefix = f"{org_storage_prefix(org_id)}/"
-        return sorted(folder.removeprefix(org_prefix) for folder in scoped_folders)
 
     async def _mint_temporary_service_accounts(
         self, org_creds, policies: list[dict], expiration: timedelta
@@ -705,8 +608,8 @@ class SessionCredentialService:
     def _revoke_and_delete(self, *, owner_filter: dict, org_id_path: str, owner_label: str) -> None:
         """Shared revoke + delete body for all three `revoke_for_*` entry points.
 
-        Revokes every account of the owner: a graph session has several when its nodes
-        carry different storage grants or live in flows with different files. The accounts
+        Revokes every account of the owner: a graph session has several when its machines
+        have different file access. The accounts
         of one organization are revoked together, with one credential lookup and one
         gateway. Deletes the `TemporaryStorageAccount` rows, in one query, only for the
         accounts the backend confirms are gone; the others are still revoked. A failed
@@ -891,6 +794,52 @@ class SessionCredentialService:
             await gateway.delete_service_account(access_key)
         finally:
             await gateway.close()
+
+
+def _access_of(session_data: SessionData, key: str) -> CompiledFileAccess:
+    """The file access entries the session carries for `key`; fails closed without one."""
+    entries = session_data.storage_access_by_key.get(key)
+    if entries is None:
+        logger.error("Session {} carries no file access for key {}", session_data.id, key)
+        raise CredentialScopeValidationError()
+    return CompiledFileAccess(entries=tuple(entries))
+
+
+def _plan_account(
+    access: CompiledFileAccess,
+    *,
+    org_id: int | None,
+    own_paths: list[str],
+    node_names: list[str] | None,
+) -> _PlannedAccount:
+    """Build the policy of one account, naming `node_names` if it does not fit.
+
+    Fails closed: without an organization there is no prefix to confine the paths to.
+    """
+    if not org_id:
+        raise CredentialScopeValidationError(
+            "This organization isn't set up for file storage yet. Please contact support."
+        )
+    try:
+        policy = build_temporary_policy(
+            settings.STORAGE_BUCKET_NAME,
+            org_prefix=org_storage_prefix(org_id),
+            access=access,
+            own_folders=set(own_paths),
+        )
+    except MachineFileAccessTooLargeError:
+        if not node_names:
+            raise
+        names = ", ".join(f"'{name}'" for name in node_names)
+        raise MachineFileAccessTooLargeError(
+            f"{names}: {MachineFileAccessTooLargeError.default_detail}"
+        ) from None
+    allowed = [entry for entry in access.entries if entry.allowed_actions]
+    return _PlannedAccount(
+        shared_actions=frozenset().union(*(entry.allowed_actions for entry in allowed)),
+        granted_folders=frozenset([*own_paths, *(entry.path for entry in allowed)]),
+        policy=policy,
+    )
 
 
 session_credential_service = SessionCredentialService()

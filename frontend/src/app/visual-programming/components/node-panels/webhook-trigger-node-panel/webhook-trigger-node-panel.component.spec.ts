@@ -6,10 +6,15 @@ import { NO_ERRORS_SCHEMA, signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { ReactiveFormsModule } from '@angular/forms';
 import { By } from '@angular/platform-browser';
-import { CustomInputComponent, ExecutionTimeoutFormField, WebhookLegacyUrlComponent } from '@shared/components';
+import {
+    CustomInputComponent,
+    ExecutionTimeoutFormField,
+    JsonEditorComponent,
+    WebhookLegacyUrlComponent,
+} from '@shared/components';
 import { ActionCode, ResourceCode, WebhookTriggerModel } from '@shared/models';
 import { SecretsStorageService } from '@shared/services';
-import { Subject } from 'rxjs';
+import { of, Subject } from 'rxjs';
 
 import { GraphDto } from '../../../../features/flows/models/graph.model';
 import { PermissionsService } from '../../../../services/auth/permissions.service';
@@ -37,6 +42,8 @@ import {
     FLOW_ACTIONS_WITHOUT_USE,
     grantPermissions,
 } from '../../../utils/testing/permissions.fixture';
+import { NodeFlowFilesFieldComponent } from '../shared/node-flow-files-field/node-flow-files-field.component';
+import { provideFlowFiles, toggleFlowFile } from '../shared/node-flow-files-field/node-flow-files-field.testing';
 import {
     PYTHON_CODE_RUNNING_MESSAGE,
     SAVE_GRAPH_BEFORE_CODE_RUN_MESSAGE,
@@ -44,7 +51,6 @@ import {
     SAVE_TO_RUN_LATEST_CODE_MESSAGE,
     STORED_GRAPH_OUTDATED_MESSAGE,
 } from '../shared/python-code-test-run/stored-python-code';
-import { StorageGrantsFieldComponent } from '../shared/storage-grants-field/storage-grants-field.component';
 import {
     INVALID_TEST_PAYLOAD_NOT_SAVED_MESSAGE,
     TEST_PAYLOAD_SAVED_OTHER_CHANGES_NOT_SAVED_MESSAGE,
@@ -258,7 +264,10 @@ describe('WebhookTriggerNodePanelComponent code that reads secrets', () => {
                         canEditSecrets: () => canUseSecrets,
                     },
                 },
-                SECRETS_STORAGE,
+                {
+                    provide: SecretsStorageService,
+                    useValue: { ...SECRETS_STORAGE.useValue, canUseSecret: () => canUseSecrets },
+                },
                 { provide: RuffWasmService, useValue: { check: () => Promise.resolve([]) } },
                 { provide: RuffDiagnosticsService, useValue: { setMarkers: () => {}, hasSyntaxErrors: () => false } },
             ],
@@ -729,7 +738,7 @@ describe('WebhookTriggerNodePanelComponent run python code', () => {
     });
 });
 
-describe('WebhookTriggerNodePanelComponent and the Use permission on flows', () => {
+describe('WebhookTriggerNodePanelComponent and the Run permission on this flow', () => {
     let fixture: ComponentFixture<WebhookTriggerNodePanelComponent>;
     let toast: { info: ReturnType<typeof vi.fn>; warning: ReturnType<typeof vi.fn> };
 
@@ -794,102 +803,6 @@ describe('WebhookTriggerNodePanelComponent and the Use permission on flows', () 
     );
 });
 
-describe('WebhookTriggerNodePanelComponent storage grant lock', () => {
-    const PARTIAL_FILES = [ActionCode.Read, ActionCode.Create, ActionCode.Update];
-    const ALL_FILES = [...PARTIAL_FILES, ActionCode.Delete];
-    const EVERYTHING: Partial<GetWebhookTriggerNodeRequest> = {
-        storage_grant_read: true,
-        storage_grant_write: true,
-        storage_grant_delete: true,
-    };
-    const NOTHING: Partial<GetWebhookTriggerNodeRequest> = {
-        storage_grant_read: false,
-        storage_grant_write: false,
-        storage_grant_delete: false,
-    };
-
-    /** `savedGrants` are what the backend holds; `grants` are the canvas node's. */
-    function open(
-        files: ActionCode[],
-        grants: Partial<GetWebhookTriggerNodeRequest>,
-        savedGrants: Partial<GetWebhookTriggerNodeRequest> = grants
-    ): ComponentFixture<WebhookTriggerNodePanelComponent> {
-        TestBed.configureTestingModule({
-            providers: [
-                provideLoadedExecutionTimeoutLimits(),
-                provideHttpClient(),
-                provideHttpClientTesting(),
-                { provide: ToastService, useValue: { warning: vi.fn() } },
-                {
-                    provide: PermissionsService,
-                    useValue: {
-                        can: (resource: ResourceCode, action: ActionCode) =>
-                            resource === ResourceCode.Files ? files.includes(action) : true,
-                        canAny: () => true,
-                        canEditSecrets: () => true,
-                        isActivePermissionsLoaded: () => true,
-                    },
-                },
-                SECRETS_STORAGE,
-            ],
-        });
-        TestBed.overrideComponent(WebhookTriggerNodePanelComponent, {
-            set: { imports: [NgTemplateOutlet], schemas: [NO_ERRORS_SCHEMA] },
-        });
-        const fixture = TestBed.createComponent(WebhookTriggerNodePanelComponent);
-        const canvasNode = mapWebhookTriggerNodeToModel({ ...DTO, ...grants });
-        TestBed.inject(SavedFlowStateService).setSavedFlow({
-            nodes: [{ ...mapWebhookTriggerNodeToModel({ ...DTO, ...savedGrants }), id: canvasNode.id }],
-            connections: [],
-        });
-        fixture.componentRef.setInput('node', canvasNode);
-        fixture.detectChanges();
-        return fixture;
-    }
-
-    it('saves only unticking Delete from a panel locked by a Files permission the user lacks', () => {
-        const fixture = open(PARTIAL_FILES, EVERYTHING);
-        const panel = fixture.componentInstance;
-        expect(panel.isReadOnly()).toBe(true);
-
-        panel.form.get('storage_grants')!.setValue({ read: true, write: true, delete: false });
-        const saved = panel.onSave();
-
-        expect(saved?.storageGrants).toEqual({ read: true, write: true, delete: false });
-        expect(saved?.node_name).toBe(DTO.node_name);
-        expect(saved?.data.python_code.code).toBe(DTO.python_code.code);
-    });
-
-    it("saves unticking Delete from a locked panel through the shell's Save", () => {
-        const fixture = open(PARTIAL_FILES, EVERYTHING);
-        const requestSaveNode = vi
-            .spyOn(TestBed.inject(SidePanelService), 'requestSaveNode')
-            .mockImplementation(() => undefined);
-
-        fixture.componentInstance.form.get('storage_grants')!.setValue({ read: true, write: true, delete: false });
-        fixture.componentInstance.onSaveClick();
-
-        expect(requestSaveNode).toHaveBeenCalledTimes(1);
-        const savedNode = requestSaveNode.mock.calls[0][0] as WebhookTriggerNodeModel;
-        expect(savedNode.storageGrants).toEqual({ read: true, write: true, delete: false });
-    });
-
-    it('stays locked while the canvas boxes are unticked but the backend still holds them', () => {
-        const fixture = open(PARTIAL_FILES, NOTHING, EVERYTHING);
-
-        expect(fixture.componentInstance.isReadOnly()).toBe(true);
-    });
-
-    it.each([
-        { case: 'a node whose boxes are all unticked, whatever the role holds', files: [], grants: NOTHING },
-        { case: 'a user holding every permission behind the ticked boxes', files: ALL_FILES, grants: EVERYTHING },
-    ])('does not lock $case', ({ files, grants }) => {
-        const fixture = open(files, grants);
-
-        expect(fixture.componentInstance.isReadOnly()).toBe(false);
-    });
-});
-
 // jsdom has no ResizeObserver; the overflow directive behind <app-button> only needs it to exist.
 class ResizeObserverStub {
     observe(): void {}
@@ -929,13 +842,7 @@ describe('WebhookTriggerNodePanelComponent old URL of its trigger', () => {
         vi.unstubAllGlobals();
     });
 
-    /** `storageGrants` are ticked on the node as saved; `fileActions` are what the role holds on files. */
-    function open(permissions: {
-        flowActions: ActionCode[];
-        webhookActions: ActionCode[];
-        fileActions?: ActionCode[];
-        storageGrants?: Partial<GetWebhookTriggerNodeRequest>;
-    }): void {
+    function open(permissions: { flowActions: ActionCode[]; webhookActions: ActionCode[] }): void {
         TestBed.configureTestingModule({
             providers: [
                 provideLoadedExecutionTimeoutLimits(),
@@ -958,11 +865,11 @@ describe('WebhookTriggerNodePanelComponent old URL of its trigger', () => {
                 imports: [
                     ReactiveFormsModule,
                     CustomInputComponent,
-                    StorageGrantsFieldComponent,
                     NgTemplateOutlet,
                     CodeEditorComponent,
                     WebhookLegacyUrlComponent,
                     WebhookTriggerCardComponent,
+                    NodeFlowFilesFieldComponent,
                 ],
                 schemas: [NO_ERRORS_SCHEMA],
             },
@@ -972,13 +879,16 @@ describe('WebhookTriggerNodePanelComponent old URL of its trigger', () => {
             [ResourceCode.Flows]: permissions.flowActions,
             [ResourceCode.Webhooks]: permissions.webhookActions,
             [ResourceCode.Secrets]: [ActionCode.Use],
-            [ResourceCode.Files]: permissions.fileActions ?? [],
         });
         httpMock = TestBed.inject(HttpTestingController);
         overlay = TestBed.inject(OverlayContainer).getContainerElement();
         fixture = TestBed.createComponent(WebhookTriggerNodePanelComponent);
-        const node = mapWebhookTriggerNodeToModel({ ...DTO, webhook_trigger: 7, ...permissions.storageGrants });
-        TestBed.inject(SavedFlowStateService).setSavedFlow({ nodes: [node], connections: [] });
+        const node = mapWebhookTriggerNodeToModel({ ...DTO, webhook_trigger: 7 });
+        TestBed.inject(SavedFlowStateService).setSavedFlow({
+            nodes: [node],
+            connections: [],
+            storageFilePermissions: [],
+        });
         fixture.componentRef.setInput('node', node);
         fixture.detectChanges();
         answerTriggerList([UPGRADED_TRIGGER, OTHER_TRIGGER]);
@@ -1056,18 +966,6 @@ describe('WebhookTriggerNodePanelComponent old URL of its trigger', () => {
         expect(stopButton()).toBeNull();
     });
 
-    it('offers Stop to a user locked out of the node only by a storage grant, which is about files, not the trigger', () => {
-        open({
-            flowActions: FLOW_ACTIONS_WITH_USE,
-            webhookActions: [ActionCode.Read, ActionCode.Update],
-            fileActions: [ActionCode.Read, ActionCode.Create, ActionCode.Update],
-            storageGrants: { storage_grant_read: true, storage_grant_write: true, storage_grant_delete: true },
-        });
-
-        expect(fixture.componentInstance.isReadOnly()).toBe(true);
-        expect(stopButton()).not.toBeNull();
-    });
-
     it('keeps the trigger picked meanwhile when a stop of the previous one is answered late', () => {
         openAsEditor();
         stopAndAnswer('confirm');
@@ -1128,11 +1026,11 @@ describe('WebhookTriggerNodePanelComponent trigger card', () => {
                 imports: [
                     ReactiveFormsModule,
                     CustomInputComponent,
-                    StorageGrantsFieldComponent,
                     NgTemplateOutlet,
                     CodeEditorComponent,
                     WebhookTriggerCardComponent,
                     WebhookLegacyUrlComponent,
+                    NodeFlowFilesFieldComponent,
                 ],
                 schemas: [NO_ERRORS_SCHEMA],
             },
@@ -1146,7 +1044,11 @@ describe('WebhookTriggerNodePanelComponent trigger card', () => {
         httpMock = TestBed.inject(HttpTestingController);
         const fixture = TestBed.createComponent(WebhookTriggerNodePanelComponent);
         const node = mapWebhookTriggerNodeToModel({ ...DTO, webhook_trigger: OFFLINE.id ?? null });
-        TestBed.inject(SavedFlowStateService).setSavedFlow({ nodes: [node], connections: [] });
+        TestBed.inject(SavedFlowStateService).setSavedFlow({
+            nodes: [node],
+            connections: [],
+            storageFilePermissions: [],
+        });
         fixture.componentRef.setInput('node', node);
         fixture.detectChanges();
         httpMock.expectOne(LIST_URL).flush({ results: [OFFLINE] });
@@ -1168,5 +1070,52 @@ describe('WebhookTriggerNodePanelComponent trigger card', () => {
         expect(onlineSwitch().checked).toBe(true);
         expect(fixture.componentInstance.isDirty()).toBe(false);
         expect(fixture.componentInstance.form.value.webhook_trigger).toBe(7);
+    });
+});
+
+describe('WebhookTriggerNodePanelComponent files', () => {
+    beforeEach(() => vi.stubGlobal('ResizeObserver', ResizeObserverStub));
+    afterEach(() => vi.unstubAllGlobals());
+
+    it('saves the node with the picks of its Files field', () => {
+        TestBed.configureTestingModule({
+            providers: [
+                provideLoadedExecutionTimeoutLimits(),
+                provideHttpClient(),
+                provideHttpClientTesting(),
+                { provide: ConfigService, useValue: { apiUrl: '/api/' } as unknown as ConfigService },
+                {
+                    provide: ToastService,
+                    useValue: { info: vi.fn(), warning: vi.fn(), success: vi.fn(), error: vi.fn() },
+                },
+                {
+                    provide: SecretsStorageService,
+                    useValue: { ...SECRETS_STORAGE.useValue, getSecrets: () => of([]), canUseSecret: () => true },
+                },
+                { provide: RuffWasmService, useValue: { check: () => Promise.resolve([]) } },
+                { provide: RuffDiagnosticsService, useValue: { setMarkers: () => {}, hasSyntaxErrors: () => false } },
+            ],
+        });
+        // The panel's real template and fields; only the Monaco editors (code, test payload) are left empty.
+        TestBed.overrideComponent(CodeEditorComponent, { set: { template: '', imports: [] } });
+        TestBed.overrideComponent(JsonEditorComponent, { set: { template: '', imports: [] } });
+        grantPermissions({
+            [ResourceCode.Flows]: FLOW_ACTIONS_WITH_USE,
+            [ResourceCode.Webhooks]: [ActionCode.Read, ActionCode.Update],
+            [ResourceCode.Secrets]: [ActionCode.Use],
+        });
+        provideFlowFiles();
+        const fixture = TestBed.createComponent(WebhookTriggerNodePanelComponent);
+        fixture.componentRef.setInput('node', {
+            ...mapWebhookTriggerNodeToModel(DTO),
+            graphStorageFilePermissions: [null],
+        });
+        fixture.detectChanges();
+
+        toggleFlowFile(fixture, 'notes.txt');
+        const picks = fixture.componentInstance.onSaveSilently()?.graphStorageFilePermissions;
+
+        expect(picks).toHaveLength(2);
+        expect(picks).toEqual(expect.arrayContaining([null, 21]));
     });
 });

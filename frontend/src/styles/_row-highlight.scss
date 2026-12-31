@@ -1,0 +1,8 @@
+// The row under the pointer in a permission table: the whole row lights up in one colour, at every level. Shared by
+// the role editor's rows and the file access list, so both highlight alike. Include it on the row, after every rule
+// that sets the row's own background: the shorthand also covers a background drawn as an image layer.
+@mixin on-hover {
+    &:hover {
+        background: var(--color-hover-row);
+    }
+}

@@ -3,6 +3,7 @@ import { ChangeDetectionStrategy, Component, computed, inject, input, OnChanges,
 import { FormGroup, ReactiveFormsModule } from '@angular/forms';
 import { HelpTooltipComponent, SelectComponent } from '@shared/components';
 import { ActionCode, ResourceCode } from '@shared/models';
+import { canOnEntity } from '@shared/utils';
 
 import { PermissionsService } from '../../../../../services/auth/permissions.service';
 import { CHUNK_STRATEGIES_SELECT_ITEMS } from '../../../constants/constants';
@@ -22,9 +23,11 @@ export class DocumentConfigComponent implements OnChanges {
 
     document = input.required<TableDocument>();
     ragId = input.required<number>();
+    /** The collection of the document: changing its settings edits it. */
+    collection = input.required<{ readonly entity_actions_allowed?: readonly ActionCode[] }>();
 
     canUpdateKnowledges = computed<boolean>(() =>
-        this.permissionService.can(ResourceCode.KnowledgeSources, ActionCode.Update)
+        canOnEntity(this.collection(), ActionCode.Update, this.permissionService, ResourceCode.KnowledgeSources)
     );
 
     selectedStrategy = signal<NaiveRagChunkStrategy | null>(null);

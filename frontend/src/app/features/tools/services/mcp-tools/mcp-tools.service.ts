@@ -3,6 +3,7 @@ import { inject, Injectable } from '@angular/core';
 import {
     ActionCode,
     CreateMcpToolRequest,
+    FileAccessDroppedWarning,
     GetMcpToolRequest,
     ResourceCode,
     UpdateMcpToolRequest,
@@ -75,8 +76,9 @@ export class McpToolsService {
         });
     }
 
-    copyMcpTool(toolId: number): Observable<GetMcpToolRequest> {
-        return this.http.post<GetMcpToolRequest>(
+    /** The copy, with the file access it did not keep (`warnings`). */
+    copyMcpTool(toolId: number): Observable<GetMcpToolRequest & { warnings?: FileAccessDroppedWarning[] }> {
+        return this.http.post<GetMcpToolRequest & { warnings?: FileAccessDroppedWarning[] }>(
             `${this.baseUrl}${toolId}/copy/`,
             {},
             {

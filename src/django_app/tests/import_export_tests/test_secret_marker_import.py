@@ -4,7 +4,8 @@ A marker (`epicstaff_secret(<name>)` in a model config's headers or connection, 
 settings a surface gives a Python tool) is text and stays as the file has it, so nothing is
 linked. The name is decided as one Python code declares: the importing organization's live
 secret is used, a missing one gets a placeholder when the importer may create secrets, and
-otherwise it is reported. The review tells the same before anything is written.
+otherwise a new entity holding it is refused and a reused one's name is reported. The review
+tells what becomes of each name before anything is written.
 
 Who may import such a file is tested in `test_config_marker_import_secret_use.py`; here
 only which entries of a file count for that check.
@@ -140,18 +141,31 @@ def test_a_name_only_a_binned_secret_holds_gets_a_new_placeholder(marker_importe
     assert Secret.all_objects.filter(pk=binned.pk).values().get() == binned_row
 
 
-def test_without_create_the_missing_name_is_reported_with_the_place_naming_it(
-    site, marker_importer, acme, beta
+def test_without_create_a_new_entity_naming_a_missing_secret_is_refused_and_writes_nothing(
+    site, marker_importer, beta
 ):
+    """As the entity's own write is: a hidden secret's name must be answered like a missing one."""
     export_data = site.file(beta)
+    client = marker_importer(SECRETS_USE)
+    before = row_counts()
+
+    response = import_flow(client, export_data)
+
+    assert response.status_code == 400, response.content
+    assert row_counts() == before
+
+
+def test_without_create_the_missing_name_of_a_reused_entity_is_reported_with_its_place(
+    marker_importer, acme
+):
+    export_data = LLM_HEADERS_SITE.file(acme)
 
     response = import_flow(marker_importer(SECRETS_USE), export_data)
 
     assert response.status_code == 200, response.content
-    assert response.data["missing_secrets"] == [_missing(site, "not_found")]
+    assert response.data["missing_secrets"] == [_missing(LLM_HEADERS_SITE, "not_found")]
     assert "Secret" not in response.data
     assert not Secret.all_objects.filter(name=MARKED_NAME).exists()
-    assert site.stored(acme) == site.marked_value
 
 
 @pytest.mark.parametrize(
@@ -385,11 +399,13 @@ def test_the_check_for_use_passes_a_malformed_inline_surface(
 # ── flow versions ────────────────────────────────────────────────────────────
 
 
-def test_a_flow_version_naming_a_deleted_secret_brings_no_placeholder(marker_importer, acme):
+def test_a_flow_version_naming_a_deleted_secret_brings_no_placeholder(
+    org_client_as, admin_acme, acme
+):
     """Restored or made into a new flow, the version keeps its text and creates no secret."""
     secret = create_secret(acme)
     graph = agent_node(acme, inline_settings=TOOL_SETTINGS).graph
-    client = marker_importer(SECRETS_USE_CREATE)
+    client = org_client_as(admin_acme, acme)
     version_id = save_version(client=client, graph=graph)
     secret.delete()
     secret_rows = list(Secret.all_objects.values_list("pk", flat=True))

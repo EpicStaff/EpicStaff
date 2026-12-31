@@ -1,12 +1,17 @@
 from __future__ import annotations
 
+from collections.abc import Iterable
+from typing import NamedTuple
+
 from agents.models import AgentDefinition
+from agents.models.surface_models import StorageAccess
 from ai_models.services.org_default_model_resolver import OrgDefaultModelResolver
 from knowledge.models.collection_models import SourceCollection
 from knowledge.models.graphrag_models import GraphRag
 from knowledge.models.naive_rag_models import NaiveRag
 from knowledge.services.rag_lookup_service import RagLookupService
 from loguru import logger
+from rbac.access.entity_permissions.kinds import FILE_ACCESS_FLAGS
 from src.shared.models import (
     AgentDefinitionData,
     BaseToolData,
@@ -19,12 +24,34 @@ from src.shared.models import (
     GraphRagLocalSearchParams,
     GraphRagSearchConfig,
     NaiveRagSearchConfig,
+    PythonCodeToolData,
     S3FileSpec,
     SearchConfigEntry,
 )
-from tables.models.graph_models import GraphStorageFile, StorageFile
+from src.shared.models.storage_scope import StorageAccessEntry, StorageAction
+from tables.models.graph_models import StorageFile
 from tables.services.converter_service import ConverterService, secret_names_prefetch
+from tables.services.machine_file_access.file_access_entries import (
+    CompiledFileAccess,
+    entry_path,
+    register_storage_access,
+)
+from tables.services.machine_file_access.file_access_resolution import (
+    intersect,
+    resolve_surfaces,
+    to_entries,
+)
+from tables.services.machine_file_access.flow_files import FlowFilesOfRun
+from tables.services.machine_file_access.rows import _rows_naming_files
 from tools.models import McpTool, PythonCodeTool
+
+
+class _SurfaceResources(NamedTuple):
+    """What a node's combined surface hands its agent: tools, files, and the tools' account."""
+
+    tools: list[BaseToolData]
+    s3_files: list[S3FileSpec]
+    storage_access_key: str | None
 
 
 class BaseNodePayloadService:
@@ -87,12 +114,79 @@ class BaseNodePayloadService:
             fallback_llm_warning=fallback_llm_warning,
         )
 
+    def _build_surface_resources(
+        self,
+        combined_surface: CombinedSurfaceData,
+        graph_id: int | None,
+        session_id: int | None,
+        org_id: int | None,
+        storage_access_by_key: dict[str, list[StorageAccessEntry]] | None,
+        flow_files: FlowFilesOfRun | None = None,
+    ) -> _SurfaceResources:
+        """Build the node's tools and file pool, all from its combined surface.
+
+        Each surface's rows are resolved alone, then merged (`resolve_surfaces`); in a flow
+        (`graph_id`) the node gets that only where the flow's Flow files allow too
+        (`intersect`). Only rows of live files of the node's organization count. The
+        node's python tools that use storage run with exactly that file access, as one
+        account; the node gets the key of that account, recorded in
+        `storage_access_by_key`, only when one of its tools uses storage. The file pool
+        names what that access holds. Resolution runs in memory: the files of the
+        surfaces' rows and of the flow's rows are read in one query.
+
+        Args:
+            flow_files: The run's read of the flow's Flow files, shared by its nodes;
+                read for this node alone when omitted.
+        """
+        if flow_files is None and graph_id is not None:
+            flow_files = FlowFilesOfRun(graph_id)
+        storage_items_by_surface = [
+            [item.model_dump() for item in items]
+            for items in combined_surface.storage_items_by_surface
+        ]
+        surface_file_ids = {
+            item["storage_file"] for items in storage_items_by_surface for item in items
+        }
+        # Without a surface row nothing is allowed, so no file is read. The flow's files
+        # are read with the surfaces' so the file pool names a Flow files row too.
+        flow_file_ids = (
+            set(flow_files.columns_by_file_id)
+            if surface_file_ids and flow_files is not None
+            else set()
+        )
+        storage_files_by_id = StorageFile.objects.filter(
+            pk__in=surface_file_ids | flow_file_ids, org_id=org_id
+        ).in_bulk()
+        access = resolve_surfaces(
+            _rows_naming_files(items, storage_files_by_id) for items in storage_items_by_surface
+        )
+        if flow_files is not None:
+            access = intersect(access, flow_files.access)
+        storage_access = to_entries(access)
+        tools = self._build_tool_pool(
+            combined_surface, graph_id, session_id, storage_access, org_id=org_id
+        )
+        tools_use_storage = any(
+            isinstance(tool.data, PythonCodeToolData)
+            and tool.data.python_code.storage_access_key is not None
+            for tool in tools
+        )
+        return _SurfaceResources(
+            tools=tools,
+            s3_files=self._build_s3_pool(storage_access, storage_files_by_id.values()),
+            storage_access_key=(
+                register_storage_access(storage_access, storage_access_by_key)
+                if tools_use_storage
+                else None
+            ),
+        )
+
     def _build_tool_pool(
         self,
         combined_surface: CombinedSurfaceData,
         graph_id: int | None,
         session_id: int | None,
-        s3_files: list[S3FileSpec],
+        storage_access: CompiledFileAccess,
         org_id: int | None = None,
     ) -> list[BaseToolData]:
         """Convert the surface's allowed python and MCP tools into tool payloads.
@@ -105,7 +199,6 @@ class BaseNodePayloadService:
         allowed_mcp_tool_ids = [
             entry.mcp_tool for entry in combined_surface.mcp_tools if entry.mode == "allow"
         ]
-        surface_storage_paths = [spec.path for spec in s3_files]
 
         tools: list[BaseToolData] = []
 
@@ -127,7 +220,7 @@ class BaseNodePayloadService:
                     python_tool,
                     graph_id=graph_id,
                     session_id=session_id,
-                    storage_allowed_paths_override=surface_storage_paths,
+                    storage_access=storage_access,
                     storage_org_prefix_override=self.converter_service.storage_prefix_for_org(
                         org_id
                     ),
@@ -141,101 +234,42 @@ class BaseNodePayloadService:
 
         return tools
 
-    def _build_s3_pool(
-        self, combined_surface: CombinedSurfaceData, graph_id: int | None
-    ) -> list[S3FileSpec]:
-        """Resolve the node's s3 file pool from its surface, capped by the flow.
-
-        The surface grants determine which files a node MAY access; the flow's
-        attached files/folders (GraphStorageFile) determine which paths EXIST
-        for this run. Effective pool = surface grants ∩ flow-attached paths,
-        where a surface-granted path passes the ceiling if it exactly matches
-        a flow-attached path or sits inside a flow-attached folder. A surface
-        grant broader than the flow attachment (e.g. surface grants a folder,
-        flow only attached one file in it) does not pass — the flow attachment
-        is a ceiling, never narrowed back out for the user. When `graph_id` is
-        None (standalone / non-flow runs), the flow ceiling does not apply and
-        the surface stays authoritative.
-        """
-        access_flags_by_file_id = {
-            entry.storage_file: entry for entry in combined_surface.storage_items
-        }
-        allowed_file_ids = [
-            file_id
-            for file_id, entry in access_flags_by_file_id.items()
-            if "allow" in (entry.can_list, entry.can_view, entry.can_edit, entry.can_delete)
-        ]
-
-        storage_files = list(StorageFile.objects.filter(pk__in=allowed_file_ids))
-        if graph_id is not None:
-            storage_files = self._filter_within_flow_ceiling(storage_files, graph_id)
-
-        s3_files: list[S3FileSpec] = []
-        for storage_file in storage_files:
-            entry = access_flags_by_file_id[storage_file.pk]
-            s3_files.append(
-                S3FileSpec(
-                    id=storage_file.pk,
-                    path=storage_file.path,
-                    metadata={
-                        "name": storage_file.name,
-                        "item_type": storage_file.item_type,
-                        "size": storage_file.size,
-                        "flags": {
-                            "can_list": entry.can_list,
-                            "can_view": entry.can_view,
-                            "can_edit": entry.can_edit,
-                            "can_delete": entry.can_delete,
-                        },
-                    },
-                )
-            )
-
-        return s3_files
-
-    def _filter_within_flow_ceiling(
-        self, storage_files: list[StorageFile], graph_id: int
-    ) -> list[StorageFile]:
-        """Keep only `storage_files` whose path is covered by a path the flow
-        attached: an exact match, or nested inside an attached folder (whose
-        path always ends with '/'). Drops and logs anything a surface grants
-        that the flow never attached — a narrower grant than the flow
-        attachment still passes (e.g. flow attaches a folder, surface grants
-        one file in it); a broader one does not (surface grants a folder, flow
-        only attached one file in it)."""
-        attached_paths = set(
-            GraphStorageFile.objects.filter(graph_id=graph_id).values_list(
-                "storage_file__path", flat=True
-            )
-        )
-        attached_folder_paths = [path for path in attached_paths if path.endswith("/")]
-
-        kept: list[StorageFile] = []
-        for storage_file in storage_files:
-            if self._path_within_flow_ceiling(
-                storage_file.path, attached_paths, attached_folder_paths
-            ):
-                kept.append(storage_file)
-                continue
-
-            logger.warning(
-                "StorageFile {} (path={}) is granted by the surface but not "
-                "attached to graph {}; dropping it from the s3 pool.",
-                storage_file.pk,
-                storage_file.path,
-                graph_id,
-            )
-
-        return kept
-
     @staticmethod
-    def _path_within_flow_ceiling(
-        path: str, attached_paths: set[str], attached_folder_paths: list[str]
-    ) -> bool:
-        if path in attached_paths:
-            return True
+    def _build_s3_pool(
+        storage_access: CompiledFileAccess, storage_files: Iterable[StorageFile]
+    ) -> list[S3FileSpec]:
+        """Describe to the agent each file and folder its file access names, closed ones included.
 
-        return any(path.startswith(folder_path) for folder_path in attached_folder_paths)
+        The list is the access the node's storage account enforces, so the agent is never
+        told of an action its credential refuses. An action an entry allows reads allow,
+        one it closes reads deny: a closed entry (a file or folder closed inside an allowed
+        folder) is what lets the agent's manifest state the refusal there.
+
+        Args:
+            storage_files: The files of the rows the access was resolved from; every
+                entry names one of them.
+        """
+        files_by_path = {
+            entry_path(storage_file.path, storage_file.item_type): storage_file
+            for storage_file in storage_files
+        }
+        return [
+            S3FileSpec(
+                id=storage_file.pk,
+                path=storage_file.path,
+                metadata={
+                    "name": storage_file.name,
+                    "item_type": storage_file.item_type,
+                    "size": storage_file.size,
+                    "flags": {
+                        flag.field_name: _flag_of(entry, flag.storage_action)
+                        for flag in FILE_ACCESS_FLAGS
+                    },
+                },
+            )
+            for entry in storage_access.entries
+            if (storage_file := files_by_path.get(entry.path)) is not None
+        ]
 
     def _build_collection_pool(self, combined_surface: CombinedSurfaceData) -> list[CollectionSpec]:
         collections: list[CollectionSpec] = []
@@ -413,3 +447,10 @@ class BaseNodePayloadService:
             )
 
         return entries
+
+
+def _flag_of(entry: StorageAccessEntry, action: StorageAction) -> str:
+    """The flag the agent is told for `action` on an entry's path: deny, allow or unset."""
+    if action in entry.denied_actions:
+        return StorageAccess.DENY.value
+    return (StorageAccess.ALLOW if action in entry.allowed_actions else StorageAccess.UNSET).value

@@ -35,8 +35,9 @@ describe('key-value node save/load', () => {
         };
         const loaded = mapKeyValueNodeToModel(readDto);
         const created: KeyValueNodeModel = { ...loaded, backendId: null };
-        const current = { nodes: [created], connections: [] } as unknown as FlowModel;
-        const diff = getNodeDiff({ nodes: [], connections: [] } as unknown as FlowModel, current);
+        const previous: FlowModel = { nodes: [], connections: [], storageFilePermissions: [] };
+        const current: FlowModel = { nodes: [created], connections: [], storageFilePermissions: [] };
+        const diff = getNodeDiff(previous, current);
 
         const payload = buildBulkSavePayload(
             1,
@@ -44,7 +45,8 @@ describe('key-value node save/load', () => {
             { toCreate: [], toDelete: [], toUpdate: [] },
             current,
             new Map(),
-            1
+            1,
+            previous
         );
 
         expect(loaded.output_variable_path).toBeNull();
@@ -60,8 +62,8 @@ describe('key-value node save/load', () => {
     it('sends new and deleted nodes under the contract keys and patches the new backendId', () => {
         const existing = mapKeyValueNodeToModel(dto);
         const created: KeyValueNodeModel = { ...mapKeyValueNodeToModel({ ...dto, id: 0 }), backendId: null };
-        const previous = { nodes: [existing], connections: [] } as unknown as FlowModel;
-        const current = { nodes: [created], connections: [] } as unknown as FlowModel;
+        const previous: FlowModel = { nodes: [existing], connections: [], storageFilePermissions: [] };
+        const current: FlowModel = { nodes: [created], connections: [], storageFilePermissions: [] };
         const diff = getNodeDiff(previous, current);
 
         const payload = buildBulkSavePayload(
@@ -70,7 +72,8 @@ describe('key-value node save/load', () => {
             { toCreate: [], toDelete: [], toUpdate: [] },
             current,
             new Map(),
-            1
+            1,
+            previous
         );
 
         expect(payload['key_value_node_list']).toEqual([

@@ -1,6 +1,9 @@
-import { Component, effect, ElementRef, inject, input, output, viewChild } from '@angular/core';
+import { Component, computed, effect, ElementRef, inject, input, output, viewChild } from '@angular/core';
 import { FetchErrorStateComponent, SpinnerComponent } from '@shared/components';
+import { ActionCode, ResourceCode } from '@shared/models';
+import { canOnEntity, selectionDenialReason } from '@shared/utils';
 
+import { PermissionsService } from '../../../../../../../services/auth/permissions.service';
 import { LabelPickerComponent } from '../../../../../components/labels/label-picker.component';
 import { BranchTreeNode, nodeKey } from '../../../../../models/tree-node.model';
 import { AgentsPageStore } from '../../../../../services/agents-page-store.service';
@@ -53,6 +56,15 @@ export class ToolsSectionComponent {
     protected readonly tools = inject(ExplorerToolsStore);
     protected readonly toolActions = inject(ExplorerToolActionsService);
     protected readonly trackByKey = (_: number, node: BranchTreeNode) => nodeKey(node);
+    private readonly permissions = inject(PermissionsService);
+    /** Why "Export" is off: the ticked tools the user may not export; null when none. */
+    protected readonly exportDenialReason = computed(() =>
+        selectionDenialReason(
+            this.tools.toolsToExport(),
+            (tool) => canOnEntity(tool, ActionCode.Export, this.permissions, ResourceCode.Tools),
+            'export'
+        )
+    );
 
     constructor() {
         this.tools.load();

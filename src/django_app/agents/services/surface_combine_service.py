@@ -1,23 +1,19 @@
 from __future__ import annotations
 
+from collections.abc import Mapping, Sequence
+
+from rbac.access.entity_permissions.resolver import EntityPermissionResolver
+from tables.services.machine_file_access.rows import resolved_storage_items_shown_to
 from tools.models import PythonCodeTool
 
 from agents.exceptions import SurfaceValidationError
-from agents.models.surface_models import StorageAccess, ToolMode
+from agents.models.surface_models import ToolMode
 from agents.validators.surface_validator import agent_tool_name
 
 _TOOL_MODE_PRECEDENCE: dict[str, int] = {
     ToolMode.DENY: 2,
     ToolMode.ALLOW: 1,
 }
-
-_STORAGE_ACCESS_PRECEDENCE: dict[str, int] = {
-    StorageAccess.DENY: 3,
-    StorageAccess.ALLOW: 2,
-    StorageAccess.UNSET: 1,
-}
-
-_STORAGE_FLAGS = ("can_list", "can_view", "can_edit", "can_delete")
 
 
 class SurfaceCombineService:
@@ -27,8 +23,38 @@ class SurfaceCombineService:
             "instructions": SurfaceCombineService._combine_instructions(surfaces),
             "python_tools": SurfaceCombineService.combine_python_tools(surfaces),
             "mcp_tools": SurfaceCombineService._combine_tools(surfaces, "mcp_tools", "mcp_tool"),
-            "storage_items": SurfaceCombineService._combine_storage(surfaces),
+            # Each surface's file rows stay its own: a surface is resolved alone before
+            # the surfaces merge (`resolve_surfaces`).
+            "storage_items_by_surface": [surface.get("storage_items", []) for surface in surfaces],
             "knowledge": SurfaceCombineService._combine_knowledge(surfaces),
+        }
+
+    @staticmethod
+    def combine_shown_to(
+        surfaces: list[dict],
+        resolver: EntityPermissionResolver,
+        *,
+        hidden_storage_items_by_surface: Sequence[Sequence[Mapping]] = (),
+    ) -> dict:
+        """Combine the surfaces as a reader is shown them.
+
+        `storage_items` holds what the surfaces give together on each file a row of them
+        names (`resolved_storage_items_shown_to`), in the shape of a surface's rows.
+
+        Args:
+            hidden_storage_items_by_surface: The storage rows of more surfaces combined
+                with these that the reader may not see: they count in the values, add
+                no item, and are never named.
+        """
+        combined = SurfaceCombineService.combine(surfaces)
+        storage_items_by_surface = combined.pop("storage_items_by_surface")
+        return {
+            **combined,
+            "storage_items": resolved_storage_items_shown_to(
+                storage_items_by_surface,
+                resolver,
+                hidden_storage_items_by_surface=hidden_storage_items_by_surface,
+            ),
         }
 
     @staticmethod
@@ -111,28 +137,6 @@ class SurfaceCombineService:
         ]
 
     @staticmethod
-    def _combine_storage(surfaces: list[dict]) -> list[dict]:
-        best: dict[int, dict[str, str]] = {}
-
-        for surface in surfaces:
-            for entry in surface.get("storage_items", []):
-                file_id = entry["storage_file"]
-
-                if file_id not in best:
-                    best[file_id] = dict.fromkeys(_STORAGE_FLAGS, StorageAccess.UNSET)
-
-                for flag in _STORAGE_FLAGS:
-                    incoming = entry.get(flag, StorageAccess.UNSET)
-                    current = best[file_id][flag]
-
-                    if _STORAGE_ACCESS_PRECEDENCE.get(incoming, 0) > _STORAGE_ACCESS_PRECEDENCE.get(
-                        current, 0
-                    ):
-                        best[file_id][flag] = incoming
-
-        return [{"storage_file": file_id, **flags} for file_id, flags in best.items()]
-
-    @staticmethod
     def _combine_knowledge(surfaces: list[dict]) -> list[dict]:
         seen: dict[int, dict] = {}
 
@@ -188,6 +192,17 @@ def _connection(entry: dict) -> dict:
     }
 
 
+# Marks a surface dict whose name the caller may not read; see `_with_name_withheld`.
+_NAME_WITHHELD = "_name_withheld"
+
+
+def _with_name_withheld(surface: dict) -> dict:
+    """The surface, still combined, but named in a refusal only as "another surface"."""
+    return {**surface, _NAME_WITHHELD: True}
+
+
 def _surface_label(surface: dict) -> str:
+    if surface.get(_NAME_WITHHELD):
+        return "another surface"
     name = surface.get("name")
     return f"surface '{name}'" if name else "the node's own surface"

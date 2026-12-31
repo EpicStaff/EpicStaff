@@ -6,12 +6,23 @@ from unittest.mock import patch
 import pytest
 
 from agents.models import Surface, SurfaceStorageItem
-from tables.models import Graph, GraphStorageFile, Session, SessionStorageFile, StorageFile
+from rbac.models.enums import Permission
+from tables.models import (
+    FileExtractorNode,
+    Graph,
+    GraphStorageFilePermission,
+    Session,
+    SessionStorageFile,
+    StorageFile,
+)
+from tables.services.soft_delete import is_kept_link
 from tables.services.storage_service.base import SourceCleanupError
 from tables.services.storage_service.db_sync import StorageFileSync, storage_file_link_models
 from tables.services.storage_service.manager import StorageManager
 from tables.services.storage_service.quota import org_used_bytes
+from tables.services.storage_service.recycle_bin import StorageRecycleBinService
 from tests.storage_tests.in_memory_backend import InMemoryStorageBackend, seed_file
+from tests.entity_permission_fixtures import unrestricted_storage_access
 
 pytestmark = pytest.mark.django_db
 
@@ -85,10 +96,36 @@ class TestSoftDelete:
         seed_file(manager._backend, org.id, "a.txt", b"a")
         manager.delete(org.id, "a.txt", user=None)
 
-        assert manager.list_(org.id, "") == []
+        assert manager.list_(org.id, "", access=unrestricted_storage_access(org.id)) == []
         with pytest.raises(FileNotFoundError):
             manager.download(org.id, "a.txt")
-        assert manager.search(org.id, "a")[1] == 0
+        assert manager.search(org.id, "a", access=unrestricted_storage_access(org.id))[1] == 0
+
+    def test_binning_a_file_removes_its_flow_files_rows_and_picks_and_restore_brings_none_back(
+        self, manager, org
+    ):
+        seed_file(manager._backend, org.id, "a.txt", b"a")
+        row = StorageFile.objects.get(org=org, path="a.txt")
+        flows = [Graph.objects.create(org=org, name=name) for name in ("First", "Second")]
+        flow_rows = [
+            GraphStorageFilePermission.objects.create(
+                graph=flow, storage_file=row, permissions=Permission.LIST | Permission.READ
+            )
+            for flow in flows
+        ]
+        node = FileExtractorNode.objects.create(graph=flows[0], node_name="extract")
+        node.graph_storage_file_permissions.add(flow_rows[0])
+
+        manager.delete(org.id, "a.txt", user=None)
+
+        assert not GraphStorageFilePermission.all_objects.filter(storage_file=row).exists()
+        assert not FileExtractorNode.graph_storage_file_permissions.through.objects.exists()
+
+        StorageRecycleBinService(manager).restore(org.id, row.pk)
+
+        assert StorageFile.objects.filter(pk=row.pk).exists()
+        assert not GraphStorageFilePermission.all_objects.filter(storage_file=row).exists()
+        assert not FileExtractorNode.graph_storage_file_permissions.through.objects.exists()
 
 
 class TestOnSoftDelete:
@@ -96,14 +133,16 @@ class TestOnSoftDelete:
         StorageFileSync.on_upload(org.id, "a.txt", size=1)
         row = StorageFile.objects.get(org=org, path="a.txt")
         graph = Graph.objects.create(org=org, name="Uses a file")
-        GraphStorageFile.objects.create(graph=graph, storage_file=row)
+        GraphStorageFilePermission.objects.create(
+            graph=graph, storage_file=row, permissions=Permission.READ
+        )
         SessionStorageFile.objects.create(session=Session.objects.create(graph=graph), storage_file=row)
         surface = Surface.objects.create(org=org, name="Reads a file")
         SurfaceStorageItem.objects.create(surface=surface, storage_file=row)
 
         StorageFileSync.on_soft_delete(org.id, "a.txt", user=None)
 
-        assert not GraphStorageFile.all_objects.filter(storage_file=row).exists()
+        assert not GraphStorageFilePermission.all_objects.filter(storage_file=row).exists()
         assert not SessionStorageFile.objects.filter(storage_file=row).exists()
         assert not SurfaceStorageItem.all_objects.filter(storage_file=row).exists()
 
@@ -127,8 +166,11 @@ class TestDeleteFailures:
         seed_file(manager._backend, org.id, "docs/a.txt", b"a")
         seed_file(manager._backend, org.id, "docs/b.txt", b"b")
         row = StorageFile.objects.get(org=org, path="docs/a.txt")
-        graph = Graph.objects.create(org=org, name="Uses a file")
-        GraphStorageFile.objects.create(graph=graph, storage_file=row)
+        GraphStorageFilePermission.objects.create(
+            graph=Graph.objects.create(org=org, name="Uses a file"),
+            storage_file=row,
+            permissions=Permission.READ,
+        )
         real_rename = manager._backend.rename
 
         def rename_then_fail(source, destination):
@@ -143,7 +185,7 @@ class TestDeleteFailures:
             manager.delete(org.id, "docs", user=None)
 
         assert StorageFile.objects.filter(org=org, path__startswith="docs/").count() == 3
-        assert GraphStorageFile.objects.filter(storage_file=row).exists()
+        assert GraphStorageFilePermission.objects.filter(storage_file=row).exists()
         assert not any(".recycle-bin" in key for key in _objects(manager))
         assert _objects(manager)[f"org_{org.id}/docs/a.txt"][0] == b"a"
 
@@ -202,11 +244,12 @@ class TestDeleteFailures:
 
 def test_every_storage_file_link_is_listed():
     # _delete_links_to hard-deletes these; a new FK onto StorageFile must be added
-    # there on purpose (it might need PROTECT or SET_NULL handling instead).
+    # there on purpose (it might need PROTECT or SET_NULL handling instead), or
+    # be declared a kept link that stays while the file is binned.
     linking_models = {
         field.related_model
         for field in StorageFile._meta.get_fields(include_hidden=True)
-        if field.one_to_many and field.auto_created and not field.concrete
+        if field.one_to_many and field.auto_created and not field.concrete and not is_kept_link(field)
     }
 
     assert linking_models == set(storage_file_link_models())

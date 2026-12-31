@@ -752,6 +752,21 @@ describe('AgentDetailComponent additional settings', () => {
         expect(saved[0].name).toBe('Alpha');
     });
 
+    // The dialog saves the agent and its voice settings, which follow the agent: Edit on that agent, not the role.
+    it.each<[string, ActionCode[] | undefined, boolean, boolean]>([
+        ['the agent allows Edit, the role does not', [ActionCode.Read, ActionCode.Update], false, true],
+        ['the agent allows only View, the role allows everything', [ActionCode.Read], true, false],
+        ['the agent came without its actions: the role decides', undefined, true, true],
+    ])('offers Additional Settings when %s', (_case, entityActions, roleCanEditAgents, offered) => {
+        const { fixture } = renderAgent({ ...AGENT, entity_actions_allowed: entityActions }, undefined, {
+            can: (resource, action) =>
+                resource === ResourceCode.Agents && action === ActionCode.Update ? roleCanEditAgents : true,
+        });
+
+        const button = (fixture.nativeElement as HTMLElement).querySelector('[aria-label="Additional Settings"]');
+        expect(button !== null).toBe(offered);
+    });
+
     describe('voice settings and REALTIME_ENABLED', () => {
         const VOICE_API = '/api/realtime-agent-definitions/';
 

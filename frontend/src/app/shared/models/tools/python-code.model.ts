@@ -1,10 +1,15 @@
 export interface DeclaredSecretRef {
-    id: number;
+    /** Null for a secret the reader can't see; its name is still given. */
+    id: number | null;
     name: string;
 }
 
+/**
+ * The ids of the secrets the reader can see. A secret they can't see has no id to send: the backend keeps such a
+ * link whatever the saved list says.
+ */
 export function toSecretIds(secrets: DeclaredSecretRef[] | undefined): number[] {
-    return (secrets ?? []).map((secret) => secret.id);
+    return (secrets ?? []).map((secret) => secret.id).filter((id): id is number => id !== null);
 }
 
 export function toSecretNames(secrets: DeclaredSecretRef[] | undefined): string[] {

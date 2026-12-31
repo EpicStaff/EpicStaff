@@ -42,11 +42,12 @@ from helpers.api import ApiClient
 from helpers.bootstrap import unique_suffix
 from helpers.flows import CreatedFlow, create_flow, run_flow_and_wait, runtime_name_of, wait_for_graph_end
 from helpers.node_flows import (
-    attach_to_flow,
     file_node,
+    flow_files,
     messages_of_type,
     node_flow_save_payload,
     parse_timestamp,
+    storage_file_id,
     upload_storage_file,
 )
 from helpers.polling import session_diagnostics
@@ -108,15 +109,17 @@ def audio_path(user_client: ApiClient) -> str:
 
 @pytest.fixture(scope="module")
 def audio_flow(user_client: ApiClient, audio_path: str) -> CreatedFlow:
-    flow = create_flow(
+    """The clip is a Flow files row with View (all an Audio node needs), picked by the node."""
+    clip_id = storage_file_id(user_client, audio_path)
+    return create_flow(
         user_client,
         f"e2e-audio-{unique_suffix()}",
         node_flow_save_payload(
-            "audio_transcription_node_list", file_node(NODE_NAME, {INPUT_NAME: "variables.clip"})
+            "audio_transcription_node_list",
+            file_node(NODE_NAME, {INPUT_NAME: "variables.clip"}, file_picks=[clip_id]),
+            storage_file_permissions=flow_files([clip_id], ["list", "read"]),
         ),
     )
-    attach_to_flow(user_client, flow.graph_id, [audio_path])
-    return flow
 
 
 def run_audio_flow(

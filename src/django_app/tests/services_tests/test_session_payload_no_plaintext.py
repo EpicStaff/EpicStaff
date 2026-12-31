@@ -103,14 +103,11 @@ class TestSessionPayloadSecrets:
             "storage_credentials.services.session_credential_service."
             "session_credential_service.issue_session_accounts",
             return_value=SessionStorageCredentials(
-                default=StorageCredentials(
-                    access_key="AK-run-session", secret_key="SK-run-session"
-                ),
-                by_grant={
-                    "r--": StorageCredentials(
-                        access_key="AK-read-grant", secret_key="SK-read-grant"
+                by_access_key={
+                    "key-1": StorageCredentials(
+                        access_key="AK-run-session", secret_key="SK-run-session"
                     )
-                },
+                }
             ),
         ), django_capture_on_commit_callbacks(execute=True):
             service.run_session(
@@ -118,15 +115,15 @@ class TestSessionPayloadSecrets:
             )
 
         payload = json.loads(published[0])
-        assert payload["storage_credentials"] == {
-            "access_key": "AK-run-session",
-            "secret_key": "SK-run-session",
-            "shared_actions": None,
-            "own_paths": [],
+        assert payload["storage_credentials_by_access_key"] == {
+            "key-1": {
+                "access_key": "AK-run-session",
+                "secret_key": "SK-run-session",
+                "shared_actions": None,
+                "own_paths": [],
+            }
         }
-        assert payload["storage_credentials_by_grant"]["r--"]["access_key"] == "AK-read-grant"
         assert "SK-run-session" not in _stored_sessions(graph), "storage secret key was persisted"
-        assert "SK-read-grant" not in _stored_sessions(graph), "grant account key was persisted"
 
 
 # Outside a transaction, as a manual run from the API is: there the publish (which seals

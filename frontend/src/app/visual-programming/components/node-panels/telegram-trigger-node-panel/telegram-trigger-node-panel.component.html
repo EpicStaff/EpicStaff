@@ -52,6 +52,7 @@
                                     placeholder="Select a secret"
                                     [required]="true"
                                     [items]="secretItems()"
+                                    [hiddenValue]="hiddenBotKey()"
                                     [showSearch]="true"
                                     [showCreate]="canCreateSecrets()"
                                     [readonly]="isReadOnly()"
@@ -61,7 +62,9 @@
                                 />
                             </app-diff-field-mark>
                             <!-- How to pick a secret: only useful while the key can be changed. -->
-                            @if (!isReadOnly() && !form.get('telegram_bot_api_key_secret_id')?.value) {
+                            @if (
+                                !isReadOnly() && !form.get('telegram_bot_api_key_secret_id')?.value && !hiddenBotKey()
+                            ) {
                                 <app-hint-message>
                                     Choose an existing secret. To add a new one, go to the
                                     <strong>Secrets tab</strong>.

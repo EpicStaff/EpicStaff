@@ -1,10 +1,11 @@
-from django.db import transaction
 from loguru import logger
+from rbac.access.entity_permissions.resolver import EntityPermissionResolver
 from rbac.authorship import record_last_edits
 from rbac.models import LastEditTrackedModel
 from rbac.models.enums import Permission
 from rest_framework.exceptions import PermissionDenied
 from src.shared.models import UserAction
+from tables.services.checked_save_locks import lock_org_checked_saves
 from tables.services.storage_service.archive_unpacking.extraction_guard import ArchiveLimitExceeded
 from user_audit.actor import Actor
 from user_audit.context import mark_request_handled
@@ -80,16 +81,22 @@ class ImportService:
         mark_request_handled()
         main_types = composite_entity_types(main_entity) or (main_entity,)
 
-        id_mapper = IDMapper()
+        # The file is mapped only onto items the importer may view; a trusted internal
+        # import onto any item of the organization.
+        id_mapper = IDMapper._for_importer(_entity_permissions_of(effective_permissions, org_id))
         denied_resources = set()
-        self._run_import_guards(export_data, "before_prepare", org_id, user, effective_permissions)
+        self._run_import_guards(
+            export_data, "before_prepare", org_id, user, effective_permissions, settings
+        )
         export_data, id_mapper.skipped = leave_out_entries_not_imported(
             prepare_import_data(export_data, organization_id=org_id),
             self.registry,
             organization_id=org_id,
         )
         # Refused here, before the transaction opens, so nothing is written.
-        self._run_import_guards(export_data, "after_prepare", org_id, user, effective_permissions)
+        self._run_import_guards(
+            export_data, "after_prepare", org_id, user, effective_permissions, settings
+        )
         run_import_setups(
             id_mapper,
             ImportSetupContext(
@@ -105,7 +112,8 @@ class ImportService:
         import_context = ImportContext()
 
         try:
-            with transaction.atomic():
+            with id_mapper._writing():
+                lock_org_checked_saves(org_id)
                 run_import_opening_steps(id_mapper, export_data)
                 ordered_types = self._resolve_import_order(export_data)
 
@@ -161,6 +169,7 @@ class ImportService:
         org_id: int | None,
         user,
         effective_permissions,
+        settings: ImportSettings,
     ) -> None:
         run_import_guards(
             ImportGuardContext(
@@ -170,6 +179,7 @@ class ImportService:
                 organization_id=org_id,
                 site="sync_import",
                 stage=stage,
+                replace_existing=settings.replace_existing,
             )
         )
 
@@ -229,6 +239,7 @@ class ImportService:
             id_mapper,
             is_main,
             settings=settings,
+            reusable=existing,
             effective_permissions=effective_permissions,
             **kwargs,
         )
@@ -254,3 +265,10 @@ class ImportService:
                 actor=actor,
             )
         return denied
+
+
+def _entity_permissions_of(effective_permissions, org_id: int | None):
+    """The importer's actions on single items; None for a trusted internal import."""
+    if effective_permissions is None:
+        return None
+    return EntityPermissionResolver(effective_permissions, org_id)

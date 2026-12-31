@@ -459,7 +459,7 @@ The gate, the lookup, the result and the review below apply to these names too; 
   (`get_secret(f"KEY_{env}")`) works at run time but is invisible to the parser, and parsing
   would let the file decide which secrets a node may read without the gate below.
 - **Gate.** A bound secret hands the importer code that reads it, and a marker or a linked API
-  key sends it to the address the file gives. A file with any name needs `secrets:USE`; without
+  key sends it to the address the file gives. A file with any name needs `secrets:USE` on some secret; without
   it the import is refused with `403 code_with_secrets_requires_secrets_use_permission` before anything is written. This
   holds for a file import, an import job (at upload and when it runs) and pasted nodes. A file
   with no names needs nothing.
@@ -467,17 +467,21 @@ The gate, the lookup, the result and the review below apply to these names too; 
 
   | The organization has | Result |
   |---|---|
-  | a live secret with that name | bound |
-  | none, and the importer has `secrets:CREATE` | a secret is created with a placeholder value (`is_placeholder: true`) and bound |
-  | none, and the importer lacks `secrets:CREATE` or is a plugin's service account | not bound, reason `not_found` |
+  | a live secret with that name, and the importer holds Use on it | bound |
+  | a live secret the importer may view but not use | not bound, reason `not_referenceable` |
+  | a live secret the importer cannot view | not bound, reason `not_found` |
+  | none, and the importer has Create, View and Use in the future secret permissions | a secret is created with a placeholder value (`is_placeholder: true`) and bound |
+  | none, and the importer lacks one of these or is a plugin's service account | not bound, reason `not_found` |
   | a name `validate_secret_name` rejects | not bound, reason `invalid_name` |
   | a secret a plugin's service account did not create | not bound, reason `not_referenceable` |
   | a live secret whose value cannot authenticate the webhook trigger naming it | not linked, the trigger is created without auth, reason `unsuitable_value` |
 
   A secret in the recycle bin counts as none; restoring it after the import created one of the
-  same name renames it (`<name>-2`). An importer without `secrets:READ` gets `not_found` in place of
-  `not_referenceable` and `unsuitable_value`, so names guessed in a file do not reveal which
-  secrets exist.
+  same name renames it (`<name>-2`). A secret the importer cannot view is always `not_found`, never
+  `not_referenceable` or `unsuitable_value`, like a name no secret has when the importer may not
+  create one. A marker is text that is resolved when a run starts, so a new config or tool
+  connection with one is also checked as any save of it is: a marker for a viewable secret without Use refuses the import
+  (`403 entity_permission_denied`), one for a hidden secret answers `400` as for a missing one.
 
 - **Result.** The import summary has a `Secret` entry, shaped like every other entity type
   (`total`, `created`, `reused`, items carrying only `id` and `name`). `created` lists the
@@ -497,11 +501,11 @@ The gate, the lookup, the result and the review below apply to these names too; 
 - **Review.** The import review (`import/inspect/`) lists a flow node's names per code field
   (`{"pre_python_code": [...], "post_python_code": [...]}`) and a tool's as one list. It also
   answers `creates_missing_secrets` (whether this caller's import would create placeholders:
-  only with `secrets:USE` and `secrets:CREATE`, never for a plugin's service account) and
+  only with Create, View and Use in the future secret permissions, never for a plugin's service account) and
   `secret_outcomes`: for every name the import would decide, what it would do with it right now
   (`bound`, `created`, or one of the reasons above), decided by the same rules as the binding
   and writing nothing. The names of the code and links of an entity the import would reuse are
-  left out, by the same reuse rule as the import (see "Reused entities" below). `bound` says that
+  left out, by the same reuse rule as the import, which reuses only an entity the importer can view (see "Reused entities" below). `bound` says that
   the secret exists, not that its value suits: `unsuitable_value` is known only on import. `secret_outcomes` is `null` for a
   caller without `secrets:READ` or `secrets:USE`. `secret_names` lists, for every caller, the names
   the file's entries give, less those of entries no import takes; it is read from the file alone, so

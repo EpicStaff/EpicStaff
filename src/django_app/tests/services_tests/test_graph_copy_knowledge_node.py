@@ -13,7 +13,7 @@ def test_copied_knowledge_node_keeps_continue_on_search_error(default_org):
         graph=source_graph, node_name="kb", query="q", continue_on_search_error=True
     )
 
-    new_graph = GraphCopyService().copy(source_graph, org_id=default_org.id)
+    new_graph = GraphCopyService().copy(source_graph, org_id=default_org.id).instance
 
     copied_node = new_graph.knowledge_node_list.get()
     assert (copied_node.node_name, copied_node.continue_on_search_error) == ("kb", True)

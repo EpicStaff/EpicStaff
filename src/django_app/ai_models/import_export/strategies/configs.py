@@ -106,7 +106,8 @@ class BaseConfigStrategy(LinkedSecretsStrategy, SecretUseCheckedStrategy):
         )
         serializer.is_valid(raise_exception=True)
         self._check_secret_use(
-            {**serializer.validated_data, **linked_secrets}, user=kwargs.get("user"), org_id=org_id
+            {**serializer.validated_data, **linked_secrets},
+            id_mapper._secret_actor_of(kwargs.get("user"), org_id),
         )
         return serializer.save(created_by=resolve_author(kwargs.get("user")), **linked_secrets)
 
@@ -315,7 +316,8 @@ class BaseCustomNamedConfigStrategy(LinkedSecretsStrategy, SecretUseCheckedStrat
         serializer = self.serializer_class(data={**data, "org": org_id})
         serializer.is_valid(raise_exception=True)
         self._check_secret_use(
-            {**serializer.validated_data, **linked_secrets}, user=kwargs.get("user"), org_id=org_id
+            {**serializer.validated_data, **linked_secrets},
+            id_mapper._secret_actor_of(kwargs.get("user"), org_id),
         )
         return serializer.save(created_by=resolve_author(kwargs.get("user")), **linked_secrets)
 

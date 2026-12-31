@@ -13,10 +13,8 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormBuilder, FormGroup, ValidatorFn, Validators } from '@angular/forms';
 import { notWhitespaceValidator } from '@shared/form-validators';
 
-import { PermissionsService } from '../../../services/auth/permissions.service';
 import { FlowReadOnlyService } from '../../services/flow-readonly.service';
-import { SavedFlowStateService } from '../../services/saved-flow-state.service';
-import { filesReadLockOf, getNodeStorageGrants, storageGrantLockOf } from '../helpers/storage-grants.util';
+import { withCurrentReferenceNames } from '../helpers/hidden-reference.util';
 import { NodeModel } from './node.model';
 
 /** The backend's `node_name` column length. */
@@ -31,44 +29,18 @@ export abstract class BaseSidePanel<T extends NodeModel> {
     protected fb = inject(FormBuilder);
     protected destroyRef = inject(DestroyRef);
     protected readonly flowReadOnly = inject(FlowReadOnlyService);
-    private readonly grantPermissions = inject(PermissionsService);
-    private readonly grantSavedFlowState = inject(SavedFlowStateService);
     /**
-     * Why the node's code and the fields that steer it may not be edited: a box ticked in the node's saved storage
-     * grants (as last sent to the backend, not the canvas node, which can hold an unsaved untick) needs a Files
-     * permission the user's role lacks. `null` when nothing locks the node or it was never saved. The boxes
-     * themselves stay open for unticking. A classification decision table has two slots and locks each itself.
+     * Nothing can be saved: a read-only editor, a trigger node for a user without Run on the flow, or a node locked by
+     * files the user does not hold in full (`FlowReadOnlyService.isNodeReadOnly`).
      */
-    public readonly storageGrantLock = computed<string | null>(() => {
-        const savedNode = this.grantSavedFlowState.savedNode(this.node().id);
-        return storageGrantLockOf(
-            savedNode ? getNodeStorageGrants(savedNode) : undefined,
-            (resource, action) => this.grantPermissions.can(resource, action),
-            () => this.grantPermissions.isActivePermissionsLoaded(),
-            getNodeStorageGrants(this.node())
-        );
-    });
-    /**
-     * Why a file extractor or audio transcription may not be changed at all: its code always reads the flow's
-     * attached files and the user lacks Files:Read. `null` for every other node and for a user who holds it.
-     */
-    public readonly filesReadLock = computed<string | null>(() =>
-        filesReadLockOf(
-            this.node().type,
-            (resource, action) => this.grantPermissions.can(resource, action),
-            () => this.grantPermissions.isActivePermissionsLoaded()
-        )
-    );
-    /**
-     * Nothing can be saved: a read-only editor, a trigger node for a user without Flows:Use, or a node the user
-     * may not read the files of. A storage grant lock is not one of these: it still lets the boxes be unticked.
-     */
-    public readonly isEditingBlocked = computed(
-        () => this.flowReadOnly.isNodeTypeReadOnly(this.node().type) || this.filesReadLock() !== null
-    );
-    /** Nothing here can be changed but the storage grant boxes, which may still be unticked under a storage grant lock. */
-    public readonly isReadOnly = computed(() => this.isEditingBlocked() || this.storageGrantLock() !== null);
+    public readonly isEditingBlocked = computed(() => this.flowReadOnly.isNodeReadOnly(this.node()));
+    /** The same as `isEditingBlocked`; what the panel templates read. */
+    public readonly isReadOnly = this.isEditingBlocked;
     private lastInitializedNodeId: string | null = null;
+    /** The node is locked by its files (`FlowReadOnlyService.isNodeFileAccessLocked`); it changes when the summary loads. */
+    private readonly isFileAccessLocked = computed(() => this.flowReadOnly.isNodeFileAccessLocked(this.node()));
+    /** The file lock the form follows now: set when the form is built, then on each change of the lock. */
+    private appliedFileAccessLock = false;
 
     node = input.required<T>();
     isExpanded = input<boolean>(false);
@@ -87,28 +59,13 @@ export abstract class BaseSidePanel<T extends NodeModel> {
         if (!this.form) return false;
         if (this.hasUnsavedEditsOutsideNode()) return true;
         try {
-            return JSON.stringify(this.createUpdatedNode()) !== this.initialNodeSnapshot;
+            return JSON.stringify(this.updatedNode()) !== this.initialNodeSnapshot;
         } catch {
             return false;
         }
     });
 
     constructor() {
-        // A lock can appear or go after the panel opened (the permissions load late): follow it.
-        effect(() => {
-            const isLocked = this.storageGrantLock() !== null || this.filesReadLock() !== null;
-            untracked(() => {
-                if (!this.form) return;
-                if (isLocked && this.form.enabled) {
-                    this.form.disable({ emitEvent: false });
-                    this.resetBaseline();
-                } else if (!isLocked && !this.isReadOnly() && this.form.disabled) {
-                    this.form.enable({ emitEvent: false });
-                    this.resetBaseline();
-                }
-            });
-        });
-
         effect(() => {
             const node = this.node();
             if (!node) {
@@ -122,14 +79,31 @@ export abstract class BaseSidePanel<T extends NodeModel> {
             this.form = this.initializeForm();
             this.lastInitializedNodeId = node.id;
 
-            this.initialNodeSnapshot = JSON.stringify(this.createUpdatedNode());
+            this.initialNodeSnapshot = JSON.stringify(this.updatedNode());
 
             if (this.isReadOnly()) {
                 this.form.disable({ emitEvent: false });
             }
+            this.appliedFileAccessLock = untracked(this.isFileAccessLocked);
 
             this.form.valueChanges.pipe(takeUntilDestroyed(this.destroyRef)).subscribe(() => {
                 this.dirtyCheckTick.update((v) => v + 1);
+            });
+        });
+
+        // The file lock is known only once the flow's summary is loaded, and may change after each save: the open form
+        // follows it. A locked form holds no edit, so enabling it again loses nothing.
+        effect(() => {
+            const locked = this.isFileAccessLocked();
+            untracked(() => {
+                if (!this.form || locked === this.appliedFileAccessLock) return;
+                this.appliedFileAccessLock = locked;
+                if (locked) {
+                    this.form.disable({ emitEvent: false });
+                } else if (!this.isEditingBlocked()) {
+                    this.form.enable({ emitEvent: false });
+                }
+                this.notifyExternalChange();
             });
         });
     }
@@ -146,7 +120,7 @@ export abstract class BaseSidePanel<T extends NodeModel> {
         if (this.form && this.form.invalid) {
             return this.saveWhenFormInvalid();
         }
-        const updatedNode = this.createUpdatedNode();
+        const updatedNode = this.updatedNode();
         this.initialNodeSnapshot = JSON.stringify(updatedNode);
         this.dirtyCheckTick.update((v) => v + 1);
         this.afterNodeSaved();
@@ -162,7 +136,7 @@ export abstract class BaseSidePanel<T extends NodeModel> {
         if (!this.form) return null;
         if (this.form.invalid) return null;
         try {
-            const updatedNode = this.createUpdatedNode();
+            const updatedNode = this.updatedNode();
             this.initialNodeSnapshot = JSON.stringify(updatedNode);
             this.dirtyCheckTick.update((v) => v + 1);
             this.afterNodeSaved();
@@ -187,7 +161,7 @@ export abstract class BaseSidePanel<T extends NodeModel> {
         this.form.markAllAsTouched();
         this.notifyExternalChange();
         try {
-            return this.createUpdatedNode();
+            return this.updatedNode();
         } catch {
             return null;
         }
@@ -199,7 +173,7 @@ export abstract class BaseSidePanel<T extends NodeModel> {
 
     protected resetBaseline(): void {
         if (!this.form) return;
-        this.initialNodeSnapshot = JSON.stringify(this.createUpdatedNode());
+        this.initialNodeSnapshot = JSON.stringify(this.updatedNode());
         this.dirtyCheckTick.update((v) => v + 1);
     }
 
@@ -268,6 +242,11 @@ export abstract class BaseSidePanel<T extends NodeModel> {
 
     protected shouldReinitializeForm(node: T): boolean {
         return this.lastInitializedNodeId !== node.id;
+    }
+
+    /** The node as the panel would save it, its `referenceNames` only for the references it still holds. */
+    private updatedNode(): T {
+        return withCurrentReferenceNames(this.node(), this.createUpdatedNode());
     }
 
     protected abstract initializeForm(): FormGroup;

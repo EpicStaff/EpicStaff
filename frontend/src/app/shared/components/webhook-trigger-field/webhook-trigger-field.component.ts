@@ -50,6 +50,7 @@ import {
 
 import { SecretsStorageService } from '../../services/secrets/secrets-storage.service';
 import { WebhookTriggerService } from '../../services/webhook-trigger/webhook-trigger.service';
+import { hiddenSecretOf, lockHiddenSecret } from '../../utils/hidden-secret.util';
 import {
     AllowedSendersFieldComponent,
     AllowedSendersHints,
@@ -58,7 +59,7 @@ import { BinnedSecretNoteComponent } from '../binned-secret-note/binned-secret-n
 import { ToggleSwitchComponent } from '../form-controls/toggle-switch/toggle-switch.component';
 import { CustomInputComponent } from '../form-input/form-input.component';
 import { collectControlIssues, Issue, scrollAndFocusControl } from '../issues-panel';
-import { SelectComponent, SelectItem } from '../select/select.component';
+import { HiddenSelectValue, SelectComponent, SelectItem } from '../select/select.component';
 import { StatusBadgeComponent } from '../status-badge/status-badge.component';
 import { TooltipComponent } from '../tooltip/tooltip.component';
 import { WebhookLegacyUrlComponent } from '../webhook-legacy-url/webhook-legacy-url.component';
@@ -156,6 +157,11 @@ export class WebhookTriggerFieldComponent implements ControlValueAccessor, Valid
     private readonly pathValue = signal<string>('');
     authKindValue = signal<WebhookTriggerAuthKind | null>(null);
     protected readonly authSecretIdValue = signal<number | null>(null);
+    /**
+     * The saved auth secret the user can't see, by name. It is shown locked: the backend keeps it while null is sent
+     * back and refuses to replace it.
+     */
+    protected readonly hiddenAuthSecret = signal<HiddenSelectValue | null>(null);
     triggers = signal<WebhookTriggerModel[]>([]);
     private triggersLoaded = signal(false);
     selectedExistingId = signal<number | null>(null);
@@ -570,6 +576,12 @@ export class WebhookTriggerFieldComponent implements ControlValueAccessor, Valid
             this.pathValue.set(value.path ?? '');
             this.authKindValue.set(existingKind);
             this.authSecretIdValue.set(existingSecretId);
+            this.hiddenAuthSecret.set(
+                existingKind === 'webhook' || existingKind === 'telegram'
+                    ? hiddenSecretOf(existingAuth?.secret_id, value.reference_names?.auth_secret_id)
+                    : null
+            );
+            this.lockHiddenSecrets();
             return;
         }
         this.mode.set('new');
@@ -591,6 +603,8 @@ export class WebhookTriggerFieldComponent implements ControlValueAccessor, Valid
         this.pathValue.set('');
         this.authKindValue.set(null);
         this.authSecretIdValue.set(null);
+        this.hiddenAuthSecret.set(null);
+        this.lockHiddenSecrets();
     }
 
     /**
@@ -624,6 +638,17 @@ export class WebhookTriggerFieldComponent implements ControlValueAccessor, Valid
     setDisabledState(isDisabled: boolean): void {
         this.disabled.set(isDisabled);
         isDisabled ? this.form.disable({ emitEvent: false }) : this.form.enable({ emitEvent: false });
+        this.lockHiddenSecrets();
+    }
+
+    /**
+     * Locks the auth secret while it holds a secret the user can't see (`lockHiddenSecret`); otherwise it follows the
+     * field's own enabled state.
+     */
+    private lockHiddenSecrets(): void {
+        const authSecret = this.form.controls.auth_secret_id;
+        if (!this.disabled()) authSecret.enable({ emitEvent: false });
+        lockHiddenSecret(authSecret, this.hiddenAuthSecret());
     }
 
     // --- Validator ---

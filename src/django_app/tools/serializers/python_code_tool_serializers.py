@@ -7,7 +7,9 @@ from rbac.scoping.fields import (
     OrgScopedPrimaryKeyRelatedField,
     OrgScopedUniqueValidator,
 )
+from rbac.serializers.entity_permission_fields import EntityActionsAllowedSerializerMixin
 from rest_framework import serializers
+from rest_framework.fields import SkipField
 from tables.exceptions import BuiltInToolModificationError
 from tables.models.label_models import Label
 from tables.serializers.model_serializers.python_serializers import PythonCodeSerializer
@@ -24,12 +26,45 @@ from tables.services.copy_services.helpers import (
 
 from tools.models import PythonCodeTool
 
+# Where a view puts the `PythonToolCodeLock` of its caller, for a response about one tool.
+_CODE_EDIT_LOCK_CONTEXT_KEY = "python_tool_code_lock"
+# Where the reason fields keep the `ToolLockReasons` they read, by tool id, for one response.
+_LOCK_REASONS_CONTEXT_KEY = "python_tool_lock_reasons"
+
+
+class _ToolLockReasonField(serializers.CharField):
+    """Why the caller may not change part of the tool (ADR-0008), or null when they may.
+
+    `part` names a field of the `ToolLockReasons` the view's `PythonToolCodeLock`
+    returns. Rendered only when the view put a lock in the context; left out otherwise,
+    never computed per row of a list.
+    """
+
+    def __init__(self, part: str):
+        super().__init__(read_only=True, allow_null=True)
+        self._part = part
+
+    def get_attribute(self, instance) -> str | None:
+        lock = self.context.get(_CODE_EDIT_LOCK_CONTEXT_KEY)
+        if lock is None:
+            raise SkipField()
+        # Every reason field reads the same reach: read it once per tool and response.
+        reasons_by_tool = self.context.setdefault(_LOCK_REASONS_CONTEXT_KEY, {})
+        if instance.pk not in reasons_by_tool:
+            reasons_by_tool[instance.pk] = lock.lock_reasons(instance)
+        return getattr(reasons_by_tool[instance.pk], self._part)
+
 
 class PythonCodeToolSerializer(
-    AuthorStampingSerializerMixin, LastEditFieldsSerializerMixin, serializers.ModelSerializer
+    EntityActionsAllowedSerializerMixin,
+    AuthorStampingSerializerMixin,
+    LastEditFieldsSerializerMixin,
+    serializers.ModelSerializer,
 ):
     python_code = PythonCodeSerializer()
     built_in = serializers.ReadOnlyField()
+    code_edit_locked_reason = _ToolLockReasonField("code")
+    model_facing_fields_locked_reason = _ToolLockReasonField("model_facing_fields")
     # Per-org unique name → clean 400 instead of a DB IntegrityError (500).
     name = serializers.CharField(
         validators=[
@@ -59,6 +94,8 @@ class PythonCodeToolSerializer(
             "variables",
             "python_code",
             "built_in",
+            "code_edit_locked_reason",
+            "model_facing_fields_locked_reason",
             "labels",
             "built_in_labels",
             "created_by",
@@ -127,10 +164,12 @@ class PythonCodeToolSerializer(
                     python_code_data=python_code_data,
                 )
 
-            for attr, value in validated_data.items():
-                if attr != "built_in":
-                    setattr(instance, attr, value)
-            instance.save()
+            # Only the columns the request changes are written: the rest of `instance` may
+            # be older than the row, and writing it back would undo another save.
+            changed_fields = [attr for attr in validated_data if attr != "built_in"]
+            for attr in changed_fields:
+                setattr(instance, attr, validated_data[attr])
+            instance.save(update_fields=[*changed_fields, "updated_at"])
 
             if labels is not None:
                 set_org_scoped_labels(instance, labels, self.context.get("request"))

@@ -43,4 +43,3 @@ export * from './section-height.service';
 export * from './sidebar-width.service';
 export * from './skipped-import-toast.service';
 export * from './webhook-trigger/webhook-trigger.service';
-export * from './webhook-trigger/webhook-trigger-edit-permission.service';

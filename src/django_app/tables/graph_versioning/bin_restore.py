@@ -36,10 +36,11 @@ def restore_version_into_new_flow(
     Raises:
         FlowWithTriggerNodesRequiresUsePermissionError: A new flow would recreate trigger
             nodes and the user lacks flows:USE.
-        CodeWithSecretsRequiresSecretsUsePermissionError: A new flow would recreate code
-            declaring a secret and the user lacks secrets:USE.
+        EntityPermissionDeniedError: A new flow would reference a secret, or another item,
+            the user lacks the reference action on
+            (`GraphVersioningService.create_graph_from_version`).
         ApproversNeedRunPermissionError: A new flow would get Human approval node
-            approvers and the user lacks flows:USE.
+            approvers and Run is not in the user's permissions for new flows.
         ApproversNeedMemberViewPermissionError: A new flow would get Human approval node
             approvers and the user lacks memberships:READ.
     """

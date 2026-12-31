@@ -23,7 +23,7 @@ import {
     StatusBadgeComponent,
     StatusBadgeTone,
 } from '@shared/components';
-import { CollapseOnOverflowDirective, HasPermissionDirective, TooltipOnOverflowDirective } from '@shared/directives';
+import { CollapseOnOverflowDirective, HasEntityActionDirective, TooltipOnOverflowDirective } from '@shared/directives';
 import { ActionCode, GraphSessionStatus, ResourceCode } from '@shared/models';
 import { LABELS_STORE } from '@shared/services';
 import { PresentEditor } from 'src/app/features/flows/services/graph-collaboration.ws.service';
@@ -32,8 +32,6 @@ import { CREATE_FLOW_TOUR_ANCHORS } from '../../../../../../features/create-flow
 import { FlowRenameDialogComponent } from '../../../../../../features/flows/components/flow-rename-dialog/flow-rename-dialog.component';
 import { GraphDto } from '../../../../../../features/flows/models/graph.model';
 import { LabelsStorageService } from '../../../../../../features/flows/services/labels-storage.service';
-import { PermissionsService } from '../../../../../../services/auth/permissions.service';
-import { FLOW_ACTION_PERMISSIONS } from '../../../../../../visual-programming/core/constants/flow-action-permissions';
 import { KeymapService } from '../../../../../../visual-programming/services/keymap.service';
 import { PREVIEW_BLOCKED_MESSAGES } from './flow-header.constants';
 import { FlowSaveStatus } from './flow-save-status.model';
@@ -79,7 +77,7 @@ const SAVE_STATUS_VIEWS: Readonly<Record<FlowSaveStatus, SaveStatusView>> = {
         SaveDropdownComponent,
         GraphPresenceIndicatorsComponent,
         MatTooltipModule,
-        HasPermissionDirective,
+        HasEntityActionDirective,
         GraphSessionStatusBadgeComponent,
         StatusBadgeComponent,
     ],
@@ -115,13 +113,10 @@ export class FlowHeaderComponent {
         const status = this.saveStatus();
         return status ? SAVE_STATUS_VIEWS[status] : null;
     });
-    /** Shows Run and Get cURL; their shortcuts check the same requirement. */
-    protected readonly canUseFlow = computed(() => this.permissions.meets(FLOW_ACTION_PERMISSIONS.useFlow));
     protected readonly previewBlockedMessages = PREVIEW_BLOCKED_MESSAGES;
     protected readonly tourAnchors = CREATE_FLOW_TOUR_ANCHORS;
 
     private readonly dialog = inject(CdkDialog);
-    private readonly permissions = inject(PermissionsService);
     protected readonly keymap = inject(KeymapService);
 
     constructor(private router: Router) {}

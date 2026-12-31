@@ -607,8 +607,8 @@ def _named_custom_libraries(venvs: list[tuple[dict, SandboxVenvBinding]]) -> set
     return {
         canonicalize_name(entry["name"])
         for venv, _binding in venvs
-        for entry in venv.get("libs") or []
-        if isinstance(entry, dict) and entry.get("is_custom") and entry.get("name")
+        for entry in VenvService._custom_library_entries(venv)
+        if entry.get("name")
     }
 
 

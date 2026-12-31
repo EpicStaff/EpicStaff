@@ -1,6 +1,6 @@
 import functools
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from uuid import uuid4
 
 from django.conf import settings
@@ -33,6 +33,16 @@ TARGETLESS_ACTIONS = frozenset(
     {UserAction.SIGNED_IN, UserAction.SIGN_IN_FAILED, UserAction.SIGNED_OUT}
 )
 
+# A record keeps at most this many detail lines; past it, the last one counts the rest.
+_MAX_DETAIL_LINES = 200
+
+
+def _capped(details: Sequence[str]) -> list[str]:
+    if len(details) <= _MAX_DETAIL_LINES:
+        return list(details)
+    kept = _MAX_DETAIL_LINES - 1
+    return [*details[:kept], f"… and {len(details) - kept} more changes"]
+
 
 def record_user_action(
     *,
@@ -44,6 +54,7 @@ def record_user_action(
     parent: models.Model | None = None,
     route: str | None = None,
     actor: Actor | None = None,
+    details: Sequence[str] | None = None,
 ) -> None:
     """Record one user action, numbered and sent to the auditor once the transaction commits.
 
@@ -61,6 +72,8 @@ def record_user_action(
             takes precedence over `target`.
         parent: Defaults to the target's own parent (`target_parent`), if it has one.
         route: Set only by the middleware's fallback record.
+        details: Plain lines saying what changed. Past 200, the first 199 are kept and
+            the last line counts the rest ("… and 51 more changes").
     """
     try:
         if not settings.USER_AUDIT_TRAIL_ENABLED:
@@ -101,6 +114,7 @@ def record_user_action(
             parent_id=parent_description.id if parent_description else None,
             parent_name=parent_description.name if parent_description else None,
             route=route,
+            details=_capped(details or ()),
         )
         _unnumbered_events().append(event)
         # robust: the write has committed, so a failing callback must not turn it into a 500.

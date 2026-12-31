@@ -13,11 +13,10 @@ import { SelectItem } from '@shared/components';
 import { httpUrlValidator, notWhitespaceValidator } from '@shared/form-validators';
 import { ActionCode, CreateMcpToolRequest, GetMcpToolRequest, ResourceCode } from '@shared/models';
 import { SecretsStorageService } from '@shared/services';
-import { extractHttpErrorMessage, trackPickedSecrets } from '@shared/utils';
+import { extractHttpErrorMessage, hiddenSecretOf, lockHiddenSecret, trackPickedSecrets } from '@shared/utils';
 import { Observable, of, timer } from 'rxjs';
 import { catchError, finalize, map, switchMap } from 'rxjs/operators';
 
-import { PermissionsService } from '../../../../services/auth/permissions.service';
 import { ToastService } from '../../../../services/notifications';
 import { ToolSaveOutcome } from '../../models/tool-save-outcome.model';
 import { McpToolsService } from '../../services/mcp-tools/mcp-tools.service';
@@ -28,14 +27,16 @@ import { McpToolsService } from '../../services/mcp-tools/mcp-tools.service';
  */
 @Directive()
 export abstract class McpToolEditorBase implements OnInit {
-    public readonly canUseSecrets = computed(() => this.permissionsService.can(ResourceCode.Secrets, ActionCode.Use));
-
     /** Secret ids picked in this form: a picked secret in the recycle bin keeps its option. */
     private readonly pickedSecretIds = signal<number[]>([]);
     public readonly secretItems = computed<SelectItem[]>(() => [
         { name: 'No secret', value: null },
         ...this.secretsStorageService.selectItems(this.pickedSecretIds()),
     ]);
+    /** The saved auth secret the user can't see, by name: the backend keeps it while sent back null. */
+    public readonly hiddenAuthSecret = computed(() =>
+        hiddenSecretOf(this.selectedTool?.auth_secret_id, this.selectedTool?.reference_names?.auth_secret_id)
+    );
 
     public readonly isSaving = signal<boolean>(false);
     protected readonly initialSnapshot = signal('');
@@ -56,7 +57,6 @@ export abstract class McpToolEditorBase implements OnInit {
     protected readonly mcpToolsService = inject(McpToolsService);
     protected readonly toastService = inject(ToastService);
     private readonly secretsStorageService = inject(SecretsStorageService);
-    private readonly permissionsService = inject(PermissionsService);
 
     constructor() {
         const tool = this.initialTool();
@@ -135,6 +135,7 @@ export abstract class McpToolEditorBase implements OnInit {
                 Validators.max(120),
             ]),
         });
+        lockHiddenSecret(this.form.controls['auth_secret_id'], this.hiddenAuthSecret());
         trackPickedSecrets(this.form, ['auth_secret_id'], this.pickedSecretIds, this.destroyRef);
     }
 
@@ -170,15 +171,14 @@ export abstract class McpToolEditorBase implements OnInit {
     }
 
     private buildToolData(name: string): CreateMcpToolRequest {
-        const formValue = this.form.value;
+        const formValue = this.form.getRawValue();
         return {
             name,
             transport: formValue.transport.trim(),
             tool_name: formValue.tool_name.trim(),
             timeout: formValue.timeout ?? 30,
-            auth_secret_id: this.canUseSecrets()
-                ? (formValue.auth_secret_id ?? null)
-                : (this.selectedTool?.auth_secret_id ?? null),
+            // Only secrets the user may use are offered; a locked hidden one reads as null from getRawValue: null keeps it.
+            auth_secret_id: formValue.auth_secret_id ?? null,
             init_timeout: formValue.init_timeout ?? 10,
         };
     }

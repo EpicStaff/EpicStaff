@@ -9,6 +9,8 @@ import uuid
 from django.db.models import QuerySet
 from rbac.models.enums import ResourceType
 from tables.exceptions import NotInRecycleBinError
+from tables.services.machine_file_access.ceiling import _ceiling_for_user
+from tables.services.machine_file_access.tool_lock import PythonToolCodeLock
 from tables.services.recycle_bin.presentation import BinDetail, BinPresentation, DetailContext
 from tables.services.recycle_bin.registry import BinResource
 from tables.services.recycle_bin.sources import RecycleBinSource
@@ -24,12 +26,35 @@ VENV_BIN = "venv"
 VENV_BIN_EMPTIES_AFTER = RecycleBinSource.PYTHON_TOOL
 
 
+_RESTORE_LOCKED = (
+    "Code that runs in this virtual environment has file access you don't have, and "
+    "restoring it would install its libraries again."
+)
+
+
 def _names(bindings: QuerySet) -> dict[int, str]:
     return VenvService().names_of(bindings)
 
 
 def _restore_upstream(binding: SandboxVenvBinding, batch: uuid.UUID) -> tuple[str, str | None]:
     return VenvService().restore_upstream(binding)
+
+
+def _assert_restore_may_install_libraries(user, org_id: int, binding: SandboxVenvBinding) -> None:
+    """Ask of the restorer what changing the venv's libraries asks, when the restore builds it anew.
+
+    The build installs what the custom libraries hold now, so it decides what code
+    running in the venv executes, binned code included.
+
+    Raises:
+        MachineFileAccessDeniedError: The restorer lacks file access of that code (403).
+    """
+    PythonToolCodeLock(_ceiling_for_user(user, org_id))._assert_may_change_venv_libraries(
+        binding,
+        {"libs": VenvService().libs_installed_by_restore(binding)},
+        read_current_libs=list,
+        message=_RESTORE_LOCKED,
+    )
 
 
 def _remove_upstream(binding: SandboxVenvBinding) -> None:
@@ -80,6 +105,7 @@ VENV_BIN_RESOURCE = BinResource(
     names_from=_names,
     free_names=_restore_upstream,
     before_purge=_remove_upstream,
+    _assert_may_restore_file_access=_assert_restore_may_install_libraries,
 )
 
 VENV_BIN_PRESENTATION = BinPresentation(

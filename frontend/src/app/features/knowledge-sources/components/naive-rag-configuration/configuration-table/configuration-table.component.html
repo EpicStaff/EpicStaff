@@ -13,7 +13,7 @@
             >
                 <!-- 1. Checkbox -->
                 <div
-                    *appHasPermission="[ResourceCode.KnowledgeSources, ActionCode.Update]"
+                    *appHasEntityAction="[collection(), ActionCode.Update, ResourceCode.KnowledgeSources]"
                     class="table__col"
                 >
                     <app-checkbox
@@ -193,7 +193,7 @@
                     >
                         <!-- checkbox -->
                         <div
-                            *appHasPermission="[ResourceCode.KnowledgeSources, ActionCode.Update]"
+                            *appHasEntityAction="[collection(), ActionCode.Update, ResourceCode.KnowledgeSources]"
                             class="table__col"
                         >
                             <app-checkbox

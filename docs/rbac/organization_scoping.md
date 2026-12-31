@@ -40,6 +40,9 @@ A reference to another org's row is rejected as a validation error —
 **indistinguishable** (no existence leak), and the write fails atomically, leaving no partial or
 orphan row.
 
+Inside the organization, an item the caller's role hides answers the same way: 404 by id, "object does
+not exist" as a reference. See [per_entity_permissions.md](per_entity_permissions.md).
+
 This rule is applied uniformly wherever such references appear, including (non-exhaustive):
 
 - **AgentDefinition** — `llm_config`, `fallback_llm_config`, `labels`, and the `surface` of each
@@ -67,25 +70,23 @@ This rule is applied uniformly wherever such references appear, including (non-e
 - **Bulk save** (`POST /api/graphs/{pk}/save/`) enforces the same on every referenced entity — see
   `bulk_save/BULK_SAVE_API.md`.
 - **Storage / files** — every operation is scoped to the active org (files are keyed by org, gated by
-  the `FILES` permission; linking files to flows also needs `FLOWS` — see the storage reference).
-  `add-to-graph` / `graph-files` reject a graph id outside the active org
-  exactly like a missing one; cross-org file `move` / `copy` is superadmin-only. See
-  `storage/STORAGE_API_REFERENCE.md`.
+  the `FILES` permission). A flow's Flow files (`storage_file_permissions`, saved with the flow) and
+  its nodes' picks name only files of the flow's org: another org's file id is answered like a
+  missing one, and at run start a row naming another org's file gives nothing. Cross-org file `move` / `copy` is superadmin-only. See `storage/STORAGE_API_REFERENCE.md`.
 
 ## Execution & platform endpoints
 
 Some endpoints expose execution artifacts or platform-wide infrastructure. Their access rules:
 
-- **`GET /api/python-code-result/{execution_id}/`** — scoped to the active org, requires `FLOWS` ·
-  `READ`. Another org's result is a 404. The list endpoint `GET /api/python-code-result/` is removed (405).
-- **`/api/realtime-session-items/`** — scoped to the active org, read-only, requires `VOICE` ·
-  `READ` (items hold conversation payloads including base64 audio). Another org's item is a 404.
-- **`POST /api/run-python-code/`** — requires `FLOWS` · `UPDATE`, and also `FLOWS` · `USE` when a
-  trigger node owns the code. The request names the code by exactly one of `python_code_id` and
-  `target` (a code slot of a node). The code must be visible to the active org (referenced by an
-  org-owned tool — built-in tools are global — or by a node in one of the org's graphs). Code
-  outside the active org is rejected like a missing one (`Invalid pk … - object does not exist.`,
-  HTTP 400).
+- **`GET /api/python-code-result/{execution_id}/`** — needs View on flows, in the active org, and
+  answers only the person who started the run; anyone else gets 404. There is no list endpoint.
+- **`/api/realtime-session-items/`** — read-only, needs View on voice. An item follows the agent of
+  its conversation: an item of an agent the caller cannot view, or of no conversation, is 404.
+- **`POST /api/run-python-code/`** — needs Edit on flows, and Edit on the item that owns the code: the
+  node's flow, or the Python tool. Code a trigger node owns also needs Run on that flow. The request names
+  the code by exactly one of `python_code_id` and `target` (a code slot of a node). Code of
+  another org, or of an item the caller cannot view, is rejected like a missing one
+  (`Invalid pk … - object does not exist.`, HTTP 400).
 - **`GET /api/quickstart/`** — returns `last_config` (the org's most recent quickstart config) scoped
   to the active org; one org never sees another org's quickstart config.
 

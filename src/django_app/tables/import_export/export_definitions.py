@@ -9,6 +9,7 @@ import io
 from django.db.models import Q, QuerySet
 from import_export.archive import ExportArchiveWriter
 from import_export.enums import EntityType
+from import_export.export_exclusions import ExcludedEntityRecorder
 from import_export.export_format_strategies import (
     ArchiveExportFormatStrategy,
     CsvExportFormatStrategy,
@@ -85,6 +86,9 @@ class SessionExportDefinition(ExportJobDefinition):
     main_entity = TransferJob.MainEntity.SESSION
     file_prefix = "session"
     resource_type = ResourceType.FLOWS
+    # A session follows its flow.
+    _entity_permission_kind = "flow"
+    _entity_permission_path = "graph"
     # One job may carry thousands of sessions with every message.
     lane = TransferLane.HEAVY
     plural_label = "sessions"
@@ -111,12 +115,18 @@ class SessionExportDefinition(ExportJobDefinition):
         return str(ids[0]) if len(ids) == 1 else f"bulk_{len(ids)}"
 
     def write_archive(
-        self, job: TransferJob, selected: QuerySet, *, user: User, org_id: int
+        self, job: TransferJob, selected: QuerySet, *, policy: ExportAccessPolicy, org_id: int
     ) -> ExportArtifact:
         # Written one session at a time: a job of thousands of sessions with all their
-        # messages must not be held in the memory the web workers share. Nothing is
-        # ever excluded: a session's only dependencies are its own sub-sessions.
-        sessions = ExportedSessions.collect(selected, job.request["ids"])
+        # messages must not be held in the memory the web workers share. A session's
+        # only dependencies are its own sub-sessions, each of which follows its own
+        # flow: one of a flow the creator may not export is left out, named by its flow.
+        exclusions = ExcludedEntityRecorder(policy, org_id)
+        sessions = ExportedSessions.collect(
+            selected,
+            job.request["ids"],
+            _admits_flow=lambda flow_id: exclusions.admits(EntityType.GRAPH, flow_id),
+        )
         with ExportArchiveWriter() as writer:
             if job.request["export_format"] == "csv":
                 projection = SessionTabularProjection()
@@ -138,7 +148,11 @@ class SessionExportDefinition(ExportJobDefinition):
                         iter_session_entries(sessions.depth_first_ids),
                         stream,
                     )
-        return ExportArtifact(path=writer.path, base_name=self.base_name(selected, job.request))
+        return ExportArtifact(
+            path=writer.path,
+            base_name=self.base_name(selected, job.request),
+            excluded=exclusions.excluded,
+        )
 
 
 class ClassificationDecisionTableExportDefinition(ExportJobDefinition):
@@ -152,6 +166,9 @@ class ClassificationDecisionTableExportDefinition(ExportJobDefinition):
     main_entity = TransferJob.MainEntity.CLASSIFICATION_DECISION_TABLE_NODE
     file_prefix = "CDT"
     resource_type = ResourceType.FLOWS
+    # A node follows its flow.
+    _entity_permission_kind = "flow"
+    _entity_permission_path = "graph"
     plural_label = "decision tables"
 
     def scoped_queryset(self, *, user: User, org_id: int) -> QuerySet:
@@ -167,7 +184,7 @@ class ClassificationDecisionTableExportDefinition(ExportJobDefinition):
         return instance.node_name
 
     def write_archive(
-        self, job: TransferJob, selected: QuerySet, *, user: User, org_id: int
+        self, job: TransferJob, selected: QuerySet, *, policy: ExportAccessPolicy, org_id: int
     ) -> ExportArtifact:
         if job.request["export_format"] == "csv":
             node = selected.select_related(
@@ -185,7 +202,7 @@ class ClassificationDecisionTableExportDefinition(ExportJobDefinition):
         result = GraphPartialExportService(entity_registry).export(
             [NodeRef(entity_type=EntityType.CLASSIFICATION_DECISION_TABLE_NODE, node_id=node.pk)],
             org_id=org_id,
-            policy=ExportAccessPolicy.for_user(user, org_id),
+            policy=policy,
         )
         if result.has_errors:
             raise TransferJobError("not_found", _partial_export_errors(result.errors))
@@ -201,12 +218,14 @@ class FlowNodesExportDefinition(ExportJobDefinition):
     to the wheels of the custom libraries their venvs install.
 
     The archive imports into a flow through `partial-import`. The job's `ids` hold
-    the one flow the nodes belong to; the node and edge ids are checked when it runs.
+    the one flow the nodes belong to, which the job needs Export on; the node and edge
+    ids are checked to be that flow's when it runs.
     """
 
     main_entity = TransferJob.MainEntity.FLOW_NODES
     file_prefix = "graph_nodes"
     resource_type = ResourceType.FLOWS
+    _entity_permission_kind = "flow"
     plural_label = "flows"
 
     def scoped_queryset(self, *, user: User, org_id: int) -> QuerySet:
@@ -235,7 +254,7 @@ class FlowNodesExportDefinition(ExportJobDefinition):
         return f"nodes_{selected.get().name}"
 
     def write_archive(
-        self, job: TransferJob, selected: QuerySet, *, user: User, org_id: int
+        self, job: TransferJob, selected: QuerySet, *, policy: ExportAccessPolicy, org_id: int
     ) -> ExportArtifact:
         node_refs = [
             NodeRef(entity_type=LIST_KEY_TO_ENTITY_TYPE[list_key], node_id=node_id)
@@ -246,7 +265,9 @@ class FlowNodesExportDefinition(ExportJobDefinition):
             node_refs,
             org_id=org_id,
             edge_ids=job.request["edge_list"],
-            policy=ExportAccessPolicy.for_user(user, org_id),
+            policy=policy,
+            # Nodes and edges follow their own flow: one of another flow is not found.
+            _graph_id=selected.get().pk,
         )
         if result.has_errors:
             raise TransferJobError("not_found", _partial_export_errors(result.errors))

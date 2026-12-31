@@ -1,5 +1,6 @@
 import { Dialog, DialogRef } from '@angular/cdk/dialog';
 import { AuthorshipDetailsSource } from '@shared/components';
+import { ActionCode, FileAccessDroppedWarning } from '@shared/models';
 import { Observable } from 'rxjs';
 
 import { InspectResult } from '../../../../core/models/review-item.model';
@@ -18,6 +19,7 @@ export interface ToolsListPort<
         name: string;
         labels: number[];
         updated_at?: string;
+        entity_actions_allowed?: ActionCode[];
     },
 > {
     // discriminators / labels
@@ -33,7 +35,8 @@ export interface ToolsListPort<
 
     // service delegates
     getAll(): Observable<T[]>;
-    copy(id: number): Observable<T>;
+    /** The copy, with the file access it did not keep (`warnings`). */
+    copy(id: number): Observable<T & { warnings?: FileAccessDroppedWarning[] }>;
     /** Starts a background export of the tools; TransferExportService follows it to the download. */
     startExport(ids: number[]): Observable<StartedTransferJob>;
     patchLabels(id: number, labelIds: number[]): Observable<T>;

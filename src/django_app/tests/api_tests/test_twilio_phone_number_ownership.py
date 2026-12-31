@@ -22,7 +22,8 @@ from realtime.models import RealtimeChannel, TwilioChannel
 from tables.services.secrets import secret_service
 from realtime.services.twilio_service import TwilioService
 from tests.api_tests.role_grant_clients import FULL_CRUD, client_with_grants
-from tests.error_envelope import details_by_attr, error_text
+from tests.entity_permission_fixtures import assert_use_denied
+from tests.error_envelope import details_by_attr
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 
 pytestmark = pytest.mark.django_db
@@ -691,6 +692,6 @@ def test_a_caller_without_secret_use_never_reaches_twilio(
     with _twilio(urllib.error.URLError("must not be called")) as twilio:
         response = _create(client, acme_channel, acme_secret, NOT_HELD_BY_ANYONE)
 
-    assert _field_error(response, "auth_token_secret_id")
+    assert_use_denied(response, acme_secret)
     twilio.assert_not_called()
     assert not TwilioChannel.objects.filter(channel=acme_channel).exists()

@@ -2,6 +2,7 @@
     <app-export-bar
         [count]="tools.toolsToExport().length"
         [allSelected]="tools.allVisibleTicked()"
+        [denialReason]="exportDenialReason()"
         (cancelled)="tools.cancelExport()"
         (toggleAll)="tools.toggleTickAll()"
         (confirmed)="toolActions.exportTicked()"

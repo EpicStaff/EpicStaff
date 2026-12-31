@@ -30,6 +30,8 @@ class CombinedSurfaceMcpToolData(BaseModel):
 
 
 class CombinedSurfaceStorageItemData(BaseModel):
+    """One file access row of a surface: a storage file and the flag of each action."""
+
     storage_file: int
     can_list: StorageAccessLiteral = "unset"
     can_view: StorageAccessLiteral = "unset"
@@ -123,10 +125,17 @@ class CombinedSurfaceKnowledgeData(BaseModel):
 
 
 class CombinedSurfaceData(BaseModel):
+    """What a node's surfaces give its agent, combined.
+
+    `storage_items_by_surface` keeps each surface's file access rows as a list of its
+    own: a surface is resolved alone before the surfaces merge, so the rows are never
+    merged here.
+    """
+
     instructions: str = ""
     python_tools: list[CombinedSurfacePythonToolData] = []
     mcp_tools: list[CombinedSurfaceMcpToolData] = []
-    storage_items: list[CombinedSurfaceStorageItemData] = []
+    storage_items_by_surface: list[list[CombinedSurfaceStorageItemData]] = []
     knowledge: list[CombinedSurfaceKnowledgeData] = []
 
     model_config = ConfigDict(from_attributes=True)

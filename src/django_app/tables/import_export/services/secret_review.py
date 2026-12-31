@@ -9,9 +9,10 @@ secrets it has, so the names of its code and links decide nothing), which linked
 entry takes at all (`LinkedSecretsStrategy.used_secret_names`), and what becomes of each
 remaining name by the import's binder (`SecretDeclarationBinder.preview`).
 So the review promises what an import run now would do, as long as nothing in the
-organization changes in between. One case is stricter in the import: a plugin's service account
-may not create a config with a marker for a secret it may not reference, so the whole file is
-refused, while the review only gives that name's outcome. And the outcome is the name's: a
+organization changes in between. One case is stricter in the import: a config or a
+tool connection it creates may not hold a marker for a secret the importer may not use (a
+hidden one and, for a custom role, an absent one included), so the whole file is refused,
+while the review only gives that name's outcome. And the outcome is the name's: a
 live secret reads `bound` even if a webhook trigger of the file then finds that its value
 cannot authenticate it, which the import reports for that trigger (`unsuitable_value`).
 """
@@ -26,6 +27,7 @@ from import_export.hooks import composite_entity_types
 from import_export.id_mapper import IDMapper
 from import_export.registry import entity_registry
 from rbac.access.effective import EffectivePermissions
+from rbac.access.entity_permissions.resolver import EntityPermissionResolver
 from rbac.models.enums import Permission, ResourceType
 from rest_framework.exceptions import ValidationError
 
@@ -47,7 +49,7 @@ def review_named_secrets(
     `secret_names` are the names the file gives (`importable_secret_names`). They come from the
     file alone, so every caller gets them; the review lists them when there are no outcomes.
     `creates_missing_secrets` tells whether a name no live secret holds would get a
-    placeholder: only for a caller with USE and CREATE on secrets that is not a plugin's
+    placeholder: only for a caller with Create, View and Use on new secrets that is not a plugin's
     service account (without USE the import would be refused). `secret_outcomes` maps
     every name the import would decide to what it would do with it right now (see
     `SecretDeclarationBinder.preview`), `{}` when there is none: the names in every secret
@@ -68,7 +70,9 @@ def review_named_secrets(
     secret_outcomes = None
     if may_use and may_read:
         imported_data = imported_data_naming_secrets(data, organization_id=org_id)
-        secret_outcomes = binder.preview(sorted(_names_the_import_decides(imported_data, org_id)))
+        secret_outcomes = binder.preview(
+            sorted(_names_the_import_decides(imported_data, org_id, effective_permissions))
+        )
     return {
         "secret_names": importable_secret_names(data),
         "creates_missing_secrets": may_use and binder.creates_missing_secrets,
@@ -76,13 +80,15 @@ def review_named_secrets(
     }
 
 
-def _names_the_import_decides(data: dict, org_id: int | None) -> set[str]:
+def _names_the_import_decides(
+    data: dict, org_id: int | None, effective_permissions: EffectivePermissions
+) -> set[str]:
     """Return the names the file's markers, code and links give, less those only reused entries give.
 
     A marker counts whether its entity would be created or reused, as in the import.
     """
     names = {name for _, marked in marked_secret_names(export_entries(data)) for name in marked}
-    reuse = _ReusePrediction(data, org_id)
+    reuse = _ReusePrediction(data, org_id, effective_permissions)
     for entity_type, entry in export_entries(data):
         entry_names = names_given_to_created(entity_type, entry)
         if entry_names and not reuse.is_reused(entity_type, entry):
@@ -111,14 +117,17 @@ class _ReusePrediction:
       none, no config of it exists either, so the config is created too.
     """
 
-    def __init__(self, data: dict, org_id: int | None):
+    def __init__(self, data: dict, org_id: int | None, effective_permissions: EffectivePermissions):
         self._data = data
         self._org_id = org_id
         main_entity = data.get(MAIN_ENTITY_KEY)
         # As the import decides it: in a tools export every tool type is a main type.
         self._main_types = composite_entity_types(main_entity) or (main_entity,)
         # Holds the rows the entries depended on would land on, as the import's own would.
-        self._id_mapper = IDMapper()
+        # Only items the importer may view are reused, so the review tells of no other.
+        self._id_mapper = IDMapper._for_importer(
+            EntityPermissionResolver(effective_permissions, org_id)
+        )
         self._mapped: dict[tuple[EntityType, Hashable], bool] = {}
 
     def is_reused(self, entity_type: str | None, entry: dict) -> bool:

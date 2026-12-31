@@ -35,6 +35,7 @@ import { ExplorerMenuItem, ExplorerMenuPosition } from './explorer-context-menu/
 import {
     agentsSectionMenuItems,
     deleteSelectedMenuItem,
+    gateSelectionMenuItems,
     menuPositionFromClick,
     sectionLabelsMenuItem,
     toolsSectionAddMenuItems,
@@ -217,7 +218,12 @@ export class ExplorerComponent {
 
     /** Opens the menu with the items the user may pick. */
     onTreeMenuOpen(event: ExplorerTreeMenuOpenEvent): void {
-        const items = event.items.filter((item) => this.permissions.can(item.resource, item.action));
+        // A row's items come judged on its own item (`isTreeNodeMenuItemAllowed`, the tool actions): only a section
+        // header's items are judged on the role here.
+        const items =
+            event.node.kind === 'section-header'
+                ? event.items.filter((item) => this.permissions.can(item.resource, item.action))
+                : event.items;
         if (items.length === 0) return;
         this.menuTarget = { node: event.node, trigger: event.trigger };
         this.menuItems.set(items);
@@ -228,7 +234,11 @@ export class ExplorerComponent {
     onAgentsSectionMenu(event: MouseEvent): void {
         this.onTreeMenuOpen({
             node: { kind: 'section-header', section: 'agents' },
-            items: agentsSectionMenuItems(this.store.actionAgentIds().length),
+            items: gateSelectionMenuItems(
+                agentsSectionMenuItems(this.store.actionAgentIds().length),
+                this.store.agents().filter((agent) => this.store.actionAgentIds().includes(agent.id)),
+                this.permissions
+            ),
             position: menuPositionFromClick(event),
             trigger: event.currentTarget as HTMLElement,
         });
@@ -241,7 +251,11 @@ export class ExplorerComponent {
             node: { kind: 'section-header', section },
             items:
                 section === 'tools'
-                    ? toolsSectionMenuItems(count, this.tools.hasExportableTools())
+                    ? gateSelectionMenuItems(
+                          toolsSectionMenuItems(count, this.tools.hasExportableTools()),
+                          this.tools.actionTools(),
+                          this.permissions
+                      )
                     : [
                           sectionLabelsMenuItem(ResourceCode.Surfaces, count),
                           deleteSelectedMenuItem(ResourceCode.Surfaces, count),

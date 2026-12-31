@@ -1,7 +1,6 @@
 <ng-template #headerActionsTpl>
-    @if (showsExport) {
+    @if (showsExport()) {
         <app-action-dropdown-button
-            *appHasPermission="[ResourceCode.Flows, ActionCode.Export]"
             label="Export"
             [items]="exportFormatItems"
             mod="small"
@@ -245,7 +244,7 @@
                                 <div class="cdt-input-map-wrapper">
                                     <app-input-map
                                         [activeColor]="activeColor"
-                                        [readonly]="isPreReadOnly()"
+                                        [readonly]="isReadOnly()"
                                         [rowChanges]="preInputMapRowChanges()"
                                     ></app-input-map>
                                 </div>
@@ -254,8 +253,9 @@
                                 <app-node-secrets-field
                                     [activeColor]="activeColor"
                                     [value]="preSelectedSecretIds()"
-                                    [readonly]="!canEditSecrets() || preStorageGrantLock() !== null"
-                                    [names]="preSecretNames()"
+                                    [readonly]="!canEditSecrets()"
+                                    [names]="preVisibleSecretNames()"
+                                    [hiddenNames]="preHiddenSecretNames()"
                                     [tooltipText]="preSecretsTooltip()"
                                     [diffField]="'pre_computation.secret_names'"
                                     (valueChange)="onPreSecretsChange($event)"
@@ -271,23 +271,20 @@
                                     formControlName="pre_output_variable_path"
                                     placeholder="Enter output variable path (leave empty for null)"
                                     [activeColor]="activeColor"
-                                    [readonly]="isPreReadOnly()"
+                                    [readonly]="isReadOnly()"
                                 ></app-custom-input>
                             </app-diff-field-mark>
                             <app-diff-field-mark [diffField]="'pre_computation.execution_timeout'">
                                 <app-execution-timeout-field
                                     [field]="preExecutionTimeout"
-                                    [readonly]="isPreReadOnly()"
+                                    [readonly]="isReadOnly()"
                                     label="Pre-computation code timeout"
                                 />
                             </app-diff-field-mark>
-                            <app-diff-field-mark
-                                [diffField]="'pre_storage_grants'"
-                                [diffGroup]="true"
-                            >
-                                <app-storage-grants-field
-                                    formControlName="pre_storage_grants"
-                                    [readonly]="isReadOnly()"
+                            <app-diff-field-mark [diffField]="'pre_graph_storage_file_permissions'">
+                                <app-node-flow-files-field
+                                    formControlName="pre_graph_storage_file_permissions"
+                                    [pickNames]="node().storageFilePickNames?.pre_graph_storage_file_permissions"
                                 />
                             </app-diff-field-mark>
                         </div>
@@ -308,9 +305,6 @@
                             [diffHint]="codeDiffHint"
                             [diffDrawsBadge]="true"
                         >
-                            @if (preStorageGrantLock(); as lock) {
-                                <app-hint-message tone="warning">{{ lock }}</app-hint-message>
-                            }
                             <div
                                 #preCodeColumn
                                 class="code-editor-section"
@@ -325,7 +319,7 @@
                                         [pythonCode]="preCode"
                                         [secretNames]="preSecretNames()"
                                         [inputMapKeys]="preInputMapKeys()"
-                                        [readOnly]="isPreReadOnly() || isPreCodeLocked()"
+                                        [readOnly]="isReadOnly() || isPreCodeLocked()"
                                         (pythonCodeChange)="onPreCodeChange($event)"
                                     ></app-code-editor>
                                 }
@@ -349,7 +343,7 @@
                                 <div class="cdt-input-map-wrapper">
                                     <app-input-map
                                         [activeColor]="activeColor"
-                                        [readonly]="isPostReadOnly()"
+                                        [readonly]="isReadOnly()"
                                         [rowChanges]="postInputMapRowChanges()"
                                     ></app-input-map>
                                 </div>
@@ -358,8 +352,9 @@
                                 <app-node-secrets-field
                                     [activeColor]="activeColor"
                                     [value]="postSelectedSecretIds()"
-                                    [readonly]="!canEditSecrets() || postStorageGrantLock() !== null"
-                                    [names]="postSecretNames()"
+                                    [readonly]="!canEditSecrets()"
+                                    [names]="postVisibleSecretNames()"
+                                    [hiddenNames]="postHiddenSecretNames()"
                                     [tooltipText]="postSecretsTooltip()"
                                     [diffField]="'post_computation.secret_names'"
                                     (valueChange)="onPostSecretsChange($event)"
@@ -375,23 +370,20 @@
                                     formControlName="post_output_variable_path"
                                     placeholder="Enter output variable path (leave empty for null)"
                                     [activeColor]="activeColor"
-                                    [readonly]="isPostReadOnly()"
+                                    [readonly]="isReadOnly()"
                                 ></app-custom-input>
                             </app-diff-field-mark>
                             <app-diff-field-mark [diffField]="'post_computation.execution_timeout'">
                                 <app-execution-timeout-field
                                     [field]="postExecutionTimeout"
-                                    [readonly]="isPostReadOnly()"
+                                    [readonly]="isReadOnly()"
                                     label="Post-computation code timeout"
                                 />
                             </app-diff-field-mark>
-                            <app-diff-field-mark
-                                [diffField]="'post_storage_grants'"
-                                [diffGroup]="true"
-                            >
-                                <app-storage-grants-field
-                                    formControlName="post_storage_grants"
-                                    [readonly]="isReadOnly()"
+                            <app-diff-field-mark [diffField]="'post_graph_storage_file_permissions'">
+                                <app-node-flow-files-field
+                                    formControlName="post_graph_storage_file_permissions"
+                                    [pickNames]="node().storageFilePickNames?.post_graph_storage_file_permissions"
                                 />
                             </app-diff-field-mark>
                         </div>
@@ -412,9 +404,6 @@
                             [diffHint]="codeDiffHint"
                             [diffDrawsBadge]="true"
                         >
-                            @if (postStorageGrantLock(); as lock) {
-                                <app-hint-message tone="warning">{{ lock }}</app-hint-message>
-                            }
                             <div
                                 #postCodeColumn
                                 class="code-editor-section"
@@ -429,7 +418,7 @@
                                         [pythonCode]="postCode"
                                         [secretNames]="postSecretNames()"
                                         [inputMapKeys]="postInputMapKeys()"
-                                        [readOnly]="isPostReadOnly() || isPostCodeLocked()"
+                                        [readOnly]="isReadOnly() || isPostCodeLocked()"
                                         (pythonCodeChange)="onPostCodeChange($event)"
                                     ></app-code-editor>
                                 }

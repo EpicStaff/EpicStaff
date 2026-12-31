@@ -29,7 +29,7 @@ from rest_framework import status
 from rest_framework.exceptions import ValidationError
 
 from rbac.access.effective import EffectivePermissions
-from rbac.models import ResourceLastEdit
+from rbac.models import OrganizationUser, ResourceLastEdit
 from rbac.models.enums import Permission, ResourceType
 from tables.exceptions import CodeWithSecretsRequiresSecretsUsePermissionError
 from import_export.archive import ENVELOPE_MEMBER
@@ -58,6 +58,7 @@ from tables.services.secrets.declaration_binder import NoSecretBinding, SecretBi
 from import_export.transfer_jobs.archive_store import TransferArchiveStore
 from import_export.transfer_jobs.job_service import TransferJobService
 from tests.custom_role_fixtures import *  # noqa: F401,F403
+from tests.entity_permission_fixtures import give_rule
 from tests.helpers import UNRESTRICTED_EXPORT_POLICY, InlineExecutor, data_to_json_file
 from tests.import_export_tests.venv_fakes import upstream_venv
 from tests.python_code_slots import PYTHON_CODE_SLOTS
@@ -76,8 +77,7 @@ NO_SECRETS = None
 SECRETS_READ_CREATE = Permission.READ | Permission.CREATE
 SECRETS_USE = Permission.READ | Permission.USE
 SECRETS_USE_CREATE = Permission.READ | Permission.USE | Permission.CREATE
-# Without READ the importer may not list secrets, so `missing_secrets` must not tell it which
-# names a secret it cannot bind holds.
+# Every action on a secret needs READ on it, so without READ the importer uses and creates none.
 SECRETS_USE_WITHOUT_READ = Permission.USE
 SECRETS_USE_CREATE_WITHOUT_READ = Permission.USE | Permission.CREATE
 
@@ -558,20 +558,13 @@ def _stored_row(secret_id: int) -> dict:
     return Secret.all_objects.filter(pk=secret_id).values().get()
 
 
-@pytest.mark.parametrize(
-    "secrets_permissions",
-    [
-        pytest.param(SECRETS_USE_CREATE, id="with-read"),
-        pytest.param(SECRETS_USE_CREATE_WITHOUT_READ, id="without-read"),
-    ],
-)
 def test_a_name_held_only_by_a_binned_secret_gets_a_placeholder_like_a_missing_one(
-    importer, acme, beta, secrets_permissions
+    importer, acme, beta
 ):
     binned_row = _binned_secret(acme, "BINNED_KEY")
     export_data = _file_naming(PYTHON_NODE_SITE, beta, ["BINNED_KEY"])
 
-    response = _import(importer(secrets_permissions), PYTHON_NODE_SITE.import_url, export_data)
+    response = _import(importer(SECRETS_USE_CREATE), PYTHON_NODE_SITE.import_url, export_data)
 
     assert response.status_code == status.HTTP_200_OK, response.content
     assert response.data["missing_secrets"] == []
@@ -587,11 +580,12 @@ def test_a_name_held_only_by_a_binned_secret_gets_a_placeholder_like_a_missing_o
 @pytest.mark.parametrize(
     "secrets_permissions",
     [
-        pytest.param(SECRETS_USE, id="with-read"),
-        pytest.param(SECRETS_USE_WITHOUT_READ, id="without-read"),
+        pytest.param(SECRETS_USE, id="without-create"),
+        pytest.param(SECRETS_USE_WITHOUT_READ, id="without-create-and-read"),
+        pytest.param(SECRETS_USE_CREATE_WITHOUT_READ, id="without-read"),
     ],
 )
-def test_without_create_a_name_held_only_by_a_binned_secret_is_not_found(
+def test_an_importer_who_may_create_no_secret_finds_none_for_a_name_only_a_binned_one_holds(
     importer, acme, beta, secrets_permissions
 ):
     binned_row = _binned_secret(acme, "BINNED_KEY")
@@ -703,6 +697,55 @@ def test_a_rotated_name_binds_the_live_secret_and_reports_nothing(importer, acme
     assert list(imported.secrets.values_list("pk", flat=True)) == [live.pk]
     assert response.data["Secret"] == _secret_entry(reused=[live])
     assert response.data["missing_secrets"] == []
+
+
+# ── a live secret the importer may not use ───────────────────────────────────
+
+
+def _role_of(client):
+    return OrganizationUser.objects.get(user=client.user).role
+
+
+def test_a_secret_hidden_from_the_importer_is_reported_exactly_as_an_absent_one(
+    importer, acme, beta
+):
+    secret = _secret(acme, "GUESSED_KEY")
+    export_data = _file_naming(PYTHON_NODE_SITE, beta, ["GUESSED_KEY"])
+    client = importer(SECRETS_USE)
+    give_rule(_role_of(client), secret, 0)
+
+    def review_and_import():
+        inspected = _inspect(client, GRAPH_INSPECT_URL, export_data)
+        imported = _import(client, PYTHON_NODE_SITE.import_url, export_data)
+        assert imported.status_code == status.HTTP_200_OK, imported.content
+        return inspected.data["secret_outcomes"], imported.data["missing_secrets"]
+
+    hidden = review_and_import()
+    Secret.objects.filter(pk=secret.pk).update(name="ANOTHER_KEY")
+    absent = review_and_import()
+
+    assert hidden == absent == (
+        {"GUESSED_KEY": "not_found"},
+        [_missing(PYTHON_NODE_SITE, "GUESSED_KEY", "not_found")],
+    )
+    assert not secret.python_codes.exists()
+
+
+def test_a_secret_the_importer_may_view_but_not_use_is_not_bound(importer, acme, beta):
+    secret = _secret(acme, "VIEWED_KEY")
+    export_data = _file_naming(PYTHON_NODE_SITE, beta, ["VIEWED_KEY"])
+    client = importer(SECRETS_USE_CREATE)
+    give_rule(_role_of(client), secret, Permission.READ)
+
+    inspected = _inspect(client, GRAPH_INSPECT_URL, export_data)
+    imported = _import(client, PYTHON_NODE_SITE.import_url, export_data)
+
+    assert imported.status_code == status.HTTP_200_OK, imported.content
+    assert imported.data["missing_secrets"] == [
+        _missing(PYTHON_NODE_SITE, "VIEWED_KEY", "not_referenceable")
+    ]
+    assert inspected.data["secret_outcomes"] == {"VIEWED_KEY": "not_referenceable"}
+    assert not secret.python_codes.exists()
 
 
 # ── another request creating the same name ───────────────────────────────────
@@ -1242,18 +1285,18 @@ def test_inspect_tells_what_the_import_would_do_with_each_name_and_writes_nothin
 
 
 @pytest.mark.parametrize(
-    ("secrets_permissions", "creates_missing_secrets"),
+    "secrets_permissions",
     [
-        # Without READ the caller may not learn which secrets exist.
-        pytest.param(SECRETS_USE_CREATE_WITHOUT_READ, True, id="without-read"),
+        # Without READ the caller may not learn which secrets exist, nor create one.
+        pytest.param(SECRETS_USE_CREATE_WITHOUT_READ, id="without-read"),
         # Without USE the import would be refused, so it would create nothing either;
         # inspect still answers, without outcomes.
-        pytest.param(SECRETS_READ_CREATE, False, id="without-use"),
-        pytest.param(NO_SECRETS, False, id="no-secrets-permission"),
+        pytest.param(SECRETS_READ_CREATE, id="without-use"),
+        pytest.param(NO_SECRETS, id="no-secrets-permission"),
     ],
 )
 def test_inspect_gives_a_caller_without_read_or_use_the_files_names_but_no_outcomes(
-    importer, acme, beta, secrets_permissions, creates_missing_secrets
+    importer, acme, beta, secrets_permissions
 ):
     export_data = _file_with_every_outcome(acme, beta)
 
@@ -1263,7 +1306,7 @@ def test_inspect_gives_a_caller_without_read_or_use_the_files_names_but_no_outco
     assert response.data["secret_outcomes"] is None
     # The same names whatever the caller may do, and whether or not a secret has them.
     assert response.data["secret_names"] == NAMES_WITH_EVERY_OUTCOME
-    assert response.data["creates_missing_secrets"] is creates_missing_secrets
+    assert response.data["creates_missing_secrets"] is False
     assert response.data["review_items"]
 
 

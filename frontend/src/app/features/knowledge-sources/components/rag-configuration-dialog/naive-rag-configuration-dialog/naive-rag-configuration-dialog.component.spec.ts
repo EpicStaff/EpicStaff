@@ -64,7 +64,11 @@ describe('NaiveRagConfigurationDialog closing', () => {
                 { provide: IndexingConfirmationDialogService, useValue: { confirm: vi.fn() } },
                 { provide: RagIndexingService, useValue: {} },
                 { provide: KnowledgeSourcesPollingService, useValue: {} },
-                { provide: CollectionsStorageService, useValue: { processingConfigIds: signal(new Set<number>()) } },
+                {
+                    provide: CollectionsStorageService,
+                    // No loaded collection: its role's permissions decide.
+                    useValue: { processingConfigIds: signal(new Set<number>()), findCollection: () => undefined },
+                },
                 { provide: NaiveRagDocumentsStorageService, useValue: { documents: signal([]) } },
                 { provide: PermissionsService, useValue: { can: () => true } },
             ],

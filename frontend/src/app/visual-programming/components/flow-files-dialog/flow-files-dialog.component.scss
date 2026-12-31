@@ -1,0 +1,98 @@
+@use '../../../../styles/tooltip';
+
+.flow-files-dialog__body {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+}
+
+// A warning note holding a disclosure of the notes, which takes its full width.
+.access-notes {
+    &__details {
+        flex: 1;
+        min-width: 0;
+    }
+
+    &__summary {
+        display: flex;
+        align-items: center;
+        gap: 0.25rem;
+        color: var(--color-yellow);
+        list-style: none;
+        cursor: pointer;
+
+        // The chevron stands for the disclosure marker.
+        &::-webkit-details-marker {
+            display: none;
+        }
+    }
+
+    // As the missing-file-access table's chevron: pointing right when closed, down when open.
+    &__chevron {
+        flex-shrink: 0;
+        transform: rotate(-90deg);
+        transition: transform 0.15s ease;
+    }
+
+    &__details[open] &__chevron {
+        transform: rotate(0deg);
+    }
+
+    &__list {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        margin: 8px 0 0;
+        padding: 0;
+        color: var(--color-text-primary);
+        list-style: none;
+    }
+
+    &__item {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 4px 8px;
+    }
+
+    &__path {
+        overflow-wrap: anywhere;
+    }
+
+    &__node,
+    &__text {
+        color: var(--color-text-secondary);
+    }
+
+    &__link {
+        color: var(--accent-color);
+
+        &:is(:hover, :focus-visible) {
+            text-decoration: underline;
+        }
+    }
+}
+
+.usage {
+    padding: 0;
+    border: none;
+    background: none;
+    color: inherit;
+    font: inherit;
+    cursor: pointer;
+
+    &:is(:hover, :focus-visible) {
+        color: var(--color-text-primary);
+        text-decoration: underline;
+    }
+
+    &__nodes {
+        @include tooltip.tooltip-surface;
+        max-width: 296px;
+        margin: 0;
+        padding: 4px 8px;
+        border-radius: 4px;
+        list-style: none;
+        overflow-wrap: anywhere;
+        filter: var(--tooltip-shadow);
+    }
+}

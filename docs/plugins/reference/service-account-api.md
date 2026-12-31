@@ -164,12 +164,16 @@ A person who may use the plugin in the service account's organization:
 }
 ```
 
-- `plugin_permissions`: the person's actions on the plugin, in manifest order, always with
+- `plugin_permissions`: the person's permissions on the plugin, in manifest order, always with
   `read`; the same as their gateway context's `permissions`.
 - `epicstaff_permissions`: the person's own rights in EpicStaff from their membership role, in
   the shape of `GET /api/permissions/me/`'s `permissions`: every resource type of the catalog is a
   key. Never `"*"`: a SuperAdmin's membership role counts, and the built-in Superadmin role of a
   current SuperAdmin reads as Org Admin.
+  A permission listed for `flows`, `agents`, `tools`, `knowledge_sources`, `secrets` or `files`
+  means the person holds it on at least one item. A role can hide single items or limit them, and
+  this answer does not say which. Your service account sees every item of the types it declares,
+  so do not show or change an item for a person on this answer alone.
 - Anyone who may not use the plugin there is `404 person_not_found`: members without `read`,
   inactive users, other organizations' people and unknown ids alike.
 

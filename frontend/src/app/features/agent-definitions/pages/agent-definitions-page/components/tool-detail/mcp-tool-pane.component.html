@@ -69,7 +69,7 @@
                             [scope]="labelScope"
                             [itemKey]="labelKey()"
                             [pendingLabelIds]="draftLabelIds"
-                            [editable]="canEditLabels"
+                            [editable]="canEditLabels()"
                         />
                     </div>
 
@@ -129,20 +129,17 @@
                             variant="boxed"
                             placeholder="Select a secret"
                             [items]="secretItems()"
+                            [hiddenValue]="hiddenAuthSecret()"
                             [showSearch]="true"
                             searchPlaceholder="Search a secret..."
-                            [readonly]="isReadOnly() || !canUseSecrets()"
+                            [readonly]="isReadOnly()"
                             readonlyEmptyPlaceholder="No secret"
                         />
                         <app-binned-secret-note
                             [selected]="form.get('auth_secret_id')?.value"
-                            [readonly]="isReadOnly() || !canUseSecrets()"
+                            [readonly]="isReadOnly()"
                         />
-                        @if (!isReadOnly() && !canUseSecrets()) {
-                            <app-hint-message>
-                                Changing the auth secret requires the <strong>Use</strong> permission on Secrets.
-                            </app-hint-message>
-                        } @else if (!isReadOnly() && !form.get('auth_secret_id')?.value) {
+                        @if (!isReadOnly() && !form.get('auth_secret_id')?.value && !hiddenAuthSecret()) {
                             <app-hint-message>
                                 Choose an existing secret. To add a new one, go to the <strong>Secrets tab</strong>.
                             </app-hint-message>

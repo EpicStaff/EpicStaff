@@ -47,6 +47,14 @@
                 [selectedValue]="targetOrgId()"
                 (changed)="onTargetOrgChanged($event)"
             />
+            @if (rulesStayBehind()) {
+                <p
+                    class="note"
+                    role="status"
+                >
+                    Per-item rules are not copied to another organization.
+                </p>
+            }
         </div>
     </form>
 

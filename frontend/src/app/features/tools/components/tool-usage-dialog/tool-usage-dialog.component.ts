@@ -2,7 +2,7 @@ import { DIALOG_DATA } from '@angular/cdk/dialog';
 import { ChangeDetectionStrategy, Component, computed, ElementRef, inject, viewChild } from '@angular/core';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { Router } from '@angular/router';
-import { AppSvgIconComponent, DialogShellComponent } from '@shared/components';
+import { AppSvgIconComponent, DialogShellComponent, HiddenItemLockComponent } from '@shared/components';
 import { TooltipOnOverflowDirective } from '@shared/directives';
 
 import { GetToolUsage, InlineUsageItem } from '../../models/tool-config.model';
@@ -16,7 +16,13 @@ type UsageSectionKey = 'agent' | 'shared' | 'inline';
 
 @Component({
     selector: 'app-tool-usage-dialog',
-    imports: [AppSvgIconComponent, DialogShellComponent, MatTooltipModule, TooltipOnOverflowDirective],
+    imports: [
+        AppSvgIconComponent,
+        DialogShellComponent,
+        HiddenItemLockComponent,
+        MatTooltipModule,
+        TooltipOnOverflowDirective,
+    ],
     templateUrl: './tool-usage-dialog.component.html',
     styleUrls: ['./tool-usage-dialog.component.scss'],
     changeDetection: ChangeDetectionStrategy.OnPush,

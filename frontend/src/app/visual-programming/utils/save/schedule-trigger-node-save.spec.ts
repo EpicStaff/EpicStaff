@@ -29,7 +29,7 @@ function scheduleRow(missedRunAt: string | null, overrides: Partial<GetScheduleT
 }
 
 function flowOf(...nodes: ScheduleTriggerNodeModel[]): FlowModel {
-    return { nodes, connections: [] };
+    return { nodes, connections: [], storageFilePermissions: [] };
 }
 
 function payloadOf(previous: FlowModel, current: FlowModel): Record<string, unknown> {
@@ -40,7 +40,8 @@ function payloadOf(previous: FlowModel, current: FlowModel): Record<string, unkn
         getConnectionDiff(previous, current, idMap),
         current,
         idMap,
-        0
+        0,
+        previous
     );
 }
 
@@ -65,8 +66,8 @@ describe('saving a schedule trigger node just dropped on the canvas', () => {
             providers: [{ provide: ProfileService, useValue: { currentUserSignal: signal(memberOf(ORGANIZATION_A)) } }],
         });
         const node = TestBed.inject(NodeFactoryService).createNode(NodeType.SCHEDULE_TRIGGER);
-        const previous: FlowModel = { nodes: [], connections: [] };
-        const current: FlowModel = { nodes: [node], connections: [] };
+        const previous: FlowModel = { nodes: [], connections: [], storageFilePermissions: [] };
+        const current: FlowModel = { nodes: [node], connections: [], storageFilePermissions: [] };
         const idMap = buildUuidToBackendIdMap(current.nodes);
 
         const payload = buildBulkSavePayload(
@@ -75,7 +76,8 @@ describe('saving a schedule trigger node just dropped on the canvas', () => {
             getConnectionDiff(previous, current, idMap),
             current,
             idMap,
-            0
+            0,
+            previous
         );
 
         const [sent] = payload['schedule_trigger_node_list'] as Record<string, unknown>[];

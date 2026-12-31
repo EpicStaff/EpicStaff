@@ -163,7 +163,7 @@ describe('TelegramTriggerNodePanelComponent', () => {
     }
 
     function markSaved(...nodes: TelegramTriggerNodeModel[]): void {
-        TestBed.inject(SavedFlowStateService).setSavedFlow({ nodes, connections: [] });
+        TestBed.inject(SavedFlowStateService).setSavedFlow({ nodes, connections: [], storageFilePermissions: [] });
         fixture?.detectChanges();
     }
 
@@ -177,7 +177,11 @@ describe('TelegramTriggerNodePanelComponent', () => {
     /** Opens a node whose canvas state equals its saved state, as right after loading the flow. */
     function openSaved(node: TelegramTriggerNodeModel, options: Options = {}): TelegramTriggerNodePanelComponent {
         configure(options);
-        TestBed.inject(SavedFlowStateService).setSavedFlow({ nodes: [node], connections: [] });
+        TestBed.inject(SavedFlowStateService).setSavedFlow({
+            nodes: [node],
+            connections: [],
+            storageFilePermissions: [],
+        });
         return render(node);
     }
 
@@ -507,6 +511,36 @@ describe('TelegramTriggerNodePanelComponent', () => {
             });
         });
     });
+
+    describe('with a bot key the user cannot see', () => {
+        // The backend reads a secret the user can't see as null and names it in `reference_names`; null keeps it.
+        const hiddenKeyNode = telegramNode(
+            { telegram_bot_api_key_secret_id: null },
+            { referenceNames: { telegram_bot_api_key_secret_id: 'Support bot key' } }
+        );
+
+        it('shows the key by name, accepts the form without picking another, and keeps it on save', () => {
+            const panel = openSaved(hiddenKeyNode);
+
+            expect(panel['hiddenBotKey']()).toEqual({ name: 'Support bot key', kind: 'secret' });
+            expect(panel.form.valid).toBe(true);
+            expect(panel.onSave()!.data.telegram_bot_api_key_secret_id).toBeNull();
+        });
+
+        it('cannot be replaced: the key is locked, so the picker offers no change and null keeps the hidden one', () => {
+            const panel = openSaved(hiddenKeyNode);
+
+            expect(panel.form.get('telegram_bot_api_key_secret_id')!.disabled).toBe(true);
+            expect(panel.onSave()!.data.telegram_bot_api_key_secret_id).toBeNull();
+        });
+
+        it('requires a key on a node that holds none', () => {
+            const panel = openSaved(telegramNode({ telegram_bot_api_key_secret_id: null }));
+
+            expect(panel['hiddenBotKey']()).toBeNull();
+            expect(panel.form.get('telegram_bot_api_key_secret_id')!.hasError('required')).toBe(true);
+        });
+    });
 });
 
 // jsdom has no ResizeObserver; the overflow directive behind <app-button> only needs it to exist.
@@ -595,7 +629,11 @@ describe('TelegramTriggerNodePanelComponent Online switch of the picked trigger 
         httpMock = TestBed.inject(HttpTestingController);
         overlay = TestBed.inject(OverlayContainer).getContainerElement();
         const node = telegramNode({ fields: [] });
-        TestBed.inject(SavedFlowStateService).setSavedFlow({ nodes: [node], connections: [] });
+        TestBed.inject(SavedFlowStateService).setSavedFlow({
+            nodes: [node],
+            connections: [],
+            storageFilePermissions: [],
+        });
         fixture = TestBed.createComponent(TelegramTriggerNodePanelComponent);
         fixture.componentRef.setInput('node', node);
         fixture.detectChanges();

@@ -13,7 +13,9 @@
     >
         {{ title }}
     </button>
+    <!-- The dialog saves the agent's realtime settings, which follow the agent: Edit on it. -->
     <button
+        *appHasEntityAction="[chatAgent.agent, ActionCode.Update, ResourceCode.Agents]"
         type="button"
         class="settings-btn"
         [attr.aria-label]="'Agent settings: ' + title"

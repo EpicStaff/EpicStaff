@@ -19,6 +19,7 @@
                 [selectMode]="selectMode()"
                 [selectedCount]="selectedIds().length"
                 [allSelected]="allVisibleSelected()"
+                [exportDenialReason]="exportDenialReason()"
                 (selectModeEntered)="enterSelectMode()"
                 (selectAllToggled)="toggleSelectAll()"
                 (cleared)="exitSelectMode()"

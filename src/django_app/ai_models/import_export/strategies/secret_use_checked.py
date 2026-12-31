@@ -13,12 +13,13 @@ class SecretUseCheckedStrategy(EntityImportExportStrategy):
     # import creates; None for a type whose import carries no secret and no endpoint.
     secret_use_check: SecretUseCheck | None = None
 
-    def _check_secret_use(self, data: dict, *, user, org_id: int | None) -> None:
+    def _check_secret_use(self, data: dict, actor: SecretActor | None) -> None:
         if self.secret_use_check is None:
             return
         # Import has no request to read the actor from. Without a user there is no
-        # one to hold secrets:USE, so an entity with markers is denied.
-        actor = SecretActor(user=user, org_id=org_id) if user is not None else None
+        # one to hold secrets:USE, so an entity with markers is denied. Each entity is a
+        # write of its own: the first entity refused for lacking Use ends the import,
+        # naming its secrets only.
         try:
             # Import always creates the entity, so every marker and endpoint in it is new.
             self.secret_use_check(actor, None, data)

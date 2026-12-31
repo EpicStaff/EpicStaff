@@ -309,13 +309,20 @@ def _opened_upload_archive(file) -> Iterator[ImportArchive]:
         yield archive
 
 
-def check_job_archive(path: str, *, main_entity, user, org_id: int) -> None:
+def check_job_archive(
+    path: str, *, main_entity, user, org_id: int, replace_existing: bool = False
+) -> None:
     """Refuse an archive an import job would refuse up front, before the job is created.
 
     Applies every archive cap, the version, shape and main-entity checks and every import
     guard (`register_import_guard`, at the `job_precheck` site), so a caller learns of
     these at once instead of from a failed job. The import job runs them all again on
     the stored archive.
+
+    Args:
+        replace_existing: Whether the import replaces existing flows. The Run check
+            for trigger nodes is then left to the job, which decides it flow by flow
+            (`GraphStrategy`): Run on a replaced flow, the permissions for new flows on a new one.
 
     Raises:
         InvalidArchiveError: The archive is unsafe or unreadable.
@@ -337,6 +344,7 @@ def check_job_archive(path: str, *, main_entity, user, org_id: int) -> None:
             organization_id=org_id,
             site="job_precheck",
             stage="before_prepare",
+            replace_existing=replace_existing,
         )
     )
 

@@ -89,3 +89,47 @@ describe('MultiSelectComponent select all', () => {
         expect(saved).toEqual([['enabled', 'locked-on']]);
     });
 });
+
+describe('MultiSelectComponent disabled items', () => {
+    beforeEach(() =>
+        vi.stubGlobal(
+            'ResizeObserver',
+            class {
+                observe(): void {}
+                unobserve(): void {}
+                disconnect(): void {}
+            }
+        )
+    );
+    afterEach(() => {
+        document.querySelectorAll('.cdk-overlay-container').forEach((container) => container.remove());
+        vi.unstubAllGlobals();
+    });
+
+    it('lets a selected disabled item be unticked, and never ticks an unselected one', () => {
+        const fixture = TestBed.createComponent(MultiSelectComponent);
+        fixture.componentRef.setInput('items', [
+            { name: 'Locked on', value: 'locked-on', disabled: true },
+            { name: 'Locked off', value: 'locked-off', disabled: true },
+        ]);
+        fixture.componentRef.setInput('selectedValues', ['locked-on']);
+        fixture.componentRef.setInput('hideTrigger', true);
+        fixture.detectChanges();
+        const saved: unknown[][] = [];
+        fixture.componentInstance.selectionChange.subscribe((values) => saved.push(values));
+        fixture.componentInstance.openDropdown();
+        fixture.detectChanges();
+
+        const overlay = document.querySelector('.cdk-overlay-container')!;
+        const shownText = (text: string): HTMLElement =>
+            [...overlay.querySelectorAll<HTMLElement>('*')].find(
+                (element) => element.children.length === 0 && element.textContent?.trim() === text
+            )!;
+        shownText('Locked on').click();
+        shownText('Locked off').click();
+        fixture.detectChanges();
+        shownText('Save selection').closest('app-button')!.querySelector('button')!.click();
+
+        expect(saved).toEqual([[]]);
+    });
+});

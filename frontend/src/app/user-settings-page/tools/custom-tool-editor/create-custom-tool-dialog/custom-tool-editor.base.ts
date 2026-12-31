@@ -20,17 +20,20 @@ import {
 } from '@shared/models';
 import { ExecutionTimeoutLimitsStorageService, SecretsStorageService } from '@shared/services';
 import {
+    canOnEntity,
     codeSuggestionKeyLabel,
     extractHttpErrorMessage,
     isClientError,
     isSecretCodeLocked,
     SECRET_CODE_COPY_NEEDS_USE_MESSAGE,
     SECRET_CODE_NEEDS_USE_MESSAGE,
+    showCopyWarnings,
 } from '@shared/utils';
 import type { editor as MonacoEditor } from 'monaco-editor';
 import { EMPTY, Observable, of, timer } from 'rxjs';
 import { catchError, finalize, map, switchMap, tap } from 'rxjs/operators';
 
+import { wasHandledByForbiddenInterceptor } from '../../../../core/interceptors/forbidden-interceptor-handled.util';
 import { PLATFORM_IS_MAC } from '../../../../core/services/platform-is-mac.token';
 import { ToolSaveOutcome } from '../../../../features/tools/models/tool-save-outcome.model';
 import { CustomToolsService } from '../../../../features/tools/services/custom-tools/custom-tools.service';
@@ -43,7 +46,7 @@ import { PermissionsService } from '../../../../services/auth/permissions.servic
 import { ToastService } from '../../../../services/notifications';
 import {
     brokenConnectionsOf,
-    BrokenToolConnection,
+    BrokenToolConnections,
     buildBrokenConnectionsDialog,
 } from './broken-connections-dialog.util';
 import {
@@ -161,7 +164,7 @@ export abstract class CustomToolEditorBase {
 
     public readonly jsonEditorOptions = computed<MonacoEditor.IStandaloneEditorConstructionOptions>(() => ({
         ...this.baseJsonEditorOptions,
-        readOnly: this.isCodeReadOnly(),
+        readOnly: this.areVariablesReadOnly(),
     }));
 
     public readonly form = this.fb.group({
@@ -190,31 +193,72 @@ export abstract class CustomToolEditorBase {
 
     public readonly tableVariables = signal<ToolVariable[]>([]);
     public readonly tableDrillStack = signal<DrillStep[]>([]);
-    public readonly canEditSecrets = computed(() => this.permissionsService.canEditSecrets(ResourceCode.Tools));
+    /**
+     * Saving changes the tool: a new one needs Create on tools, an edited one Edit on it. The secrets picker follows:
+     * it offers only the secrets the user may use, and the backend keeps the hidden ones whatever is sent.
+     */
+    public readonly canSaveTool = computed(() => {
+        const tool = this.selectedTool();
+        return tool
+            ? canOnEntity(tool, ActionCode.Update, this.permissionsService, ResourceCode.Tools)
+            : this.permissionsService.can(ResourceCode.Tools, ActionCode.Create);
+    });
     public readonly secretsTooltip = computed(() =>
-        this.canEditSecrets()
+        this.canSaveTool()
             ? `Secrets this tool's code can access at runtime — create and manage secrets under Settings → Secrets. Press ${codeSuggestionKeyLabel(this.isMac)} in the code editor to insert get_secret('name').`
             : "Secrets already assigned to this tool's code. You don't have permission to change which secrets are selected."
     );
     /** Decided on the saved tool: the backend checks the secrets its code reads now, not the ones picked here. */
     protected readonly isSecretCodeLocked = computed(() =>
         isSecretCodeLocked(
-            toSecretIds(this.selectedTool()?.python_code?.secrets),
-            this.permissionsService.can(ResourceCode.Secrets, ActionCode.Use)
+            (this.selectedTool()?.python_code?.secrets ?? []).map((secret) => secret.id),
+            (secretId) => this.secretsStorageService.canUseSecret(secretId)
         )
     );
     /** Nothing in the form can be edited: a built-in tool, or a user who may not save it (see `canSave`). */
     protected readonly isReadOnly = computed(() => this.isBuiltIn() || !this.canSave());
     /** The code, its venv and the tool's variables (the values the code runs with) share one lock. */
     protected readonly isCodeReadOnly = computed(() => this.isReadOnly() || this.isSecretCodeLocked());
+    /**
+     * Why the user may not change what the tool runs because of the file access it runs with (its code, entrypoint,
+     * venv and global kwargs), or null when they may. Only the tool's detail says it, so it is loaded on edit.
+     */
+    protected readonly codeEditLockedReason = signal<string | null>(null);
+    /** Any edited tool that is not built-in may be locked; until its detail answers, it is treated as locked. */
+    private readonly isEditLockLoading = signal(this.isEditMode() && !this.isBuiltIn());
+    /**
+     * The file access lock on the code covers the code and its venv, not the variables: those change nothing the code
+     * runs. Any edited tool may run with file access (its surfaces grant it), so each one waits for its detail here.
+     */
+    protected readonly isCodeAndVenvReadOnly = computed(
+        () => this.isCodeReadOnly() || this.isEditLockLoading() || this.codeEditLockedReason() !== null
+    );
+    /**
+     * Why the user may not change what the model is told about the tool (its name, description and variables) because
+     * of the file access a node that allows it runs with, or null when they may. Only the tool's detail says it.
+     */
+    protected readonly modelFacingFieldsLockedReason = signal<string | null>(null);
+    protected readonly areModelFacingFieldsReadOnly = computed(
+        () => this.isEditLockLoading() || this.modelFacingFieldsLockedReason() !== null
+    );
+    protected readonly areVariablesReadOnly = computed(
+        () => this.isCodeReadOnly() || this.areModelFacingFieldsReadOnly()
+    );
+    /** Either lock's reason, shown once: the model-facing one first, as it covers the fields above the code. */
+    protected readonly lockedReason = computed(
+        () => this.modelFacingFieldsLockedReason() ?? this.codeEditLockedReason()
+    );
     protected readonly copyBlockedReason = computed(() =>
         this.isSecretCodeLocked() ? SECRET_CODE_COPY_NEEDS_USE_MESSAGE : null
     );
     public readonly selectedSecretIds = signal<number[]>(toSecretIds(this.selectedTool()?.python_code?.secrets));
     private readonly selectedSecretNames = signal<string[]>(toSecretNames(this.selectedTool()?.python_code?.secrets));
     public readonly secretNames = computed(() =>
-        this.canEditSecrets()
-            ? this.secretsStorageService.namesForIds(this.selectedSecretIds())
+        this.canSaveTool()
+            ? [
+                  ...this.secretsStorageService.namesForIds(this.selectedSecretIds()),
+                  ...hiddenSecretNamesOf(this.selectedTool()),
+              ]
             : this.selectedSecretNames()
     );
 
@@ -306,6 +350,12 @@ export abstract class CustomToolEditorBase {
     private monacoJsonEditor: MonacoEditor.IStandaloneCodeEditor | null = null;
 
     constructor() {
+        // The code lock is judged on each secret's own Use, so the secrets must be known.
+        this.secretsStorageService
+            .getSecrets()
+            .pipe(takeUntilDestroyed())
+            .subscribe({ error: () => {} });
+
         effect(() => {
             const active = this.activeEditor();
             if (active === ActiveEditor.Json) {
@@ -323,6 +373,7 @@ export abstract class CustomToolEditorBase {
         });
 
         this.loadVenvs();
+        this.loadEditLocks();
 
         const parsedDefault = parseToolVariablesJson(this.form.controls.variablesJson.value);
         this.tableVariables.set(parsedDefault.valid ? parsedDefault.variables : []);
@@ -415,7 +466,7 @@ export abstract class CustomToolEditorBase {
         }
 
         const tableView = this.parametersTableView();
-        if (tableView && !this.isCodeReadOnly() && !tableView.isValid()) {
+        if (tableView && !this.areVariablesReadOnly() && !tableView.isValid()) {
             tableView.validate();
             this.confirmDialog
                 .confirm({
@@ -448,7 +499,7 @@ export abstract class CustomToolEditorBase {
         writeParametersTableModeToStorage(false);
         this.parametersTableMode.set(false);
         this.parametersSwitchOn.set(false);
-        if (!this.isCodeReadOnly()) {
+        if (!this.areVariablesReadOnly()) {
             this.form.controls.variablesJson.setValue(
                 JSON.stringify(serializeVariables(this.tableVariables()), null, 2)
             );
@@ -554,6 +605,7 @@ export abstract class CustomToolEditorBase {
                 tap((created) => {
                     this.toolsEvents.emitCustomToolCreated(created);
                     this.toast.success(`Tool copied as "${created.name}"`);
+                    showCopyWarnings(this.toast, created.warnings);
                     this.afterCopied(created);
                 }),
                 catchError((err: HttpErrorResponse) => {
@@ -575,8 +627,9 @@ export abstract class CustomToolEditorBase {
     }
 
     public submit(): void {
-        // A built-in tool's save is a copy: Enter must not start one the copy button refuses.
-        if (this.isSaving() || (this.isBuiltIn() && this.copyBlockedReason())) {
+        // A built-in tool's save is a copy: Enter must not start one the copy button refuses, nor a save the hidden
+        // Save button would.
+        if (this.isSaving() || (this.isBuiltIn() ? this.copyBlockedReason() : !this.canSaveTool())) {
             return;
         }
 
@@ -632,7 +685,7 @@ export abstract class CustomToolEditorBase {
 
     /** Read-only variables go back exactly as loaded: a re-serialized table could differ from what is stored. */
     private syncTableToJson(): void {
-        if (!this.parametersTableMode() || this.isCodeReadOnly()) return;
+        if (!this.parametersTableMode() || this.areVariablesReadOnly()) return;
         this.parametersTableView()?.validate();
         this.form.controls.variablesJson.setValue(JSON.stringify(serializeVariables(this.tableVariables()), null, 2));
         this.form.controls.variablesJson.markAsDirty();
@@ -656,7 +709,9 @@ export abstract class CustomToolEditorBase {
 
         const request$ =
             action === 'fork' && editingTool
-                ? this.customToolsService.copyPythonCodeTool(editingTool.id)
+                ? this.customToolsService
+                      .copyPythonCodeTool(editingTool.id)
+                      .pipe(tap((copy) => showCopyWarnings(this.toast, copy.warnings)))
                 : editingTool
                   ? this.customToolsService.updatePythonCodeToolV2(editingTool.id, payload, {
                         confirmBrokenConnections,
@@ -700,13 +755,33 @@ export abstract class CustomToolEditorBase {
             .subscribe();
     }
 
-    private confirmBrokenConnections(connections: BrokenToolConnection[], saveAnyway: () => void): void {
+    private confirmBrokenConnections(brokenConnections: BrokenToolConnections, saveAnyway: () => void): void {
         this.confirmDialog
-            .confirm(buildBrokenConnectionsDialog(connections))
+            .confirm(buildBrokenConnectionsDialog(brokenConnections))
             .pipe(takeUntilDestroyed(this.destroyRef))
             .subscribe((result) => {
                 if (result === true) saveAnyway();
                 else this.onSaveSettled('declined');
+            });
+    }
+
+    /** Any edited tool that is not built-in can have its code or its model-facing fields locked. */
+    private loadEditLocks(): void {
+        const tool = this.selectedTool();
+        if (!tool || tool.built_in) return;
+        this.customToolsService
+            .getPythonCodeToolById(tool.id)
+            .pipe(
+                finalize(() => this.isEditLockLoading.set(false)),
+                takeUntilDestroyed(this.destroyRef)
+            )
+            // Unlocked when the detail cannot be loaded: the backend still refuses a change it does not allow.
+            .subscribe({
+                next: (detail) => {
+                    this.codeEditLockedReason.set(detail.code_edit_locked_reason ?? null);
+                    this.modelFacingFieldsLockedReason.set(detail.model_facing_fields_locked_reason ?? null);
+                },
+                error: () => {},
             });
     }
 
@@ -757,6 +832,8 @@ export abstract class CustomToolEditorBase {
      * the server's words; anything else keeps the generic toast.
      */
     private showSaveError(err: HttpErrorResponse, fallback: string): void {
+        // A refusal the app's 403 handling has told already (e.g. file access the user lacks) is not told twice.
+        if (wasHandledByForbiddenInterceptor(err)) return;
         if (isClientError(err)) {
             this.errorMessage.set(extractHttpErrorMessage(err, fallback));
             return;
@@ -806,7 +883,11 @@ export abstract class CustomToolEditorBase {
         if (formInvalid) {
             return 'Please fill in all required fields';
         }
-        if (this.parametersTableMode() && !this.isCodeReadOnly() && !(this.parametersTableView()?.isValid() ?? true)) {
+        if (
+            this.parametersTableMode() &&
+            !this.areVariablesReadOnly() &&
+            !(this.parametersTableView()?.isValid() ?? true)
+        ) {
             return 'Please fix the parameter errors before saving';
         }
         if (!this.isJsonValid()) {
@@ -867,4 +948,9 @@ export abstract class CustomToolEditorBase {
     protected afterCopied(created: GetPythonCodeToolRequest): void {
         void created;
     }
+}
+
+/** Secrets the tool's code reads that the user can't see: named only, and kept by the backend whatever is saved. */
+function hiddenSecretNamesOf(tool: GetPythonCodeToolRequest | null): string[] {
+    return (tool?.python_code?.secrets ?? []).filter((secret) => secret.id === null).map((secret) => secret.name);
 }

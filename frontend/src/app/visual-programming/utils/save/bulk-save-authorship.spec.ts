@@ -24,7 +24,7 @@ function authorshipPaths(value: unknown, path = '$'): string[] {
 
 const graph: GraphDto = liveGraph;
 const loadedFlow = buildFlowModelFromGraphDto(graph, [{ id: 99 }]);
-const emptyFlow: FlowModel = { nodes: [], connections: [] };
+const emptyFlow: FlowModel = { nodes: [], connections: [], storageFilePermissions: [] };
 
 function bulkSavePayload(previous: FlowModel, current: FlowModel): Record<string, unknown> {
     const idMap = buildUuidToBackendIdMap(current.nodes);
@@ -34,7 +34,8 @@ function bulkSavePayload(previous: FlowModel, current: FlowModel): Record<string
         getConnectionDiff(previous, current, idMap),
         current,
         idMap,
-        graph.save_version
+        graph.save_version,
+        previous
     );
 }
 

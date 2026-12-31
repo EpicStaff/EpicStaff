@@ -1,6 +1,7 @@
 from agents.services.tool_connection_impact_service import ToolConnectionImpactService
 from django.db import transaction
 from django.db.models import NOT_PROVIDED, Prefetch, Q
+from django_filters import rest_framework as filters
 from django_filters.rest_framework import (
     DjangoFilterBackend,
 )
@@ -24,12 +25,12 @@ from rbac.authorship import (
     authorship_prefetches,
 )
 from rbac.models.enums import Permission, ResourceType
+from rbac.scoping.entity_permission_mixins import EntityPermissionQuerysetMixin
 from rbac.scoping.mixins import (
     OrgScopedHybridViewSetMixin,
     OrgScopedViewSetMixin,
 )
 from rest_framework import (
-    status,
     viewsets,
 )
 from rest_framework.decorators import action
@@ -37,17 +38,16 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from tables.exceptions import (
     BuiltInToolCopyRequiresVenvCreateError,
-    BuiltInToolModificationError,
     ToolUpdateBreaksConnectionsError,
 )
+from tables.filters import _item_id_filter
 from tables.models.label_models import Label
 from tables.models.python_models import linked_secrets_prefetch
-from tables.serializers.serializers import BulkIdsSerializer
-from tables.services.recycle_bin.deleting import move_to_recycle_bin
+from tables.services.checked_save_locks import lock_org_checked_saves
+from tables.services.machine_file_access.ceiling import MachineFileAccessCeiling
+from tables.services.machine_file_access.node_run_input_lock import NodeRunInputLock
+from tables.services.machine_file_access.tool_lock import PythonToolCodeLock
 from tables.services.recycle_bin.sources import RecycleBinSource
-from tables.services.secrets.secret_code_inspector import (
-    secret_code_access,
-)
 from tables.services.secrets.secret_use_checks import (
     check_mcp_tool_write,
     check_python_code_tool_write,
@@ -70,7 +70,11 @@ from tables.swagger_schemas.tools_usage_schemas import (
     PYTHON_CODE_TOOL_USAGE_DETAIL_GET,
     PYTHON_CODE_TOOL_USAGE_POST,
 )
-from tables.views.mixins import CopyActionMixin, ToolUsageActionsMixin
+from tables.views.mixins import (
+    CopyActionMixin,
+    ToolUsageActionsMixin,
+    _ItemBulkDeleteToRecycleBinMixin,
+)
 from tables.views.recycle_bin_mixins import (
     RECYCLE_BIN_ACTION_MAP,
     RecycleBinActionsMixin,
@@ -78,13 +82,21 @@ from tables.views.recycle_bin_mixins import (
 from tables.views.secret_use import (
     SecretUseCheckedViewSetMixin,
 )
-from user_audit.context import mark_request_handled
 from user_audit.read_only import reads_only
 
 from tools.models import McpTool, PythonCodeTool
 from tools.serializers import McpToolSerializer, PythonCodeToolSerializer
+from tools.serializers.python_code_tool_serializers import _CODE_EDIT_LOCK_CONTEXT_KEY
 from tools.services.copy_services import McpToolCopyService, PythonCodeToolCopyService
 from tools.views.mixins import ToolImportActionMixin
+
+
+class _PythonCodeToolFilter(filters.FilterSet):
+    python_code = _item_id_filter("python_code_id")
+
+    class Meta:
+        model = PythonCodeTool
+        fields = ["name", "python_code"]
 
 
 @extend_schema_view(
@@ -94,12 +106,14 @@ from tools.views.mixins import ToolImportActionMixin
 )
 class PythonCodeToolViewSet(
     SecretUseCheckedViewSetMixin,
+    EntityPermissionQuerysetMixin,
     OrgScopedHybridViewSetMixin,
     CopyActionMixin,
     ExportJobActionMixin,
     InspectActionMixin,
     ToolImportActionMixin,
     ToolUsageActionsMixin,
+    _ItemBulkDeleteToRecycleBinMixin,
     RecycleBinActionsMixin,
     viewsets.ModelViewSet,
 ):
@@ -107,13 +121,15 @@ class PythonCodeToolViewSet(
     A viewset for viewing and editing PythonCodeTool instances.
     Built-in tools are global; custom tools are org-owned.
     Prevents modifications or deletions of built-in tools.
+
+    Each tool is checked per item. A built-in tool takes no rule of any role: it is
+    seen through the role's permissions for new tools, and the protection above
+    keeps it unchanged whatever those hold.
     """
 
-    # No StorageGrantCheckedViewSetMixin, by design: a tool has no grant boxes to check;
-    # its storage follows the files its surface grants. This is an accepted risk. See
-    # `_visit_tools` in storage_credentials/services/storage_demand_collector.py.
     permission_classes = [IsAuthenticated, HasOrgPermission]
     rbac_resource_type = ResourceType.TOOLS
+    entity_permission_kind = "python_tool"
     rbac_action_map = {
         **DEFAULT_ACTION_MAP,
         **RECYCLE_BIN_ACTION_MAP,
@@ -141,7 +157,7 @@ class PythonCodeToolViewSet(
     serializer_class = PythonCodeToolSerializer
     secret_use_check = check_python_code_tool_write
     filter_backends = [DjangoFilterBackend]
-    filterset_fields = ["name", "python_code"]
+    filterset_class = _PythonCodeToolFilter
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -149,27 +165,54 @@ class PythonCodeToolViewSet(
 
     @transaction.atomic
     def perform_update(self, serializer):
-        """Save the tool, unless new variables break connections the caller didn't confirm.
+        """Save the tool, unless the caller may not change what it runs or new variables
+        break connections the caller didn't confirm.
 
         Only the active org's connections are checked and listed: a connection in
         another org is never named to the caller. A built-in tool never gets here with
         new variables, because `PythonCodeToolSerializer.validate` refuses that first.
 
         Raises:
+            MachineFileAccessDeniedError: The save changes what the tool runs with files
+                and the caller lacks a file action of a machine it is allowed in.
             ToolUpdateBreaksConnectionsError: The new variables make a setting required
                 that some allowed connections in the active org don't set, and the
                 request lacks `?confirm_broken_connections=true`.
         """
+        # The checks below and the secret Use check must judge the tool as this save
+        # finds it: an instance read before another save of it committed would let this
+        # save pass on, or write back, what that save changed.
+        lock_org_checked_saves(serializer.instance.org_id)
+        serializer.instance.refresh_from_db(
+            from_queryset=PythonCodeTool.all_objects.select_for_update(of=("self",))
+        )
+        self._code_lock().assert_may_change_tool_code(
+            serializer.instance, serializer.validated_data
+        )
         confirmed = self.request.query_params.get("confirm_broken_connections", "").lower()
         if "variables" in serializer.validated_data and confirmed != "true":
-            broken = ToolConnectionImpactService.find_broken_connections(
-                serializer.instance,
-                serializer.validated_data["variables"],
-                org_id=self.get_active_org_id(),
+            broken, has_hidden_broken_connections = (
+                ToolConnectionImpactService.find_broken_connections(
+                    serializer.instance,
+                    serializer.validated_data["variables"],
+                    org_id=self.get_active_org_id(),
+                    _resolver=self.get_entity_permission_resolver(),
+                )
             )
-            if broken:
-                raise ToolUpdateBreaksConnectionsError(broken)
+            if broken or has_hidden_broken_connections:
+                raise ToolUpdateBreaksConnectionsError(broken, has_hidden_broken_connections)
         super().perform_update(serializer)
+
+    def get_serializer_context(self):
+        context = super().get_serializer_context()
+        # Only a response about one tool tells why its code, name, description or variables
+        # are locked: a list would read the reach of every tool on the page.
+        if self.action in ("retrieve", "update", "partial_update"):
+            context[_CODE_EDIT_LOCK_CONTEXT_KEY] = self._code_lock()
+        return context
+
+    def _code_lock(self) -> PythonToolCodeLock:
+        return PythonToolCodeLock(MachineFileAccessCeiling(self.get_entity_permission_resolver()))
 
     def get_queryset(self):
         # Only this org's labels and the built-in ones: a built-in tool carries every
@@ -182,19 +225,7 @@ class PythonCodeToolViewSet(
             .order_by("-id")
         )
 
-    def destroy(self, request, *args, **kwargs):
-        instance = self.get_object()
-        if instance.built_in:
-            raise BuiltInToolModificationError()
-        return super().destroy(request, *args, **kwargs)
-
     def check_copy_allowed(self, request, instance) -> None:
-        # The copy is the caller's own code, which reads the secrets it declares.
-        declared = instance.python_code.linked_secrets()
-        if declared:
-            secret_code_access.assert_user_may_recreate(
-                request.user, self.get_active_org_id(), declared
-            )
         # A copy of a built-in tool with libraries gets a venv with them in this org.
         if instance.built_in and instance.libraries:
             effective_permissions = PermissionResolver().resolve(
@@ -206,27 +237,8 @@ class PythonCodeToolViewSet(
     @extend_schema(**PYTHON_CODE_TOOL_BULK_DELETE_POST)
     @action(detail=False, methods=["post"], url_path="bulk-delete")
     def bulk_delete(self, request):
-        body = BulkIdsSerializer(data=request.data)
-        body.is_valid(raise_exception=True)
-        ids = body.validated_data["ids"]
-        # Each binned tool records itself; a request that binned none records nothing.
-        mark_request_handled()
-
-        with transaction.atomic():
-            # Built-in tools are silently excluded, never rejected — they are
-            # simply not part of the deletable queryset (org_id also filters
-            # them out since built-ins have org_id=None, but built_in=False
-            # is kept explicit for clarity/defense-in-depth).
-            tool_list = PythonCodeTool.objects.filter(
-                id__in=ids,
-                org_id=self.get_active_org_id(),
-                built_in=False,
-            )
-            deleted_count = tool_list.count()
-            for tool in tool_list:
-                move_to_recycle_bin(tool, request.user)
-
-        return Response({"deleted": deleted_count, "ids": ids}, status=status.HTTP_200_OK)
+        # Built-in tools are silently excluded, never rejected: they belong to no organization.
+        return self._bulk_delete_to_recycle_bin(request)
 
     @extend_schema(**PYTHON_CODE_TOOL_USAGE_POST)
     @action(detail=False, methods=["post"], url_path="usage")
@@ -247,17 +259,20 @@ class PythonCodeToolViewSet(
 )
 class McpToolViewSet(
     SecretUseCheckedViewSetMixin,
+    EntityPermissionQuerysetMixin,
     OrgScopedViewSetMixin,
     CopyActionMixin,
     ExportJobActionMixin,
     InspectActionMixin,
     ToolImportActionMixin,
     ToolUsageActionsMixin,
+    _ItemBulkDeleteToRecycleBinMixin,
     RecycleBinActionsMixin,
     viewsets.ModelViewSet,
 ):
     permission_classes = [IsAuthenticated, HasOrgPermission]
     rbac_resource_type = ResourceType.TOOLS
+    entity_permission_kind = "mcp_tool"
     recycle_bin_resource_key = RecycleBinSource.MCP_TOOL
     rbac_action_map = {
         **DEFAULT_ACTION_MAP,
@@ -278,7 +293,7 @@ class McpToolViewSet(
     secret_use_check = check_mcp_tool_write
 
     queryset = McpTool.objects.select_related("auth_secret").prefetch_related(
-        *authorship_prefetches()
+        "labels", *authorship_prefetches()
     )
     serializer_class = McpToolSerializer
     filter_backends = [DjangoFilterBackend]
@@ -317,23 +332,28 @@ class McpToolViewSet(
         self.perform_update(serializer)
         return Response(serializer.data)
 
+    @transaction.atomic
+    def perform_update(self, serializer):
+        """Save the tool, unless the save changes how it is reached or called and the caller may not.
+
+        Raises:
+            MachineFileAccessDeniedError: The save changes a field the run takes and the
+                caller lacks a file action of an agent or task node that allows the tool.
+        """
+        # The lock judges the tool as this save finds it.
+        lock_org_checked_saves(serializer.instance.org_id)
+        serializer.instance.refresh_from_db(
+            from_queryset=McpTool.all_objects.select_for_update(no_key=True, of=("self",))
+        )
+        NodeRunInputLock(
+            MachineFileAccessCeiling(self.get_entity_permission_resolver())
+        ).assert_may_change_mcp_tool(serializer.instance, serializer.validated_data)
+        super().perform_update(serializer)
+
     @extend_schema(**MCP_TOOL_BULK_DELETE_POST)
     @action(detail=False, methods=["post"], url_path="bulk-delete")
     def bulk_delete(self, request):
-        body = BulkIdsSerializer(data=request.data)
-        body.is_valid(raise_exception=True)
-        ids = body.validated_data["ids"]
-        # Each binned tool records itself; a request that binned none records nothing.
-        mark_request_handled()
-
-        with transaction.atomic():
-            # McpTool has no built-in concept — every matching id is deletable.
-            tool_list = McpTool.objects.filter(id__in=ids, org_id=self.get_active_org_id())
-            deleted_count = tool_list.count()
-            for tool in tool_list:
-                move_to_recycle_bin(tool, request.user)
-
-        return Response({"deleted": deleted_count, "ids": ids}, status=status.HTTP_200_OK)
+        return self._bulk_delete_to_recycle_bin(request)
 
     @extend_schema(**MCP_TOOL_USAGE_POST)
     @action(detail=False, methods=["post"], url_path="usage")

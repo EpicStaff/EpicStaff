@@ -1,7 +1,7 @@
 <div class="configure">
     <div class="files-section">
         <div
-            *appHasPermission="[ResourceCode.KnowledgeSources, ActionCode.Update]"
+            *appHasEntityAction="[collection(), ActionCode.Update, ResourceCode.KnowledgeSources]"
             class="files-header"
         >
             <div class="header-title">
@@ -35,6 +35,7 @@
             } @else {
                 <app-graph-rag-files-list
                     [ragId]="graphRag().graph_rag_id"
+                    [collection]="collection()"
                     [documents]="documents()"
                     [checkedDocIds]="checkedDocIds()"
                     [indexMode]="indexMode()"

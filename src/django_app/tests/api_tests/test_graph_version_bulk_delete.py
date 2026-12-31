@@ -60,7 +60,7 @@ def test_bulk_delete_of_another_orgs_version_is_not_found(django_user_model, org
 
 
 @pytest.mark.django_db
-def test_bulk_delete_without_delete_permission_forbidden(django_user_model, org_a):
+def test_bulk_delete_without_update_permission_forbidden(django_user_model, org_a):
     client = custom_role_client(
         django_user_model,
         org_a,

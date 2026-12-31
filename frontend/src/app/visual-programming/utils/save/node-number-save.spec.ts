@@ -13,10 +13,10 @@ import { buildBulkSavePayload } from './payload';
  * takes whatever number the server gave it from the response.
  */
 
-const emptyFlow: FlowModel = { nodes: [], connections: [] };
+const emptyFlow: FlowModel = { nodes: [], connections: [], storageFilePermissions: [] };
 
 function flowOf(...nodes: NodeModel[]): FlowModel {
-    return { nodes, connections: [] };
+    return { nodes, connections: [], storageFilePermissions: [] };
 }
 
 function payloadOf(previous: FlowModel, current: FlowModel): Record<string, unknown> {
@@ -27,7 +27,8 @@ function payloadOf(previous: FlowModel, current: FlowModel): Record<string, unkn
         getConnectionDiff(previous, current, idMap),
         current,
         idMap,
-        1
+        1,
+        previous
     );
 }
 

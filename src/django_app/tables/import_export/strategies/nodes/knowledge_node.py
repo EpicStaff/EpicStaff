@@ -95,6 +95,9 @@ class KnowledgeNodeStrategy(EntityImportExportStrategy):
             else None
         )
         data["source_collection"] = collection_id
+        id_mapper._note_references(
+            {EntityType.SOURCE_COLLECTION: [collection_id]},
+        )
 
         rag_type = data.get("rag_type")
         rag_id = data.get("rag_id")

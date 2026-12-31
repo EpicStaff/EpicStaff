@@ -1,7 +1,6 @@
 from drf_spectacular.utils import extend_schema
-from rbac.access.asserts import assert_org_permission
 from rbac.access.gates import DenyApiKeyAuth
-from rbac.models.enums import Permission, ResourceType
+from rbac.models.enums import Permission
 from rbac.scoping.mixins import OrgScopedServiceViewSetMixin
 from rest_framework import status
 from rest_framework.permissions import IsAuthenticated
@@ -29,18 +28,14 @@ class GraphViewSettingsView(OrgScopedServiceViewSetMixin, APIView):
 
     permission_classes = [IsAuthenticated, DenyApiKeyAuth]
 
-    def _get_graph(self, request, graph_id: int) -> Graph:
-        assert_org_permission(
-            user=request.user,
-            org_id=self.get_active_org_id(),
-            resource_type=ResourceType.FLOWS,
-            action=Permission.READ,
-        )
-        return self.get_in_active_org_or_404(Graph, graph_id)
+    def _get_graph(self, graph_id: int) -> Graph:
+        # View on the flow itself too: a flow the caller cannot view is answered like a
+        # missing one.
+        return self.get_in_active_org_or_404(Graph, graph_id, entity_action=Permission.READ)
 
     @extend_schema(**GRAPH_VIEW_SETTINGS_GET)
     def get(self, request, graph_id: int):
-        graph = self._get_graph(request, graph_id)
+        graph = self._get_graph(graph_id)
         settings = (
             UserGraphViewSettings.objects.filter(user=request.user, graph=graph)
             .values_list("settings", flat=True)
@@ -50,7 +45,7 @@ class GraphViewSettingsView(OrgScopedServiceViewSetMixin, APIView):
 
     @extend_schema(**GRAPH_VIEW_SETTINGS_PUT)
     def put(self, request, graph_id: int):
-        graph = self._get_graph(request, graph_id)
+        graph = self._get_graph(graph_id)
         serializer = GraphViewSettingsSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         settings = serializer.validated_data["settings"]
@@ -61,6 +56,6 @@ class GraphViewSettingsView(OrgScopedServiceViewSetMixin, APIView):
 
     @extend_schema(**GRAPH_VIEW_SETTINGS_DELETE)
     def delete(self, request, graph_id: int):
-        graph = self._get_graph(request, graph_id)
+        graph = self._get_graph(graph_id)
         UserGraphViewSettings.objects.filter(user=request.user, graph=graph).delete()
         return Response(status=status.HTTP_204_NO_CONTENT)

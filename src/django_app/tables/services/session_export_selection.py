@@ -2,6 +2,7 @@
 
 from datetime import date, datetime
 
+from django.db.models import QuerySet
 from django.http import QueryDict
 from rest_framework.exceptions import NotFound
 from tables.exceptions import TooManySessionsToExportError
@@ -12,25 +13,31 @@ from tables.models import Graph, Session
 _MULTI_VALUE_KEYS = frozenset({"graph_name", "trigger_type", "status"})
 
 
-def select_sessions_to_export(org_id: int, filters: dict, *, limit: int) -> list[int]:
+def select_sessions_to_export(
+    org_id: int, filters: dict, *, limit: int, _flows: QuerySet | None = None
+) -> list[int]:
     """Return the ids of the top-level sessions of `org_id` that match `filters`.
 
     Args:
         filters: The validated filters of `SessionExportAllSerializer`; none at all
             selects every visible top-level session of the organization.
         limit: Most sessions one export may carry.
+        _flows: The flows whose sessions may be selected; every flow of `org_id` when
+            None. A `graph_id` outside them is not found, like one of another org.
 
     Raises:
-        NotFound: `graph_id` is no flow of `org_id`, or no session matches.
+        NotFound: `graph_id` is no flow of `org_id` (or of `_flows`), or no session matches.
         TooManySessionsToExportError: More than `limit` sessions match.
     """
-    if (
-        "graph_id" in filters
-        and not Graph.objects.filter(id=filters["graph_id"], org_id=org_id).exists()
-    ):
+    flows = Graph.objects.filter(org_id=org_id)
+    if _flows is not None:
+        flows = flows.filter(pk__in=_flows.values("pk"))
+    if "graph_id" in filters and not flows.filter(id=filters["graph_id"]).exists():
         raise NotFound(f"Graph {filters['graph_id']} not found")
 
     base_qs = Session.objects.visible_in_org(org_id).filter(parent_session_id=None)
+    if _flows is not None:
+        base_qs = base_qs.filter(graph__in=flows.values("pk"))
 
     query = QueryDict(mutable=True)
     for key, value in filters.items():
