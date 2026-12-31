@@ -1207,7 +1207,26 @@ jobs:
         run: |
           files=$(cd src/django_app && git ls-files 'tests/**/test_*.py' 'tests/test_*.py' 'tests/**/*_test.py' 'tests/*_test.py' \
             | sort -u | awk -v shard="$SHARD" 'NR % 12 == shard' | tr '\n' ' ')
-          make django-tests ARGS="-q -p no:cacheprovider --durations=15 $files"
+          set +e
+          make django-tests ARGS="-q -p no:cacheprovider --tb=short -rfE $files" > /tmp/pytest.log 2>&1
+          code=$?
+          cat /tmp/pytest.log
+          # The failures as annotations: readable without a login, unlike the log.
+          [ "$code" -eq 0 ] || python - <<'PY'
+          log = open("/tmp/pytest.log", encoding="utf-8", errors="replace").read()
+          def annotate(title, text):
+              text = text.replace("%", "%25").replace("\r", "").replace("\n", "%0A")
+              print(f"::error title={title}::{text}")
+          head, _, summary = log.partition("short test summary info")
+          annotate("summary", (summary or log)[:12000])
+          failures = head[head.find("= FAILURES =") :] if "= FAILURES =" in head else head[head.find("= ERRORS =") :]
+          wanted = [line[:300] for line in failures.splitlines()
+                    if line.startswith(("E ", "____", "tests/", "tables/", "rbac/", "agents/"))]
+          text = "\n".join(wanted)
+          for part in range(0, min(len(text), 72000), 12000):
+              annotate(f"failures {part // 12000}", text[part : part + 12000])
+          PY
+          exit $code
 
   # There is deliberately no django-tests job here. The suite takes about twenty
   # minutes -- measured on 2026-09-18, and that is already with tests/api_tests
