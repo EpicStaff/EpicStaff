@@ -3,7 +3,6 @@ export const NODE_TYPE_PREFIXES: Record<NodeType, string> = {
     [NodeType.PYTHON]: 'Python-Node',
     [NodeType.TASK]: 'Task-Node',
     [NodeType.AGENT]: 'Agent-Node',
-    [NodeType.TOOL]: 'Tool-Node',
     [NodeType.START]: 'Start-Node',
     [NodeType.TABLE]: 'Decision-Table',
     [NodeType.CLASSIFICATION_TABLE]: 'Classification Decision Table',

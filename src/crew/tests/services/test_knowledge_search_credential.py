@@ -1,7 +1,7 @@
 """Crew forwards the embedder credential Django resolved for it.
 
-Crew has no SECRET_KEY, so it can only pass along the plaintext it was given in
-AgentData; the knowledge service cannot resolve a Secret id itself.
+Crew has no SECRET_KEY, so it can only pass along the plaintext it was given in the
+run payload; the knowledge service cannot resolve a Secret id itself.
 """
 
 import asyncio

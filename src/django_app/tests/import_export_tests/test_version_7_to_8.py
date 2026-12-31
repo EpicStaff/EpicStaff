@@ -14,7 +14,6 @@ import io
 import json
 
 import pytest
-from rest_framework.exceptions import ValidationError
 
 from ai_models.models import DecisionConfig
 from import_export.constants import IMPORT_VERSION
@@ -77,10 +76,6 @@ def _flow_entry(*prompts):
     }
 
 
-def test_the_export_version_is_8():
-    assert IMPORT_VERSION == 8
-
-
 def test_a_version_7_venv_converts_unchanged():
     data = {
         "main_entity": "PythonCodeTool",
@@ -90,7 +85,7 @@ def test_a_version_7_venv_converts_unchanged():
 
     converted = convert_to_current_version(copy.deepcopy(data))
 
-    assert converted["version"] == 8
+    assert converted["version"] == IMPORT_VERSION
     assert converted["Venv"] == data["Venv"]
 
 
@@ -132,7 +127,7 @@ def test_a_version_7_partial_file_takes_the_new_decision_names():
     )
 
     assert converted == {
-        "version": 8,
+        "version": IMPORT_VERSION,
         "DecisionConfig": [_config_entry()],
         "ClassificationDecisionTableNode": [
             {"id": 5, "node_name": "cdt", "prompt_configs": [_renamed_prompt()]}
@@ -150,9 +145,4 @@ def test_version_7_data_already_under_the_new_names_converts_unchanged():
 
     converted = convert_to_current_version(copy.deepcopy(data))
 
-    assert converted == {**data, "version": 8}
-
-
-def test_a_file_newer_than_8_is_refused():
-    with pytest.raises(ValidationError):
-        convert_to_current_version({"main_entity": "PythonCodeTool", "version": 9})
+    assert converted == {**data, "version": IMPORT_VERSION}

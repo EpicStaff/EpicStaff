@@ -99,7 +99,7 @@ from tables.services.secrets.declaration_validator import binned_secret_names
 from tables.services.secrets.secret_resolver import extract_secret_marker_names
 from tables.services.storage_grants.flags import storage_grant_of
 from tables.services.webhook_allowed_senders import published_allowed_senders
-from tools.models import McpTool, PythonCodeTool, PythonCodeToolConfig
+from tools.models import McpTool, PythonCodeTool
 from utils.graph_utils import (
     SINGLE_LOOKUP_RESOLVER,
     NodeNameResolver,
@@ -312,7 +312,7 @@ class ConverterService(metaclass=SingletonMeta):
 
     def convert_tool_to_base_tool_pydantic(
         self,
-        tool: PythonCodeTool | McpTool | PythonCodeToolConfig,
+        tool: PythonCodeTool | McpTool,
         graph_id: int | None = None,
         session_id: int | None = None,
         storage_allowed_paths_override: list[str] | None = None,
@@ -339,14 +339,6 @@ class ConverterService(metaclass=SingletonMeta):
                 storage_org_prefix_override=storage_org_prefix_override,
                 org_id_override=org_id_override,
                 connection=connection,
-            )
-        elif isinstance(tool, PythonCodeToolConfig):
-            unique_name = f"python-code-tool-config:{tool.pk}"
-            data = self.convert_python_code_tool_config_to_pydantic(
-                tool,
-                graph_id=graph_id,
-                session_id=session_id,
-                storage_allowed_paths_override=storage_allowed_paths_override,
             )
         elif isinstance(tool, McpTool):
             unique_name = f"mcp-tool:{tool.pk}"
@@ -490,64 +482,6 @@ class ConverterService(metaclass=SingletonMeta):
             name=(connection.name if connection is not None else "") or python_code_tool.name,
             description=(connection.description if connection is not None else "")
             or python_code_tool.description,
-            variables=variables,
-            args_schema=ArgsSchema(**variables_to_args_schema(variables)),
-            python_code=python_code_data,
-        )
-
-    def convert_python_code_tool_config_to_pydantic(
-        self,
-        python_code_tool_config: PythonCodeToolConfig,
-        graph_id: int | None = None,
-        session_id: int | None = None,
-        storage_allowed_paths_override: list[str] | None = None,
-    ) -> PythonCodeToolData:
-        python_code_tool: PythonCodeTool = python_code_tool_config.tool
-        python_configuration = python_code_tool_config.configuration
-
-        assert isinstance(python_configuration, dict), (
-            "Error reading python tool configuration. How did you even pass validation?"
-        )
-
-        storage_allowed_paths = self._tool_storage_allowed_paths(
-            graph_id, session_id, storage_allowed_paths_override
-        )
-        storage_org_prefix = None
-        if storage_allowed_paths and graph_id is not None:
-            storage_org_prefix = self._resolve_org_prefix_for_graph(graph_id)
-
-        org_id = None
-        if graph_id is not None:
-            org_id = self._resolve_authoritative_org_id_for_graph(graph_id)
-
-        variables = python_code_tool.declared_variables
-        user_defaults = self._get_user_input_defaults(variables)
-        global_kwargs = {**user_defaults, **python_configuration}
-
-        python_code: PythonCode = python_code_tool.python_code
-        python_code.global_kwargs = global_kwargs
-        python_code_data = self.convert_python_code_to_pydantic(
-            python_code_tool.python_code,
-            use_storage=bool(storage_allowed_paths),
-            storage_allowed_paths=storage_allowed_paths,
-            storage_org_prefix=storage_org_prefix,
-            session_id=session_id,
-            org_id=org_id,
-            system_venv=python_code_tool.system_venv,
-        )
-        # A configured tool reaches the session through this method only, so gating
-        # convert_python_code_tool_to_pydantic alone would leave it ungated.
-        assert_tool_secrets_declared(
-            tool_name=python_code_tool.name,
-            code=python_code.code,
-            declared=set(python_code_data.secret_names),
-            binned=binned_secret_names(python_code),
-        )
-
-        return PythonCodeToolData(
-            id=python_code_tool.pk,
-            name=python_code_tool.name,
-            description=python_code_tool.description,
             variables=variables,
             args_schema=ArgsSchema(**variables_to_args_schema(variables)),
             python_code=python_code_data,

@@ -601,11 +601,8 @@ def get_recent_sessions(
 # message_type → the message_data field that holds this entry's headline
 # content. This must track the message types actually written by the crew
 # service (custom_message_writer.py, python_node.py/webhook_trigger_node.py,
-# subgraph_node.py, agent_stream_events.py, knowledge_search_service.py) —
-# NOT the CrewAI-era dataclasses in crew/models/graph_models.py
-# (LLMMessageData, AgentMessageData, AgentFinishMessageData, TaskMessageData,
-# UserMessageData) that are declared but constructed nowhere. Types not
-# listed here (e.g. "condition_group", "condition_group_manipulation",
+# subgraph_node.py, agent_stream_events.py, knowledge_search_service.py).
+# Types not listed here (e.g. "condition_group", "condition_group_manipulation",
 # "graph_end") have no single natural "content" field — everything about
 # them lives in `extras`.
 _PRIMARY_CONTENT_FIELD_BY_MESSAGE_TYPE: dict[str, str] = {

@@ -41,7 +41,7 @@ export class SessionIdSwitcherComponent {
         this.searchQuery = '';
     }
 
-    // Taken here, so the page around (the memories sidebar) does not close on it too.
+    // Taken here, so the flow editor around does not clear its selection on it too.
     public onDropdownEscape(event: Event): void {
         event.preventDefault();
         event.stopPropagation();

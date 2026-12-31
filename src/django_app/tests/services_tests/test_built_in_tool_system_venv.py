@@ -10,7 +10,7 @@ import pytest
 from tables.models import PythonCode
 from tables.services.converter_service import ConverterService
 from tables.services.run_python_code_service import RunPythonCodeService
-from tools.models import PythonCodeTool, PythonCodeToolConfig
+from tools.models import PythonCodeTool
 
 from .test_run_code_storage_credentials import gateway  # noqa: F401
 
@@ -33,20 +33,6 @@ def test_a_session_tool_names_the_system_venv_only_when_built_in(built_in, expec
     tool_data = ConverterService().convert_python_code_tool_to_pydantic(tool)
 
     assert tool_data.python_code.system_venv == expected
-
-
-@pytest.mark.django_db
-def test_a_configured_built_in_tool_runs_in_the_builtin_tools_venv(default_org):
-    tool_config = PythonCodeToolConfig.objects.create(
-        name="built-in-venv-config",
-        tool=_tool(built_in=True),
-        org=default_org,
-        configuration={},
-    )
-
-    tool_data = ConverterService().convert_python_code_tool_config_to_pydantic(tool_config)
-
-    assert tool_data.python_code.system_venv == "builtin_tools"
 
 
 @pytest.mark.django_db

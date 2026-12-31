@@ -11,7 +11,6 @@ from .agent_service import (
     ToolResult,
 )
 from .agents import (
-    AgentData,
     RealtimeAgentChatData,
 )
 from .ai_providers import (
@@ -182,7 +181,6 @@ __all__ = [
     "CHECKPOINT_FORMAT",
     "TRIGGER_CONFIG_CHANNEL",
     # agents
-    "AgentData",
     "AgentDefinitionData",
     "AgentNodeData",
     "AgentNodeTaskData",

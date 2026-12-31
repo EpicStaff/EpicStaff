@@ -16,7 +16,7 @@ from tables.services.converter_service import ConverterService
 from tables.services.copy_services.graph_copy_service import GraphCopyService
 from tables.services.session_manager_service import SessionManagerService
 from tests.python_code_slots import PYTHON_CODE_SLOT_IDS, PYTHON_CODE_SLOTS
-from tools.models import PythonCodeTool, PythonCodeToolConfig
+from tools.models import PythonCodeTool
 from tools.services.copy_services.python_code_tool_copy_service import PythonCodeToolCopyService
 
 # Distinct from the default, so a path that drops the value and falls back fails.
@@ -88,20 +88,6 @@ def test_version_restore_brings_back_the_execution_timeout(slot, graph, node, re
 @pytest.mark.django_db
 def test_python_tool_converter_puts_the_execution_timeout_into_the_payload(default_org):
     tool_data = ConverterService().convert_python_code_tool_to_pydantic(_python_tool(default_org))
-
-    assert tool_data.python_code.execution_timeout == STORED_SECONDS
-
-
-@pytest.mark.django_db
-def test_python_tool_config_converter_puts_the_execution_timeout_into_the_payload(default_org):
-    tool_config = PythonCodeToolConfig.objects.create(
-        name="execution-timeout-config",
-        tool=_python_tool(default_org),
-        org=default_org,
-        configuration={},
-    )
-
-    tool_data = ConverterService().convert_python_code_tool_config_to_pydantic(tool_config)
 
     assert tool_data.python_code.execution_timeout == STORED_SECONDS
 

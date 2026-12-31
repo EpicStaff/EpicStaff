@@ -1,11 +1,10 @@
 """What secret-declaring code runs with needs secrets:USE to change, like the code itself.
 
-A venv's libraries run inside the code's process, and a tool's variable defaults and
-its configs' values are merged into the code's globals, so changing any of them for
-code that declares a secret is refused without secrets:USE: a 400 naming the field,
-as a code edit is. Code that declares nothing changes freely, a resend of the same
-value is free, and a binned declared secret still counts. A refused venv change never
-reaches the sandbox's update.
+A venv's libraries run inside the code's process, and a tool's variable defaults are
+merged into the code's globals, so changing either of them for code that declares a
+secret is refused without secrets:USE: a 400 naming the field, as a code edit is. Code
+that declares nothing changes freely, a resend of the same value is free, and a binned
+declared secret still counts. A refused venv change never reaches the sandbox's update.
 """
 
 from unittest.mock import patch
@@ -20,7 +19,7 @@ from tables.services.secrets import secret_service
 from tests.custom_role_fixtures import *  # noqa: F401,F403
 from tests.error_envelope import details_by_attr
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
-from tools.models import PythonCodeTool, PythonCodeToolConfig
+from tools.models import PythonCodeTool
 
 CLIENT_PATH = "proxies.sandbox.services.VenvService.client_class"
 OWNED_CUSTOM_LIBRARY_NAMES_PATH = "proxies.sandbox.services.VenvService._owned_custom_library_names"
@@ -235,113 +234,3 @@ class TestToolVariables:
         response = _patch_tool(no_use_client, tool, {"variables": CHANGED_VARIABLES})
 
         _assert_denied(response, "variables")
-
-
-CONFIGS_URL = "/api/python-code-tool-configs/"
-
-
-def _config(tool, configuration=None):
-    return PythonCodeToolConfig.objects.create(
-        name="Prod", tool=tool, configuration=configuration or {"region": "eu"}, org=tool.org
-    )
-
-
-@pytest.mark.django_db
-class TestToolConfigs:
-    def test_creating_a_config_without_use_is_refused(self, no_use_client, acme, secret):
-        tool = _tool(acme, secret)
-
-        response = no_use_client.post(
-            CONFIGS_URL,
-            {"name": "Prod", "tool": tool.pk, "configuration": {"region": "us"}},
-            format="json",
-        )
-
-        _assert_denied(response, "configuration")
-        assert not PythonCodeToolConfig.objects.filter(tool=tool).exists()
-
-    def test_changing_a_config_without_use_is_refused(self, no_use_client, acme, secret):
-        config = _config(_tool(acme, secret))
-
-        response = no_use_client.patch(
-            f"{CONFIGS_URL}{config.pk}/",
-            {"name": "Prod", "tool": config.tool_id, "configuration": {"region": "attacker"}},
-            format="json",
-        )
-
-        _assert_denied(response, "configuration")
-        config.refresh_from_db()
-        assert config.configuration == {"region": "eu"}
-
-    def test_with_use_a_config_is_created_and_changed(self, use_client, acme, secret):
-        tool = _tool(acme, secret)
-
-        created = use_client.post(
-            CONFIGS_URL,
-            {"name": "Prod", "tool": tool.pk, "configuration": {"region": "us"}},
-            format="json",
-        )
-        changed = use_client.patch(
-            f"{CONFIGS_URL}{created.json()['id']}/",
-            {"name": "Prod", "tool": tool.pk, "configuration": {"region": "ap"}},
-            format="json",
-        )
-
-        assert created.status_code == status.HTTP_201_CREATED, created.content
-        assert changed.status_code == status.HTTP_200_OK, changed.content
-        assert PythonCodeToolConfig.objects.get(tool=tool).configuration == {"region": "ap"}
-
-    def test_resending_the_same_configuration_with_a_rename_is_free(self, no_use_client, acme, secret):
-        config = _config(_tool(acme, secret))
-
-        response = no_use_client.patch(
-            f"{CONFIGS_URL}{config.pk}/",
-            {"name": "Renamed", "tool": config.tool_id, "configuration": {"region": "eu"}},
-            format="json",
-        )
-
-        assert response.status_code == status.HTTP_200_OK, response.content
-
-    def test_a_tool_whose_code_declares_nothing_is_configured_without_use(self, no_use_client, acme):
-        tool = _tool(acme)
-
-        response = no_use_client.post(
-            CONFIGS_URL,
-            {"name": "Prod", "tool": tool.pk, "configuration": {"region": "us"}},
-            format="json",
-        )
-
-        assert response.status_code == status.HTTP_201_CREATED, response.content
-
-    def test_moving_a_config_to_a_declaring_tool_without_use_is_refused(self, no_use_client, acme, secret):
-        config = _config(_tool(acme))
-        declaring = PythonCodeTool.objects.create(
-            name="Declaring tool", description="d", python_code=_code(secret), variables=VARIABLES, org=acme
-        )
-
-        response = no_use_client.patch(
-            f"{CONFIGS_URL}{config.pk}/",
-            {"name": "Prod", "tool": declaring.pk, "configuration": {"region": "eu"}},
-            format="json",
-        )
-
-        _assert_denied(response, "configuration")
-
-    def test_a_binned_declared_secret_still_counts(self, no_use_client, acme, secret):
-        config = _config(_tool(acme, secret))
-        secret.delete()
-
-        response = no_use_client.patch(
-            f"{CONFIGS_URL}{config.pk}/",
-            {"name": "Prod", "tool": config.tool_id, "configuration": {"region": "attacker"}},
-            format="json",
-        )
-
-        _assert_denied(response, "configuration")
-
-    def test_deleting_a_config_is_free(self, no_use_client, acme, secret):
-        config = _config(_tool(acme, secret))
-
-        response = no_use_client.delete(f"{CONFIGS_URL}{config.pk}/")
-
-        assert response.status_code == status.HTTP_204_NO_CONTENT, response.content
